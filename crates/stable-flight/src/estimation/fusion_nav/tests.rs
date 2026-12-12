@@ -1395,9 +1395,9 @@ fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
         offset_ned_m: Vec3::new(50.0, 0.0, 0.0),
     };
     // (what, receiver, fault, its end, flagged): a fix lost, or reporting past the gate
-    // (0.9 m by 4 is 3.6 m, past the 3 m), is flagged; one within the gate (by 1.2: 1.08 m,
-    // 2.14 m, 0.48 m/s against 3 m, 5 m, 0.5 m/s) and a jump the innovation gate rejects for
-    // 1 s aren't.
+    // (0.12 m/s by 5 is 0.6 m/s, past the 0.5 m/s), is flagged; one within the gate (by 1.2:
+    // 0.32 m, 0.56 m, 0.14 m/s against 3 m, 5 m, 0.5 m/s) and a jump the innovation gate
+    // rejects for 1 s aren't.
     let rows = [
         (
             "silent",
@@ -1416,7 +1416,7 @@ fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
         (
             "degraded past the gate",
             noisy,
-            GnssFaultKind::Degraded { scale: 4.0 },
+            GnssFaultKind::Degraded { scale: 5.0 },
             FAULT_END_S,
             true,
         ),
