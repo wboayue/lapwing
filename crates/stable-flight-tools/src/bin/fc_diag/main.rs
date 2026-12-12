@@ -55,7 +55,9 @@ use stable_flight_link::diagnostics::{
     RebootReply, TaskHealth,
 };
 use stable_flight_link::serial::SerialLink;
-use stable_flight_link::stable_flight::estimation::{SensorKind, SensorStatus};
+use stable_flight_link::stable_flight::estimation::{
+    GnssFix, GnssSample, SensorKind, SensorStatus,
+};
 use stable_flight_link::stable_flight::nalgebra::Vector3;
 use stable_flight_link::{Downlink, LinkError, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use stable_flight_tools::mag_fit::{self, FitError, MagFit};
@@ -655,9 +657,36 @@ fn raw_text(raw: &RawSensors) -> String {
         .baro_altitude_m
         .map_or_else(|| "none".to_owned(), |m| format!("{m:.2}"));
     format!(
-        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², forward right down, no offset): {}\nbaro (m above boot, up): {}",
+        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², forward right down, no offset): {}\nbaro (m above boot, up): {}\ngnss: {}",
         vector(raw.mag_ut),
         vector(raw.specific_force_mps2),
-        baro
+        baro,
+        raw.gnss
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), gnss_text)
+    )
+}
+
+/// A GNSS solution on one line: fix, satellites, position, velocity, and their accuracies (1σ).
+fn gnss_text(gnss: &GnssSample) -> String {
+    let fix = match gnss.fix {
+        GnssFix::NoFix => "no fix",
+        GnssFix::Fix2d => "2D",
+        GnssFix::Fix3d => "3D",
+    };
+    let v = gnss.velocity_ned_mps;
+    format!(
+        "{fix}, {} sats, {:.7}° {:.7}°, {:.2} m ellipsoid (± {:.2} m horizontal, {:.2} m vertical), \
+         {:.2}, {:.2}, {:.2} m/s north east down (± {:.2})",
+        gnss.satellites,
+        gnss.latitude_deg,
+        gnss.longitude_deg,
+        gnss.height_m,
+        gnss.horizontal_accuracy_m,
+        gnss.vertical_accuracy_m,
+        v.x,
+        v.y,
+        v.z,
+        gnss.speed_accuracy_mps
     )
 }

@@ -27,6 +27,7 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
             mag_ut: mag::RAW.get(),
             specific_force_mps2: imu::RAW_SPECIFIC_FORCE.get(),
             baro_altitude_m: baro::RAW_ALTITUDE.get(),
+            gnss: None,
         }),
         DiagnosticsRequest::Reboot { to_bootloader } => {
             DiagnosticsReply::Reboot(reboot(to_bootloader, flight))

@@ -122,6 +122,7 @@ pub struct MagSample {
 /// assert!(!GnssSample { fix: GnssFix::Fix2d, ..sample }.is_usable());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GnssSample {
     /// What kind of solution the receiver has.
     pub fix: GnssFix,
@@ -148,6 +149,7 @@ pub struct GnssSample {
 /// The kind of solution a GNSS receiver has: a position needs four satellites for a 3D fix,
 /// three for a 2D one that assumes a height.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum GnssFix {
     /// No position: the numbers beside it mean nothing (many receivers report zeros).
     #[default]

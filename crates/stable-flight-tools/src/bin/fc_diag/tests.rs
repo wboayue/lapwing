@@ -260,18 +260,36 @@ fn raw_readings_print_or_say_none() {
         mag_ut: Some(Vec3::new(21.5, -3.25, 44.0)),
         specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.81)),
         baro_altitude_m: Some(-0.456),
+        gnss: Some(GnssSample {
+            fix: GnssFix::Fix3d,
+            latitude_deg: 47.397_742,
+            longitude_deg: 8.545_594,
+            height_m: 488.123,
+            velocity_ned_mps: Vec3::new(1.25, 2.5, -0.3),
+            horizontal_accuracy_m: 0.95,
+            vertical_accuracy_m: 1.8,
+            speed_accuracy_mps: 0.4,
+            satellites: 14,
+            age: Duration::ZERO,
+        }),
     };
     let (text, status) = answer(&DiagnosticsReply::RawSensors(full), false);
     check!(status == ANSWERED);
     check!(text.contains("mag (µT, sensor X Y Z, uncalibrated): 21.50, -3.25, 44.00"));
     check!(text.contains("accel (m/s², forward right down, no offset): 0.10, 0.00, -9.81"));
     check!(text.contains("baro (m above boot, up): -0.46"));
+    check!(text.contains(
+        "gnss: 3D, 14 sats, 47.3977420° 8.5455940°, 488.12 m ellipsoid (± 0.95 m horizontal, \
+         1.80 m vertical), 1.25, 2.50, -0.30 m/s north east down (± 0.40)"
+    ));
     let (text, status) = answer(&DiagnosticsReply::RawSensors(RawSensors::default()), false);
     check!(status == ANSWERED);
-    check!(text.matches("none").count() == 3);
+    check!(text.matches("none").count() == 4);
     let (text, _) = answer(&DiagnosticsReply::RawSensors(full), true);
     let json: Value = serde_json::from_str(&text).expect("JSON");
     check!(json["raw"]["mag_ut"][0] == 21.5);
+    check!(json["raw"]["gnss"]["fix"] == "Fix3d");
+    check!(json["raw"]["gnss"]["satellites"] == 14);
     check!(
         json["raw"]["baro_altitude_m"]
             .as_f64()
