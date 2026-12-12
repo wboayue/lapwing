@@ -45,7 +45,7 @@ const RETRY_MS: u32 = 1_000;
 /// From the navigation epoch to a NAV-PVT's last byte: the receiver's own lag, which u-blox
 /// doesn't state, so ArduPilot's for the M10 (`AP_GPS_UBLOX::get_lag`, 0.12 s, which it marks
 /// unverified by flight logs), plus the frame on the wire: 100 bytes of 10 bits at 9600 baud,
-/// 104 ms. The tick adds the wait from the last byte to itself
+/// 104 ms; 224 ms, rounded since the 120 ms is itself unmeasured. The tick adds the wait from the last byte to itself
 /// ([`BoardSensors`](crate::sensors::BoardSensors)).
 const RECEIVER_LAG: Duration = Duration::from_millis(220);
 
