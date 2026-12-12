@@ -159,9 +159,10 @@ pub(crate) fn place(
 /// - **Speed:** cruise at it from now. **Transition:** ask for the regime,
 ///   hold the last target until guidance flies it.
 ///
-/// After the last item, a plan that didn't land holds over its last target (complete). A
-/// disarm stops the mission, or completes it while it lands. A pause holds where the vehicle
-/// was until continued; a [`stop`](Self::stop) (the ground station took over) ends it.
+/// After the last item, a plan that didn't land holds over its last target (complete, still
+/// [commanding](Self::commands)). A disarm stops the mission, or completes it while it lands. A
+/// pause holds where the vehicle was until continued; a [`stop`](Self::stop) (the ground station
+/// took over, or the flight controller went quiet) ends it, or the hold at the plan's end.
 #[derive(Debug, Clone)]
 pub(crate) struct Sequencer {
     items: Vec<Placed>,
@@ -182,6 +183,8 @@ pub(crate) struct Sequencer {
     leg_from_m: Option<Vec2>,
     /// Where a pause holds.
     pause_m: Option<Vec3>,
+    /// Whether the plan ran out without a land and the mission holds over its last target.
+    holds_end: bool,
 }
 
 impl Sequencer {
@@ -207,7 +210,14 @@ impl Sequencer {
             last: None,
             leg_from_m: Some(vehicle_m.xy()),
             pause_m: None,
+            holds_end: false,
         }
+    }
+
+    /// Whether the mission commands the vehicle: flying (active or paused), or holding at the
+    /// end of a plan that didn't land.
+    pub(crate) fn commands(&self) -> bool {
+        self.state.flies() || self.holds_end
     }
 
     /// Where the mission is: the item flown or last flown.
@@ -227,7 +237,14 @@ impl Sequencer {
         match (self.state, pause) {
             (MissionState::Active, true) => {
                 self.state = MissionState::Paused;
-                self.pause_m = Some(vehicle_m);
+                // No position: hold the last target instead (where to fly it, if none either).
+                self.pause_m = if vehicle_m.iter().all(|v| v.is_finite()) {
+                    Some(vehicle_m)
+                } else {
+                    self.last.map(|last| {
+                        Vec3::new(last.position_m.x, last.position_m.y, last.altitude_m)
+                    })
+                };
             }
             (MissionState::Paused, false) => self.state = MissionState::Active,
             (MissionState::Active | MissionState::Paused, _) => {}
@@ -236,17 +253,19 @@ impl Sequencer {
         true
     }
 
-    /// Ends the mission where it is: the ground station took over.
+    /// Ends the mission where it is, or its hold at the plan's end.
     pub(crate) fn stop(&mut self) {
         if self.state.flies() {
             self.state = MissionState::Stopped;
         }
+        self.holds_end = false;
     }
 
     /// What to fly at `now` for `vehicle`, advancing past items it has finished; `None` once
     /// the mission no longer commands the vehicle (stopped, disarmed).
     pub(crate) fn step(&mut self, vehicle: &Vehicle, now: Instant) -> Option<Order> {
         if !vehicle.armed {
+            self.holds_end = false;
             if self.state.flies() {
                 self.state = if self.landing() {
                     MissionState::Complete
@@ -262,13 +281,16 @@ impl Sequencer {
                 let hold_m = self.pause_m.unwrap_or(vehicle.position_m);
                 return Some(self.fly(self.stop_at(hold_m.xy(), hold_m.z)));
             }
-            MissionState::Complete => return self.last.map(|last| self.order(last)),
-            MissionState::Stopped => return None,
+            MissionState::Complete if self.holds_end => {
+                return self.last.map(|last| self.order(last));
+            }
+            MissionState::Complete | MissionState::Stopped => return None,
         }
         // Each pass either orders something or finishes an item; the plan bounds the passes.
         for _ in 0..=self.items.len() {
             let Some(&item) = self.items.get(self.current) else {
                 self.state = MissionState::Complete;
+                self.holds_end = true;
                 let last = self
                     .last
                     .unwrap_or_else(|| self.stop_at(vehicle.position_m.xy(), vehicle.position_m.z));

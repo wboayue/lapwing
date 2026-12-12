@@ -13,6 +13,7 @@ use stable_flight_link::{Control, Downlink, Uplink};
 use stable_flight_mavlink::FlatEarth;
 use stable_flight_mavlink::mission::MissionItem;
 
+use crate::fc::DEFAULT_FC_TIMEOUT;
 use crate::service::{Service, ServiceActivity};
 pub use sequencer::Settings;
 use sequencer::{Order, Sequencer, Vehicle, place};
@@ -57,14 +58,11 @@ impl MissionPlan {
 }
 
 impl Missions for MissionPlan {
-    /// Refused while a mission flies the plan; a new plan ends a mission that stopped.
+    /// Refused while a mission flies the plan or holds at its end; a new plan ends a mission
+    /// that stopped or completed.
     fn replace(&mut self, items: Vec<MissionItem>) -> Result<(), MissionBusy> {
         let mut shared = self.lock();
-        if shared
-            .run
-            .as_ref()
-            .is_some_and(|run| run.progress().state.flies())
-        {
+        if shared.run.as_ref().is_some_and(Sequencer::commands) {
             return Err(MissionBusy);
         }
         shared.plan = items;
@@ -138,16 +136,19 @@ impl Missions for MissionPlan {
 }
 
 /// Flies the [`MissionPlan`] once a ground station starts it: the service named `"mission"`.
-/// While the mission flies (active or paused) and the vehicle is armed, it
-/// [claims control](Service::claims_control) and sends the flight controller its
-/// order for the item flown (how each item flies: the crate README) and a link heartbeat every
-/// 100 ms; once it stops, completes, or the
-/// vehicle disarms, control goes back to the hub's default source, the ground station. It
-/// never arms: a link command's arm is ignored, and a mission starts only armed.
+/// While the mission flies (active or paused, or holding at the end of a plan that didn't land)
+/// and the vehicle is armed, it [claims control](Service::claims_control) and sends the flight
+/// controller its order for the item flown (how each item flies: the crate README) and a link
+/// heartbeat every 100 ms; once it stops, lands, or the vehicle disarms, control goes back to
+/// the hub's default source, the ground station. A flight controller quiet for
+/// [`DEFAULT_FC_TIMEOUT`] stops the mission, which flies again only on a new start. It never
+/// arms: a link command's arm is ignored, and a mission starts only armed.
 #[derive(Debug)]
 pub struct MissionService {
     plan: MissionPlan,
     last_order: Option<Instant>,
+    /// When the flight controller's latest heartbeat came.
+    heard_fc: Option<Instant>,
 }
 
 impl MissionService {
@@ -165,12 +166,17 @@ impl MissionService {
         let service = Self {
             plan: plan.clone(),
             last_order: None,
+            heard_fc: None,
         };
         (service, plan)
     }
 
-    fn flies(&self) -> bool {
-        self.plan.progress().is_some_and(|p| p.state.flies())
+    fn commands(&self) -> bool {
+        self.plan
+            .lock()
+            .run
+            .as_ref()
+            .is_some_and(Sequencer::commands)
     }
 }
 
@@ -179,7 +185,10 @@ impl Service for MissionService {
         MISSION
     }
 
-    fn on_downlink(&mut self, msg: &Downlink, _now: Instant) {
+    fn on_downlink(&mut self, msg: &Downlink, now: Instant) {
+        if matches!(msg, Downlink::Heartbeat { .. }) {
+            self.heard_fc = Some(now);
+        }
         let mut shared = self.plan.lock();
         match msg {
             Downlink::Heartbeat {
@@ -211,6 +220,14 @@ impl Service for MissionService {
         let Some(vehicle) = shared.vehicle else {
             return ServiceActivity::default();
         };
+        let quiet = self
+            .heard_fc
+            .is_none_or(|heard| now.saturating_duration_since(heard) > DEFAULT_FC_TIMEOUT);
+        if let Some(run) = shared.run.as_mut().filter(|run| run.commands() && quiet) {
+            // What it knows of the vehicle is stale, and a mission resumes only on a new start.
+            log::info!("mission stopped: the flight controller went quiet");
+            run.stop();
+        }
         let Some(order) = shared.run.as_mut().and_then(|run| run.step(&vehicle, now)) else {
             return ServiceActivity::default();
         };
@@ -226,17 +243,12 @@ impl Service for MissionService {
     }
 
     fn alive(&self, _now: Instant) -> bool {
-        self.flies()
+        self.commands()
     }
 
     fn claims_control(&self) -> bool {
-        let shared = self.plan.lock();
-        let armed = shared.vehicle.is_some_and(|v| v.armed);
-        armed
-            && shared
-                .run
-                .as_ref()
-                .is_some_and(|run| run.progress().state.flies())
+        let armed = self.plan.lock().vehicle.is_some_and(|v| v.armed);
+        armed && self.commands()
     }
 }
 

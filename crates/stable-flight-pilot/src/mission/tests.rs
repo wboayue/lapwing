@@ -283,3 +283,53 @@ fn ignores_state_before_the_first_heartbeat() {
         "the state before it was dropped"
     );
 }
+
+#[test]
+fn holds_at_the_end_of_a_plan_without_a_land_until_taken_over() {
+    let now = Instant::now();
+    let (mut service, mut plan) = mission();
+    armed_on_the_ground(&mut service, now);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start(0).expect("placeable");
+    service.on_downlink(&state([0.0, 0.0, 10.0]), now);
+    let mut to_fc = Vec::new();
+    service.step(now, &mut to_fc);
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Complete));
+    check!(controls(&to_fc).len() == 2, "holding");
+    check!(service.claims_control(), "the hold keeps control");
+    check!(service.alive(now));
+    check!(plan.replace(Vec::new()) == Err(MissionBusy), "holding");
+
+    plan.take_over();
+    check!(!service.claims_control());
+    to_fc.clear();
+    service.step(now + Duration::from_secs(1), &mut to_fc);
+    check!(to_fc.is_empty());
+    plan.replace(Vec::new()).expect("taken over");
+}
+
+#[test]
+fn stops_when_the_flight_controller_goes_quiet_until_a_new_start() {
+    let t0 = Instant::now();
+    let (mut service, mut plan) = mission();
+    armed_on_the_ground(&mut service, t0);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start(0).expect("placeable");
+    let mut to_fc = Vec::new();
+    service.step(t0 + Duration::from_millis(2900), &mut to_fc);
+    check!(!to_fc.is_empty(), "heard within the timeout");
+
+    to_fc.clear();
+    service.step(t0 + Duration::from_millis(3100), &mut to_fc);
+    check!(to_fc.is_empty());
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
+    check!(!service.claims_control());
+
+    let back = t0 + Duration::from_secs(4);
+    service.on_downlink(&heartbeat(true, home_at_origin()), back);
+    service.step(back, &mut to_fc);
+    check!(to_fc.is_empty(), "back: no resume without a start");
+    plan.start(0).expect("placeable");
+    service.step(back, &mut to_fc);
+    check!(!to_fc.is_empty(), "a new start flies");
+}

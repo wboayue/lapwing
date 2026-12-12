@@ -20,7 +20,7 @@ curl -s http://127.0.0.1:14580/status
 
 Each pass, the pilot reads the link, hands every message from the flight controller to its flight log and to every service, steps each service, and sends what they queued. One service at a time is the *active source*: only its `Uplink::Control` (the link heartbeat, commands, arm, and regime) reaches the flight controller; params, autotune, and diagnostics pass from any service. The active source's heartbeat is what keeps the flight controller's link fresh, so when it goes quiet (QGC closed, for the bridge) the flight controller's link failsafe flies.
 
-The bridge, `gcs`, is the default source. The mission service, `mission`, takes control while a mission flies (active or paused) and the vehicle is armed, and hands it back to `gcs` once the mission stops, completes, or the vehicle disarms. The hub asks after each service steps, so the ground station taking over gets its own command through in that same pass.
+The bridge, `gcs`, is the default source. The mission service, `mission`, takes control while a mission flies (active or paused, or holding at the end of a plan that doesn't land) and the vehicle is armed, and hands it back to `gcs` once the mission stops, lands, or the vehicle disarms. The hub asks after each service steps, so the ground station taking over gets its own command through in that same pass.
 
 ## Missions
 
@@ -39,9 +39,9 @@ A start needs the vehicle armed, a position, home, and the origin (not `--no-ori
 | `NAV_VTOL_TAKEOFF`, `NAV_VTOL_LAND` | a takeoff or land, in copter flight |
 | `DO_LAND_START` | nothing: a marker |
 
-After the last item, a plan that doesn't land holds over its last target. A pause holds where the vehicle was until continued. The ground station takes control back with a deliberate act: a stick moved fast (past 1 normalized travel per second for 3 samples in a row, as PX4's `MAN_OVERRIDE_SPD` reads stick speed in `ManualControl`), an offboard setpoint, or an arm, land, or transition command; a stick held still, centered or not, never does, so QGC's virtual joystick can stay on. A taken-over mission stops where it was; a start (from the item it stopped at, `MAV_CMD_MISSION_START` param1) flies it again. While a mission flies, the plan can't be uploaded or cleared. QGC's plan view follows the item flown (`MISSION_CURRENT`).
+After the last item, a plan that doesn't land holds over its last target, keeping control until the ground station takes over. A pause holds where the vehicle was until continued. The ground station takes control back with a deliberate act: a stick moved fast (past 1 normalized travel per second for 3 samples in a row, as PX4's `MAN_OVERRIDE_SPD` reads stick speed in `ManualControl`), an offboard setpoint, or an arm, land, or transition command; a stick held still, centered or not, never does, so QGC's virtual joystick can stay on. A taken-over mission stops where it was; a start (from the item it stopped at, `MAV_CMD_MISSION_START` param1) flies it again. While a mission flies, the plan can't be uploaded or cleared. QGC's plan view follows the item flown (`MISSION_CURRENT`).
 
-The mission sends the flight controller its target and a link heartbeat every 100 ms, so stopping the pilot mid-mission leaves the vehicle to its link failsafe like any other stop.
+The mission sends the flight controller its target and a link heartbeat every 100 ms, so stopping the pilot mid-mission leaves the vehicle to its link failsafe like any other stop. A flight controller silent for 3 s (the link lost, the pilot still up) stops the mission there; when the link comes back, the flight controller flies from the ground station, and the mission flies again only on a new start.
 
 ## Status and events
 
