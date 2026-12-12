@@ -2,7 +2,7 @@ use assert2::check;
 use stable_flight_link::stable_flight::ControlMode;
 
 use super::*;
-use crate::events::Event;
+use crate::events::{Event, MissionStatus};
 
 fn api() -> Api {
     let mut shared = Shared {
@@ -20,6 +20,11 @@ fn api() -> Api {
                 name: "gcs",
                 alive: true,
             }],
+            mission: Some(MissionStatus {
+                item: 2,
+                total: 5,
+                state: "active",
+            }),
         },
         events: EventLog::default(),
     };
@@ -42,6 +47,7 @@ fn answers_status() {
     check!(json["fc"]["armed"] == true);
     check!(json["fc"]["landed"] == false);
     check!(json["services"][0] == serde_json::json!({"name": "gcs", "alive": true}));
+    check!(json["mission"] == serde_json::json!({"item": 2, "total": 5, "state": "active"}));
 }
 
 #[test]

@@ -200,13 +200,19 @@ where
         activity
     }
 
+    /// Records `event`, from the host, among the hub's own.
+    pub fn record(&mut self, event: Event) {
+        self.events.push(event);
+    }
+
     /// What changed since the last call, oldest first.
     pub fn take_events(&mut self) -> std::vec::Drain<'_, Event> {
         self.events.drain(..)
     }
 
     /// The flight controller (while connected) and the services, as of the last
-    /// [`step`](Self::step); each service's liveness as of `now`.
+    /// [`step`](Self::step); each service's liveness as of `now`. The mission is the host's to
+    /// fill in.
     pub fn status(&self, now: Instant) -> Status {
         Status {
             fc: self.fc.heartbeat(),
@@ -219,6 +225,7 @@ where
                     alive: s.alive(now),
                 })
                 .collect(),
+            mission: None,
         }
     }
 

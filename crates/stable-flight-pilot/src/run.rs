@@ -11,14 +11,18 @@ use std::time::Instant;
 use clap::Parser;
 use log::{error, info, warn};
 use signal_hook::consts::{SIGINT, SIGTERM};
-use stable_flight_bridge::{BridgeArgs, StartError};
+use stable_flight_bridge::{BridgeArgs, Missions, StartError};
 use stable_flight_link::flight_log::{LogHeader, LogWriter};
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR};
 use thiserror::Error;
 
+use crate::events::{Event, MissionStatus};
 use crate::hub::{FlightLog, Hub};
 use crate::idle::IdleBackoff;
 use crate::link::LinkAddr;
+use crate::mission::{
+    DEFAULT_CRUISE_SPEED_MPS, DEFAULT_RETURN_ALTITUDE_M, MissionService, Settings,
+};
 use crate::service::GCS;
 use crate::status::{Api, Shared};
 
@@ -35,7 +39,7 @@ pub const EXIT_START_FAILED: u8 = 1;
 pub const EXIT_FORCED: u8 = 3;
 
 /// The companion's one program: owns the flight controller's link and hosts the ground-station
-/// bridge on it.
+/// bridge and the mission service on it.
 #[derive(Debug, Parser)]
 #[command(
     version,
@@ -63,6 +67,13 @@ pub struct Args {
     /// as one JSON object per line; the log stays on stderr.
     #[arg(long)]
     pub json: bool,
+    /// A mission's horizontal speed, in m/s, until a speed item in the plan changes it.
+    #[arg(long, default_value_t = DEFAULT_CRUISE_SPEED_MPS)]
+    pub mission_speed: f32,
+    /// The least height above home, in meters, a mission's return flies home at; higher if the
+    /// vehicle already is.
+    #[arg(long, default_value_t = DEFAULT_RETURN_ALTITUDE_M)]
+    pub rtl_alt: f32,
     /// The ground station and the HTTP server.
     #[command(flatten)]
     pub bridge: BridgeArgs,
@@ -128,9 +139,17 @@ fn serve(args: &Args) -> Result<(), RunError> {
         source,
     })?;
     let shared = Arc::new(Mutex::new(Shared::default()));
+    let settings = Settings {
+        cruise_speed_mps: args.mission_speed,
+        return_altitude_m: args.rtl_alt,
+    };
+    let earth = args.bridge.earth().map_err(StartError::from)?;
+    let (mission, plan) = MissionService::new(earth, settings);
+    let progress = plan.clone();
     let gcs = args
         .bridge
-        .start(Some(Box::new(Api(Arc::clone(&shared)))))?;
+        .start(Some(Box::new(Api(Arc::clone(&shared)))))?
+        .with_missions(Box::new(plan));
     info!("pilot on link {addr}");
 
     let mut hub = Hub::new(link_rx, link_tx);
@@ -138,18 +157,27 @@ fn serve(args: &Args) -> Result<(), RunError> {
         hub = hub.with_log(flight_log(path)?);
     }
     hub.add_service(Box::new(gcs));
+    hub.add_service(Box::new(mission));
     hub.set_active(GCS)
         .unwrap_or_else(|_| unreachable!("the gcs service was just added"));
 
     let start = Instant::now();
     let mut stdout = io::stdout().lock();
     let mut backoff = IdleBackoff::default();
+    let mut reported_mission = None;
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         let activity = hub.step(now);
         let time_s = now.duration_since(start).as_secs_f64();
-        let status = hub.status(now);
+        let mut status = hub.status(now);
+        status.mission = progress.progress().map(MissionStatus::from);
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if status.mission != reported_mission {
+            reported_mission = status.mission;
+            if let Some(mission) = status.mission {
+                hub.record(Event::Mission { mission });
+            }
+        }
         shared.status = status;
         for event in hub.take_events() {
             let record = shared.events.push(event, time_s);
