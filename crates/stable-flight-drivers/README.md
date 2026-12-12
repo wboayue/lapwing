@@ -12,6 +12,8 @@ tested on the host against a mock bus. Board crates only wire pins, interrupts, 
 | `iim42653` | TDK InvenSense IIM-42653 gyro and accelerometer on SPI: reset, identity check, ±2000 °/s and ±16 g at 200 Hz to 1 kHz, data-ready latched on INT1, readings in the chip's axes ([spec sheet](../../docs/hardware/iim-42653.md)) |
 | `bmp3xx` | Bosch BMP388 and BMP390 barometers on async I2C: reset, chip ID, factory calibration, normal mode, compensated Pa and °C ([spec sheet](../../docs/hardware/bmp3xx.md)) |
 | `lis2mdl` | ST LIS2MDL and IIS2MDC magnetometers on async I2C: reset, continuous mode checked until it takes, µT in the chip's X and Y with Z negated (the chip is left-handed) ([spec sheet](../../docs/hardware/lis2mdl.md)) |
+| `ubx` | u-blox's UBX protocol: a byte-at-a-time frame parser (NAV-PVT into a `GnssSample`, ACK, checksum and false-sync counts) and a CFG-VALSET encoder that checks each value's width against its key |
+| `ublox_m10` | u-blox M10 receivers (SAM-M10Q) on an async UART: sets UBX-only NAV-PVT, rate, dynamic model, and constellations in RAM, waits for each acknowledgement, then reads solutions ([spec sheet](../../docs/hardware/ark-sam-gps.md)) |
 | `PressureAltitude` | Height above the pressure where the board booted (standard atmosphere) |
 | `MagCalibration` | Hard- and soft-iron correction in the magnetometer's axes |
 | `AxisMap` | A sensor's mounting: which of its axes points forward, right, and down. Refuses a mirror image |
@@ -51,4 +53,5 @@ isn't reachable by DMA (the ARK FPV's DTCM), place that buffer where DMA reaches
 
 `cargo test -p stable-flight-drivers`: each driver against a mock bus that acts as the chip's
 register file, checking the init sequence, the identity check, bus faults, and the scaling at
-zero, one count, and full scale.
+zero, one count, and full scale; the UBX codec against frames checksummed in the tests, and the
+M10 driver against a scripted UART.
