@@ -48,6 +48,11 @@ const SIGNAL_RESTART_MS: u32 = 500;
 const FRAME_BYTES: usize = 64;
 /// Bytes the driver reads from the UART at a time.
 const CHUNK_BYTES: usize = 64;
+/// Receive faults skipped before the first whole frame: a UART switched on while the receiver
+/// is mid-byte (still sending from before a board reset) reads a framing error, seen on the
+/// bench at 2 boots in 3 (#129). Few, so a wrong baud, which faults on every byte, still fails
+/// at once.
+const FAULTS_BEFORE_FIRST_FRAME: u8 = 2;
 
 /// Default [`Config::measurement_interval_ms`]: 5 Hz, ArduPilot's M10 rate (`GPS_RATE_MS`).
 /// The SAM-M10Q holds it with GPS, Galileo, and BeiDou (up to 8 Hz), not with all four
@@ -204,6 +209,8 @@ pub struct UbloxM10<R, W> {
     next: usize,
     filled: usize,
     frame: [u8; FRAME_BYTES],
+    /// Receive faults still to skip; zero from the first whole frame on.
+    faults_to_skip: u8,
 }
 
 impl<R, W, E> UbloxM10<R, W>
@@ -222,6 +229,7 @@ where
             next: 0,
             filled: 0,
             frame: [0; FRAME_BYTES],
+            faults_to_skip: FAULTS_BEFORE_FIRST_FRAME,
         }
     }
 
@@ -272,11 +280,20 @@ where
     }
 
     /// The next whole frame, reading the UART as the parser needs bytes. Each byte is consumed
-    /// before the next await, so a caller's timeout that drops this future loses no byte.
+    /// before the next await, so a caller's timeout that drops this future loses no byte. Up to
+    /// [`FAULTS_BEFORE_FIRST_FRAME`] receive faults before the first frame are skipped: the line
+    /// caught mid-byte.
     async fn next_frame(&mut self) -> Result<Frame, Error<E>> {
         loop {
             if self.next == self.filled {
-                self.filled = self.rx.read(&mut self.chunk).await.map_err(Error::Uart)?;
+                self.filled = match self.rx.read(&mut self.chunk).await {
+                    Ok(filled) => filled,
+                    Err(_) if self.faults_to_skip > 0 => {
+                        self.faults_to_skip -= 1;
+                        continue;
+                    }
+                    Err(fault) => return Err(Error::Uart(fault)),
+                };
                 self.next = 0;
                 if self.filled == 0 {
                     return Err(Error::Closed);
@@ -285,6 +302,7 @@ where
             let byte = self.chunk[self.next];
             self.next += 1;
             if let Some(frame) = self.parser.push(byte) {
+                self.faults_to_skip = 0;
                 return Ok(frame);
             }
         }
