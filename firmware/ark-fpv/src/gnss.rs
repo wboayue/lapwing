@@ -111,7 +111,11 @@ impl Gnss {
             return Stopped::StartFailed;
         };
         let (tx, rx) = uart.split();
-        let rx = rx.into_ring_buffered(&mut self.ring[..]);
+        let mut rx = rx.into_ring_buffered(&mut self.ring[..]);
+        // Receive from now: left to the first read, DMA would start only after the setup's
+        // 46 ms write, and a receiver still sending from before a board reset overruns the
+        // UART meanwhile (bench, #129).
+        rx.start_uart();
         let mut receiver = UbloxM10::new(rx, tx);
 
         let config = Config::default();
