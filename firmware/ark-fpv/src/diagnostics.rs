@@ -15,7 +15,7 @@ use stable_flight_link::diagnostics::{
 use crate::{
     CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, IMU_RESTARTS,
     LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, TICKS,
-    TICKS_LAST_SECOND, app, baro, imu, mag, sensors::TaskStats,
+    TICKS_LAST_SECOND, app, baro, gnss, imu, mag, sensors::TaskStats,
 };
 
 /// The reply to `request`.
@@ -27,7 +27,7 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
             mag_ut: mag::RAW.get(),
             specific_force_mps2: imu::RAW_SPECIFIC_FORCE.get(),
             baro_altitude_m: baro::RAW_ALTITUDE.get(),
-            gnss: None,
+            gnss: gnss::RAW.get(),
         }),
         DiagnosticsRequest::Reboot { to_bootloader } => {
             DiagnosticsReply::Reboot(reboot(to_bootloader, flight))
@@ -76,6 +76,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
         },
         sensor_task(TaskId::Baro, &baro::STATS, baro::RATE_HZ),
         sensor_task(TaskId::Mag, &mag::STATS, mag::RATE_HZ),
+        sensor_task(TaskId::Gnss, &gnss::STATS, gnss::RATE_HZ),
     ]);
     let buses = stable_flight_link::heapless::Vec::from_array([
         BusHealth {
@@ -85,6 +86,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
         },
         sensor_bus(BusId::I2c(2), &baro::STATS),
         sensor_bus(BusId::I2c(4), &mag::STATS),
+        sensor_bus(BusId::Uart(1), &gnss::STATS),
     ]);
     let telemetry = flight.telemetry();
     HealthReport {
@@ -103,7 +105,8 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     }
 }
 
-/// A sensor task's row: its longest run is its longest read, the wait for the bus included, and
+/// A sensor task's row: its longest run is its longest read, the wait for the bus included (none
+/// for the GNSS receiver, which waits on its sender rather than a transfer), and
 /// a slip is a restart of its bus after reads failed in a row, as the IMU's row counts its
 /// restarts.
 fn sensor_task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHealth {

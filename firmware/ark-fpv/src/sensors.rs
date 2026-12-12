@@ -2,14 +2,18 @@
 //! newest taken each tick; plus the counters and raw readings the diagnostics report.
 
 use core::cell::Cell;
-use core::hint::black_box;
 use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
 use cortex_m::peripheral::DWT;
 use critical_section::Mutex;
 use heapless::spsc::Consumer;
-use stable_flight::estimation::{BaroSample, ImuSample, MagSample, SensorFrame, Sensors};
+use rtic_monotonics::systick::prelude::*;
+use stable_flight::estimation::{
+    BaroSample, GnssSample, ImuSample, MagSample, SensorFrame, Sensors,
+};
+
+use crate::Mono;
 
 /// Tick samples queued from the IMU's interrupt; holds one fewer than this.
 pub const IMU_QUEUE: usize = 3;
@@ -17,13 +21,32 @@ pub const IMU_QUEUE: usize = 3;
 /// at 50 Hz against a 250 Hz tick, so one waits at most.
 pub const BARO_QUEUE: usize = 3;
 pub const MAG_QUEUE: usize = 3;
+/// GNSS solutions queued from their task; holds one fewer. 5 Hz against a 250 Hz tick.
+pub const GNSS_QUEUE: usize = 2;
 
-/// The IMU's tick samples from its interrupt, and the barometer's and magnetometer's readings
-/// from their tasks, on the tick after each arrives.
+/// A GNSS solution and when its last byte arrived, so the tick that takes it adds the wait to
+/// its age.
+#[derive(Clone, Copy)]
+pub struct GnssArrival {
+    /// The solution, its age the receiver's lag up to its last byte.
+    pub sample: GnssSample,
+    /// [`now_ms`] as the last byte arrived.
+    pub arrived_at_ms: u32,
+}
+
+/// Milliseconds since boot, wrapping after 49 days: compare with `wrapping_sub`.
+pub fn now_ms() -> u32 {
+    // The 1 kHz monotonic counts in a `u32`, which wraps on its own.
+    Mono::now().duration_since_epoch().as_millis()
+}
+
+/// The IMU's tick samples from its interrupt, and the barometer's, magnetometer's, and GNSS
+/// receiver's readings from their tasks, on the tick after each arrives.
 pub struct BoardSensors {
     imu: Consumer<'static, ImuSample>,
     baro: Consumer<'static, BaroSample>,
     mag: Consumer<'static, MagSample>,
+    gnss: Consumer<'static, GnssArrival>,
 }
 
 impl BoardSensors {
@@ -31,23 +54,34 @@ impl BoardSensors {
         imu: Consumer<'static, ImuSample>,
         baro: Consumer<'static, BaroSample>,
         mag: Consumer<'static, MagSample>,
+        gnss: Consumer<'static, GnssArrival>,
     ) -> Self {
-        Self { imu, baro, mag }
+        Self {
+            imu,
+            baro,
+            mag,
+            gnss,
+        }
     }
 }
 
 impl Sensors for BoardSensors {
     /// Each sensor's newest reading since the last tick, or none if none arrived (the
-    /// estimator counts the IMU's gaps; the barometer and magnetometer read slower than the
-    /// tick, so most ticks have none). Older ones still queued (a tick ran late) are dropped.
+    /// estimator counts the IMU's gaps; the barometer, magnetometer, and GNSS receiver read
+    /// slower than the tick, so most ticks have none). Older ones still queued (a tick ran late)
+    /// are dropped. A GNSS solution's age grows by its wait in the queue.
     fn sample(&mut self, _dt: Duration) -> SensorFrame {
         SensorFrame {
             imu: newest(&mut self.imu),
             baro: newest(&mut self.baro),
             mag: newest(&mut self.mag),
-            // TODO(#129): the receiver's driver. Behind `black_box` so the estimator's GNSS
-            // paths stay linked and the flash cost is the real one.
-            gnss: black_box(None),
+            gnss: newest(&mut self.gnss).map(|arrival| {
+                let waited_ms = now_ms().wrapping_sub(arrival.arrived_at_ms);
+                GnssSample {
+                    age: arrival.sample.age + Duration::from_millis(u64::from(waited_ms)),
+                    ..arrival.sample
+                }
+            }),
         }
     }
 }
@@ -89,6 +123,12 @@ impl TaskStats {
     pub fn read(&self, start: u32, ok: bool) {
         self.max_read_cycles
             .fetch_max(DWT::cycle_count().wrapping_sub(start), Ordering::Relaxed);
+        self.counted(ok);
+    }
+
+    /// Counts a read whose time isn't a bus transfer's (a UART task waiting on its sender), and
+    /// whether it failed.
+    pub fn counted(&self, ok: bool) {
         self.reads.fetch_add(1, Ordering::Relaxed);
         if !ok {
             self.errors.fetch_add(1, Ordering::Relaxed);
