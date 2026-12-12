@@ -41,3 +41,44 @@ fn the_synthetic_receiver_places_the_origin_where_the_bridge_does() {
     assert_eq!(receiver.longitude_deg, DEFAULT_ORIGIN.longitude_deg);
     assert_eq!(f64::from(receiver.height_m), DEFAULT_ORIGIN.altitude_m);
 }
+
+#[test]
+fn local_position_inverts_the_projection() {
+    let origin = GeodeticOrigin {
+        latitude_deg: 47.0,
+        longitude_deg: 179.999,
+        altitude_m: 120.0,
+    };
+    let earth = FlatEarth::new(origin).expect("valid origin");
+    // (north, east, up): the origin, a few hundred meters out, and east across the antimeridian.
+    let cases = [
+        [0.0, 0.0, 0.0],
+        [300.0, -250.0, 40.0],
+        [-120.0, 500.0, -10.0],
+    ];
+
+    for position_m in cases {
+        let (latitude_deg, longitude_deg, amsl_m) = earth.project(position_m);
+        let local = earth.local_m(GlobalPoint {
+            latitude_deg,
+            longitude_deg: if longitude_deg > 180.0 {
+                longitude_deg - 360.0
+            } else {
+                longitude_deg
+            },
+        });
+        check!(
+            (local.x - position_m[0]).abs() < 0.01,
+            "{position_m:?} -> {local:?}"
+        );
+        check!(
+            (local.y - position_m[1]).abs() < 0.01,
+            "{position_m:?} -> {local:?}"
+        );
+        let up_m = earth.local_up_m(amsl_m as f32);
+        check!(
+            (up_m - position_m[2]).abs() < 0.01,
+            "{position_m:?} -> {up_m}"
+        );
+    }
+}
