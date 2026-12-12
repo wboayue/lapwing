@@ -149,7 +149,7 @@ fn agrees_with_fusion_navs_tangent_plane() {
         at(-300.0, 250.0, 40.0),
     ] {
         let mut receiver = GnssModel::new(GnssModelConfig::noise_free(), 0);
-        let sample = arrivals(&mut receiver, &truth, TICK, 0.1)[0].1;
+        let sample = arrivals(&mut receiver, &truth, TICK, 0.2)[0].1;
         let ned = plane
             .to_ned(Geodetic::from_degrees(
                 sample.latitude_deg,
@@ -177,7 +177,7 @@ fn reports_velocity_north_east_down() {
         ..Default::default()
     };
     let mut receiver = GnssModel::new(GnssModelConfig::noise_free(), 0);
-    let sample = arrivals(&mut receiver, &truth, TICK, 0.1)[0].1;
+    let sample = arrivals(&mut receiver, &truth, TICK, 0.2)[0].1;
     check!(sample.velocity_ned_mps == Vec3::new(1.0, -2.0, -3.0));
 }
 
@@ -194,7 +194,7 @@ fn a_non_finite_truth_gives_an_unusable_solution() {
         ];
         for truth in rows {
             let mut receiver = GnssModel::new(GnssModelConfig::default(), 0);
-            let sample = arrivals(&mut receiver, &truth, TICK, 0.1)[0].1;
+            let sample = arrivals(&mut receiver, &truth, TICK, 0.2)[0].1;
             check!(!sample.is_usable(), "{truth:?}");
         }
     }
@@ -214,8 +214,8 @@ fn spread_and_correlation(values: &[f32]) -> (f32, f32) {
 }
 
 #[test]
-fn the_error_wanders_about_its_reported_accuracy() {
-    // 100,000 solutions, one per interval: at the height's 37 s correlation about 270
+fn the_error_wanders_about_its_standard_deviation_and_reports_its_own_accuracy() {
+    // 100,000 solutions, one per interval: at the height's 55 s correlation about 180
     // independent stretches, so its spread is good to about 5% (one σ); the band is three of
     // that.
     const SPREAD_BAND: f32 = 0.15;
@@ -247,9 +247,9 @@ fn the_error_wanders_about_its_reported_accuracy() {
     check!(
         reported
             == Some((
-                DEFAULT_GNSS_HORIZONTAL_ERROR_M,
-                DEFAULT_GNSS_VERTICAL_ERROR_M,
-                DEFAULT_GNSS_VELOCITY_ERROR_MPS
+                DEFAULT_GNSS_REPORTED_HORIZONTAL_ACCURACY_M,
+                DEFAULT_GNSS_REPORTED_VERTICAL_ACCURACY_M,
+                DEFAULT_GNSS_REPORTED_SPEED_ACCURACY_MPS
             ))
     );
     let interval_s = config.interval.as_secs_f32();
@@ -468,7 +468,7 @@ fn overlapping_faults_both_apply() {
             .find(|(when, _)| when.as_secs_f32() >= seconds)
             .map(|(_, sample)| sample.horizontal_accuracy_m)
     };
-    let h = DEFAULT_GNSS_HORIZONTAL_ERROR_M;
+    let h = DEFAULT_GNSS_REPORTED_HORIZONTAL_ACCURACY_M;
     check!(accuracy_at(0.5) == Some(h));
     check!(accuracy_at(1.2) == Some(2.0 * h));
     check!(accuracy_at(1.7) == Some(6.0 * h));
@@ -496,7 +496,7 @@ fn validate_names_the_first_bad_field() {
         }),
         ..Default::default()
     };
-    let rows: [(&str, GnssModelConfig); 14] = [
+    let rows: [(&str, GnssModelConfig); 17] = [
         (
             "origin",
             GnssModelConfig {
@@ -560,6 +560,27 @@ fn validate_names_the_first_bad_field() {
             "velocity_error_mps",
             GnssModelConfig {
                 velocity_error_mps: f32::INFINITY,
+                ..Default::default()
+            },
+        ),
+        (
+            "reported_horizontal_accuracy_m",
+            GnssModelConfig {
+                reported_horizontal_accuracy_m: -0.1,
+                ..Default::default()
+            },
+        ),
+        (
+            "reported_vertical_accuracy_m",
+            GnssModelConfig {
+                reported_vertical_accuracy_m: f32::NAN,
+                ..Default::default()
+            },
+        ),
+        (
+            "reported_speed_accuracy_mps",
+            GnssModelConfig {
+                reported_speed_accuracy_mps: f32::INFINITY,
                 ..Default::default()
             },
         ),

@@ -154,9 +154,10 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    and Mag's reads within a few of Baro's (a restart that failed its first start lags by 50, its
    1 s retry).
    Reflash the default build after.
-7. GNSS, outdoors with an ARK SAM GPS on the GPS port and open sky: within a minute or two of
+7. GNSS, outdoors with an ARK SAM GPS on the GPS port and open sky: within about a minute of
    power, `just fc-diag raw` reads a 3D fix with 8 or more satellites and a horizontal accuracy
-   under 3 m, and the position holds within it while the board sits still.
+   under 3 m, and `just fc-diag health` shows `gnss` at 5 Hz. Held still, the position wanders
+   a few meters, well past the accuracy it reports ([measured](../../docs/hardware/ark-sam-gps.md#measured)).
 
 ### Magnetometer calibration
 

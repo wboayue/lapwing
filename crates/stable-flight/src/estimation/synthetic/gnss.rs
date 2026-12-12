@@ -15,37 +15,51 @@ mod tests;
 /// `SITL::GPSParms`).
 pub const DEFAULT_GNSS_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Default [`GnssModelConfig::lag`]: ArduPilot's simulated receiver (`SIM_GPS1_LAG_MS`,
-/// `SITL::GPSParms`).
-pub const DEFAULT_GNSS_LAG: Duration = Duration::from_millis(100);
+/// Default [`GnssModelConfig::lag`]: the u-blox M10's, as ArduPilot gives it
+/// (`AP_GPS_UBLOX::get_lag`), and as the ARK FPV firmware ages its solutions.
+pub const DEFAULT_GNSS_LAG: Duration = Duration::from_millis(120);
 
-/// Default [`GnssModelConfig::horizontal_error_m`]: the horizontal accuracy (`eph`) PX4's
-/// simulated receiver reports without RTK corrections (`SensorGpsSim::Run`).
-pub const DEFAULT_GNSS_HORIZONTAL_ERROR_M: f32 = 0.9;
+/// Default [`GnssModelConfig::horizontal_error_m`]: the spread of an ARK SAM GPS (u-blox M10)
+/// held still under open sky, 1.56 m north and 1.87 m east over 20 minutes
+/// (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_HORIZONTAL_ERROR_M: f32 = 1.7;
 
-/// Default [`GnssModelConfig::vertical_error_m`]: the vertical accuracy (`epv`) PX4's simulated
-/// receiver reports without RTK corrections (`SensorGpsSim::Run`).
-pub const DEFAULT_GNSS_VERTICAL_ERROR_M: f32 = 1.78;
+/// Default [`GnssModelConfig::vertical_error_m`]: the ARK SAM GPS's measured height spread
+/// (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_VERTICAL_ERROR_M: f32 = 3.9;
 
 /// Default [`GnssModelConfig::velocity_error_mps`]: the speed accuracy PX4's simulated receiver
-/// reports without RTK corrections (`SensorGpsSim::Run`).
+/// reports without RTK corrections (`SensorGpsSim::Run`). A receiver held still spreads only
+/// 0.03–0.06 m/s, which says little of flight (`docs/hardware/ark-sam-gps.md`).
 pub const DEFAULT_GNSS_VELOCITY_ERROR_MPS: f32 = 0.4;
 
-/// Default [`GnssModelConfig::position_correlation_s`]: how long a real receiver's horizontal
-/// error persists, the median over fusion-nav's corpus of flight logs (its
-/// `Correlation::default`, `gnss_position`).
-pub const DEFAULT_GNSS_POSITION_CORRELATION_S: f32 = 8.5;
+/// Default [`GnssModelConfig::reported_horizontal_accuracy_m`]: the median the ARK SAM GPS
+/// reports held still, a sixth of its actual spread (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_REPORTED_HORIZONTAL_ACCURACY_M: f32 = 0.27;
 
-/// Default [`GnssModelConfig::height_correlation_s`]: fusion-nav's corpus median for the height
-/// (`Correlation::default`, `gnss_height`).
-pub const DEFAULT_GNSS_HEIGHT_CORRELATION_S: f32 = 37.0;
+/// Default [`GnssModelConfig::reported_vertical_accuracy_m`]: the ARK SAM GPS's median, an
+/// eighth of its actual spread (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_REPORTED_VERTICAL_ACCURACY_M: f32 = 0.47;
+
+/// Default [`GnssModelConfig::reported_speed_accuracy_mps`]: the ARK SAM GPS's median
+/// (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_REPORTED_SPEED_ACCURACY_MPS: f32 = 0.12;
+
+/// Default [`GnssModelConfig::position_correlation_s`]: how long the ARK SAM GPS's horizontal
+/// error persists held still, 50 s east and 54 s north (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_POSITION_CORRELATION_S: f32 = 50.0;
+
+/// Default [`GnssModelConfig::height_correlation_s`]: the ARK SAM GPS's, measured 59 s from
+/// about 20 independent stretches, so rounded down (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_HEIGHT_CORRELATION_S: f32 = 55.0;
 
 /// Default [`GnssModelConfig::velocity_correlation_s`]: fusion-nav's corpus median for the
 /// velocity (`Correlation::default`, `gnss_velocity`).
 pub const DEFAULT_GNSS_VELOCITY_CORRELATION_S: f32 = 0.5;
 
-/// Default [`GnssModelConfig::satellites`]: ArduPilot's simulated receiver (`SIM_GPS1_NUMSATS`).
-pub const DEFAULT_GNSS_SATELLITES: u8 = 10;
+/// Default [`GnssModelConfig::satellites`]: the ARK SAM GPS's median on GPS, Galileo, and
+/// BeiDou under open sky (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_SATELLITES: u8 = 19;
 
 /// Default [`GnssModelConfig::origin`]: the bridge's default origin
 /// (`stable_flight_mavlink::DEFAULT_ORIGIN`), so a ground station maps the vehicle where its
@@ -117,15 +131,20 @@ impl GnssOrigin {
 /// Each error is a first-order Gauss-Markov process per axis, as PX4's simulated receiver's is
 /// (`SensorGpsSim::Run`): a wander that keeps most of itself from one solution to the next and
 /// settles about its standard deviation, not white noise the estimator could average away. The
-/// receiver reports each standard deviation as its accuracy.
+/// accuracies it reports are their own fields, apart from the errors: a real receiver's are
+/// well below its actual spread, and an estimator has to cope with that.
 ///
 /// # Examples
 ///
 /// ```
 /// use stable_flight::estimation::synthetic::GnssModelConfig;
 ///
-/// // A receiver twice as noisy as the default.
-/// let config = GnssModelConfig { horizontal_error_m: 1.8, ..Default::default() };
+/// // A receiver twice as noisy as the default, and saying so.
+/// let config = GnssModelConfig {
+///     horizontal_error_m: 3.4,
+///     reported_horizontal_accuracy_m: 0.54,
+///     ..Default::default()
+/// };
 /// assert!(config.validate().is_ok());
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,17 +157,26 @@ pub struct GnssModelConfig {
     /// Time from a solution's measurement to its arrival, reported as its
     /// [`age`](GnssSample::age). At most three intervals. Defaults to [`DEFAULT_GNSS_LAG`].
     pub lag: Duration,
-    /// Standard deviation of the horizontal position error, north and east each, in m; reported
-    /// as the horizontal accuracy. Must be non-negative and finite. Defaults to
-    /// [`DEFAULT_GNSS_HORIZONTAL_ERROR_M`].
+    /// Standard deviation of the horizontal position error, north and east each, in m. Must be
+    /// non-negative and finite. Defaults to [`DEFAULT_GNSS_HORIZONTAL_ERROR_M`].
     pub horizontal_error_m: f32,
-    /// Standard deviation of the height error, in m; reported as the vertical accuracy. Must be
-    /// non-negative and finite. Defaults to [`DEFAULT_GNSS_VERTICAL_ERROR_M`].
+    /// Standard deviation of the height error, in m. Must be non-negative and finite. Defaults
+    /// to [`DEFAULT_GNSS_VERTICAL_ERROR_M`].
     pub vertical_error_m: f32,
-    /// Standard deviation of the velocity error on each axis, in m/s; reported as the speed
-    /// accuracy. Must be non-negative and finite. Defaults to
-    /// [`DEFAULT_GNSS_VELOCITY_ERROR_MPS`].
+    /// Standard deviation of the velocity error on each axis, in m/s. Must be non-negative and
+    /// finite. Defaults to [`DEFAULT_GNSS_VELOCITY_ERROR_MPS`].
     pub velocity_error_mps: f32,
+    /// Horizontal accuracy each solution reports, in m. Lower than
+    /// [`horizontal_error_m`](Self::horizontal_error_m): a receiver that overstates its
+    /// precision, as real ones do. Must be non-negative and finite. Defaults to
+    /// [`DEFAULT_GNSS_REPORTED_HORIZONTAL_ACCURACY_M`].
+    pub reported_horizontal_accuracy_m: f32,
+    /// Vertical accuracy each solution reports, in m. Must be non-negative and finite. Defaults
+    /// to [`DEFAULT_GNSS_REPORTED_VERTICAL_ACCURACY_M`].
+    pub reported_vertical_accuracy_m: f32,
+    /// Speed accuracy each solution reports, in m/s. Must be non-negative and finite. Defaults
+    /// to [`DEFAULT_GNSS_REPORTED_SPEED_ACCURACY_MPS`].
+    pub reported_speed_accuracy_mps: f32,
     /// Correlation time of the horizontal position error, in s. Higher: a slower wander, which
     /// an estimator averages away less. Must be positive and finite. Defaults to
     /// [`DEFAULT_GNSS_POSITION_CORRELATION_S`].
@@ -174,6 +202,9 @@ impl Default for GnssModelConfig {
             horizontal_error_m: DEFAULT_GNSS_HORIZONTAL_ERROR_M,
             vertical_error_m: DEFAULT_GNSS_VERTICAL_ERROR_M,
             velocity_error_mps: DEFAULT_GNSS_VELOCITY_ERROR_MPS,
+            reported_horizontal_accuracy_m: DEFAULT_GNSS_REPORTED_HORIZONTAL_ACCURACY_M,
+            reported_vertical_accuracy_m: DEFAULT_GNSS_REPORTED_VERTICAL_ACCURACY_M,
+            reported_speed_accuracy_mps: DEFAULT_GNSS_REPORTED_SPEED_ACCURACY_MPS,
             position_correlation_s: DEFAULT_GNSS_POSITION_CORRELATION_S,
             height_correlation_s: DEFAULT_GNSS_HEIGHT_CORRELATION_S,
             velocity_correlation_s: DEFAULT_GNSS_VELOCITY_CORRELATION_S,
@@ -191,6 +222,9 @@ impl GnssModelConfig {
             horizontal_error_m: 0.0,
             vertical_error_m: 0.0,
             velocity_error_mps: 0.0,
+            reported_horizontal_accuracy_m: 0.0,
+            reported_vertical_accuracy_m: 0.0,
+            reported_speed_accuracy_mps: 0.0,
             ..Default::default()
         }
     }
@@ -215,6 +249,18 @@ impl GnssModelConfig {
         check_limit("horizontal_error_m", self.horizontal_error_m)?;
         check_limit("vertical_error_m", self.vertical_error_m)?;
         check_limit("velocity_error_mps", self.velocity_error_mps)?;
+        check_limit(
+            "reported_horizontal_accuracy_m",
+            self.reported_horizontal_accuracy_m,
+        )?;
+        check_limit(
+            "reported_vertical_accuracy_m",
+            self.reported_vertical_accuracy_m,
+        )?;
+        check_limit(
+            "reported_speed_accuracy_mps",
+            self.reported_speed_accuracy_mps,
+        )?;
         check_positive("position_correlation_s", self.position_correlation_s)?;
         check_positive("height_correlation_s", self.height_correlation_s)?;
         check_positive("velocity_correlation_s", self.velocity_correlation_s)?;
@@ -356,8 +402,8 @@ impl GnssFaults {
 /// let truth = VehicleState::default();
 /// let tick = Duration::from_millis(4);
 /// assert!(receiver.sample(Duration::ZERO, &truth).is_none()); // measured, not yet arrived
-/// let arrived = (0..25).find_map(|_| receiver.sample(tick, &truth)).expect("within 100 ms");
-/// assert_eq!(arrived.age, Duration::from_millis(100));
+/// let arrived = (0..30).find_map(|_| receiver.sample(tick, &truth)).expect("within 120 ms");
+/// assert_eq!(arrived.age, Duration::from_millis(120));
 /// ```
 #[derive(Debug, Clone)]
 pub struct GnssModel {
@@ -442,9 +488,9 @@ impl GnssModel {
             longitude_deg: 0.0,
             height_m: 0.0,
             velocity_ned_mps: truth_ned_mps + self.velocity_error * config.velocity_error_mps,
-            horizontal_accuracy_m: horizontal_m,
-            vertical_accuracy_m: config.vertical_error_m,
-            speed_accuracy_mps: config.velocity_error_mps,
+            horizontal_accuracy_m: config.reported_horizontal_accuracy_m,
+            vertical_accuracy_m: config.reported_vertical_accuracy_m,
+            speed_accuracy_mps: config.reported_speed_accuracy_mps,
             satellites: config.satellites,
             age: Duration::ZERO,
         };

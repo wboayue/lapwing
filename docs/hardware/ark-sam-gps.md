@@ -39,14 +39,39 @@ Source: [ARK SAM GPS hardware](https://docs.arkelectron.com/products/gps/ark-sam
 | Configuration messages | UBX-CFG-VALSET keys only (no CFG-PRT, CFG-MSG, CFG-RATE, CFG-NAV5): at most 64 keys per message, one bad key refuses all of it, answered by ACK-ACK or ACK-NAK | interface description, UBX-CFG-VALSET, "Configuration interface" |
 | CFG-SIGNAL change | restarts the GNSS subsystem: wait for the ACK, then 0.5 s, before sending more | interface description, CFG-SIGNAL |
 | NAV-PVT | 92 bytes; `flags3` is X2 at offset 78 (bit 0 `invalidLlh`) | interface description, UBX-NAV-PVT |
-| Output lag | not stated by u-blox; ArduPilot uses 0.12 s for the M10, marked unverified | ArduPilot `AP_GPS_UBLOX::get_lag` |
+| Output lag | not stated by u-blox; ArduPilot uses 0.12 s for the M10, marked unverified. Not measured here: it needs a moving board and a reference | ArduPilot `AP_GPS_UBLOX::get_lag` |
 | Our setup (each boot, RAM layer, 9600 baud) | NMEA out off, UBX out on, NAV-PVT every solution, `CFG-RATE-MEAS` 200 ms (5 Hz), dynamic model airborne <4 g (8), GPS+Galileo+BeiDou with GLONASS off. NAV-PVT at 5 Hz is 500 B/s, about half the link | `stable-flight-drivers` `ublox_m10::Config::default`; ArduPilot `AP_GPS_UBLOX` (`config_M10`, GLONASS off for 5 Hz; `GPS_NAVFILTER` 8) |
 | Magnetometer axes (Betaflight) | Betaflight's driver flips X, so connector forward is +X there | ARK docs (Betaflight notes) |
 
+## Measured
+
+One ARK SAM GPS on the ARK FPV, our setup above, held still under open sky for 20 minutes
+(2026-12-12, #129): 5,661 NAV-PVT solutions read through `fc_diag raw` at 5 Hz, every one a 3D
+fix. The error lasts about 50 s, so 20 minutes holds about 24 independent stretches per axis,
+and each spread below is good to about ±15%.
+
+| Item | Measured | Reported by the receiver (median) |
+|---|---|---|
+| Time to a 3D fix from power-up | about 46 s (one start, outdoors) | |
+| Solution rate | 5.00 Hz (`fc_diag health`) | |
+| Satellites | 13–21, median 19 | |
+| Horizontal position spread (σ) | north 1.56 m, east 1.87 m; worst 7.75 m from the mean | `hAcc` 0.27 m (0.21–0.68); 0% of solutions within it of the mean, 6% within twice it |
+| Height spread (σ) | 3.86 m; 8.05 m of drift first minute to last | `vAcc` 0.47 m |
+| Velocity spread (σ) | north 0.030, east 0.033, down 0.057 m/s | `sAcc` 0.12 m/s |
+| Error correlation time (to 1/e) | north 54 s, east 50 s, height 59 s, velocity 0.2–0.4 s | |
+
+The receiver reports its precision, not its accuracy: about a sixth of the horizontal spread and
+an eighth of the vertical. The synthetic receiver's defaults
+(`stable_flight::estimation::synthetic::GnssModelConfig`) take the spreads, correlation times,
+satellites, and the reported accuracies from this table; its velocity error stays PX4's 0.4 m/s,
+since a board held still says little of the velocity error in flight.
+
+Indoors, the same receiver spread 1.8–2.3 m with about 5 m of drift in 10 minutes
+while reporting 0.23 m.
+
 ## Open
 
-- Bench measurements (#129): time to a 3D fix, the rate held, position and velocity noise and
-  drift at rest against the reported accuracies.
+- Velocity error and output lag in flight: a waypoint leg on the board (#856).
 - A wrong baud: more than 100 framing errors disable the M10's UART receiver for 1 s
   (integration manual, "UART"); the driver never changes baud, so it doesn't probe.
 - IIS2MDC I2C address: ST datasheet (0x1E for the onboard part of the same family, [ARK FPV](ark-fpv.md)).

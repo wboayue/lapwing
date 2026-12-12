@@ -19,9 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fix). `SensorStats` counts it in the satellite navigation row. With `serde`, `GnssSample` and
   `GnssFix` serialize (#129), for the link's raw readings.
 - `estimation::synthetic::GnssModel` (#809): a receiver synthesized from the truth about a
-  `GnssOrigin` (the bridge's default origin), at 5 Hz with a 100 ms lag (ArduPilot SITL's
-  `SIM_GPS1_HZ`, `SIM_GPS1_LAG_MS`), with a Gauss-Markov error per axis sized to PX4
-  `SensorGpsSim`'s non-RTK accuracies (0.9 m, 1.78 m, 0.4 m/s) and reported as them;
+  `GnssOrigin` (the bridge's default origin), at 5 Hz with a 120 ms lag (the u-blox M10's, as
+  ArduPilot's `AP_GPS_UBLOX::get_lag` gives it), with a Gauss-Markov error per axis sized to an
+  ARK SAM GPS measured at rest (#129: 1.7 m horizontal, 3.9 m vertical, 50 s and 55 s
+  correlation, 19 satellites; PX4 `SensorGpsSim`'s 0.4 m/s velocity), reporting the accuracies
+  that receiver reports (0.27 m, 0.47 m, 0.12 m/s), well inside its actual error;
   `GnssModelConfig` sets each, and `GnssFaults` schedules faults by time (silent, no fix,
   degraded, a position jump, stuck). `SensorModelConfig::gnss` runs one in `SensorModel`.
 - `FusionNav` fuses GNSS (#809): each usable fix whose accuracies and satellites pass the gate

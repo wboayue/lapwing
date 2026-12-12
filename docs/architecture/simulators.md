@@ -32,15 +32,17 @@ mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
   barometer, magnetometer, and GNSS readings from the true state, with seeded noise, bias, and
   reading rates, and the estimator works the state out again. The GNSS receiver (`GnssModel`)
   places the truth on the Earth about a configured origin (the bridge's default, so a ground
-  station maps the vehicle where its receiver says), at ArduPilot SITL's 5 Hz and 100 ms lag
-  (`SIM_GPS1_HZ`, `SIM_GPS1_LAG_MS`), with a first-order Gauss-Markov error per axis, as PX4's
-  `SensorGpsSim` has, sized to the accuracies PX4's reports without RTK (0.9 m, 1.78 m,
-  0.4 m/s) and correlated over the times fusion-nav measured on real receivers' logs. It
-  reports those σs as its accuracies. Faults (`GnssFaults`: silent, no fix, degraded, a
+  station maps the vehicle where its receiver says), at 5 Hz with the u-blox M10's 120 ms lag,
+  with a first-order Gauss-Markov error per axis, as PX4's `SensorGpsSim` has, sized and
+  correlated as an ARK SAM GPS measured at rest ([spec sheet](../hardware/ark-sam-gps.md#measured)).
+  Its reported accuracies are set apart from its errors, at what that receiver reports, a
+  sixth to an eighth of its actual spread: an estimator that took them at their word would
+  trust the fix too far, and the sim has to show that. Faults (`GnssFaults`: silent, no fix, degraded, a
   position jump, stuck) are scheduled by time, for failsafe tests. Rejected
   ([#809](https://github.com/wboayue/stable-flight/issues/809)): ArduPilot SITL's defaults alone
   (an error-free fix that reports 0.3 m: the estimator's gate never sees error) and PX4's
-  Gauss-Markov amplitudes (2.5 cm, RTK grade, the same problem). The estimator always runs and `FlyOn` picks
+  Gauss-Markov amplitudes (2.5 cm, RTK grade, the same problem); errors reported as their own
+  σs (an honest receiver, which real ones aren't, #129). The estimator always runs and `FlyOn` picks
   the state the loop gets, so a controller's fault and an estimator's can be told apart, and an
   estimator can be measured on a flight that doesn't depend on it; sitl's `estimation` records
   both states. On fusion-nav's estimate a RealFlight script flies its route on the synthesized
