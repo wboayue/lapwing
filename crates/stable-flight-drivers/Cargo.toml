@@ -16,6 +16,8 @@ stable-flight = { path = "../stable-flight" }
 embedded-hal = "1.0"
 # Async bus and delay traits: the I2C sensors run on DMA (AGENTS.md, bus I/O non-blocking).
 embedded-hal-async = "1.0"
+# Async UART traits: the GNSS receiver's UART runs on DMA (embassy-stm32 implements them).
+embedded-io-async = "0.7"
 # `powf` for pressure to altitude.
 libm.workspace = true
 thiserror.workspace = true

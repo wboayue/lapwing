@@ -15,6 +15,8 @@
 //!   height above where the board booted.
 //! - [`lis2mdl`]: ST LIS2MDL and IIS2MDC magnetometers on I2C, with [`MagCalibration`] for the
 //!   vehicle's own field.
+//! - [`ubx`]: u-blox's UBX protocol (NAV-PVT, ACK, CFG-VALSET), for GNSS receivers on a UART.
+//! - [`ublox_m10`]: u-blox M10 GNSS receivers on a UART: configuration and navigation solutions.
 //!
 //! The I2C drivers are async (DMA on the board) and move every byte through one buffer the
 //! caller hands in, so the board can place it where DMA reaches.
@@ -35,6 +37,8 @@ pub mod pressure_altitude;
 pub mod sample_period;
 #[cfg(test)]
 mod test_support;
+pub mod ublox_m10;
+pub mod ubx;
 
 pub use average::ImuAverage;
 pub use axis_map::{AxisMap, SignedAxis};
