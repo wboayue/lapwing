@@ -59,7 +59,9 @@ pub struct UnknownService(pub String);
 ///    what the hub knows of the flight controller ([`status`](Self::status));
 /// 2. steps every service, in the order added, collecting its uplinks;
 /// 3. sends each uplink the active source may: `Uplink::Control` (the link heartbeat, commands,
-///    arm, regime) only from the active source, whose heartbeats keep the flight controller's
+///    arm, regime) only from the active source (the first service that
+///    [claims control](Service::claims_control), asked after each service steps, else the
+///    [default](Self::set_active)), whose heartbeats keep the flight controller's
 ///    link fresh; params, autotune, and diagnostics from any service. With no active source,
 ///    no control reaches the flight controller and its link failsafe flies;
 /// 4. flushes the flight log after a pass that received link messages, so stopping loses at
@@ -90,6 +92,8 @@ pub struct Hub<R, T> {
     link_tx: T,
     buf: [u8; MAX_FRAME_LEN],
     services: Vec<Box<dyn Service>>,
+    /// Index in `services` of the source when none claims control.
+    default_source: Option<usize>,
     /// Index in `services` of the active source.
     active: Option<usize>,
     fc: FcTracker,
@@ -114,6 +118,7 @@ where
             link_tx,
             buf: [0; MAX_FRAME_LEN],
             services: Vec::new(),
+            default_source: None,
             active: None,
             fc: FcTracker::new(DEFAULT_FC_TIMEOUT),
             events: Vec::new(),
@@ -137,26 +142,21 @@ where
         self.services.push(service);
     }
 
-    /// Makes the service named `name` the active source, recording an [`Event::Source`] if
-    /// that changes it.
+    /// Makes the service named `name` the default source: the active source whenever no service
+    /// [claims control](Service::claims_control). Records an [`Event::Source`] if that changes
+    /// the active source.
     ///
     /// # Errors
     ///
-    /// [`UnknownService`] if no service has that name; the active source stays.
+    /// [`UnknownService`] if no service has that name; the default source stays.
     pub fn set_active(&mut self, name: &str) -> Result<(), UnknownService> {
         let index = self
             .services
             .iter()
             .position(|s| s.name() == name)
             .ok_or_else(|| UnknownService(name.to_owned()))?;
-        if self.active != Some(index) {
-            let from = self.active.map(|i| self.services[i].name());
-            self.events.push(Event::Source {
-                from,
-                to: self.services[index].name(),
-            });
-            self.active = Some(index);
-        }
+        self.default_source = Some(index);
+        self.update_active();
         Ok(())
     }
 
@@ -171,6 +171,8 @@ where
             activity.received += done.received;
             activity.dropped += done.dropped;
             activity.failures += done.failures;
+            self.update_active();
+            let service = &self.services[index];
             let from_active = self.active == Some(index);
             for uplink in self.uplinks.drain(..) {
                 if !may_send(&uplink, from_active) {
@@ -218,6 +220,25 @@ where
                 })
                 .collect(),
         }
+    }
+
+    /// Makes the first service claiming control the active source, else the default, recording
+    /// an [`Event::Source`] when that changes it.
+    fn update_active(&mut self) {
+        let active = self
+            .services
+            .iter()
+            .position(|s| s.claims_control())
+            .or(self.default_source);
+        if active != self.active
+            && let Some(index) = active
+        {
+            self.events.push(Event::Source {
+                from: self.active.map(|i| self.services[i].name()),
+                to: self.services[index].name(),
+            });
+        }
+        self.active = active;
     }
 
     /// Flushes the flight log, for a clean stop. Sends nothing: the flight controller hears no

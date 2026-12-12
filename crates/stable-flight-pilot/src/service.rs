@@ -12,7 +12,9 @@ use stable_flight_link::{Downlink, Uplink};
 /// service polls.
 ///
 /// A service may queue any uplink; the hub sends its control (heartbeats, commands, arm,
-/// regime) only while it is the active source.
+/// regime) only while it is the active source: the first service that
+/// [claims control](Self::claims_control), else the default the host
+/// [set](crate::Hub::set_active).
 ///
 /// # Examples
 ///
@@ -53,6 +55,14 @@ pub trait Service {
 
     /// Whether whatever drives the service (a ground station, a mission) is alive at `now`.
     fn alive(&self, now: Instant) -> bool;
+
+    /// Whether the service takes control from the hub's default source: a mission while it
+    /// flies. The hub asks before sending each service's uplinks in a pass, so a claim dropped
+    /// while another service stepped (the ground station taking over) hands control back in
+    /// that same pass. None by default.
+    fn claims_control(&self) -> bool {
+        false
+    }
 }
 
 /// What one [`Service::step`] did.
