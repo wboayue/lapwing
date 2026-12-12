@@ -149,7 +149,7 @@ fn agrees_with_fusion_navs_tangent_plane() {
         at(-300.0, 250.0, 40.0),
     ] {
         let mut receiver = GnssModel::new(GnssModelConfig::noise_free(), 0);
-        let sample = arrivals(&mut receiver, &truth, TICK, 0.2)[0].1;
+        let sample = arrivals(&mut receiver, &truth, TICK, 0.3)[0].1;
         let ned = plane
             .to_ned(Geodetic::from_degrees(
                 sample.latitude_deg,
@@ -177,7 +177,7 @@ fn reports_velocity_north_east_down() {
         ..Default::default()
     };
     let mut receiver = GnssModel::new(GnssModelConfig::noise_free(), 0);
-    let sample = arrivals(&mut receiver, &truth, TICK, 0.2)[0].1;
+    let sample = arrivals(&mut receiver, &truth, TICK, 0.3)[0].1;
     check!(sample.velocity_ned_mps == Vec3::new(1.0, -2.0, -3.0));
 }
 
@@ -194,7 +194,7 @@ fn a_non_finite_truth_gives_an_unusable_solution() {
         ];
         for truth in rows {
             let mut receiver = GnssModel::new(GnssModelConfig::default(), 0);
-            let sample = arrivals(&mut receiver, &truth, TICK, 0.2)[0].1;
+            let sample = arrivals(&mut receiver, &truth, TICK, 0.3)[0].1;
             check!(!sample.is_usable(), "{truth:?}");
         }
     }
@@ -328,13 +328,19 @@ fn each_fault_changes_the_solutions_only_while_it_lasts() {
         ),
         ("stuck", GnssFaultKind::Stuck),
     ];
+    // A lag past one interval, so a newer measurement has stepped the error on when a solution
+    // arrives: a degraded one still scales its own.
+    let base = GnssModelConfig {
+        lag: ms(300),
+        ..Default::default()
+    };
     for (what, kind) in rows {
         let config = GnssModelConfig {
             faults: fault(kind),
-            ..Default::default()
+            ..base
         };
         let mut faulty = GnssModel::new(config, 0);
-        let mut clean = GnssModel::new(GnssModelConfig::default(), 0);
+        let mut clean = GnssModel::new(base, 0);
         let mut elapsed = Duration::ZERO;
         let mut last_before = None;
         let mut seen_during = 0;

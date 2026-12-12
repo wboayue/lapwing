@@ -42,10 +42,12 @@ const FIX_TIMEOUT_MS: u32 = 2_000;
 /// Wait before trying again to set up a receiver that didn't answer, in ms.
 const RETRY_MS: u32 = 1_000;
 
-/// From the navigation epoch to a NAV-PVT's last byte: u-blox states none, so ArduPilot's for
-/// the M10 (`AP_GPS_UBLOX::get_lag`, 0.12 s, which it marks unverified by flight logs). The
-/// tick adds the wait from the last byte to itself ([`BoardSensors`](crate::sensors::BoardSensors)).
-const RECEIVER_LAG: Duration = Duration::from_millis(120);
+/// From the navigation epoch to a NAV-PVT's last byte: the receiver's own lag, which u-blox
+/// doesn't state, so ArduPilot's for the M10 (`AP_GPS_UBLOX::get_lag`, 0.12 s, which it marks
+/// unverified by flight logs), plus the frame on the wire: 100 bytes of 10 bits at 9600 baud,
+/// 104 ms. The tick adds the wait from the last byte to itself
+/// ([`BoardSensors`](crate::sensors::BoardSensors)).
+const RECEIVER_LAG: Duration = Duration::from_millis(220);
 
 /// Bytes of DMA ring the receive side fills: 4 NAV-PVT frames, 0.4 s at 9600 baud, so a
 /// tick-length stall of this task loses nothing.

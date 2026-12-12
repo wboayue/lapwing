@@ -15,9 +15,10 @@ mod tests;
 /// `SITL::GPSParms`).
 pub const DEFAULT_GNSS_INTERVAL: Duration = Duration::from_millis(200);
 
-/// Default [`GnssModelConfig::lag`]: the u-blox M10's, as ArduPilot gives it
-/// (`AP_GPS_UBLOX::get_lag`), and as the ARK FPV firmware ages its solutions.
-pub const DEFAULT_GNSS_LAG: Duration = Duration::from_millis(120);
+/// Default [`GnssModelConfig::lag`]: the ARK FPV's u-blox M10, as its firmware ages its
+/// solutions: the receiver's 120 ms, as ArduPilot gives it (`AP_GPS_UBLOX::get_lag`), plus 104 ms
+/// for a NAV-PVT frame on the wire at 9600 baud (`docs/hardware/ark-sam-gps.md`).
+pub const DEFAULT_GNSS_LAG: Duration = Duration::from_millis(220);
 
 /// Default [`GnssModelConfig::horizontal_error_m`]: the spread of an ARK SAM GPS (u-blox M10)
 /// held still under open sky, 1.56 m north and 1.87 m east over 20 minutes
@@ -402,8 +403,8 @@ impl GnssFaults {
 /// let truth = VehicleState::default();
 /// let tick = Duration::from_millis(4);
 /// assert!(receiver.sample(Duration::ZERO, &truth).is_none()); // measured, not yet arrived
-/// let arrived = (0..30).find_map(|_| receiver.sample(tick, &truth)).expect("within 120 ms");
-/// assert_eq!(arrived.age, Duration::from_millis(120));
+/// let arrived = (0..60).find_map(|_| receiver.sample(tick, &truth)).expect("within 220 ms");
+/// assert_eq!(arrived.age, Duration::from_millis(220));
 /// ```
 #[derive(Debug, Clone)]
 pub struct GnssModel {
@@ -414,13 +415,13 @@ pub struct GnssModel {
     elapsed: Duration,
     /// When it measures: at once, then each interval.
     schedule: Schedule,
-    /// The error's state, in units of its standard deviation, so a degraded fault scales it.
+    /// The error's state, in units of its standard deviation.
     position_error: Vec3,
     velocity_error: Vec3,
     /// Whether the error has been drawn yet.
     started: bool,
     /// Solutions measured and not yet arrived, oldest first.
-    pending: [Option<GnssSample>; PENDING],
+    pending: [Option<Measured>; PENDING],
     /// The last solution delivered before a stuck fault, which it repeats.
     last_delivered: Option<GnssSample>,
 }
@@ -454,8 +455,8 @@ impl GnssModel {
     /// `truth` gives a non-finite solution, which an estimator counts as unusable.
     pub fn sample(&mut self, dt: Duration, truth: &VehicleState) -> Option<GnssSample> {
         self.elapsed = self.elapsed.saturating_add(dt);
-        for sample in self.pending.iter_mut().flatten() {
-            sample.age = sample.age.saturating_add(dt);
+        for measured in self.pending.iter_mut().flatten() {
+            measured.sample.age = measured.sample.age.saturating_add(dt);
         }
         if self.schedule.due(dt) {
             let measured = self.measure(truth);
@@ -466,7 +467,7 @@ impl GnssModel {
     }
 
     /// A solution of `truth` now, with this measurement's error.
-    fn measure(&mut self, truth: &VehicleState) -> GnssSample {
+    fn measure(&mut self, truth: &VehicleState) -> Measured {
         self.step_errors();
         let config = self.config;
         let horizontal_m = config.horizontal_error_m;
@@ -482,12 +483,13 @@ impl GnssModel {
             truth.velocity_mps.y,
             -truth.velocity_mps.z,
         );
+        let velocity_error_ned_mps = self.velocity_error * config.velocity_error_mps;
         let mut sample = GnssSample {
             fix: GnssFix::Fix3d,
             latitude_deg: 0.0,
             longitude_deg: 0.0,
             height_m: 0.0,
-            velocity_ned_mps: truth_ned_mps + self.velocity_error * config.velocity_error_mps,
+            velocity_ned_mps: truth_ned_mps + velocity_error_ned_mps,
             horizontal_accuracy_m: config.reported_horizontal_accuracy_m,
             vertical_accuracy_m: config.reported_vertical_accuracy_m,
             speed_accuracy_mps: config.reported_speed_accuracy_mps,
@@ -495,7 +497,11 @@ impl GnssModel {
             age: Duration::ZERO,
         };
         self.place(&mut sample, &(truth_ned_m + position_error_ned_m));
-        sample
+        Measured {
+            sample,
+            position_error_ned_m,
+            velocity_error_ned_mps,
+        }
     }
 
     /// Sets `sample`'s latitude, longitude, and height to local `ned_m` (north, east, down, m).
@@ -537,24 +543,24 @@ impl GnssModel {
 
     /// Adds `sample` behind the others; the oldest is dropped should they all be waiting, which
     /// the lag's limit rules out.
-    fn enqueue(&mut self, sample: GnssSample) {
+    fn enqueue(&mut self, measured: Measured) {
         if self.pending[PENDING - 1].is_some() {
             self.pending.rotate_left(1);
             self.pending[PENDING - 1] = None;
         }
         if let Some(slot) = self.pending.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(sample);
+            *slot = Some(measured);
         }
     }
 
     /// The newest solution old enough to have arrived, with the older ones that have: a tick
     /// longer than the interval brings only the latest.
-    fn arrive(&mut self) -> Option<GnssSample> {
+    fn arrive(&mut self) -> Option<Measured> {
         let lag = self.config.lag;
         let ripe = self
             .pending
             .iter()
-            .take_while(|slot| slot.is_some_and(|sample| sample.age >= lag))
+            .take_while(|slot| slot.is_some_and(|measured| measured.sample.age >= lag))
             .count();
         let newest = self.pending.get(ripe.checked_sub(1)?).copied().flatten();
         self.pending.rotate_left(ripe);
@@ -564,8 +570,9 @@ impl GnssModel {
         newest
     }
 
-    /// `sample` as the faults active now leave it; `None` if they silence it.
-    fn inject_faults(&mut self, mut sample: GnssSample) -> Option<GnssSample> {
+    /// `measured`'s solution as the faults active now leave it; `None` if they silence it.
+    fn inject_faults(&mut self, measured: Measured) -> Option<GnssSample> {
+        let mut sample = measured.sample;
         let faults = self.config.faults;
         let mut stuck = false;
         for kind in faults.active(self.elapsed) {
@@ -585,7 +592,7 @@ impl GnssModel {
                         age: sample.age,
                     }
                 }
-                GnssFaultKind::Degraded { scale } => self.degrade(&mut sample, scale),
+                GnssFaultKind::Degraded { scale } => self.degrade(&mut sample, &measured, scale),
                 GnssFaultKind::Jump { offset_ned_m } => self.jump(&mut sample, &offset_ned_m),
                 GnssFaultKind::Stuck => stuck = true,
             }
@@ -601,18 +608,13 @@ impl GnssModel {
         Some(sample)
     }
 
-    /// Grows `sample`'s error and accuracies by `scale`: the error the model drew is added
-    /// `scale − 1` times more.
-    fn degrade(&self, sample: &mut GnssSample, scale: f32) {
+    /// Grows `sample`'s error and accuracies by `scale`: the error drawn for it when it was
+    /// `measured` is added `scale − 1` times more. That error, not the model's newest: with a
+    /// lag past one interval, a newer measurement has stepped the model's on.
+    fn degrade(&self, sample: &mut GnssSample, measured: &Measured, scale: f32) {
         let extra = scale - 1.0;
-        let config = self.config;
-        let extra_ned_m = Vec3::new(
-            self.position_error.x * config.horizontal_error_m,
-            self.position_error.y * config.horizontal_error_m,
-            self.position_error.z * config.vertical_error_m,
-        ) * extra;
-        self.jump(sample, &extra_ned_m);
-        sample.velocity_ned_mps += self.velocity_error * (config.velocity_error_mps * extra);
+        self.jump(sample, &(measured.position_error_ned_m * extra));
+        sample.velocity_ned_mps += measured.velocity_error_ned_mps * extra;
         sample.horizontal_accuracy_m *= scale;
         sample.vertical_accuracy_m *= scale;
         sample.speed_accuracy_mps *= scale;
@@ -625,4 +627,14 @@ impl GnssModel {
         sample.longitude_deg += f64::from(offset_ned_m.y) / m_per_deg_longitude;
         sample.height_m -= offset_ned_m.z;
     }
+}
+
+/// A solution waiting to arrive, with the error drawn for it, which a degraded fault scales.
+#[derive(Debug, Clone, Copy)]
+struct Measured {
+    sample: GnssSample,
+    /// Its position error, in m, north, east, down.
+    position_error_ned_m: Vec3,
+    /// Its velocity error, in m/s, north, east, down.
+    velocity_error_ned_mps: Vec3,
 }

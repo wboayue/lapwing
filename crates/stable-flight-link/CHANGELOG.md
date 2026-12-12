@@ -60,10 +60,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   384); the largest report frame is 412 bytes.
 - **Breaking:** `PROTOCOL_VERSION` 17 (#804): the diagnostics messages.
 - **Breaking:** `PROTOCOL_VERSION` 18 (#132): `DiagnosticsRequest::RawSensors` and its reply.
-- **Breaking:** `PROTOCOL_VERSION` 21 (#129): `RawSensors::gnss`.
 - **Breaking:** `PROTOCOL_VERSION` 20 (#828): `AutotuneProgress::Refused` carries core's
   `StartError::NoProbeBuffer`, the answer of a flight controller with no probe buffer lent.
   `autotune::serve`'s host lends one to its `FlightLoop` (`FlightLoop::lend_probe_buffer`).
+- **Breaking:** `PROTOCOL_VERSION` 21 (#129): `RawSensors::gnss`.
 - **Breaking:** `Downlink::Heartbeat` carries `home` (#722), which `LinkPublisher` keeps on the
   flight controller from the latest arming (core `HomeTracker`), so a companion restarted in
   flight has the takeoff point; `PROTOCOL_VERSION` 16.
