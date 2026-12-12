@@ -318,10 +318,10 @@ const PVT_S_ACC: usize = 68;
 const PVT_FLAGS3: usize = 78;
 
 /// `flags` bit 0, `gnssFixOK`: the fix is within the receiver's accuracy masks.
-const GNSS_FIX_OK: u8 = 1 << 0;
+const GNSS_FIX_OK: u8 = 0b1;
 /// `flags3` (X2, little-endian, so bit 0 is in its first byte) bit 0, `invalidLlh`: latitude,
 /// longitude, and heights are invalid.
-const INVALID_LLH: u8 = 1 << 0;
+const INVALID_LLH: u8 = 0b1;
 
 /// `fixType` 2: a 2D fix.
 const FIX_TYPE_2D: u8 = 2;
@@ -398,11 +398,11 @@ pub struct Layers(pub u8);
 
 impl Layers {
     /// The running configuration, lost at power off.
-    pub const RAM: Self = Self(1 << 0);
+    pub const RAM: Self = Self(0b001);
     /// Battery-backed RAM, kept while backup power lasts.
-    pub const BBR: Self = Self(1 << 1);
+    pub const BBR: Self = Self(0b010);
     /// Flash, kept for good.
-    pub const FLASH: Self = Self(1 << 2);
+    pub const FLASH: Self = Self(0b100);
 }
 
 /// A configuration value. Its width must match the size its key encodes.
