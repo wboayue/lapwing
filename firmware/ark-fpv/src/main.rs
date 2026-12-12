@@ -535,6 +535,7 @@ mod app {
             IMU_READS_LAST_SECOND.store(reads.wrapping_sub(last_reads), Ordering::Relaxed);
             baro::STATS.mark_second();
             mag::STATS.mark_second();
+            gnss::STATS.mark_second();
             // Read once: a fault landing between a compare and a store would never show.
             let faults = faults();
             let on_rate = ON_RATE_TICKS.contains(&tick_rate) && faults == last_faults;
