@@ -33,6 +33,7 @@ mod params;
 mod pump;
 mod setpoints;
 mod state;
+mod takeover;
 #[cfg(test)]
 mod test_support;
 mod vehicle;
@@ -40,7 +41,9 @@ mod vehicle;
 pub use args::{BridgeArgs, StartError};
 pub use bridge::BridgeConfig;
 pub use metadata::{ComponentMetadata, UnreachableUrl, UriTooLong};
-pub use missions::{MissionBusy, MissionList, Missions};
+pub use missions::{
+    MissionBusy, MissionList, MissionProgress, MissionRefused, MissionState, Missions,
+};
 pub use pump::{Activity, ErrorReport, GcsConnection, Pump};
 pub use setpoints::ThrottleMode;
 pub use vehicle::VehicleKind;

@@ -24,6 +24,7 @@ use crate::outbox::Outbox;
 use crate::params::ParamService;
 use crate::setpoints::{SetpointService, ThrottleMode};
 use crate::state::StateService;
+use crate::takeover::Takeover;
 use crate::vehicle::VehicleKind;
 
 #[cfg(test)]
@@ -121,7 +122,10 @@ struct FcStatus {
 /// whether the ground station is (any message within `gcs_timeout`), decides whether a MAVLink
 /// message is for the flight controller (its system and component, or broadcast), and routes
 /// each message to the service that handles it: [`ParamService`], [`ConnectService`],
-/// [`CommandService`], [`SetpointService`], [`StateService`], or [`MissionService`]. A `COMMAND_LONG` no service handles is acked
+/// [`CommandService`], [`SetpointService`], [`StateService`], or [`MissionService`]. A deliberate
+/// act of the ground station ([`Takeover`]: a stick moved, an offboard setpoint, an arm, land, or
+/// transition command) takes control back from a mission flying, before the act itself goes
+/// on to its service. A `COMMAND_LONG` no service handles is acked
 /// `UNSUPPORTED`, so the ground station moves on without retrying. Diagnostics requests come
 /// from the HTTP server instead ([`request_diagnostics`](Self::request_diagnostics)), through
 /// the [`DiagnosticsService`].
@@ -148,6 +152,7 @@ pub(crate) struct Bridge {
     state: StateService,
     diagnostics: DiagnosticsService,
     missions: MissionService,
+    takeover: Takeover,
 }
 
 impl Bridge {
@@ -176,6 +181,7 @@ impl Bridge {
             ),
             diagnostics: DiagnosticsService::new(config.diagnostics_timeout),
             missions: MissionService::new(Box::new(MissionList::default())),
+            takeover: Takeover::default(),
         }
     }
 
@@ -270,6 +276,10 @@ impl Bridge {
         if !target(msg).is_some_and(|(system, component)| self.addressed(system, component)) {
             return;
         }
+        // Watched on every message, mission or not: a stick's speed needs the samples before.
+        if self.takeover.takes_over(msg, now) {
+            self.missions.take_over(out);
+        }
         match msg {
             MavMessage::PARAM_REQUEST_LIST(_) => self.params.on_request_list(out),
             MavMessage::PARAM_REQUEST_READ(data) => self.params.on_request_read(data, out),
@@ -295,7 +305,10 @@ impl Bridge {
                     position_m: self.state.position_m(),
                 });
                 let handled = self.connect.on_command_long(header, data, out)
-                    || self.commands.on_command_long(header, data, fc, now, out);
+                    || self.commands.on_command_long(header, data, fc, now, out)
+                    || self
+                        .missions
+                        .on_command_long(header, data, fc.map(|fc| fc.armed), out);
                 if !handled {
                     let ack = encode::command_ack(
                         header,

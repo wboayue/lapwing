@@ -940,3 +940,124 @@ fn a_ground_stations_mission_ack_ends_its_read_back() {
         "read back over"
     );
 }
+
+/// A mission host for the bridge's routing: counts starts and takeovers, flying until taken over.
+#[derive(Debug, Default, Clone)]
+struct MissionHost(std::sync::Arc<std::sync::Mutex<(usize, usize, bool)>>);
+
+impl Missions for MissionHost {
+    fn replace(
+        &mut self,
+        _items: Vec<stable_flight_mavlink::mission::MissionItem>,
+    ) -> Result<(), crate::MissionBusy> {
+        Ok(())
+    }
+
+    fn items(&self) -> Vec<stable_flight_mavlink::mission::MissionItem> {
+        Vec::new()
+    }
+
+    fn start(&mut self, _first: u16) -> Result<(), crate::MissionRefused> {
+        let mut host = self.0.lock().unwrap();
+        host.0 += 1;
+        host.2 = true;
+        Ok(())
+    }
+
+    fn take_over(&mut self) {
+        let mut host = self.0.lock().unwrap();
+        host.1 += 1;
+        host.2 = false;
+    }
+
+    fn progress(&self) -> Option<crate::MissionProgress> {
+        let state = if self.0.lock().unwrap().2 {
+            crate::MissionState::Active
+        } else {
+            crate::MissionState::Stopped
+        };
+        Some(crate::MissionProgress {
+            current: 0,
+            total: 1,
+            state,
+        })
+    }
+}
+
+#[test]
+fn starts_a_mission_and_hands_control_back_on_a_moved_stick_or_a_command() {
+    let t0 = Instant::now();
+    let host = MissionHost::default();
+    let mut bridge = Bridge::new(BridgeConfig::default());
+    bridge.set_missions(Box::new(host.clone()));
+    bridge.on_downlink(&heartbeat(true), t0, &mut Outbox::default());
+    let start = MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        command: MavCmd::MAV_CMD_MISSION_START,
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    });
+    let mut out = Outbox::default();
+    bridge.on_mavlink(&GCS, &start, t0, &mut out);
+    check!(
+        host.0.lock().unwrap().0 == 1,
+        "started, the flight controller armed"
+    );
+    check!(out.to_gcs.iter().any(|m| matches!(
+        m,
+        MavMessage::COMMAND_ACK(COMMAND_ACK_DATA {
+            result: MavResult::MAV_RESULT_ACCEPTED,
+            ..
+        })
+    )));
+
+    let sticks = |x: i16| {
+        MavMessage::MANUAL_CONTROL(MANUAL_CONTROL_DATA {
+            x,
+            z: 500,
+            target: 1,
+            ..Default::default()
+        })
+    };
+    let ms = Duration::from_millis;
+    for i in 0..10 {
+        bridge.on_mavlink(&GCS, &sticks(0), t0 + ms(40 * i), &mut Outbox::default());
+    }
+    check!(
+        host.0.lock().unwrap().1 == 0,
+        "centered sticks don't take over"
+    );
+    let mut out = Outbox::default();
+    for i in 0..4 {
+        bridge.on_mavlink(
+            &GCS,
+            &sticks(100 * i as i16),
+            t0 + ms(400 + 40 * i),
+            &mut out,
+        );
+    }
+    check!(
+        host.0.lock().unwrap().1 == 1,
+        "a stick moved on purpose does"
+    );
+    check!(
+        !controls(&out).is_empty(),
+        "and still goes to the flight controller"
+    );
+
+    bridge.on_mavlink(&GCS, &start, t0 + ms(600), &mut Outbox::default());
+    let arm = MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        command: MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
+        param1: 0.0,
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    });
+    bridge.on_mavlink(&GCS, &arm, t0 + ms(640), &mut Outbox::default());
+    check!(host.0.lock().unwrap().1 == 2, "a disarm takes over too");
+    bridge.on_mavlink(&GCS, &arm, t0 + ms(680), &mut Outbox::default());
+    check!(
+        host.0.lock().unwrap().1 == 2,
+        "only a mission flying is taken over"
+    );
+}

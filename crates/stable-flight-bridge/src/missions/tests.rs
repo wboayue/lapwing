@@ -497,3 +497,295 @@ fn takes_a_plan_kept_elsewhere() {
         "the upload to the first plan is over"
     );
 }
+
+/// What a [`Flyer`] was asked and answers, kept by the test.
+#[derive(Debug, Default)]
+struct Flown {
+    starts: Vec<u16>,
+    pauses: Vec<bool>,
+    takeovers: usize,
+    answer: Option<MissionRefused>,
+    progress: Option<MissionProgress>,
+}
+
+/// A host that flies missions: records each request and answers with `answer`.
+#[derive(Debug, Default, Clone)]
+struct Flyer(Arc<Mutex<Flown>>);
+
+impl Missions for Flyer {
+    fn replace(&mut self, _items: Vec<MissionItem>) -> Result<(), MissionBusy> {
+        Ok(())
+    }
+
+    fn items(&self) -> Vec<MissionItem> {
+        Vec::new()
+    }
+
+    fn start(&mut self, first: u16) -> Result<(), MissionRefused> {
+        let mut flown = self.0.lock().unwrap();
+        flown.starts.push(first);
+        flown.answer.clone().map_or(Ok(()), Err)
+    }
+
+    fn pause(&mut self, pause: bool) -> Result<(), MissionRefused> {
+        let mut flown = self.0.lock().unwrap();
+        flown.pauses.push(pause);
+        flown.answer.clone().map_or(Ok(()), Err)
+    }
+
+    fn take_over(&mut self) {
+        self.0.lock().unwrap().takeovers += 1;
+    }
+
+    fn progress(&self) -> Option<MissionProgress> {
+        self.0.lock().unwrap().progress
+    }
+}
+
+fn command(command: MavCmd, param1: f32) -> COMMAND_LONG_DATA {
+    COMMAND_LONG_DATA {
+        command,
+        param1,
+        target_system: 1,
+        target_component: 1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    }
+}
+
+/// The command ack and the status texts `out` holds, emptying it.
+fn answered(out: &mut Outbox) -> (Option<MavResult>, Vec<String>) {
+    let mut result = None;
+    let mut texts = Vec::new();
+    for msg in out.to_gcs.drain(..) {
+        match msg {
+            MavMessage::COMMAND_ACK(ack) => result = Some(ack.result),
+            MavMessage::STATUSTEXT(text) => texts.push(text.text.to_str().unwrap().to_owned()),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    (result, texts)
+}
+
+#[test]
+fn starts_a_mission_only_while_armed() {
+    let plan = Plan::default();
+    let mut out = Outbox::default();
+    let start = command(MavCmd::MAV_CMD_MISSION_START, 0.0);
+    // (armed, ack, text): a plan kept with no host to fly it can't start.
+    let cases = [
+        (None, MavResult::MAV_RESULT_TEMPORARILY_REJECTED, None),
+        (
+            Some(false),
+            MavResult::MAV_RESULT_DENIED,
+            Some("mission: arm first"),
+        ),
+        (Some(true), MavResult::MAV_RESULT_UNSUPPORTED, None),
+    ];
+    for (armed, ack, text) in cases {
+        let mut service = service(&plan);
+        check!(service.on_command_long(&GCS, &start, armed, &mut out));
+        let (result, texts) = answered(&mut out);
+        check!(result == Some(ack), "{armed:?}");
+        check!(texts == text.into_iter().collect::<Vec<_>>(), "{armed:?}");
+    }
+}
+
+#[test]
+fn starts_from_the_item_param1_names() {
+    // (param1, first item)
+    let cases = [
+        (0.0, 0),
+        (2.0, 2),
+        (65_535.0, 65_535),
+        (65_536.0, 0),
+        (-1.0, 0),
+        (2.5, 0),
+        (f32::NAN, 0),
+        (f32::INFINITY, 0),
+    ];
+    for (param1, first) in cases {
+        let flyer = Flyer::default();
+        let mut service = MissionService::new(Box::new(flyer.clone()));
+        let mut out = Outbox::default();
+        service.on_command_long(
+            &GCS,
+            &command(MavCmd::MAV_CMD_MISSION_START, param1),
+            Some(true),
+            &mut out,
+        );
+        check!(answered(&mut out).0 == Some(MavResult::MAV_RESULT_ACCEPTED));
+        check!(flyer.0.lock().unwrap().starts == [first], "{param1}");
+    }
+}
+
+#[test]
+fn acks_what_the_host_answers_with_its_reason() {
+    // (answer, ack, text)
+    let cases = [
+        (None, MavResult::MAV_RESULT_ACCEPTED, None),
+        (
+            Some(MissionRefused::Unsupported),
+            MavResult::MAV_RESULT_UNSUPPORTED,
+            None,
+        ),
+        (
+            Some(MissionRefused::NotFlying),
+            MavResult::MAV_RESULT_DENIED,
+            None,
+        ),
+        (
+            Some(MissionRefused::Plan("no home".into())),
+            MavResult::MAV_RESULT_DENIED,
+            Some("mission: no home"),
+        ),
+    ];
+    for (answer, ack, text) in cases {
+        for cmd in [
+            command(MavCmd::MAV_CMD_MISSION_START, 0.0),
+            command(MavCmd::MAV_CMD_DO_PAUSE_CONTINUE, 0.0),
+        ] {
+            let flyer = Flyer::default();
+            flyer.0.lock().unwrap().answer = answer.clone();
+            let mut service = MissionService::new(Box::new(flyer));
+            let mut out = Outbox::default();
+            service.on_command_long(&GCS, &cmd, Some(true), &mut out);
+            let (result, texts) = answered(&mut out);
+            check!(result == Some(ack), "{answer:?} {:?}", cmd.command);
+            check!(texts == text.into_iter().collect::<Vec<_>>(), "{answer:?}");
+        }
+    }
+}
+
+#[test]
+fn pauses_and_continues_on_param1() {
+    // (param1, asked to pause, ack)
+    let cases = [
+        (0.0, Some(true), MavResult::MAV_RESULT_ACCEPTED),
+        (1.0, Some(false), MavResult::MAV_RESULT_ACCEPTED),
+        (2.0, None, MavResult::MAV_RESULT_DENIED),
+        (f32::NAN, None, MavResult::MAV_RESULT_DENIED),
+    ];
+    for (param1, pause, ack) in cases {
+        let flyer = Flyer::default();
+        let mut service = MissionService::new(Box::new(flyer.clone()));
+        let mut out = Outbox::default();
+        let cmd = command(MavCmd::MAV_CMD_DO_PAUSE_CONTINUE, param1);
+        // Disarmed or not: a pause doesn't depend on it.
+        check!(service.on_command_long(&GCS, &cmd, None, &mut out));
+        check!(answered(&mut out).0 == Some(ack), "{param1}");
+        check!(flyer.0.lock().unwrap().pauses == pause.into_iter().collect::<Vec<_>>());
+    }
+    let mut service = service(&Plan::default());
+    let mut out = Outbox::default();
+    let cmd = command(MavCmd::MAV_CMD_DO_PAUSE_CONTINUE, 0.0);
+    service.on_command_long(&GCS, &cmd, Some(true), &mut out);
+    check!(
+        answered(&mut out).0 == Some(MavResult::MAV_RESULT_DENIED),
+        "nothing flying"
+    );
+}
+
+#[test]
+fn leaves_other_commands_to_others() {
+    let mut service = service(&Plan::default());
+    let mut out = Outbox::default();
+    let cmd = command(MavCmd::MAV_CMD_NAV_LAND, 0.0);
+    check!(!service.on_command_long(&GCS, &cmd, Some(true), &mut out));
+    check!(out.to_gcs.is_empty());
+}
+
+fn progress(current: u16, state: MissionState) -> MissionProgress {
+    MissionProgress {
+        current,
+        total: 4,
+        state,
+    }
+}
+
+#[test]
+fn a_takeover_stops_only_a_mission_flying() {
+    // (state, stopped)
+    let cases = [
+        (None, false),
+        (Some(MissionState::Active), true),
+        (Some(MissionState::Paused), true),
+        (Some(MissionState::Complete), false),
+        (Some(MissionState::Stopped), false),
+    ];
+    for (state, stopped) in cases {
+        let flyer = Flyer::default();
+        flyer.0.lock().unwrap().progress = state.map(|state| progress(1, state));
+        let mut service = MissionService::new(Box::new(flyer.clone()));
+        check!(service.flying() == stopped, "{state:?}");
+        let mut out = Outbox::default();
+        service.take_over(&mut out);
+        check!(
+            flyer.0.lock().unwrap().takeovers == usize::from(stopped),
+            "{state:?}"
+        );
+        let (_, texts) = answered(&mut out);
+        let said = stopped.then_some("mission: ground station took control");
+        check!(texts == said.into_iter().collect::<Vec<_>>(), "{state:?}");
+    }
+}
+
+/// The `MISSION_CURRENT`s `out` holds, emptying it.
+fn currents(out: &mut Outbox) -> Vec<MISSION_CURRENT_DATA> {
+    out.to_gcs
+        .drain(..)
+        .filter_map(|msg| match msg {
+            MavMessage::MISSION_CURRENT(data) => Some(data),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn reports_progress_on_a_change_and_every_second() {
+    let flyer = Flyer::default();
+    let mut service = MissionService::new(Box::new(flyer.clone()));
+    let mut out = Outbox::default();
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+
+    service.poll(at(0), &mut out);
+    check!(currents(&mut out).is_empty(), "nothing before a mission");
+
+    flyer.0.lock().unwrap().progress = Some(progress(0, MissionState::Active));
+    service.poll(at(100), &mut out);
+    check!(currents(&mut out).iter().map(|c| c.seq).collect::<Vec<_>>() == [0]);
+    service.poll(at(600), &mut out);
+    check!(currents(&mut out).is_empty(), "no change, not due");
+    service.poll(at(1100), &mut out);
+    check!(currents(&mut out).len() == 1, "every second");
+
+    flyer.0.lock().unwrap().progress = Some(progress(1, MissionState::Active));
+    service.poll(at(1200), &mut out);
+    check!(
+        currents(&mut out).iter().map(|c| c.seq).collect::<Vec<_>>() == [1],
+        "at once"
+    );
+    service.poll(at(2100), &mut out);
+    check!(currents(&mut out).is_empty(), "a second from the change");
+    service.poll(at(2200), &mut out);
+    check!(currents(&mut out).len() == 1);
+}
+
+#[test]
+fn reports_each_state_as_mavlink_does() {
+    use mavlink::common::MissionState as Mav;
+    // (state, MAVLink state, mission mode)
+    let cases = [
+        (MissionState::Active, Mav::MISSION_STATE_ACTIVE, 1),
+        (MissionState::Paused, Mav::MISSION_STATE_PAUSED, 1),
+        (MissionState::Complete, Mav::MISSION_STATE_COMPLETE, 2),
+        (MissionState::Stopped, Mav::MISSION_STATE_PAUSED, 2),
+    ];
+    for (state, mavlink_state, mode) in cases {
+        let current = mission_current(progress(3, state));
+        check!(current.seq == 3);
+        check!(current.total == 4);
+        check!(current.mission_state == mavlink_state, "{state:?}");
+        check!(current.mission_mode == mode, "{state:?}");
+    }
+}
