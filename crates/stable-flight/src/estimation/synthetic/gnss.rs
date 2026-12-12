@@ -17,7 +17,7 @@ pub const DEFAULT_GNSS_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Default [`GnssModelConfig::lag`]: the ARK FPV's u-blox M10, as its firmware ages its
 /// solutions: the receiver's 120 ms, as ArduPilot gives it (`AP_GPS_UBLOX::get_lag`), plus 104 ms
-/// for a NAV-PVT frame on the wire at 9600 baud (`docs/hardware/ark-sam-gps.md`).
+/// for a NAV-PVT frame on the wire at 9600 baud, rounded (`docs/hardware/ark-sam-gps.md`).
 pub const DEFAULT_GNSS_LAG: Duration = Duration::from_millis(220);
 
 /// Default [`GnssModelConfig::horizontal_error_m`]: the spread of an ARK SAM GPS (u-blox M10)
