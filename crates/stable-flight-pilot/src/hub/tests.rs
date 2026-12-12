@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 use std::time::Duration;
@@ -71,6 +71,10 @@ struct Probe {
     name: &'static str,
     sends: Vec<Uplink>,
     seen: Rc<RefCell<Seen>>,
+    /// Claims control while set.
+    claim: Rc<Cell<bool>>,
+    /// Clears this on each step: another service's claim, dropped as a ground station takes over.
+    releases: Option<Rc<Cell<bool>>>,
 }
 
 impl Probe {
@@ -80,8 +84,27 @@ impl Probe {
             name,
             sends,
             seen: Rc::clone(&seen),
+            claim: Rc::default(),
+            releases: None,
         };
         (Box::new(probe), seen)
+    }
+
+    /// A probe that claims control while `claim` is set, and clears `releases` on each step if
+    /// given.
+    fn claiming(
+        name: &'static str,
+        sends: Vec<Uplink>,
+        claim: Rc<Cell<bool>>,
+        releases: Option<Rc<Cell<bool>>>,
+    ) -> Box<dyn Service> {
+        Box::new(Self {
+            name,
+            sends,
+            seen: Rc::default(),
+            claim,
+            releases,
+        })
     }
 }
 
@@ -96,6 +119,9 @@ impl Service for Probe {
 
     fn step(&mut self, _now: Instant, to_fc: &mut Vec<Uplink>) -> ServiceActivity {
         self.seen.borrow_mut().steps += 1;
+        if let Some(released) = &self.releases {
+            released.set(false);
+        }
         to_fc.extend(self.sends.iter().cloned());
         ServiceActivity {
             received: 1,
@@ -105,6 +131,10 @@ impl Service for Probe {
 
     fn alive(&self, _now: Instant) -> bool {
         self.name == "a"
+    }
+
+    fn claims_control(&self) -> bool {
+        self.claim.get()
     }
 }
 
@@ -208,6 +238,82 @@ fn switching_the_active_source_switches_whose_control_goes_out() {
                 },
             ]
     );
+}
+
+#[test]
+fn a_service_claiming_control_takes_it_from_the_default_and_hands_it_back() {
+    let loopback = Loopback::new();
+    let (mut hub, mut fc) = hub(&loopback);
+    let arm = Uplink::Control(Control::Arm(true));
+    let (gcs, _) = Probe::boxed("gcs", vec![arm.clone()]);
+    let claim = Rc::new(Cell::new(false));
+    hub.add_service(gcs);
+    hub.add_service(Probe::claiming(
+        "mission",
+        vec![HEARTBEAT],
+        Rc::clone(&claim),
+        None,
+    ));
+    hub.set_active("gcs").expect("gcs is hosted");
+
+    hub.step(Instant::now());
+    check!(uplinks(&mut fc) == std::slice::from_ref(&arm), "the default flies");
+    check!(hub.status(Instant::now()).active_source == Some("gcs"));
+
+    claim.set(true);
+    hub.step(Instant::now());
+    check!(
+        uplinks(&mut fc) == [HEARTBEAT],
+        "the claim flies, the default's control dropped"
+    );
+    check!(hub.status(Instant::now()).active_source == Some("mission"));
+
+    claim.set(false);
+    hub.step(Instant::now());
+    check!(uplinks(&mut fc) == [arm], "back to the default");
+
+    let events: Vec<_> = hub.take_events().collect();
+    check!(
+        events
+            == [
+                Event::Source {
+                    from: None,
+                    to: "gcs"
+                },
+                Event::Source {
+                    from: Some("gcs"),
+                    to: "mission"
+                },
+                Event::Source {
+                    from: Some("mission"),
+                    to: "gcs"
+                },
+            ]
+    );
+}
+
+#[test]
+fn a_claim_dropped_by_an_earlier_service_hands_back_control_in_that_pass() {
+    let loopback = Loopback::new();
+    let (mut hub, mut fc) = hub(&loopback);
+    let arm = Uplink::Control(Control::Arm(false));
+    let claim = Rc::new(Cell::new(true));
+    // The ground station steps first and, taking over, drops the mission's claim: its own
+    // control goes out in that pass, the mission's doesn't.
+    hub.add_service(Probe::claiming(
+        "gcs",
+        vec![arm.clone()],
+        Rc::default(),
+        Some(Rc::clone(&claim)),
+    ));
+    hub.add_service(Probe::claiming("mission", vec![HEARTBEAT], claim, None));
+    hub.set_active("gcs").expect("gcs is hosted");
+    check!(hub.status(Instant::now()).active_source == Some("mission"));
+
+    hub.step(Instant::now());
+
+    check!(uplinks(&mut fc) == [arm]);
+    check!(hub.status(Instant::now()).active_source == Some("gcs"));
 }
 
 #[test]
