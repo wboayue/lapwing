@@ -19,7 +19,7 @@ use core::panic::Location;
 use serde::{Deserialize, Serialize};
 use stable_flight::Vec3;
 use stable_flight::commanders::ArmBlockers;
-use stable_flight::estimation::{EstimatorHealth, SensorReport};
+use stable_flight::estimation::{EstimatorHealth, GnssSample, SensorReport};
 
 use crate::PROTOCOL_VERSION;
 use crate::router::RouteStats;
@@ -93,6 +93,7 @@ pub enum DiagnosticsReply {
 ///     mag_ut: Some(Vec3::new(21.0, -3.5, 44.0)),
 ///     specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.8)),
 ///     baro_altitude_m: Some(0.4),
+///     gnss: None,
 /// };
 /// let reply = Downlink::Diagnostics(DiagnosticsReply::RawSensors(raw));
 /// let mut frame = [0u8; MAX_FRAME_LEN];
@@ -111,6 +112,9 @@ pub struct RawSensors {
     /// the estimator blends it with the accelerometer; `None` without a barometer or before it
     /// has set where it booted.
     pub baro_altitude_m: Option<f32>,
+    /// The GNSS receiver's newest solution as it sent it, its age zero (the receiver doesn't
+    /// know its own lag); `None` without a receiver or before its first solution.
+    pub gnss: Option<GnssSample>,
 }
 
 /// What became of a [`DiagnosticsRequest::Reboot`].

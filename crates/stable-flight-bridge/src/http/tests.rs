@@ -134,7 +134,7 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             "raw sensors",
             "GET /diagnostics/raw-sensors HTTP/1.1\r\n\r\n",
             "HTTP/1.1 200 OK",
-            r#"{"RawSensors":{"mag_ut":null,"specific_force_mps2":null,"baro_altitude_m":null}}"#,
+            r#"{"RawSensors":{"mag_ut":null,"specific_force_mps2":null,"baro_altitude_m":null,"gnss":null}}"#,
         ),
         (
             "reboot",

@@ -13,7 +13,7 @@ mod tests;
 ///
 /// Postcard is not self-describing, so any change to a message's shape (a new variant, a
 /// reordered or retyped field) must bump this.
-pub const PROTOCOL_VERSION: u8 = 20;
+pub const PROTOCOL_VERSION: u8 = 21;
 
 /// Largest encoded frame in bytes, trailing `0x00` delimiter included. Every [`Message`] fits.
 pub const MAX_FRAME_LEN: usize = 512;

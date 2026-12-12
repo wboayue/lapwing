@@ -2,7 +2,7 @@ use core::time::Duration;
 
 use assert2::check;
 use stable_flight::commanders::ArmBlocker;
-use stable_flight::estimation::SensorStatus;
+use stable_flight::estimation::{GnssFix, SensorStatus};
 use stable_flight::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use stable_flight::{TelemetryPublisher, VehicleState};
 
@@ -147,6 +147,19 @@ fn full_raw_sensors() -> RawSensors {
         mag_ut: Some(Vec3::new(-4_915.2, 4_915.05, 0.15)),
         specific_force_mps2: Some(Vec3::new(f32::MAX, f32::MIN, -9.806_65)),
         baro_altitude_m: Some(-1_234.5),
+        // The largest a NAV-PVT can say: every field at its type's end.
+        gnss: Some(GnssSample {
+            fix: GnssFix::Fix3d,
+            latitude_deg: -89.999_999_9,
+            longitude_deg: 179.999_999_9,
+            height_m: i32::MAX as f32 / 1_000.0,
+            velocity_ned_mps: Vec3::new(f32::MAX, f32::MIN, -0.001),
+            horizontal_accuracy_m: u32::MAX as f32 / 1_000.0,
+            vertical_accuracy_m: u32::MAX as f32 / 1_000.0,
+            speed_accuracy_mps: u32::MAX as f32 / 1_000.0,
+            satellites: u8::MAX,
+            age: Duration::from_millis(u64::MAX),
+        }),
     }
 }
 
@@ -226,6 +239,10 @@ fn the_largest_replies_fit_one_frame() {
         largest_crash_report(),
     ))));
     check!(crash <= MAX_FRAME_LEN);
+    let raw = round_trip(&Downlink::Diagnostics(DiagnosticsReply::RawSensors(
+        full_raw_sensors(),
+    )));
+    check!(raw <= MAX_FRAME_LEN);
 }
 
 /// Every reply reads back from JSON, as the bridge serves it, with the arm blockers by name.

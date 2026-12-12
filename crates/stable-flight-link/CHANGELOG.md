@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `-dirty`.
 - `DiagnosticsRequest::RawSensors` and `DiagnosticsReply::RawSensors` (#132): the sensors' newest
   readings before calibration (magnetometer in its own axes, accelerometer before its offset,
-  barometer's height above boot before the estimator), for calibrations a companion fits and
-  bench checks.
+  barometer's height above boot before the estimator, and the GNSS receiver's newest solution
+  (#129)), for calibrations a companion fits and bench checks.
 - `stream` (#155, #216): frames over a byte stream. `FrameReader` collects bytes into whole
   frames at each `0x00`, dropping and counting a run past `MAX_FRAME_LEN` and resyncing at the
   next delimiter. `FrameQueues` splits into the flight task's `QueueRx`/`QueueTx` (a `Link`) and
@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   384); the largest report frame is 412 bytes.
 - **Breaking:** `PROTOCOL_VERSION` 17 (#804): the diagnostics messages.
 - **Breaking:** `PROTOCOL_VERSION` 18 (#132): `DiagnosticsRequest::RawSensors` and its reply.
+- **Breaking:** `PROTOCOL_VERSION` 21 (#129): `RawSensors::gnss`.
 - **Breaking:** `PROTOCOL_VERSION` 20 (#828): `AutotuneProgress::Refused` carries core's
   `StartError::NoProbeBuffer`, the answer of a flight controller with no probe buffer lent.
   `autotune::serve`'s host lends one to its `FlightLoop` (`FlightLoop::lend_probe_buffer`).

@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GNSS in the pipeline (#809): `SensorFrame::gnss`, a `GnssSample` (a `GnssFix`, latitude and
   longitude in `f64` degrees, ellipsoid height, NED velocity, horizontal, vertical, and speed
   accuracies, satellites, and the solution's age), with `GnssSample::is_usable` (a finite 3D
-  fix). `SensorStats` counts it in the satellite navigation row.
+  fix). `SensorStats` counts it in the satellite navigation row. With `serde`, `GnssSample` and
+  `GnssFix` serialize (#129), for the link's raw readings.
 - `estimation::synthetic::GnssModel` (#809): a receiver synthesized from the truth about a
   `GnssOrigin` (the bridge's default origin), at 5 Hz with a 100 ms lag (ArduPilot SITL's
   `SIM_GPS1_HZ`, `SIM_GPS1_LAG_MS`), with a Gauss-Markov error per axis sized to PX4
