@@ -3,9 +3,8 @@ Part of the [architecture overview](../../architecture.md).
 ## Pilot
 
 The link has one peer, so one companion program owns it: the pilot (`stable-flight-pilot`). It hosts
-every companion job on the link as a `Service` in one process: the MAVLink bridge today, the mission
-service ([#350](https://github.com/wboayue/stable-flight/issues/350)) and planners
-([#772](https://github.com/wboayue/stable-flight/issues/772)), planned. A `Hub` reads the link,
+every companion job on the link as a `Service` in one process: the MAVLink bridge and the mission
+service today, planners ([#772](https://github.com/wboayue/stable-flight/issues/772)) planned. A `Hub` reads the link,
 writes the flight log, hands every downlink to every service, and steps each in turn on one thread;
 a service does its own I/O without blocking, and a slow job (vision) runs on its own thread behind a
 channel its service polls. A step-polled service on one thread keeps the hub deterministic and its
@@ -17,6 +16,13 @@ tests free of threads, as the bridge's `Bridge`/`Pump` split already did for tra
   controller's link stays fresh only while the source flying it is alive, so a quiet source
   (QGC closed, a mission service stopped) ends in the flight controller's failsafe, not in a
   vehicle flying on another service's heartbeat. A switch is an event.
+* **A service claims control; the default takes it back.** The bridge is the default source; the
+  mission service claims control while a mission flies and the vehicle is armed, after a start
+  the ground station sent. The hub re-picks after each service steps, so a ground station taking
+  over (a stick moved on purpose, an offboard setpoint, a command) stops the mission and its own
+  command goes out in that pass. A fixed priority list was rejected: the mission must yield to a
+  deliberate act, not to QGC's virtual joystick streaming centered sticks, and only the bridge
+  can tell them apart.
 * **An agent drives it unattended.** One command (`just pilot`), `GET /status` and
   `GET /events?since=<seq>` on the bridge's HTTP server (polled: the server answers one
   connection at a time, so a held-open stream would block diagnostics), `--json` events on

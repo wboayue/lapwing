@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   launch, change speed, VTOL takeoff and land, transition, land start), read from and written
   to `MISSION_ITEM_INT`; `ItemError` names why an item can't be read and the `MISSION_ACK`
   result that says so.
+- `FlatEarth::local_m` and `FlatEarth::local_up_m` (#350): a global point and an altitude above
+  sea level in the local frame, the inverse of `global_position` and `altitude_amsl_m`.
 - `heartbeat` reports `ControlMode::Descend` as it does a land, and `LandDetector` reports it
   landing in the air (#736).
 - `altitude`: `ALTITUDE`, which carries the altitude of a vehicle with no horizontal position

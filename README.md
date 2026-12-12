@@ -21,7 +21,7 @@ It flies in simulation today (RealFlight, X-Plane); real hardware is next.
 
 ## Overview
 
-The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. On the companion, the bridge streams targets from QGroundControl and `link_pilot` from a script; a mission service that plans, sequences, and replans the flight, and later updates it from camera, lidar, and ADS-B data, is planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
+The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. On the companion, the bridge streams targets from QGroundControl and `link_pilot` from a script; the pilot's mission service flies a plan uploaded from QGroundControl; replanning it from camera, lidar, and ADS-B data is planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
 
 **Status:** the [ARK FPV firmware](firmware/ark-fpv) is a stub that reads no sensors and drives no motors. The [test models](#test-models) fly from:
 
@@ -36,7 +36,7 @@ The flight controller stabilizes the vehicle and guides it to the targets it is 
 
 ## How It Fits Together
 
-A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the pilot (`stable-flight-pilot`) owns that native link and hosts services on it: the bridge turns it into MAVLink for a ground station, and the mission service (planned) will store missions and stream targets over it.
+A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the pilot (`stable-flight-pilot`) owns that native link and hosts services on it: the bridge turns it into MAVLink for a ground station, and the mission service keeps the ground station's plan and streams its targets over it.
 
 ```mermaid
 flowchart LR
