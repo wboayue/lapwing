@@ -317,11 +317,39 @@ fn a_refused_configuration_stops_there() {
 }
 
 #[test]
+fn skips_faults_from_a_line_caught_mid_byte() {
+    // (faults before the two acknowledgements, result)
+    let rows = [
+        ("one fault", 1, Ok(())),
+        ("two faults", 2, Ok(())),
+        ("three faults: a wrong baud", 3, Err(Error::Uart(UartFault))),
+    ];
+    for (name, faults, expected) in rows {
+        let mut reads = vec![Err(UartFault); faults];
+        reads.extend([Ok(ack_valset()), Ok(ack_valset())]);
+        let mut harness = receiver(reads);
+        let result = block_on(
+            harness
+                .gnss
+                .configure(&Config::default(), &mut MockDelay(log())),
+        );
+        check!(result == expected, "{name}");
+    }
+}
+
+#[test]
+fn reports_every_fault_after_the_first_frame() {
+    let mut harness = receiver(vec![Ok(nav_pvt(8)), Err(UartFault), Ok(nav_pvt(9))]);
+    check!(block_on(harness.gnss.next_fix()).is_ok());
+    check!(block_on(harness.gnss.next_fix()) == Err(Error::Uart(UartFault)));
+}
+
+#[test]
 fn reports_uart_faults_and_a_closed_stream() {
     let rows = [
         (
-            "read fault",
-            vec![Err(UartFault)],
+            "read faults past the skipped ones",
+            vec![Err(UartFault); 3],
             false,
             Error::Uart(UartFault),
         ),
@@ -398,7 +426,7 @@ fn next_fix_reports_a_closed_stream_and_a_fault() {
     let mut closed = receiver(vec![Ok(ack_valset())]);
     check!(block_on(closed.gnss.next_fix()) == Err(Error::Closed));
 
-    let mut faulty = receiver(vec![Err(UartFault)]);
+    let mut faulty = receiver(vec![Err(UartFault); 3]);
     check!(block_on(faulty.gnss.next_fix()) == Err(Error::Uart(UartFault)));
 }
 

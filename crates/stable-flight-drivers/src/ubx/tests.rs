@@ -261,7 +261,9 @@ fn finds_frames_among_other_bytes() {
 #[test]
 fn needs_both_sync_bytes_together() {
     // An ACK-ACK whose sync bytes have a stray byte between them: not a frame.
-    let split_sync = [0xB5, 0x00, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x8A, 0x98, 0xC1];
+    let split_sync = [
+        0xB5, 0x00, 0x62, 0x05, 0x01, 0x02, 0x00, 0x06, 0x8A, 0x98, 0xC1,
+    ];
     let (frames, stats) = parse(&split_sync);
     check!(frames.is_empty());
     check!(stats.frames == 0);
