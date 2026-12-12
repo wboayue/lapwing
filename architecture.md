@@ -20,7 +20,7 @@ where it goes. The [link](docs/architecture/link.md#link) between them is the bo
   flies the current target; a horizon of the current target and the next is planned
   ([#658](https://github.com/wboayue/stable-flight/issues/658)), never a whole mission.
 * **The companion** owns everything above that horizon: mission storage, sequencing, and
-  replanning ([#350](https://github.com/wboayue/stable-flight/issues/350), planned), and the
+  replanning (the pilot's mission service flies a QGC plan; replanning planned), and the
   ground station protocol (the bridge translates MAVLink and never decides). Later, perception
   too: camera, lidar, and ADS-B processed on the companion, which replans the mission and
   streams new targets.

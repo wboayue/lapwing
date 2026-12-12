@@ -16,3 +16,10 @@ on the bridge's HTTP server, `--json` events on stdout (connected, lost, armed, 
 link failsafe, source), `--log` flight logs as the bridge wrote them, and a clean SIGTERM (exit 0,
 flight log flushed, the vehicle left to its link failsafe; exit 1 when it can't start, 3 on a
 second signal).
+
+The mission service (#350), `mission`, flies the plan QGC uploads through the bridge: takeoff,
+waypoints (acceptance radius, hold), land, return to launch (`--rtl-alt`), speed changes
+(`--mission-speed`), and VTOL transitions, placed around `--origin`. It takes control from `gcs`
+while a mission flies and the vehicle is armed, and hands it back when the mission stops,
+completes, or the ground station takes over. `GET /status` and the `mission` event report the
+item flown and its state.

@@ -53,10 +53,14 @@ Code comments and docs link here instead of redefining a term.
   mission (plans, sequencing, replanning, later perception) and speaks to ground stations; the
   flight controller flies and keeps the vehicle safe without it
   ([design principles](../architecture.md#design-principles)).
-- **Active source:** the one companion service (the ground-station bridge, later a mission or
-  planner) whose commands, arm and regime requests, and link heartbeat reach the flight
-  controller; the others' are dropped, so one source flies the vehicle and only its going quiet
-  starts the link failsafe ([pilot](architecture/pilot.md#pilot)).
+- **Active source:** the one companion service (the ground-station bridge by default, the
+  mission service while a mission flies, later a planner) whose commands, arm and regime
+  requests, and link heartbeat reach the flight controller; the others' are dropped, so one
+  source flies the vehicle and only its going quiet starts the link failsafe
+  ([pilot](architecture/pilot.md#pilot)).
+- **Takeover:** the ground station taking control back from a mission by a deliberate act: a
+  stick moved fast (PX4's `MAN_OVERRIDE_SPD`), an offboard setpoint, or an arm, land, or
+  transition command. It stops the mission where it is; a stick held still never takes over.
 - **Target horizon:** the targets the flight controller is flying toward: the current one and
   the next, so plane legs can turn before a waypoint. The companion replaces it as the mission
   advances (planned, [#658](https://github.com/wboayue/stable-flight/issues/658)).

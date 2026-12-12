@@ -5,8 +5,8 @@ use std::time::Instant;
 use stable_flight_bridge::Pump;
 use stable_flight_link::{Downlink, Uplink};
 
-/// One job the pilot does on the flight controller's link: the ground-station bridge today,
-/// missions and planners later. The [`Hub`](crate::Hub) hands each service every message the
+/// One job the pilot does on the flight controller's link: the ground-station bridge and the
+/// mission service; planners later. The [`Hub`](crate::Hub) hands each service every message the
 /// flight controller sends and steps it once a pass, on the hub's thread: a service does its own
 /// I/O without blocking, and a slow job (vision) runs on its own thread behind a channel its
 /// service polls.
