@@ -1082,16 +1082,16 @@ fn flies_a_waypoint_route_on_gnss() {
     /// with 10 s of corners and hold left before the flight's 90 s end.
     const COMPLETED_BY_S: f32 = 80.0;
     /// Furthest the estimate may stray from the truth on the noisy receiver, in m: the worst
-    /// measured over seeds 0–19, 4.42 m (seed 12), a third over (#129). The receiver's
+    /// measured over seeds 0–19, 4.51 m (seed 12), a third over (#129). The receiver's
     /// start-relative error alone is its error now less its error at the first fix, at most
     /// √2 × its 1.7 m σ, 2.4 m on each axis.
-    const NOISY_ESTIMATE_M: f32 = 5.9;
+    const NOISY_ESTIMATE_M: f32 = 6.0;
     /// How far the truth may be from a leg's line or the route's end on the noisy receiver, in
     /// m. It is wider than the waypoint radius because guidance holds the estimate within the
     /// radius, and the estimate sits off the truth by the receiver's error now less its error at
     /// the first fix: at most √2 × its 1.7 m σ ([`DEFAULT_GNSS_HORIZONTAL_ERROR_M`]), 2.4 m on
-    /// each axis. Radius plus 2σ: 6.81 m, 1.62 m over the worst of seeds 0–19 (4.01 m off a leg,
-    /// seed 6; 5.19 m from the end, seed 16) (#129).
+    /// each axis. Radius plus 2σ: 6.81 m, 1.68 m over the worst of seeds 0–19 (4.05 m off a leg,
+    /// seed 6; 5.13 m from the end, seed 16) (#129).
     const NOISY_TRUTH_M: f32 = WPNAV_RADIUS_M + 2.0 * SQRT_2 * DEFAULT_GNSS_HORIZONTAL_ERROR_M;
 
     let noise_free = SensorModelConfig::noise_free();
@@ -1102,8 +1102,8 @@ fn flies_a_waypoint_route_on_gnss() {
     let rows = [("noise-free", noise_free)]
         .into_iter()
         // The worst of seeds 0–19 for the estimate's error (12, 6), its distance from the end
-        // (19, 1.41 m), and the truth's off a leg (6) and from the end (16, 2).
-        .chain([12, 6, 19, 16, 2].map(|seed| ("noisy", noisy(seed))));
+        // (8, 1.49 m), and the truth's off a leg (6) and from the end (16, 19).
+        .chain([12, 6, 8, 16, 19].map(|seed| ("noisy", noisy(seed))));
     for (what, sensors) in rows {
         let flown = fly_square_on_gnss(sensors);
         let row = format!("{what}, seed {}: {flown:?}", sensors.seed);

@@ -32,8 +32,8 @@ mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
   barometer, magnetometer, and GNSS readings from the true state, with seeded noise, bias, and
   reading rates, and the estimator works the state out again. The GNSS receiver (`GnssModel`)
   places the truth on the Earth about a configured origin (the bridge's default, so a ground
-  station maps the vehicle where its receiver says), at 5 Hz with the u-blox M10's 120 ms lag,
-  with a first-order Gauss-Markov error per axis, as PX4's `SensorGpsSim` has, sized and
+  station maps the vehicle where its receiver says), at 5 Hz with the ARK FPV's u-blox M10 lag (220 ms: the
+  receiver's 120 ms plus its frame at 9600 baud), with a first-order Gauss-Markov error per axis, as PX4's `SensorGpsSim` has, sized and
   correlated as an ARK SAM GPS measured at rest ([spec sheet](../hardware/ark-sam-gps.md#measured)).
   Its reported accuracies are set apart from its errors, at what that receiver reports, a
   sixth to an eighth of its actual spread: an estimator that took them at their word would

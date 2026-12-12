@@ -40,6 +40,7 @@ Source: [ARK SAM GPS hardware](https://docs.arkelectron.com/products/gps/ark-sam
 | CFG-SIGNAL change | restarts the GNSS subsystem: wait for the ACK, then 0.5 s, before sending more | interface description, CFG-SIGNAL |
 | NAV-PVT | 92 bytes; `flags3` is X2 at offset 78 (bit 0 `invalidLlh`) | interface description, UBX-NAV-PVT |
 | Output lag | not stated by u-blox; ArduPilot uses 0.12 s for the M10, marked unverified. Not measured here: it needs a moving board and a reference | ArduPilot `AP_GPS_UBLOX::get_lag` |
+| NAV-PVT on the wire | 100 bytes (92 of payload, 8 of header and checksum) of 10 bits at 9600 baud: 104 ms from first byte to last, so a solution is about 220 ms old when its last byte arrives | interface description, "UBX frame structure" |
 | Our setup (each boot, RAM layer, 9600 baud) | NMEA out off, UBX out on, NAV-PVT every solution, `CFG-RATE-MEAS` 200 ms (5 Hz), dynamic model airborne <4 g (8), GPS+Galileo+BeiDou with GLONASS off. NAV-PVT at 5 Hz is 500 B/s, about half the link | `stable-flight-drivers` `ublox_m10::Config::default`; ArduPilot `AP_GPS_UBLOX` (`config_M10`, GLONASS off for 5 Hz; `GPS_NAVFILTER` 8) |
 | Magnetometer axes (Betaflight) | Betaflight's driver flips X, so connector forward is +X there | ARK docs (Betaflight notes) |
 
@@ -52,7 +53,7 @@ and each spread below is good to about ±15%.
 
 | Item | Measured | Reported by the receiver (median) |
 |---|---|---|
-| Time to a 3D fix from power-up | about 46 s (one start, outdoors) | |
+| Time to a 3D fix from power-up | about 46 s (one start, outdoors; from the solutions without a fix the health counter showed, not logged) | |
 | Solution rate | 5.00 Hz (`fc_diag health`) | |
 | Satellites | 13–21, median 19 | |
 | Horizontal position spread (σ) | north 1.56 m, east 1.87 m; worst 7.75 m from the mean | `hAcc` 0.27 m (0.21–0.68); 0% of solutions within it of the mean, 6% within twice it |
