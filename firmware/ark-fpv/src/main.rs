@@ -3,7 +3,8 @@
 //! Runs the core `FlightLoop` at [`LOOP_RATE_HZ`], paced by the IMU: its data-ready interrupt
 //! reads each sample, and every [`IMU_SAMPLES_PER_TICK`]th spawns a tick on their mean
 //! ([`imu`]). Async tasks read the barometer ([`baro`]) and magnetometer ([`mag`]) over I2C
-//! with DMA; each tick takes every sensor's newest reading ([`sensors`]). The motors are a
+//! and the GNSS receiver ([`gnss`]) over a UART, with DMA; each tick takes every sensor's newest
+//! reading ([`sensors`]). The motors are a
 //! placeholder ([`stub`]).
 //! With `link-native` (the
 //! default) a companion flies it over the USB port ([`usb`]): a `FailsafeCommander` flies the
@@ -22,12 +23,13 @@
 //! | `flight_step`   | spawned by `imu_ready`        | 2    | one `FlightLoop` tick                           |
 //! | `baro_task`     | every 20 ms                   | 1    | baro over I2C2, DMA1; restart a stuck bus       |
 //! | `mag_task`      | every 20 ms                   | 1    | mag over I2C4, BDMA; restart a stuck bus        |
+//! | `gnss_task`     | each solution, 200 ms         | 1    | GNSS over USART1, DMA1; set up at each boot     |
 //! | `imu_watchdog`  | every 10 ms                   | 1    | restart the IMU if it stopped reading           |
 //! | `heartbeat`     | every 1 s                     | 1    | toggle green; blue = on rate, red = off         |
 //! | `usb_link`      | USB interrupt, 1 ms           | 1    | the link's frames over USB (`link-native`)      |
 //! | `restart_board` | spawned by a reboot request   | 1    | the restart, once the reply is out ([`reboot`]) |
 //!
-//! Driver interrupts (DMA, I2C, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
+//! Driver interrupts (DMA, I2C, USART1, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
 //! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
 //! whoever awaits them.
 //!
@@ -40,6 +42,7 @@
 mod baro;
 #[cfg(feature = "link-native")]
 mod diagnostics;
+mod gnss;
 mod i2c_recovery;
 mod imu;
 mod mag;
@@ -85,7 +88,7 @@ use usb::UsbLink;
 
 use heapless::spsc::{Producer, Queue};
 use imu::{Imu, ImuPins};
-use sensors::{BARO_QUEUE, BoardSensors, IMU_QUEUE, MAG_QUEUE};
+use sensors::{BARO_QUEUE, BoardSensors, GNSS_QUEUE, GnssArrival, IMU_QUEUE, MAG_QUEUE};
 use stable_flight::estimation::{BaroSample, ImuSample, MagSample};
 use stable_flight_drivers::SamplePeriod;
 use stub::NullActuator;
@@ -254,6 +257,7 @@ mod app {
         tick_period: SamplePeriod,
         baro: baro::Baro,
         mag: mag::Mag,
+        gnss: gnss::Gnss,
     }
 
     #[init(local = [
@@ -262,6 +266,8 @@ mod app {
         imu_queue: Queue<ImuSample, IMU_QUEUE> = Queue::new(),
         baro_queue: Queue<BaroSample, BARO_QUEUE> = Queue::new(),
         mag_queue: Queue<MagSample, MAG_QUEUE> = Queue::new(),
+        gnss_queue: Queue<GnssArrival, GNSS_QUEUE> = Queue::new(),
+        gnss_ring: gnss::RingBuffer = [0; gnss::RING_BYTES],
         // In AXI SRAM, which DMA1 reaches; the mag's is in SRAM4 (`mag::take_bus_buffer`).
         baro_bus: baro::BusBuffer = [0; stable_flight_drivers::bmp3xx::BUS_BUFFER_BYTES],
     ])]
@@ -281,13 +287,14 @@ mod app {
         // embassy-time's timer enables its interrupt at P0 and takes no priority setting.
         // RTIC's `init` runs with interrupts off, so nothing fires before this.
         pac::Interrupt::TIM8_BRK_TIM12.set_priority(DRIVER_IRQ_PRIORITY);
-        // The I2C drivers enable their interrupts when built, in their tasks, at whatever
+        // The I2C and UART drivers enable their interrupts when built, in their tasks, at whatever
         // priority these set; DMA's come from `embassy_config`.
         for interrupt in [
             pac::Interrupt::I2C2_EV,
             pac::Interrupt::I2C2_ER,
             pac::Interrupt::I2C4_EV,
             pac::Interrupt::I2C4_ER,
+            pac::Interrupt::USART1,
         ] {
             interrupt.set_priority(DRIVER_IRQ_PRIORITY);
         }
@@ -353,6 +360,7 @@ mod app {
         let (imu_samples, imu_consumer) = cx.local.imu_queue.split();
         let (baro_samples, baro_consumer) = cx.local.baro_queue.split();
         let (mag_samples, mag_consumer) = cx.local.mag_queue.split();
+        let (gnss_samples, gnss_consumer) = cx.local.gnss_queue.split();
         let baro = baro::Baro {
             pins: baro::BaroPins {
                 i2c: p.I2C2,
@@ -376,6 +384,17 @@ mod app {
                 .unwrap_or_else(|| unreachable!("init runs once, and only it takes the buffer")),
             samples: mag_samples,
         };
+        let gnss = gnss::Gnss {
+            pins: gnss::GnssPins {
+                usart: p.USART1,
+                tx: p.PB6,
+                rx: p.PB7,
+                tx_dma: p.DMA1_CH2,
+                rx_dma: p.DMA1_CH3,
+            },
+            ring: cx.local.gnss_ring,
+            samples: gnss_samples,
+        };
 
         // Written to its static slot: `init` holds only the `Flight` it builds, not the copies
         // RTIC's by-value `Local` would add.
@@ -383,7 +402,7 @@ mod app {
             commander,
             ComposedVehicle::new(
                 Fused::new(
-                    BoardSensors::new(imu_consumer, baro_consumer, mag_consumer),
+                    BoardSensors::new(imu_consumer, baro_consumer, mag_consumer, gnss_consumer),
                     FusionNav::default(),
                 ),
                 NullActuator,
@@ -398,6 +417,7 @@ mod app {
         heartbeat::spawn().ok();
         baro_task::spawn().ok();
         mag_task::spawn().ok();
+        gnss_task::spawn().ok();
         imu_watchdog::spawn().ok();
 
         (
@@ -416,6 +436,7 @@ mod app {
                 ),
                 baro,
                 mag,
+                gnss,
             },
         )
     }
@@ -566,6 +587,12 @@ mod app {
     #[task(priority = 1, local = [mag])]
     async fn mag_task(cx: mag_task::Context) {
         cx.local.mag.run().await
+    }
+
+    /// Reads the GNSS receiver for as long as the board runs.
+    #[task(priority = 1, local = [gnss])]
+    async fn gnss_task(cx: gnss_task::Context) {
+        cx.local.gnss.run().await
     }
 
     /// The link's frames over USB, for as long as the board runs (`link-native`).
