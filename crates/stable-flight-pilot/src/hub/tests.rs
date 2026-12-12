@@ -14,6 +14,7 @@ use stable_flight_mavlink::mavlink::common::{MavMessage, PARAM_REQUEST_LIST_DATA
 use stable_flight_mavlink::testing::MockConnection;
 
 use super::*;
+use crate::events::MissionStatus;
 use crate::service::{GCS, ServiceActivity};
 
 const DEPTH: usize = 256;
@@ -257,7 +258,10 @@ fn a_service_claiming_control_takes_it_from_the_default_and_hands_it_back() {
     hub.set_active("gcs").expect("gcs is hosted");
 
     hub.step(Instant::now());
-    check!(uplinks(&mut fc) == std::slice::from_ref(&arm), "the default flies");
+    check!(
+        uplinks(&mut fc) == std::slice::from_ref(&arm),
+        "the default flies"
+    );
     check!(hub.status(Instant::now()).active_source == Some("gcs"));
 
     claim.set(true);
@@ -328,6 +332,32 @@ fn set_active_refuses_an_unknown_service_and_ignores_no_change() {
     hub.set_active("a").expect("a is hosted");
     hub.set_active("a").expect("a is hosted");
     check!(hub.take_events().count() == 1, "one switch, not two");
+}
+
+#[test]
+fn keeps_the_hosts_events_among_its_own() {
+    let loopback = Loopback::new();
+    let (mut hub, _fc) = hub(&loopback);
+    let (a, _) = Probe::boxed("a", Vec::new());
+    hub.add_service(a);
+    hub.set_active("a").expect("a is hosted");
+    let mission = MissionStatus {
+        item: 1,
+        total: 3,
+        state: "active",
+    };
+    hub.record(Event::Mission { mission });
+    let events: Vec<_> = hub.take_events().collect();
+    check!(
+        events
+            == [
+                Event::Source {
+                    from: None,
+                    to: "a"
+                },
+                Event::Mission { mission }
+            ]
+    );
 }
 
 #[test]

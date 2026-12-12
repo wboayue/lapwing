@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use serde::Serialize;
 use stable_flight_bridge::http::{Response, Routes, error_body, method_not_allowed};
 
-use crate::events::{EventLog, EventPage};
+use crate::events::{EventLog, EventPage, MissionStatus};
 use crate::fc::FcHeartbeat;
 
 #[cfg(test)]
@@ -21,6 +21,8 @@ pub struct Status {
     pub active_source: Option<&'static str>,
     /// Each service the pilot hosts.
     pub services: Vec<ServiceStatus>,
+    /// Where the mission is; `null` before one starts, or after the plan changed.
+    pub mission: Option<MissionStatus>,
 }
 
 /// One service in [`Status`].
@@ -61,7 +63,7 @@ pub struct Shared {
 /// let api = Api(Arc::new(Mutex::new(Shared::default())));
 /// let (status, body) = api.route("GET", "/status", "").expect("a pilot route");
 /// assert_eq!(status, "200 OK");
-/// assert_eq!(body, br#"{"fc":null,"active_source":null,"services":[]}"#);
+/// assert_eq!(body, br#"{"fc":null,"active_source":null,"services":[],"mission":null}"#);
 /// ```
 #[derive(Debug, Clone)]
 pub struct Api(pub Arc<Mutex<Shared>>);

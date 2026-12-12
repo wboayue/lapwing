@@ -66,9 +66,46 @@ fn serializes_as_one_flat_object_per_event() {
             },
             r#"{"seq":4,"time_s":1.5,"event":"source","from":null,"to":"gcs"}"#,
         ),
+        (
+            Event::Mission {
+                mission: MissionStatus {
+                    item: 2,
+                    total: 5,
+                    state: "paused",
+                },
+            },
+            r#"{"seq":5,"time_s":1.5,"event":"mission","item":2,"total":5,"state":"paused"}"#,
+        ),
     ];
     for (event, json) in cases {
         let record = log.push(event, 1.5);
         check!(serde_json::to_string(&record).expect("serializes") == json);
+    }
+}
+
+#[test]
+fn names_each_mission_state() {
+    // (state, its name)
+    let cases = [
+        (MissionState::Active, "active"),
+        (MissionState::Paused, "paused"),
+        (MissionState::Complete, "complete"),
+        (MissionState::Stopped, "stopped"),
+    ];
+    for (state, name) in cases {
+        let progress = MissionProgress {
+            current: 3,
+            total: 4,
+            state,
+        };
+        let status = MissionStatus::from(progress);
+        check!(
+            status
+                == MissionStatus {
+                    item: 3,
+                    total: 4,
+                    state: name
+                }
+        );
     }
 }

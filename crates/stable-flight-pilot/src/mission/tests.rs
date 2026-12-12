@@ -1,0 +1,285 @@
+use assert2::{assert, check};
+use stable_flight_bridge::MissionState;
+use stable_flight_link::stable_flight::{
+    ControlInput, ControlMode, FlightModeReport, FlightRegime, Vec2, VehicleState,
+};
+use stable_flight_mavlink::DEFAULT_ORIGIN;
+use stable_flight_mavlink::mission::{Altitude, AltitudeFrame};
+
+use super::*;
+
+const SETTINGS: Settings = Settings {
+    cruise_speed_mps: 5.0,
+    return_altitude_m: 15.0,
+};
+
+fn earth() -> FlatEarth {
+    FlatEarth::new(DEFAULT_ORIGIN).expect("valid origin")
+}
+
+/// A service and its plan, placed around the default origin.
+fn mission() -> (MissionService, MissionPlan) {
+    MissionService::new(Some(earth()), SETTINGS)
+}
+
+fn heartbeat(armed: bool, home: Home) -> Downlink {
+    Downlink::Heartbeat {
+        armed,
+        mode: ControlMode::Waypoint,
+        flight_mode: FlightModeReport::default(),
+        link_ok: true,
+        landed: None,
+        home,
+    }
+}
+
+fn home_at_origin() -> Home {
+    Home {
+        position_m: Some(Vec2::zeros()),
+        altitude_m: Some(0.0),
+    }
+}
+
+fn state(position_m: [f32; 3]) -> Downlink {
+    Downlink::State(VehicleState {
+        position_m: Vec3::from(position_m),
+        ..VehicleState::default()
+    })
+}
+
+fn takeoff(up_m: f32) -> MissionItem {
+    MissionItem::Takeoff {
+        at: None,
+        altitude: Altitude {
+            up_m,
+            frame: AltitudeFrame::AboveHome,
+        },
+        heading_deg: None,
+    }
+}
+
+/// `service` hearing an armed vehicle at the origin, on the ground, home there.
+fn armed_on_the_ground(service: &mut MissionService, now: Instant) {
+    service.on_downlink(&heartbeat(true, home_at_origin()), now);
+    service.on_downlink(&state([0.0; 3]), now);
+}
+
+/// What a start needs, one thing changed per case.
+struct StartCase {
+    earth: bool,
+    home: Option<Home>,
+    position: Option<[f32; 3]>,
+    items: Vec<MissionItem>,
+    first: u16,
+    answer: Result<(), MissionRefused>,
+}
+
+impl Default for StartCase {
+    fn default() -> Self {
+        Self {
+            earth: true,
+            home: Some(home_at_origin()),
+            position: Some([0.0; 3]),
+            items: vec![takeoff(10.0)],
+            first: 0,
+            answer: Ok(()),
+        }
+    }
+}
+
+#[test]
+fn starts_only_a_plan_it_can_place() {
+    let now = Instant::now();
+    let refusal = |why: &str| Err(MissionRefused::Plan(why.into()));
+    let cases = [
+        StartCase::default(),
+        StartCase {
+            earth: false,
+            answer: refusal("no origin (--no-origin)"),
+            ..StartCase::default()
+        },
+        StartCase {
+            home: Some(Home::default()),
+            answer: refusal("no home yet"),
+            ..StartCase::default()
+        },
+        StartCase {
+            home: None,
+            position: None,
+            answer: refusal("no home yet"),
+            ..StartCase::default()
+        },
+        StartCase {
+            position: Some([f32::NAN, 0.0, 0.0]),
+            answer: refusal("no position"),
+            ..StartCase::default()
+        },
+        StartCase {
+            items: Vec::new(),
+            answer: refusal("no plan"),
+            ..StartCase::default()
+        },
+        StartCase {
+            first: 1,
+            answer: refusal("start past the plan's end"),
+            ..StartCase::default()
+        },
+        StartCase {
+            items: vec![takeoff(0.0)],
+            answer: refusal("item 0: takeoff at or below home"),
+            ..StartCase::default()
+        },
+    ];
+    for case in cases {
+        let (mut service, mut plan) = MissionService::new(case.earth.then(earth), SETTINGS);
+        if let Some(home) = case.home {
+            service.on_downlink(&heartbeat(true, home), now);
+        }
+        if let Some(position) = case.position {
+            service.on_downlink(&state(position), now);
+        }
+        plan.replace(case.items).expect("not flying");
+        check!(plan.start(case.first) == case.answer, "{:?}", case.answer);
+        check!(plan.progress().is_some() == case.answer.is_ok());
+    }
+}
+
+#[test]
+fn keeps_the_plan_until_a_mission_flies_it() {
+    let now = Instant::now();
+    let (mut service, mut plan) = mission();
+    armed_on_the_ground(&mut service, now);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    check!(plan.items() == [takeoff(10.0)]);
+
+    plan.start(0).expect("placeable");
+    check!(plan.replace(Vec::new()) == Err(MissionBusy), "flying");
+    check!(plan.items() == [takeoff(10.0)]);
+
+    plan.take_over();
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
+    plan.replace(vec![MissionItem::ReturnToLaunch])
+        .expect("stopped");
+    check!(plan.progress().is_none(), "a new plan, no mission yet");
+}
+
+#[test]
+fn pauses_only_a_mission_flying() {
+    let now = Instant::now();
+    let (mut service, mut plan) = mission();
+    check!(
+        plan.pause(true) == Err(MissionRefused::NotFlying),
+        "none started"
+    );
+    check!(plan.pause(false) == Err(MissionRefused::NotFlying));
+    plan.take_over();
+
+    armed_on_the_ground(&mut service, now);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start(0).expect("placeable");
+    check!(plan.pause(true) == Ok(()));
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Paused));
+    check!(plan.pause(false) == Ok(()));
+    plan.take_over();
+    check!(
+        plan.pause(false) == Err(MissionRefused::NotFlying),
+        "taken over"
+    );
+}
+
+/// The control uplinks in `to_fc`.
+fn controls(to_fc: &[Uplink]) -> Vec<Control> {
+    to_fc
+        .iter()
+        .map(|uplink| match uplink {
+            Uplink::Control(control) => control.clone(),
+            other => panic!("not control: {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn flies_the_mission_at_ten_hertz_while_it_claims_control() {
+    let t0 = Instant::now();
+    let ms = Duration::from_millis;
+    let (mut service, mut plan) = mission();
+    check!(service.name() == "mission");
+    let mut to_fc = Vec::new();
+    service.step(t0, &mut to_fc);
+    check!(to_fc.is_empty(), "nothing heard, nothing flown");
+    armed_on_the_ground(&mut service, t0);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    service.step(t0, &mut to_fc);
+    check!(to_fc.is_empty(), "no mission started");
+    check!(!service.claims_control());
+    check!(!service.alive(t0));
+
+    plan.start(0).expect("placeable");
+    check!(service.claims_control());
+    check!(service.alive(t0));
+    service.step(t0, &mut to_fc);
+    assert!(let [Control::Heartbeat, Control::Command(command)] = &controls(&to_fc)[..]);
+    check!(command.arm, "the flight controller ignores a command's arm");
+    assert!(let ControlInput::Waypoint(climb) = command.input);
+    check!(climb.altitude_m == 10.0);
+
+    to_fc.clear();
+    service.step(t0 + ms(50), &mut to_fc);
+    check!(to_fc.is_empty(), "not due");
+    service.step(t0 + ms(100), &mut to_fc);
+    check!(controls(&to_fc).len() == 2, "every 100 ms");
+
+    service.on_downlink(&heartbeat(false, home_at_origin()), t0 + ms(150));
+    check!(!service.claims_control(), "disarmed: control goes back");
+    to_fc.clear();
+    service.step(t0 + ms(300), &mut to_fc);
+    check!(to_fc.is_empty());
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
+}
+
+#[test]
+fn a_paused_mission_still_claims_control_and_a_stopped_one_does_not() {
+    let now = Instant::now();
+    let (mut service, mut plan) = mission();
+    armed_on_the_ground(&mut service, now);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start(0).expect("placeable");
+    plan.pause(true).expect("flying");
+    check!(service.claims_control());
+    plan.take_over();
+    check!(!service.claims_control());
+    check!(!service.alive(now));
+}
+
+#[test]
+fn asks_for_the_regime_an_item_needs() {
+    let now = Instant::now();
+    let (mut service, mut plan) = mission();
+    armed_on_the_ground(&mut service, now);
+    plan.replace(vec![MissionItem::Transition(FlightRegime::Plane)])
+        .expect("not flying");
+    plan.start(0).expect("placeable");
+    let mut to_fc = Vec::new();
+    service.step(now, &mut to_fc);
+    assert!(
+        let [
+            Control::Heartbeat,
+            Control::Regime(FlightRegime::Plane),
+            Control::Command(_)
+        ] = &controls(&to_fc)[..]
+    );
+}
+
+#[test]
+fn ignores_state_before_the_first_heartbeat() {
+    let now = Instant::now();
+    let (mut service, mut plan) = mission();
+    service.on_downlink(&state([1.0, 2.0, 3.0]), now);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    check!(plan.start(0) == Err(MissionRefused::Plan("no home yet".into())));
+    service.on_downlink(&heartbeat(true, home_at_origin()), now);
+    check!(
+        plan.start(0) == Err(MissionRefused::Plan("no position".into())),
+        "the state before it was dropped"
+    );
+}

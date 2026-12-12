@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use serde::Serialize;
+use stable_flight_bridge::{MissionProgress, MissionState};
 use stable_flight_link::stable_flight::{ControlMode, FlightModeReport};
 
 use crate::fc::FcHeartbeat;
@@ -50,6 +51,12 @@ pub enum Event {
         /// The failsafe flies now.
         active: bool,
     },
+    /// A mission started, moved to another item, or changed state.
+    Mission {
+        /// Where it is.
+        #[serde(flatten)]
+        mission: MissionStatus,
+    },
     /// Which service commands the flight controller changed.
     Source {
         /// The service that commanded before; `None`: none.
@@ -57,6 +64,33 @@ pub enum Event {
         /// The service that commands now.
         to: &'static str,
     },
+}
+
+/// Where a mission is: [`Event::Mission`], and `GET /status`'s `mission`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct MissionStatus {
+    /// The item flown or last flown, counted from 0, as QGC numbers them.
+    pub item: u16,
+    /// Items in the plan.
+    pub total: u16,
+    /// `active`, `paused`, `complete` (flew to the plan's end, holding or landed), or `stopped`
+    /// (the ground station took over, or the vehicle disarmed).
+    pub state: &'static str,
+}
+
+impl From<MissionProgress> for MissionStatus {
+    fn from(progress: MissionProgress) -> Self {
+        Self {
+            item: progress.current,
+            total: progress.total,
+            state: match progress.state {
+                MissionState::Active => "active",
+                MissionState::Paused => "paused",
+                MissionState::Complete => "complete",
+                MissionState::Stopped => "stopped",
+            },
+        }
+    }
 }
 
 /// An [`Event`] with its sequence number (from 1) and when it happened (seconds since the

@@ -1,0 +1,253 @@
+//! The mission service: flies the plan a ground station uploaded through the bridge. See
+//! [`MissionService`] and [`MissionPlan`].
+
+mod sequencer;
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use stable_flight_bridge::{MissionBusy, MissionProgress, MissionRefused, Missions};
+use stable_flight_link::stable_flight::home::Home;
+use stable_flight_link::stable_flight::{Command, FlightMode, Vec3};
+use stable_flight_link::{Control, Downlink, Uplink};
+use stable_flight_mavlink::FlatEarth;
+use stable_flight_mavlink::mission::MissionItem;
+
+use crate::service::{Service, ServiceActivity};
+pub use sequencer::Settings;
+use sequencer::{Order, Sequencer, Vehicle, place};
+
+#[cfg(test)]
+mod tests;
+
+/// The mission service's name.
+pub const MISSION: &str = "mission";
+
+/// How often a mission sends the flight controller its order and a link heartbeat: 10 Hz, as
+/// the bridge forwards a ground station's setpoints, well inside the link's staleness timeout.
+const ORDER_INTERVAL: Duration = Duration::from_millis(100);
+
+/// The default horizontal speed, in m/s: PX4's `MPC_XY_CRUISE` default.
+pub const DEFAULT_CRUISE_SPEED_MPS: f32 = 5.0;
+
+/// The default least return altitude above home, in meters: ArduCopter's `RTL_ALT_M` default.
+pub const DEFAULT_RETURN_ALTITUDE_M: f32 = 15.0;
+
+/// What the plan's store and the service share.
+#[derive(Debug)]
+struct Shared {
+    plan: Vec<MissionItem>,
+    /// The mission started from the plan; `None` before a start, or after the plan changed.
+    run: Option<Sequencer>,
+    vehicle: Option<Vehicle>,
+    home: Home,
+    earth: Option<FlatEarth>,
+    settings: Settings,
+}
+
+/// The plan, kept for the bridge ([`Missions`]): what a ground station uploads, reads back, and
+/// clears, and starts, pauses, or takes back. Shared with the [`MissionService`] that flies it.
+#[derive(Debug, Clone)]
+pub struct MissionPlan(Arc<Mutex<Shared>>);
+
+impl MissionPlan {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Missions for MissionPlan {
+    /// Refused while a mission flies the plan; a new plan ends a mission that stopped.
+    fn replace(&mut self, items: Vec<MissionItem>) -> Result<(), MissionBusy> {
+        let mut shared = self.lock();
+        if shared
+            .run
+            .as_ref()
+            .is_some_and(|run| run.progress().state.flies())
+        {
+            return Err(MissionBusy);
+        }
+        shared.plan = items;
+        shared.run = None;
+        Ok(())
+    }
+
+    fn items(&self) -> Vec<MissionItem> {
+        self.lock().plan.clone()
+    }
+
+    /// Places the plan in the local frame and flies it from `first`, from where the vehicle
+    /// is. Refused without an origin, home, or position, for an item past the plan's end, or a
+    /// plan it can't place (a takeoff at or below home).
+    fn start(&mut self, first: u16) -> Result<(), MissionRefused> {
+        let mut shared = self.lock();
+        let plan = |reason: &str| MissionRefused::Plan(reason.to_owned());
+        let earth = shared
+            .earth
+            .ok_or_else(|| plan("no origin (--no-origin)"))?;
+        let home_m = shared.home.local_m().ok_or_else(|| plan("no home yet"))?;
+        let vehicle_m = shared
+            .vehicle
+            .map(|v| v.position_m)
+            .filter(|p| p.iter().all(|v| v.is_finite()))
+            .ok_or_else(|| plan("no position"))?;
+        if usize::from(first) >= shared.plan.len() {
+            return Err(plan(if shared.plan.is_empty() {
+                "no plan"
+            } else {
+                "start past the plan's end"
+            }));
+        }
+        let items = place(&shared.plan, &earth, home_m).map_err(MissionRefused::Plan)?;
+        let settings = shared.settings;
+        shared.run = Some(Sequencer::new(
+            items,
+            usize::from(first),
+            settings,
+            home_m,
+            vehicle_m,
+        ));
+        Ok(())
+    }
+
+    fn pause(&mut self, pause: bool) -> Result<(), MissionRefused> {
+        let mut shared = self.lock();
+        let vehicle_m = shared
+            .vehicle
+            .map_or(Vec3::from_element(f32::NAN), |v| v.position_m);
+        let paused = shared
+            .run
+            .as_mut()
+            .is_some_and(|run| run.pause(pause, vehicle_m));
+        if paused {
+            Ok(())
+        } else {
+            Err(MissionRefused::NotFlying)
+        }
+    }
+
+    fn take_over(&mut self) {
+        if let Some(run) = &mut self.lock().run {
+            run.stop();
+        }
+    }
+
+    fn progress(&self) -> Option<MissionProgress> {
+        self.lock().run.as_ref().map(Sequencer::progress)
+    }
+}
+
+/// Flies the [`MissionPlan`] once a ground station starts it: the service named `"mission"`.
+/// While the mission flies (active or paused) and the vehicle is armed, it
+/// [claims control](Service::claims_control) and sends the flight controller its
+/// order for the item flown (how each item flies: the crate README) and a link heartbeat every
+/// 100 ms; once it stops, completes, or the
+/// vehicle disarms, control goes back to the hub's default source, the ground station. It
+/// never arms: a link command's arm is ignored, and a mission starts only armed.
+#[derive(Debug)]
+pub struct MissionService {
+    plan: MissionPlan,
+    last_order: Option<Instant>,
+}
+
+impl MissionService {
+    /// A service flying an empty plan placed through `earth` (none: no mission can start), and
+    /// the plan's store for the bridge.
+    pub fn new(earth: Option<FlatEarth>, settings: Settings) -> (Self, MissionPlan) {
+        let plan = MissionPlan(Arc::new(Mutex::new(Shared {
+            plan: Vec::new(),
+            run: None,
+            vehicle: None,
+            home: Home::default(),
+            earth,
+            settings,
+        })));
+        let service = Self {
+            plan: plan.clone(),
+            last_order: None,
+        };
+        (service, plan)
+    }
+
+    fn flies(&self) -> bool {
+        self.plan.progress().is_some_and(|p| p.state.flies())
+    }
+}
+
+impl Service for MissionService {
+    fn name(&self) -> &'static str {
+        MISSION
+    }
+
+    fn on_downlink(&mut self, msg: &Downlink, _now: Instant) {
+        let mut shared = self.plan.lock();
+        match msg {
+            Downlink::Heartbeat {
+                armed,
+                flight_mode,
+                home,
+                ..
+            } => {
+                let vehicle = shared.vehicle.get_or_insert(Vehicle {
+                    armed: false,
+                    position_m: Vec3::from_element(f32::NAN),
+                    flight_mode: FlightMode::default(),
+                });
+                vehicle.armed = *armed;
+                vehicle.flight_mode = flight_mode.mode;
+                shared.home = *home;
+            }
+            Downlink::State(state) => {
+                if let Some(vehicle) = &mut shared.vehicle {
+                    vehicle.position_m = state.position_m;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn step(&mut self, now: Instant, to_fc: &mut Vec<Uplink>) -> ServiceActivity {
+        let mut shared = self.plan.lock();
+        let Some(vehicle) = shared.vehicle else {
+            return ServiceActivity::default();
+        };
+        let Some(order) = shared.run.as_mut().and_then(|run| run.step(&vehicle, now)) else {
+            return ServiceActivity::default();
+        };
+        if self
+            .last_order
+            .is_some_and(|last| now.saturating_duration_since(last) < ORDER_INTERVAL)
+        {
+            return ServiceActivity::default();
+        }
+        self.last_order = Some(now);
+        send(order, to_fc);
+        ServiceActivity::default()
+    }
+
+    fn alive(&self, _now: Instant) -> bool {
+        self.flies()
+    }
+
+    fn claims_control(&self) -> bool {
+        let shared = self.plan.lock();
+        let armed = shared.vehicle.is_some_and(|v| v.armed);
+        armed
+            && shared
+                .run
+                .as_ref()
+                .is_some_and(|run| run.progress().state.flies())
+    }
+}
+
+/// Queues `order` for the flight controller: a link heartbeat, the regime it needs, and what to
+/// fly.
+fn send(order: Order, to_fc: &mut Vec<Uplink>) {
+    to_fc.push(Uplink::Control(Control::Heartbeat));
+    if let Some(regime) = order.regime {
+        to_fc.push(Uplink::Control(Control::Regime(regime)));
+    }
+    to_fc.push(Uplink::Control(Control::Command(Command::armed(
+        order.input,
+    ))));
+}

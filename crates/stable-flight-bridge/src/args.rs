@@ -117,6 +117,20 @@ pub enum StartError {
 }
 
 impl BridgeArgs {
+    /// Where the flight controller's local origin is on the earth: `--origin`, the default
+    /// origin, or none with `--no-origin`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidOrigin`] if the default origin isn't valid.
+    pub fn earth(&self) -> Result<Option<FlatEarth>, InvalidOrigin> {
+        match (self.no_origin, self.origin) {
+            (true, _) => Ok(None),
+            (false, Some(earth)) => Ok(Some(earth)),
+            (false, None) => FlatEarth::new(DEFAULT_ORIGIN).map(Some),
+        }
+    }
+
     /// Opens the ground station connection, starts the HTTP server on `--http-bind` (param
     /// metadata, the flight controller's diagnostics, and `routes`, the host's own), and returns
     /// the [`Pump`] that serves the ground station. The host owns the flight controller's link:
@@ -127,11 +141,7 @@ impl BridgeArgs {
     ///
     /// [`StartError`]: the connection, the server, or the metadata URL.
     pub fn start(&self, routes: Option<Box<dyn Routes>>) -> Result<Pump, StartError> {
-        let earth = match (self.no_origin, self.origin) {
-            (true, _) => None,
-            (false, Some(earth)) => Some(earth),
-            (false, None) => Some(FlatEarth::new(DEFAULT_ORIGIN)?),
-        };
+        let earth = self.earth()?;
         let mut gcs =
             mavlink::connect::<MavMessage>(&self.gcs).map_err(|source| StartError::Gcs {
                 addr: self.gcs.clone(),
