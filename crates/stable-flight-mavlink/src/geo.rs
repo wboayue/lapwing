@@ -1,7 +1,10 @@
 //! Placing local position on the earth: a [`GeodeticOrigin`] and the [`FlatEarth`] projection
 //! around it, for the messages that report global position.
 
+use stable_flight::Vec2;
 use thiserror::Error;
+
+use crate::mission::GlobalPoint;
 
 #[cfg(test)]
 mod tests;
@@ -96,5 +99,24 @@ impl FlatEarth {
     /// Altitude above mean sea level of local altitude `up_m`, in meters.
     pub(crate) fn altitude_amsl_m(&self, up_m: f32) -> f64 {
         self.origin.altitude_m + f64::from(up_m)
+    }
+
+    /// Local north and east, in meters, of `point`: the inverse of the projection's horizontal
+    /// part. Longitude is taken the short way round, so a point across the antimeridian from the
+    /// origin is near it, not most of the earth away.
+    pub fn local_m(&self, point: GlobalPoint) -> Vec2 {
+        let north_deg = point.latitude_deg - self.origin.latitude_deg;
+        let east_deg =
+            (point.longitude_deg - self.origin.longitude_deg + 540.0).rem_euclid(360.0) - 180.0;
+        Vec2::new(
+            (north_deg * self.m_per_deg_lat) as f32,
+            (east_deg * self.m_per_deg_lon) as f32,
+        )
+    }
+
+    /// Local altitude (up, meters) of `amsl_m` meters above mean sea level: the origin's
+    /// altitude taken off.
+    pub fn local_up_m(&self, amsl_m: f32) -> f32 {
+        (f64::from(amsl_m) - self.origin.altitude_m) as f32
     }
 }
