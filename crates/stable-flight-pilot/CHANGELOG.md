@@ -20,6 +20,7 @@ second signal).
 The mission service (#350), `mission`, flies the plan QGC uploads through the bridge: takeoff,
 waypoints (acceptance radius, hold), land, return to launch (`--rtl-alt`), speed changes
 (`--mission-speed`), and VTOL transitions, placed around `--origin`. It takes control from `gcs`
-while a mission flies and the vehicle is armed, and hands it back when the mission stops,
-completes, or the ground station takes over. `GET /status` and the `mission` event report the
-item flown and its state.
+while a mission flies (or holds at the end of a plan that doesn't land) and the vehicle is
+armed, and hands it back when the mission stops, lands, or the ground station takes over; a link
+loss stops it until a new start. `GET /status` and the `mission` event report the item flown and
+its state.

@@ -461,6 +461,26 @@ fn holds_over_the_last_target_after_a_plan_without_a_land() {
         target(run.step(&vehicle([12.0, 0.0, 9.0]), now)) == hold,
         "keeps holding"
     );
+    check!(run.commands(), "the hold commands the vehicle");
+
+    run.stop();
+    check!(!run.commands(), "taken over");
+    check!(run.step(&vehicle([12.0, 0.0, 9.0]), now).is_none());
+    check!(run.progress().state == MissionState::Complete);
+
+    let mut run = sequencer(vec![waypoint(10.0, 0.0, 10.0)], [10.0, 0.0, 10.0]);
+    run.step(&vehicle([10.0, 0.0, 10.0]), now);
+    check!(run.commands());
+    let disarmed = Vehicle {
+        armed: false,
+        ..vehicle([10.0, 0.0, 0.0])
+    };
+    run.step(&disarmed, now);
+    check!(!run.commands(), "disarmed: the hold ends");
+    check!(
+        run.step(&vehicle([10.0, 0.0, 0.0]), now).is_none(),
+        "armed again: still over"
+    );
 }
 
 #[test]
@@ -531,6 +551,13 @@ fn pauses_where_the_vehicle_is_and_continues() {
     check!(run.pause(false, Vec3::zeros()));
     check!(run.progress().state == MissionState::Active);
     check!(target(run.step(&here, now)).position_m == Vec2::new(100.0, 0.0));
+
+    check!(run.pause(true, Vec3::new(f32::NAN, 1.0, 10.0)));
+    let hold = target(run.step(&here, now));
+    check!(
+        (hold.position_m, hold.altitude_m) == (Vec2::new(100.0, 0.0), 10.0),
+        "no position: holds the last target"
+    );
 }
 
 #[test]
@@ -539,6 +566,7 @@ fn a_stop_or_a_disarm_ends_the_mission() {
     let mut run = sequencer(vec![waypoint(100.0, 0.0, 10.0)], [0.0, 0.0, 10.0]);
     run.stop();
     check!(run.progress().state == MissionState::Stopped);
+    check!(!run.commands());
     check!(run.step(&vehicle([0.0, 0.0, 10.0]), now).is_none());
     check!(
         !run.pause(true, Vec3::zeros()),

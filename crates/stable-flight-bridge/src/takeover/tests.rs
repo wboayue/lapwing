@@ -50,6 +50,21 @@ fn a_stick_moved_fast_for_three_samples_takes_over() {
 }
 
 #[test]
+fn a_stick_reversed_counts_its_new_way_afresh() {
+    // Two fast samples one way, then three the other: the third takes over.
+    let at = |xs: [i16; 6]| -> Vec<MavMessage> { xs.map(|x| sticks(x, 0, 500, 0)).to_vec() };
+    let expected = [false, false, false, false, false, true];
+    check!(
+        watch(&at([300, 200, 100, 200, 300, 400])) == expected,
+        "down, then up"
+    );
+    check!(
+        watch(&at([100, 200, 300, 200, 100, 0])) == expected,
+        "up, then down"
+    );
+}
+
+#[test]
 fn a_stick_held_still_or_moved_slowly_does_not() {
     // (samples, why)
     let cases = [
