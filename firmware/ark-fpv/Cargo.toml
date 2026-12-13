@@ -41,7 +41,7 @@ stable-flight-drivers = { path = "../../crates/stable-flight-drivers" }
 # `ExclusiveDevice`: SPI1 and the IMU's chip select as one `SpiDevice`.
 embedded-hal-bus = "0.3"
 # The queue carrying IMU samples from the data-ready interrupt to the tick.
-heapless = "0.8"
+heapless = "0.9"
 critical-section = "1"
 
 # `critical-section-single-core`: the critical section embassy-stm32 and embassy-time take.
