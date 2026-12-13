@@ -41,7 +41,7 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embedded-hal-bus",
- "heapless 0.8.0",
+ "heapless 0.9.4",
  "rtic",
  "rtic-monotonics",
  "stable-flight",
