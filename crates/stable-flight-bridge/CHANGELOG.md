@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`start`, `pause`), whose refusal (`MissionRefused`) QGC shows as a STATUSTEXT;
   `MISSION_CURRENT` reports the item flown and its state (`MissionProgress`) on a change and
   every second. A deliberate ground station act (a stick moved past PX4's `MAN_OVERRIDE_SPD`
-  speed, an offboard setpoint, an arm, land, or transition command) stops a mission flying
-  (`Missions::take_over`). While one flies, an upload or clear is denied.
+  speed, an offboard setpoint, an arm, land, or transition command) stops a mission
+  commanding the vehicle, held at a plan's end included (`Missions::take_over`, which says
+  whether one was). While one flies, an upload or clear is denied.
   `qgc/MissionActions.json` gives QGC start, pause, and continue as MAVLink Actions.
 - A library target (#847): `BridgeArgs` (the command-line options, flattened into a host's, and
   `start`), `Pump` (the ground station's I/O, handed the flight controller's messages by its

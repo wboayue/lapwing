@@ -964,10 +964,10 @@ impl Missions for MissionHost {
         Ok(())
     }
 
-    fn take_over(&mut self) {
+    fn take_over(&mut self) -> bool {
         let mut host = self.0.lock().unwrap();
         host.1 += 1;
-        host.2 = false;
+        std::mem::replace(&mut host.2, false)
     }
 
     fn progress(&self) -> Option<crate::MissionProgress> {
@@ -1053,11 +1053,20 @@ fn starts_a_mission_and_hands_control_back_on_a_moved_stick_or_a_command() {
         target_component: 1,
         ..Default::default()
     });
-    bridge.on_mavlink(&GCS, &arm, t0 + ms(640), &mut Outbox::default());
+    let took_control = |out: &Outbox| {
+        out.to_gcs.iter().any(|m| {
+            matches!(m, MavMessage::STATUSTEXT(data)
+                if data.text.to_str().is_ok_and(|t| t.contains("took control")))
+        })
+    };
+    let mut out = Outbox::default();
+    bridge.on_mavlink(&GCS, &arm, t0 + ms(640), &mut out);
     check!(host.0.lock().unwrap().1 == 2, "a disarm takes over too");
-    bridge.on_mavlink(&GCS, &arm, t0 + ms(680), &mut Outbox::default());
+    check!(took_control(&out));
+    let mut out = Outbox::default();
+    bridge.on_mavlink(&GCS, &arm, t0 + ms(680), &mut out);
     check!(
-        host.0.lock().unwrap().1 == 2,
-        "only a mission flying is taken over"
+        !took_control(&out),
+        "only a mission commanding is said taken over"
     );
 }

@@ -504,6 +504,8 @@ struct Flown {
     starts: Vec<u16>,
     pauses: Vec<bool>,
     takeovers: usize,
+    /// What a takeover answers: whether a mission was commanding.
+    commanding: bool,
     answer: Option<MissionRefused>,
     progress: Option<MissionProgress>,
 }
@@ -533,8 +535,10 @@ impl Missions for Flyer {
         flown.answer.clone().map_or(Ok(()), Err)
     }
 
-    fn take_over(&mut self) {
-        self.0.lock().unwrap().takeovers += 1;
+    fn take_over(&mut self) -> bool {
+        let mut flown = self.0.lock().unwrap();
+        flown.takeovers += 1;
+        flown.commanding
     }
 
     fn progress(&self) -> Option<MissionProgress> {
@@ -703,29 +707,20 @@ fn progress(current: u16, state: MissionState) -> MissionProgress {
 }
 
 #[test]
-fn a_takeover_stops_only_a_mission_flying() {
-    // (state, stopped)
-    let cases = [
-        (None, false),
-        (Some(MissionState::Active), true),
-        (Some(MissionState::Paused), true),
-        (Some(MissionState::Complete), false),
-        (Some(MissionState::Stopped), false),
-    ];
-    for (state, stopped) in cases {
+fn a_takeover_is_said_only_when_a_mission_was_commanding() {
+    for commanding in [false, true] {
         let flyer = Flyer::default();
-        flyer.0.lock().unwrap().progress = state.map(|state| progress(1, state));
+        flyer.0.lock().unwrap().commanding = commanding;
         let mut service = MissionService::new(Box::new(flyer.clone()));
-        check!(service.flying() == stopped, "{state:?}");
         let mut out = Outbox::default();
         service.take_over(&mut out);
-        check!(
-            flyer.0.lock().unwrap().takeovers == usize::from(stopped),
-            "{state:?}"
-        );
+        check!(flyer.0.lock().unwrap().takeovers == 1, "{commanding}");
         let (_, texts) = answered(&mut out);
-        let said = stopped.then_some("mission: ground station took control");
-        check!(texts == said.into_iter().collect::<Vec<_>>(), "{state:?}");
+        let said = commanding.then_some("mission: ground station took control");
+        check!(
+            texts == said.into_iter().collect::<Vec<_>>(),
+            "{commanding}"
+        );
     }
 }
 
