@@ -2,14 +2,14 @@ Part of the [architecture overview](../../architecture.md).
 
 ## Pilot
 
-The link has one peer, so one companion program owns it: the pilot (`stable-flight-pilot`). It hosts every
-companion job on the link as a `Service` in one process: the MAVLink bridge today, the mission
+The link has one peer, so one companion program owns it: the pilot (`stable-flight-pilot`). It hosts
+every companion job on the link as a `Service` in one process: the MAVLink bridge today, the mission
 service ([#350](https://github.com/wboayue/stable-flight/issues/350)) and planners
-([#772](https://github.com/wboayue/stable-flight/issues/772)), planned. A `Hub` reads the link, writes the flight log, hands
-every downlink to every service, and steps each in turn on one thread; a service does its own
-I/O without blocking, and a slow job (vision) runs on its own thread behind a channel its service
-polls. A step-polled service on one thread keeps the hub deterministic and its tests free of
-threads, as the bridge's `Bridge`/`Pump` split already did for translation.
+([#772](https://github.com/wboayue/stable-flight/issues/772)), planned. A `Hub` reads the link,
+writes the flight log, hands every downlink to every service, and steps each in turn on one thread;
+a service does its own I/O without blocking, and a slow job (vision) runs on its own thread behind a
+channel its service polls. A step-polled service on one thread keeps the hub deterministic and its
+tests free of threads, as the bridge's `Bridge`/`Pump` split already did for translation.
 
 * **One active source commands.** Only the active service's `Uplink::Control` (the link
   heartbeat, commands, arm, regime) reaches the flight controller; params, autotune, and
@@ -21,7 +21,7 @@ threads, as the bridge's `Bridge`/`Pump` split already did for translation.
   `GET /events?since=<seq>` on the bridge's HTTP server (polled: the server answers one
   connection at a time, so a held-open stream would block diagnostics), `--json` events on
   stdout, and SIGTERM, which flushes the flight log and sends nothing more, never a disarm: the
-  flight controller's failsafe takes over. Exit 0 on a signal, 1 when it can't start.
+  flight controller's failsafe takes over. Exit codes: the crate README.
 
 A router with one process per job, as `mavlink-router` serves MAVLink clients
 (`Mainloop::route_msg` writes a message to each endpoint whose `Endpoint::accept_msg` has seen
@@ -77,8 +77,11 @@ Tasks talk through typed topics, as ROS nodes do, in process:
   disagree on the type fail to compile; topics looked up by string and downcast at run time were
   rejected for that reason.
 * **Bounded.** Each subscription keeps its latest N messages and drops the oldest past that,
-  counting the drops, which `GET /status` shows per task and topic (ROS 2's keep-last history).
-  A subscriber can also read the latest message alone. Nothing grows without bound.
+  counting the drops, which `GET /status` shows per task and topic, after ROS 2's keep-last
+  history (its semantics in rclcpp, cited in #868 once checked in source). A subscriber can
+  also read the latest message alone. Nothing grows without bound.
+* **Cloned per subscriber.** Each subscriber gets its own copy; a large message (a camera
+  frame, a detection list) travels as an `Arc` so the copy is a reference count.
 * **Delivered next pass.** A message an inline task publishes in one pass reaches inline
   subscribers in the next, so the order tasks were added never changes what they see.
 * **Built in:** the flight controller's downlink, the uplink (through the active-source gate),
@@ -93,8 +96,12 @@ No composition can break these; they live in framework code tasks can't reach:
 * `Uplink::Control` reaches the flight controller only from the active source, and the link
   heartbeat rides with it, so the flight controller's failsafe flies when the active source goes
   quiet.
-* A task that stops, panics, or goes quiet (inline or threaded) reads as not alive; as the active
-  source, its control stops and the failsafe flies. One task's failure never stops the others.
+* A task that panics or goes quiet reads as not alive; as the active source, its control stops
+  and the failsafe flies. The framework catches a task's panic (`catch_unwind`, so the
+  companion's profile unwinds) and stops only that task. A threaded task that stalls stalls
+  only its thread. An inline task that blocks stalls the hub, and with it every task and the
+  heartbeat: the flight controller's failsafe flies. Nothing can enforce that an inline task
+  never blocks, which is why blocking work goes on a thread.
 * Stopping sends the flight controller nothing, never a disarm; the exit codes stay as the crate
   README documents them.
 
@@ -102,11 +109,14 @@ No composition can break these; they live in framework code tasks can't reach:
 
 A pilot without MAVLink still needs the HTTP server, the flight controller's diagnostics, and
 rate-limited error reports, so these move from the bridge into the framework: `http` and its
-`Routes` (each task adds its own), the `/diagnostics/*` routes, and `ErrorReport`. The bridge
-keeps MAVLink translation and its own options, and becomes a crate that depends on the framework
-and exports the `gcs` task. Mission storage, kept today by the host as the bridge's `Missions`,
-becomes a mission task's state; the bridge translates the MAVLink mission protocol to and from
-that task's topics ([#350](https://github.com/wboayue/stable-flight/issues/350)).
+`Routes` (each task adds its own), the `/diagnostics/*` routes, and `ErrorReport`. The bridge keeps
+MAVLink translation and its own options, and becomes a crate that depends on the framework and
+exports the `gcs` task. Mission storage, kept today in the bridge's `MissionList` (or a host's
+`Missions`), becomes a mission task's state; the bridge translates the MAVLink mission protocol to
+and from that task's topics ([#350](https://github.com/wboayue/stable-flight/issues/350)). The
+plan's item type, today `stable-flight-mavlink`'s `MissionItem`, moves to a crate with no MAVLink
+dependency that the mission task and the bridge share, and `stable-flight-mavlink` converts
+`MISSION_ITEM_INT` to and from it: a headless pilot can't depend on `mavlink`.
 
 ### Composing a pilot
 
@@ -135,8 +145,8 @@ Three compositions ship as examples, with the how-to in the pilot README:
 ### Rejected
 
 * **ROS 2 itself:** a DDS middleware and its runtime to talk between tasks in one process, and a
-  C++ toolchain on the companion. Its model, nodes and typed topics with keep-last queues,
-  composed into one process, is what the framework takes.
+  C++ toolchain on the companion (sources cited in #868's investigation). Its model, nodes and
+  typed topics with keep-last queues, composed into one process, is what the framework takes.
 * **An async runtime (tokio):** stepping on one thread keeps tasks deterministic and tested
   without threads, and an async runtime would make every task and dependency async to gain
   little; the companion's I/O is a few sockets and a serial port, polled without blocking.
