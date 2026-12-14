@@ -6,12 +6,14 @@
 [![Documentation](https://docs.rs/stable-flight-pilot/badge.svg)](https://docs.rs/stable-flight-pilot)
 [![Coverage Status](https://coveralls.io/repos/github/wboayue/stable-flight/badge.svg?branch=main)](https://coveralls.io/github/wboayue/stable-flight?branch=main)
 
-The companion computer's one program for a [Stable Flight](https://github.com/wboayue/stable-flight) flight controller. It owns the flight controller's native link ([`stable-flight-link`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-link)), which has one peer, and shares it among the services it hosts: the MAVLink ground-station bridge ([`stable-flight-bridge`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-bridge)) and the mission service, which flies the plan QGC uploads; planners ([#772](https://github.com/wboayue/stable-flight/issues/772)) are planned. An agent starts it from one command, follows it over HTTP or stdout, and stops it with SIGTERM. Design: [`docs/architecture/pilot.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/pilot.md).
+The companion computer's one program for a [Stable Flight](https://github.com/wboayue/stable-flight) flight controller. It owns the flight controller's native link ([`stable-flight-link`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-link)), which has one peer, and shares it among the services it hosts: the MAVLink ground-station bridge ([`stable-flight-bridge`](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-bridge)) and the mission service, which flies the plan QGC or an agent uploads; planners ([#772](https://github.com/wboayue/stable-flight/issues/772)) are planned. An agent starts it from one command, follows it over HTTP or stdout, and stops it with SIGTERM. Design: [`docs/architecture/pilot.md`](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/pilot.md).
 
 ```bash
 just pilot                                  # SITL over UDP, QGC on 127.0.0.1:14550
 just pilot --json --log flight.log          # events on stdout, the downlink saved
 curl -s http://127.0.0.1:14580/status
+curl -s --data-binary @survey.plan http://127.0.0.1:14580/mission   # a QGC plan file
+curl -s -X POST http://127.0.0.1:14580/mission/start                # arms, then flies it
 ```
 
 `just bridge` runs the same program.
@@ -20,13 +22,13 @@ curl -s http://127.0.0.1:14580/status
 
 Each pass, the pilot reads the link, hands every message from the flight controller to its flight log and to every service, steps each service, and sends what they queued. One service at a time is the *active source*: only its `Uplink::Control` (the link heartbeat, commands, arm, and regime) reaches the flight controller; params, autotune, and diagnostics pass from any service. The active source's heartbeat is what keeps the flight controller's link fresh, so when it goes quiet (QGC closed, for the bridge) the flight controller's link failsafe flies.
 
-The bridge, `gcs`, is the default source. The mission service, `mission`, takes control while a mission flies (active or paused, or holding at the end of a plan that doesn't land) and the vehicle is armed, and hands it back to `gcs` once the mission stops, lands, or the vehicle disarms. The hub asks after each service steps, so the ground station taking over gets its own command through in that same pass.
+The bridge, `gcs`, is the default source. The mission service, `mission`, takes control while a mission flies (active or paused, or holding at the end of a plan that doesn't land) and the vehicle is armed, or while an agent's start arms it, and hands it back to `gcs` once the mission stops, lands, or the vehicle disarms. The hub asks after each service steps, so the ground station taking over gets its own command through in that same pass.
 
 ## Missions
 
-QGC uploads a plan to the bridge, which keeps it in the mission service (in memory: a restart clears it). The bridge's README lists the items it takes and how the upload goes. QGC offers no Start Mission for a generic autopilot, so start, pause, and continue are MAVLink Actions: load the bridge's [`qgc/MissionActions.json`](https://github.com/wboayue/stable-flight/blob/main/crates/stable-flight-bridge/qgc/MissionActions.json) (Application Settings, MAVLink Actions, Fly View Actions), arm, then pick "Mission start" from the Fly view's action menu.
+QGC uploads a plan to the bridge, which keeps it in the mission service (in memory: a restart clears it). The bridge's README lists the items it takes and how the upload goes. An agent with no ground station posts a QGC plan file instead (`POST /mission`, [below](#an-agents-mission)). QGC offers no Start Mission for a generic autopilot, so start, pause, and continue are MAVLink Actions: load the bridge's [`qgc/MissionActions.json`](https://github.com/wboayue/stable-flight/blob/main/crates/stable-flight-bridge/qgc/MissionActions.json) (Application Settings, MAVLink Actions, Fly View Actions), arm, then pick "Mission start" from the Fly view's action menu.
 
-A start needs the vehicle armed, a position, home, and the origin (not `--no-origin`): the plan's latitudes and longitudes are placed in the flight controller's local frame around `--origin`, and altitudes above home from the home on its heartbeat. A takeoff at or below home is refused, as is a start past the plan's end; QGC shows why. Each item flies as PX4's `Mission` and ArduPilot's `ModeAuto` step a plan:
+QGC's start needs the vehicle armed (QGC arms it), an agent's arms it; either needs a position, home, and the origin (not `--no-origin`): the plan's latitudes and longitudes are placed in the flight controller's local frame around `--origin`, and altitudes above home from the home on its heartbeat. A takeoff at or below home is refused, as is a start past the plan's end; QGC shows why. Each item flies as PX4's `Mission` and ArduPilot's `ModeAuto` step a plan:
 
 | Item | Flies |
 |---|---|
@@ -43,14 +45,26 @@ After the last item, a plan that doesn't land holds over its last target, keepin
 
 The mission sends the flight controller its target and a link heartbeat every 100 ms, so stopping the pilot mid-mission leaves the vehicle to its link failsafe like any other stop. A flight controller silent for 3 s (the link lost, the pilot still up) stops the mission there; when the link comes back, the flight controller flies from the ground station, and the mission flies again only on a new start.
 
-## Status and events
+### An agent's mission
 
-The bridge's HTTP server (`--http-bind`, `127.0.0.1:14580` by default) answers the pilot's routes beside the param metadata and [diagnostics](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-bridge#diagnostics). Every body is JSON.
+An agent flies a plan over HTTP, with no ground station: it reads where the vehicle is (`GET /status`'s `position`), posts a plan around it as a QGC plan file (`POST /mission`), starts it (`POST /mission/start`), and follows it on `GET /events` or `--json` until the `mission` event says `complete` and `landed` says `true`. Pause, continue, and clear as QGC does.
+
+A plan file is QGC's `.plan` JSON (QGC's `PlanMasterController::saveToJson`): `fileType` `"Plan"` and a `mission` of version 2, whose `items` are `SimpleItem`s, each read as QGC would upload it (`command`, `frame`, and 7 `params`: param1 to param4, latitude, longitude, altitude; `null` for NaN), so the items and frames above are the ones it takes, with the same checks. The planned home, speeds, and vehicle type are ignored. A complex item (a survey, a corridor scan, a landing pattern) is refused, since only QGC expands those, and so are geofence polygons and circles and rally points, which no mission here flies ([#657](https://github.com/wboayue/stable-flight/issues/657)).
+
+A start over HTTP arms a disarmed vehicle first, as ArduCopter's `AUTO_OPTIONS` "Allow Arming" lets a start in Auto arm (`ModeAuto::allows_arming`): the mission takes control at once and sends a link heartbeat, an arm, and a hold where the vehicle sits every 100 ms until the flight controller reports it armed, then flies the plan. Not armed within 5 s (the flight controller refused it), or taken over by the ground station, the mission stops; `GET /status`'s `fc` and the `armed` event show which. QGC's `MAV_CMD_MISSION_START` still needs the vehicle armed: QGC arms it.
+
+## Status, events, and the mission routes
+
+The bridge's HTTP server (`--http-bind`, `127.0.0.1:14580` by default) answers the pilot's routes beside the param metadata and [diagnostics](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-bridge#diagnostics). Every body is JSON, every error `{"error": "<why>"}`, and another method on a route's path is `405`.
 
 | Route | Answers |
 |---|---|
-| `GET /status` | `{"fc": {...} or null, "active_source": "gcs", "mission", or null, "services": [{"name": "gcs", "alive": true}, ...], "mission": {...} or null}`. `fc` is the flight controller's latest heartbeat (`armed`, `mode`, `flight_mode`, `link_ok`, `landed`, `home`), `null` while none has come within 3 s; a service is `alive` while what drives it is (for `gcs`, a ground station heard within 3 s; for `mission`, a mission flying); `mission` is where the mission is (`item`, `total`, `state`, as the `mission` event), `null` before one starts or after a new plan |
+| `GET /status` | `{"fc": {...} or null, "position": {...} or null, "active_source": "gcs", "mission", or null, "services": [{"name": "gcs", "alive": true}, ...], "mission": {...} or null}`. `fc` is the flight controller's latest heartbeat (`armed`, `mode`, `flight_mode`, `link_ok`, `landed`, `home`), `null` while none has come within 3 s; `position` is where its latest state puts the vehicle (`north_m`, `east_m`, `up_m` from its origin, and `latitude_deg`, `longitude_deg`, `altitude_m` above sea level through `--origin`, `null` with `--no-origin`), `null` while the flight controller is gone or has no position; a service is `alive` while what drives it is (for `gcs`, a ground station heard within 3 s; for `mission`, a mission flying); `mission` is where the mission is (`item`, `total`, `state`, as the `mission` event), `null` before one starts or after a new plan |
 | `GET /events?since=<seq>` | `{"events": [...], "next": <seq>, "missed": <n>}`: the events numbered after `since` (0 or absent: every event kept), oldest first; poll again with `next`. The pilot keeps the latest 1024, and `missed` counts those after `since` already dropped. `400` for a `since` that isn't a whole number |
+| `POST /mission` | the body, a QGC plan file, replaces the plan: `{"items": <count>}`. `400` for a plan it can't fly (the item, numbered from 0, and why), `409` while a mission commands the vehicle. Bodies need a `Content-Length` (curl's `--data-binary` sends one), up to 1 MiB |
+| `POST /mission/start?item=<n>` | flies the plan from item `n` (0 when absent), arming a disarmed vehicle first: the mission's `{"item", "total", "state"}`. `400` for an `item` that isn't a whole number; `409` refused, with why (no plan, no home yet, no position, no origin, past the plan's end, a takeoff at or below home) |
+| `POST /mission/pause`, `POST /mission/continue` | pauses (holding where the vehicle is) or continues the mission: its `{"item", "total", "state"}`. `409` with no mission flying |
+| `POST /mission/clear` | empties the plan: `{"items": 0}`. `409` while a mission commands the vehicle |
 
 An event is one JSON object, `{"seq": 1, "time_s": 0.4, "event": "<name>", ...}`, numbered from 1 without gaps, with `time_s` in seconds since the pilot started:
 
@@ -62,7 +76,7 @@ An event is one JSON object, `{"seq": 1, "time_s": 0.4, "event": "<name>", ...}`
 | `mode` | `mode`, `flight_mode` | the control mode or the flight mode changed |
 | `landed` | `landed` | guidance reads the vehicle on the ground, or in the air |
 | `link_failsafe` | `active` | the flight controller stopped hearing the companion and its failsafe flies, or hears it again |
-| `mission` | `item`, `total`, `state` | a mission started, moved to another item, or changed state: `active`, `paused`, `complete` (flew to the plan's end, holding or landed), or `stopped` (the ground station took over, or the vehicle disarmed); `item` counts from 0, as QGC numbers them |
+| `mission` | `item`, `total`, `state` | a mission started, moved to another item, or changed state: `active`, `paused`, `complete` (flew to the plan's end, holding or landed), or `stopped` (the ground station took over, the vehicle disarmed, or a start didn't arm it); `item` counts from 0, as QGC numbers them |
 | `source` | `from`, `to` | the active source changed |
 
 `--json` prints the same events to stdout as they happen, one a line; the log stays on stderr.

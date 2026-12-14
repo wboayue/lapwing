@@ -24,3 +24,8 @@ while a mission flies (or holds at the end of a plan that doesn't land) and the 
 armed, and hands it back when the mission stops, lands, or the ground station takes over; a link
 loss stops it until a new start. `GET /status` and the `mission` event report the item flown and
 its state.
+
+An agent flies a mission with no ground station (#847): `POST /mission` takes a QGC plan file
+(simple items, checked as an upload is), `POST /mission/start?item=<n>` arms a disarmed vehicle
+and flies it (stopping if it isn't armed in 5 s), and `POST /mission/{pause,continue,clear}`;
+`GET /status` reports the vehicle's `position`, local and through `--origin`.

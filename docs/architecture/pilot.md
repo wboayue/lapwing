@@ -19,7 +19,8 @@ translation.
   vehicle flying on another service's heartbeat. A switch is an event.
 * **A service claims control; the default takes it back.** The bridge is the default source; the
   mission service claims control while a mission commands the vehicle (flying, paused, or holding at
-  a plan's end) and the vehicle is armed, after a start the ground station sent. The hub re-picks
+  a plan's end) and the vehicle is armed, after a start the ground station or an agent sent, and
+  while an agent's start arms it. The hub re-picks
   after each service steps, so a ground station taking over (a stick moved on purpose, an offboard
   setpoint, a command) stops the mission and its own command goes out in that pass. A fixed priority
   list was rejected: the mission must yield to a deliberate act, not to QGC's virtual joystick
@@ -29,6 +30,15 @@ translation.
   connection at a time, so a held-open stream would block diagnostics), `--json` events on
   stdout, and SIGTERM, which flushes the flight log and sends nothing more, never a disarm: the
   flight controller's failsafe takes over. Exit codes: the crate README.
+* **An agent flies a mission without a ground station.** `POST /mission` takes QGC's plan file,
+  each item read as the same `MISSION_ITEM_INT` an upload carries, so both paths share one set of
+  checks; `POST /mission/{start,pause,continue,clear}` do what QGC's commands do. With no ground
+  station to arm, an agent's start arms a disarmed vehicle, as ArduCopter's `AUTO_OPTIONS`
+  "Allow Arming" lets a start in Auto (`ModeAuto::allows_arming`): the mission claims control at
+  once, so its heartbeat keeps the link fresh while it asks, and stops if the vehicle isn't armed
+  within 5 s. Separate arm and disarm routes, as MAVSDK's `Action` plugin offers, were rejected:
+  between an arm and a start no source would heartbeat an armed vehicle on the ground, and the
+  flight controller's failsafe would act on it.
 
 A router with one process per job, as `mavlink-router` serves MAVLink clients
 (`Mainloop::route_msg` writes a message to each endpoint whose `Endpoint::accept_msg` has seen
