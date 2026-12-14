@@ -433,6 +433,36 @@ fn a_start_that_arms_disarms_and_stops_unarmed_past_five_seconds() {
 }
 
 #[test]
+fn a_late_arm_after_giving_up_flies_nothing() {
+    let t0 = Instant::now();
+    let ms = Duration::from_millis;
+    let (mut service, mut plan) = mission();
+    disarmed_at(&mut service, [0.0; 3], t0);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start_arming(0, t0).expect("placeable");
+    for s in 1..=5 {
+        service.on_downlink(
+            &heartbeat(false, home_at_origin()),
+            t0 + Duration::from_secs(s),
+        );
+    }
+    let mut to_fc = Vec::new();
+    service.step(t0 + ARM_TIMEOUT + ms(50), &mut to_fc);
+    check!(controls(&to_fc).contains(&Control::Arm(false)), "gave up");
+
+    // An arm the flight controller acted on before the disarm reached it.
+    service.on_downlink(
+        &heartbeat(true, home_at_origin()),
+        t0 + ARM_TIMEOUT + ms(100),
+    );
+    to_fc.clear();
+    service.step(t0 + ARM_TIMEOUT + ms(200), &mut to_fc);
+    check!(to_fc.is_empty(), "no takeoff: the mission gave up");
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
+    check!(!service.claims_control());
+}
+
+#[test]
 fn a_takeover_while_arming_stops_the_arming() {
     let t0 = Instant::now();
     let (mut service, mut plan) = mission();
