@@ -22,6 +22,9 @@ const MAX_REQUEST_HEAD: u64 = 8 * 1024;
 /// Longest request body read, in bytes: a QGC plan of a few thousand items; a longer one is
 /// `413`.
 pub const MAX_REQUEST_BODY: usize = 1024 * 1024;
+/// Most bytes of a refused request's unread body discarded after the reply, so the client reads
+/// the refusal rather than a reset; past it the connection closes anyway.
+const MAX_DRAINED: u64 = 8 * 1024 * 1024;
 
 /// The files a server answers with: URL path → body, all JSON.
 pub(crate) type Files = Vec<(String, Vec<u8>)>;
@@ -156,15 +159,16 @@ fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
     let mut parts = request_line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let (status, body) = if method != "GET" && head.origin {
+    // A refusal before the body is read leaves it unread.
+    let ((status, body), unread) = if method != "GET" && head.origin {
         let why = "a request from a web page (with an Origin header) isn't served";
-        ("403 Forbidden", error_body(why))
+        (("403 Forbidden", error_body(why)), true)
     } else if head.chunked {
         let why = "a body needs a Content-Length; chunked bodies aren't read";
-        ("411 Length Required", error_body(why))
+        (("411 Length Required", error_body(why)), true)
     } else {
         match read_body(&mut reader, head.content_length.as_deref())? {
-            Ok(request_body) => route(method, path, query, &request_body, served),
+            Ok(request_body) => (route(method, path, query, &request_body, served), false),
             Err(refused) => refused,
         }
     };
@@ -177,7 +181,14 @@ fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
         body.len()
     )?;
     stream.write_all(&body)?;
-    stream.flush()
+    stream.flush()?;
+    if unread {
+        // Closing with the body still arriving would reset the connection and lose the reply:
+        // say it's done, then discard what the client still sends, up to a cap.
+        stream.shutdown(std::net::Shutdown::Write)?;
+        io::copy(&mut (&stream).take(MAX_DRAINED), &mut io::sink())?;
+    }
+    Ok(())
 }
 
 /// The request headers the server reads.
@@ -209,21 +220,22 @@ impl Head {
 }
 
 /// Reads the body `content_length` (a `Content-Length` header's value) announces from
-/// `reader`, past the request head: empty without one, or the response refusing it.
+/// `reader`, past the request head: empty without one, or the response refusing it and whether
+/// the body is left unread.
 fn read_body(
     reader: &mut BufReader<io::Take<TcpStream>>,
     content_length: Option<&str>,
-) -> io::Result<Result<Vec<u8>, Response>> {
+) -> io::Result<Result<Vec<u8>, (Response, bool)>> {
     let Some(value) = content_length else {
         return Ok(Ok(Vec::new()));
     };
     let Ok(length) = value.parse::<usize>() else {
         let why = format!("Content-Length {value} is not a number");
-        return Ok(Err(("400 Bad Request", error_body(&why))));
+        return Ok(Err((("400 Bad Request", error_body(&why)), true)));
     };
     if length > MAX_REQUEST_BODY {
         let why = format!("a body of {length} bytes is past the {MAX_REQUEST_BODY} this takes");
-        return Ok(Err(("413 Content Too Large", error_body(&why))));
+        return Ok(Err((("413 Content Too Large", error_body(&why)), true)));
     }
     // Part of the body may already sit in the reader's buffer, read with the head; let the
     // stream give only the rest.
@@ -235,7 +247,7 @@ fn read_body(
         Ok(()) => Ok(Ok(body)),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
             let why = format!("the body ended before its Content-Length of {length} bytes");
-            Ok(Err(("400 Bad Request", error_body(&why))))
+            Ok(Err((("400 Bad Request", error_body(&why)), false)))
         }
         Err(e) => Err(e),
     }

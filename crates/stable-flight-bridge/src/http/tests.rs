@@ -379,3 +379,49 @@ fn refuses_web_pages_chunked_bodies_and_short_ones() {
         check!(response.ends_with(body), "{case}: {response}");
     }
 }
+
+#[test]
+fn a_refused_body_still_arriving_gets_the_refusal_not_a_reset() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    serve(listener, Vec::new(), None, Some(Box::new(Echo))).expect("spawns");
+    let body = "z".repeat(300 * 1024);
+    // (case, head, expected status line)
+    let cases = [
+        (
+            "from a web page",
+            format!(
+                "POST /echo HTTP/1.1\r\nOrigin: http://evil.example\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            ),
+            "HTTP/1.1 403 Forbidden",
+        ),
+        (
+            "chunked",
+            "POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n".to_owned(),
+            "HTTP/1.1 411 Length Required",
+        ),
+        (
+            "past the cap",
+            format!(
+                "POST /echo HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+                MAX_REQUEST_BODY + 1
+            ),
+            "HTTP/1.1 413 Content Too Large",
+        ),
+    ];
+    for (case, head, status) in cases {
+        let mut stream = TcpStream::connect(&addr).expect("connects");
+        // Head and body together: the body sits unread when the server refuses on the head.
+        stream
+            .write_all(format!("{head}{body}").as_bytes())
+            .expect("sends");
+        // Long enough for the server to answer and close before the client reads.
+        thread::sleep(Duration::from_millis(200));
+        let _ = stream.shutdown(std::net::Shutdown::Write);
+        let mut response = String::new();
+        let read = stream.read_to_string(&mut response);
+        check!(read.is_ok(), "{case}: the reply, not a reset: {read:?}");
+        check!(response.starts_with(status), "{case}: {response}");
+    }
+}
