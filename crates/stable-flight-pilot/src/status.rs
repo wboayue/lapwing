@@ -61,7 +61,7 @@ pub struct Shared {
 /// use stable_flight_pilot::status::{Api, Shared};
 ///
 /// let api = Api(Arc::new(Mutex::new(Shared::default())));
-/// let (status, body) = api.route("GET", "/status", "").expect("a pilot route");
+/// let (status, body) = api.route("GET", "/status", "", b"").expect("a pilot route");
 /// assert_eq!(status, "200 OK");
 /// assert_eq!(body, br#"{"fc":null,"active_source":null,"services":[],"mission":null}"#);
 /// ```
@@ -77,7 +77,7 @@ impl Api {
 }
 
 impl Routes for Api {
-    fn route(&self, method: &str, path: &str, query: &str) -> Option<Response> {
+    fn route(&self, method: &str, path: &str, query: &str, _body: &[u8]) -> Option<Response> {
         let response = match path {
             "/status" if method == "GET" => json(&self.shared().status),
             "/events" if method == "GET" => match since(query) {
