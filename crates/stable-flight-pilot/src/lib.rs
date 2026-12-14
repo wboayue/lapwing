@@ -8,6 +8,7 @@
 //! - [`Hub`]: the link, the flight log, and the services, one pass at a time.
 //! - [`Service`]: what the hub hosts.
 //! - [`MissionService`]: flies the plan a ground station uploads ([`MissionPlan`]).
+//! - [`plan`]: a QGC plan file read into a mission, for `POST /mission`.
 //! - [`fc`]: the flight controller as its heartbeat shows it; [`events`] and [`status`]: what
 //!   an agent reads (`GET /status`, `GET /events`, `--json`).
 //! - [`run`]: the program.
@@ -18,6 +19,7 @@ mod hub;
 mod idle;
 mod link;
 mod mission;
+pub mod plan;
 pub mod run;
 mod service;
 pub mod status;

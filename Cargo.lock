@@ -1560,6 +1560,7 @@ dependencies = [
  "clap",
  "env_logger",
  "log",
+ "num-traits",
  "serde",
  "serde_json",
  "serialport",
