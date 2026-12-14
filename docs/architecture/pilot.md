@@ -128,8 +128,8 @@ no special role. A pilot without it still has to do what QGC does today:
   controller in its link failsafe: safe, but it can't fly. A headless pilot makes another task
   active, typically a mission task an agent drives over HTTP.
 * **Params and autotune over HTTP.** In the pilot today they reach the flight controller only
-  through QGC. The framework serves them as routes of its own (read and set a param, start and stop an
-  autotune, its report), sending the link's param and autotune requests, which pass the
+  through QGC. The framework serves them as routes of its own (read and set a param, start and
+  stop an autotune, its report), sending the link's param and autotune requests, which pass the
   active-source gate from any task.
 * **The arm policy names no source.** Whether the link may arm the vehicle is the flight
   controller's call, the same whichever task sends the arm. Today the link arms from disarmed
