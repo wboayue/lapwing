@@ -50,12 +50,12 @@ flowchart LR
     subgraph companion ["Companion computer: stable-flight-pilot"]
         hub["Hub<br/>owns the link,<br/>one active source"]
         bridge["Bridge service<br/>MAVLink translation"]
-        mission["Mission service (planned)<br/>plans, sequencing, replanning"]
+        mission["Mission service<br/>sequencing<br/>(replanning planned)"]
         hub <--> bridge
-        hub -.-> mission
+        hub <--> mission
     end
     fclink <-->|"native link<br/>UDP"| hub
-    bridge -.->|"plans from QGC"| mission
+    bridge -->|"plans, start, pause<br/>from QGC"| mission
     bridge <-->|"MAVLink v2<br/>UDP 14550"| gcs["QGroundControl<br/>or offboard app"]
 ```
 
