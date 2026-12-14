@@ -320,3 +320,62 @@ fn hands_host_routes_the_body_its_content_length_says() {
         check!(response.ends_with(&body), "{case}");
     }
 }
+
+/// Sends `request`, then closes the sending half, and returns the whole response.
+fn exchange_half_closed(addr: &str, request: &str) -> String {
+    let mut stream = TcpStream::connect(addr).expect("connects");
+    stream.write_all(request.as_bytes()).expect("sends");
+    stream
+        .shutdown(std::net::Shutdown::Write)
+        .expect("half-closes");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("reads to close");
+    response
+}
+
+#[test]
+fn refuses_web_pages_chunked_bodies_and_short_ones() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    serve(listener, Vec::new(), None, Some(Box::new(Echo))).expect("spawns");
+    // (case, request, expected status line, expected body)
+    let cases = [
+        (
+            "a POST from a web page",
+            "POST /echo HTTP/1.1\r\nOrigin: http://evil.example\r\nContent-Length: 2\r\n\r\nhi",
+            "HTTP/1.1 403 Forbidden",
+            r#"{"error":"a request from a web page (with an Origin header) isn't served"}"#,
+        ),
+        (
+            "a GET from a web page, whose answer the browser keeps from the page",
+            "GET /echo HTTP/1.1\r\norigin: http://evil.example\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            "GET ",
+        ),
+        (
+            "a chunked body",
+            "POST /echo HTTP/1.1\r\nTransfer-Encoding: Chunked\r\n\r\n2\r\nhi\r\n0\r\n\r\n",
+            "HTTP/1.1 411 Length Required",
+            r#"{"error":"a body needs a Content-Length; chunked bodies aren't read"}"#,
+        ),
+        (
+            "a body shorter than its length",
+            "POST /echo HTTP/1.1\r\nContent-Length: 10\r\n\r\nhi",
+            "HTTP/1.1 400 Bad Request",
+            r#"{"error":"the body ended before its Content-Length of 10 bytes"}"#,
+        ),
+        (
+            "a header line without a colon, ignored",
+            "POST /echo HTTP/1.1\r\nnonsense\r\nContent-Length: 2\r\n\r\nhi",
+            "HTTP/1.1 200 OK",
+            "POST hi",
+        ),
+    ];
+    for (case, request, status, body) in cases {
+        let response = exchange_half_closed(&addr, request);
+        check!(response.starts_with(status), "{case}: {response}");
+        check!(response.ends_with(body), "{case}: {response}");
+    }
+}
