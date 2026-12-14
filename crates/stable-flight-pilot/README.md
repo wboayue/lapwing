@@ -55,7 +55,7 @@ A start over HTTP arms a disarmed vehicle first, as ArduCopter's `AUTO_OPTIONS` 
 
 ## Status, events, and the mission routes
 
-The bridge's HTTP server (`--http-bind`, `127.0.0.1:14580` by default) answers the pilot's routes beside the param metadata and [diagnostics](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-bridge#diagnostics). Every body is JSON, every error `{"error": "<why>"}`, and another method on a route's path is `405`.
+The bridge's HTTP server (`--http-bind`, `127.0.0.1:14580` by default) answers the pilot's routes beside the param metadata and [diagnostics](https://github.com/wboayue/stable-flight/tree/main/crates/stable-flight-bridge#diagnostics). Every body is JSON, every error `{"error": "<why>"}`, and another method on a route's path is `405`. A `POST` carrying an `Origin` header is `403`, so a web page open in a browser on the companion can't start a mission; curl and scripts send none.
 
 | Route | Answers |
 |---|---|

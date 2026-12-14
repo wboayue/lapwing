@@ -95,8 +95,11 @@ pub trait Routes: Send + 'static {
 ///   controller doesn't reply in time. Serving one connection at a time keeps one request in
 ///   flight from here.
 /// - `routes`, the host's, answer before any of these, with the request's body: as many bytes
-///   as its `Content-Length` says, `400` for one that isn't a number, `413` past
-///   [`MAX_REQUEST_BODY`]. Chunked bodies aren't read.
+///   as its `Content-Length` says, `400` for one that isn't a number or a body cut short, `413`
+///   past [`MAX_REQUEST_BODY`], and `411` for a chunked body, which isn't read.
+/// - A request other than `GET` with an `Origin` header is `403`: a browser sends one, and a
+///   web page must not reboot the flight controller or start a mission. QGC and agents
+///   (curl, scripts) send none.
 /// - Any other path is `404`, and a listed path with another method `405`.
 ///
 /// Every error's body is `{"error": "<why>"}`.
@@ -144,22 +147,26 @@ fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
     reader.read_line(&mut request_line)?;
     // Drain the headers, up to the blank line, so the client sees its request consumed.
     let mut header = String::new();
-    let mut content_length = None;
+    let mut head = Head::default();
     while reader.read_line(&mut header)? > 0 && header.trim_end() != "" {
-        if let Some((name, value)) = header.split_once(':')
-            && name.trim().eq_ignore_ascii_case("content-length")
-        {
-            content_length = Some(value.trim().to_owned());
-        }
+        head.read(&header);
         header.clear();
     }
 
     let mut parts = request_line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let (status, body) = match read_body(&mut reader, content_length.as_deref())? {
-        Ok(request_body) => route(method, path, query, &request_body, served),
-        Err(refused) => refused,
+    let (status, body) = if method != "GET" && head.origin {
+        let why = "a request from a web page (with an Origin header) isn't served";
+        ("403 Forbidden", error_body(why))
+    } else if head.chunked {
+        let why = "a body needs a Content-Length; chunked bodies aren't read";
+        ("411 Length Required", error_body(why))
+    } else {
+        match read_body(&mut reader, head.content_length.as_deref())? {
+            Ok(request_body) => route(method, path, query, &request_body, served),
+            Err(refused) => refused,
+        }
     };
     debug!("HTTP {method} {path}: {status}");
 
@@ -171,6 +178,34 @@ fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
     )?;
     stream.write_all(&body)?;
     stream.flush()
+}
+
+/// The request headers the server reads.
+#[derive(Debug, Default)]
+struct Head {
+    /// `Content-Length`'s value.
+    content_length: Option<String>,
+    /// An `Origin` header came: a browser sent the request.
+    origin: bool,
+    /// `Transfer-Encoding` names `chunked`.
+    chunked: bool,
+}
+
+impl Head {
+    /// Notes `line`, one header, if it is one of these.
+    fn read(&mut self, line: &str) {
+        let Some((name, value)) = line.split_once(':') else {
+            return;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if name.eq_ignore_ascii_case("content-length") {
+            self.content_length = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("origin") {
+            self.origin = true;
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            self.chunked = value.to_ascii_lowercase().contains("chunked");
+        }
+    }
 }
 
 /// Reads the body `content_length` (a `Content-Length` header's value) announces from
@@ -196,8 +231,14 @@ fn read_body(
     let rest = u64::try_from(length.saturating_sub(buffered)).unwrap_or(u64::MAX);
     reader.get_mut().set_limit(rest);
     let mut body = vec![0; length];
-    reader.read_exact(&mut body)?;
-    Ok(Ok(body))
+    match reader.read_exact(&mut body) {
+        Ok(()) => Ok(Ok(body)),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            let why = format!("the body ended before its Content-Length of {length} bytes");
+            Ok(Err(("400 Bad Request", error_body(&why))))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// The status line and body for `method` on `path`, with `query` after its `?` and the

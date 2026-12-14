@@ -27,7 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `start`), `Pump` (the ground station's I/O, handed the flight controller's messages by its
   host), `BridgeConfig`, and `http::Routes` for a host's own HTTP routes, which see the query
   string apart from the path and the request's body (by `Content-Length`, up to 1 MiB; `413`
-  past it).
+  past it, `411` for a chunked one).
+- The HTTP server refuses any request but `GET` that carries an `Origin` header (`403`), so a web
+  page open in a browser can't reboot the flight controller or start a host's mission.
 - An autotune start a flight controller refuses for want of a probe buffer shows as
   "AutoTune: not started: no probe buffer" (#828).
 - `GET /diagnostics/raw-sensors` (#132): the flight controller's sensors before calibration, for
