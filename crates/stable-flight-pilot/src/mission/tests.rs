@@ -319,6 +319,9 @@ fn stops_when_the_flight_controller_goes_quiet_until_a_new_start() {
     let mut to_fc = Vec::new();
     service.step(t0 + Duration::from_millis(2900), &mut to_fc);
     check!(!to_fc.is_empty(), "heard within the timeout");
+    to_fc.clear();
+    service.step(t0 + DEFAULT_FC_TIMEOUT, &mut to_fc);
+    check!(!to_fc.is_empty(), "quiet only past the timeout");
 
     to_fc.clear();
     service.step(t0 + Duration::from_millis(3100), &mut to_fc);

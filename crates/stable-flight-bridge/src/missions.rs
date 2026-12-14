@@ -47,7 +47,8 @@ pub trait Missions: fmt::Debug + Send {
     ///
     /// # Errors
     ///
-    /// [`MissionBusy`] if the plan can't change now (a mission flies it); the plan stays.
+    /// [`MissionBusy`] if the plan can't change now (a mission commands the vehicle: flying, paused, or holding at
+    /// its end); the plan stays.
     fn replace(&mut self, items: Vec<MissionItem>) -> Result<(), MissionBusy>;
 
     /// The plan, first item first.
@@ -136,9 +137,9 @@ impl MissionState {
     }
 }
 
-/// [`Missions::replace`] refused: the plan can't change while a mission flies it.
+/// [`Missions::replace`] refused: the plan can't change while a mission commands the vehicle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("the plan can't change while a mission flies it")]
+#[error("the plan can't change while a mission commands the vehicle")]
 pub struct MissionBusy;
 
 /// A plan kept in memory and never busy: what a bridge keeps when its host gives it no

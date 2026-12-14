@@ -54,9 +54,9 @@ Code comments and docs link here instead of redefining a term.
   flight controller flies and keeps the vehicle safe without it
   ([design principles](../architecture.md#design-principles)).
 - **Active source:** the one companion service (the ground-station bridge by default, the
-  mission service while a mission flies, later a planner) whose commands, arm and regime
-  requests, and link heartbeat reach the flight controller; the others' are dropped, so one
-  source flies the vehicle and only its going quiet starts the link failsafe
+  mission service while a mission commands the vehicle, later a planner) whose commands, arm and
+  regime requests, and link heartbeat reach the flight controller; the others' are dropped, so
+  one source flies the vehicle and only its going quiet starts the link failsafe
   ([pilot](architecture/pilot.md#pilot)).
 - **Takeover:** the ground station taking control back from a mission by a deliberate act: a
   stick moved fast (PX4's `MAN_OVERRIDE_SPD`), an offboard setpoint, or an arm, land, or
