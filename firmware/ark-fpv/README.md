@@ -146,7 +146,9 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    north, east, south, and west within 15° of a phone compass.
 6. Bus recovery, on a `just fw-flash link-native,bench-bus-stall` build: 15 s after boot,
    `just fc-diag health` shows Baro and Mag back near 50 Hz with 1 slip each (a restart), a
-   longest run near 10 000 µs (the timed-out read), and `I2c(2)` and `I2c(4)` with 1 error each.
+   longest run near 10 000 µs (the timed-out read), `I2c(2)` and `I2c(4)` with 1 error each,
+   and Mag's reads within a few of Baro's (a restart that failed its first start lags by 50, its
+   1 s retry).
    Reflash the default build after.
 
 ### Magnetometer calibration
