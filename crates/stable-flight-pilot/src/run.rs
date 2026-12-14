@@ -43,7 +43,8 @@ pub const EXIT_FORCED: u8 = 3;
 #[derive(Debug, Parser)]
 #[command(
     version,
-    after_help = "Routes: GET /status, GET /events?since=<seq>, /diagnostics/* on --http-bind.\n\
+    after_help = "Routes: GET /status, GET /events?since=<seq>, POST /mission (a QGC plan file), \
+                  POST /mission/{start,pause,continue,clear}, /diagnostics/* on --http-bind.\n\
                   Exit status: 0 stopped by SIGTERM or SIGINT (the vehicle left to its link \
                   failsafe), 1 couldn't start, 2 a malformed command line, 3 a second signal \
                   stopped it at once."

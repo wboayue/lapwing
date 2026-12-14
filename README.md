@@ -21,7 +21,7 @@ It flies in simulation today (RealFlight, X-Plane); real hardware is next.
 
 ## Overview
 
-The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. On the companion, the bridge streams targets from QGroundControl and `link_pilot` from a script; the pilot's mission service flies a plan uploaded from QGroundControl; replanning it from camera, lidar, and ADS-B data is planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
+The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. On the companion, the bridge streams targets from QGroundControl and `link_pilot` from a script; the pilot's mission service flies a plan uploaded from QGroundControl or posted over HTTP by an agent with no ground station; replanning it from camera, lidar, and ADS-B data is planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
 
 **Status:** the [ARK FPV firmware](firmware/ark-fpv) is a stub that reads no sensors and drives no motors. The [test models](#test-models) fly from:
 
@@ -36,7 +36,7 @@ The flight controller stabilizes the vehicle and guides it to the targets it is 
 
 ## How It Fits Together
 
-A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the pilot (`stable-flight-pilot`) owns that native link and hosts services on it: the bridge turns it into MAVLink for a ground station, and the mission service keeps the ground station's plan and streams its targets over it.
+A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the pilot (`stable-flight-pilot`) owns that native link and hosts services on it: the bridge turns it into MAVLink for a ground station, and the mission service keeps the plan, from the ground station or an agent, and streams its targets over it.
 
 ```mermaid
 flowchart LR
@@ -57,6 +57,7 @@ flowchart LR
     fclink <-->|"native link<br/>UDP"| hub
     bridge -->|"plans, start, pause<br/>from QGC"| mission
     bridge <-->|"MAVLink v2<br/>UDP 14550"| gcs["QGroundControl<br/>or offboard app"]
+    agent["Agent"] -->|"HTTP: .plan, start,<br/>status, events"| mission
 ```
 
 `link_pilot` can take the pilot's place for scripted link flights. On a board, sensor and ESC drivers take RealFlight's place, and the link runs over USB (built for the ARK FPV, its bench check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)) or a UART (planned).
@@ -70,7 +71,7 @@ The repository is a Cargo workspace:
 | [`stable-flight`](crates/stable-flight) | Flight-control core: pipeline traits, guidance and cascaded-PID stabilizers for copters, planes, tailsitters, and quadplanes, mixers, and `FlightLoop` (one control tick). `no_std`, with no simulator or I/O dependencies |
 | [`stable-flight-link`](crates/stable-flight-link) | Wire protocol between the flight controller and a companion computer: `Uplink`/`Downlink` messages, versioned COBS frames, and the byte-level `Link` trait. `no_std` |
 | [`stable-flight-mavlink`](crates/stable-flight-mavlink) | MAVLink message builders for the bridge: pure functions from core values to MAVLink payloads |
-| [`stable-flight-pilot`](crates/stable-flight-pilot) | The companion computer's program: owns the flight controller's link, hosts services on it (the MAVLink bridge and the mission service; planners planned), one commanding at a time; `GET /status`, `GET /events`, and `--json` events for agents |
+| [`stable-flight-pilot`](crates/stable-flight-pilot) | The companion computer's program: owns the flight controller's link, hosts services on it (the MAVLink bridge and the mission service; planners planned), one commanding at a time; for agents, `GET /status`, `GET /events`, `--json` events, and missions from a QGC plan file (`POST /mission`) |
 | [`stable-flight-bridge`](crates/stable-flight-bridge) | The pilot's ground-station service, a library translating the native link to MAVLink for ground stations (QGC): params, state, arming, joystick and offboard setpoints, land, copter autotune, VTOL state and transitions |
 | [`stable-flight-sitl`](crates/stable-flight-sitl) | Simulator-independent software-in-the-loop harness: commanders, the real-time `RealTimeRunner` + `ShutdownSignal`, and the per-tick `CsvRecorder` |
 | [`stable-flight-sitl-realflight`](crates/stable-flight-sitl-realflight) | RealFlight backend: `RealFlightVehicle`, tuned `airframes`, and the RealFlight examples |
