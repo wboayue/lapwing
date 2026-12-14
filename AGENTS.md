@@ -406,7 +406,7 @@ file takes the level of its row; a new file takes its module's.
   - `.github/` templates: what an issue or PR must include;
   - `architecture.md`: design principles, crate boundaries, dependency rules, the input
     policy, and a few lines per subsystem linking its doc;
-  - `docs/architecture/`: one doc per subsystem (flight loop, config, flight regimes, link,
+  - `docs/architecture/`: one doc per subsystem (flight loop, config, flight regimes, link, pilot,
     simulators, autotune, verification): its design, the rationale for its contracts, and
     rejected alternatives;
   - `docs/glossary.md`: control and airframe terms, one definition each;

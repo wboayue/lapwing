@@ -56,7 +56,7 @@ Code comments and docs link here instead of redefining a term.
 - **Active source:** the one companion service (the ground-station bridge, later a mission or
   planner) whose commands, arm and regime requests, and link heartbeat reach the flight
   controller; the others' are dropped, so one source flies the vehicle and only its going quiet
-  starts the link failsafe ([the companion's program](architecture/link.md#the-companions-program)).
+  starts the link failsafe ([pilot](architecture/pilot.md#pilot)).
 - **Target horizon:** the targets the flight controller is flying toward: the current one and
   the next, so plane legs can turn before a waypoint. The companion replaces it as the mission
   advances (planned, [#658](https://github.com/wboayue/stable-flight/issues/658)).

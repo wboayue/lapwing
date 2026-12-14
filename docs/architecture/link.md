@@ -53,35 +53,9 @@ than an SPSC one, and waiting a poll loses nothing. `LinkPublisher` is the
 
 ### The companion's program
 
-The link has one peer, so one companion program owns it: `stable-flight-pilot`. It hosts every
-companion job on the link as a `Service` in one process: the MAVLink bridge today, the mission
-service ([#350](https://github.com/wboayue/stable-flight/issues/350)) and planners
-([#772](https://github.com/wboayue/stable-flight/issues/772)), planned. A `Hub` reads the link, writes the flight log, hands
-every downlink to every service, and steps each in turn on one thread; a service does its own
-I/O without blocking, and a slow job (vision) runs on its own thread behind a channel its service
-polls. A step-polled service on one thread keeps the hub deterministic and its tests free of
-threads, as the bridge's `Bridge`/`Pump` split already did for translation.
-
-* **One active source commands.** Only the active service's `Uplink::Control` (the link
-  heartbeat, commands, arm, regime) reaches the flight controller; params, autotune, and
-  diagnostics pass from any. The heartbeat rides with the control on purpose: the flight
-  controller's link stays fresh only while the source flying it is alive, so a quiet source
-  (QGC closed, a mission service stopped) ends in the flight controller's failsafe, not in a
-  vehicle flying on another service's heartbeat. A switch is an event.
-* **An agent drives it unattended.** One command (`just pilot`), `GET /status` and
-  `GET /events?since=<seq>` on the bridge's HTTP server (polled: the server answers one
-  connection at a time, so a held-open stream would block diagnostics), `--json` events on
-  stdout, and SIGTERM, which flushes the flight log and sends nothing more, never a disarm: the
-  flight controller's failsafe takes over. Exit 0 on a signal, 1 when it can't start.
-
-A router with one process per job, as `mavlink-router` serves MAVLink clients
-(`Mainloop::route_msg` writes a message to each endpoint whose `Endpoint::accept_msg` has seen
-its target system and component) and Rpanion-server runs its logger and video beside it, was
-rejected: routing needs addresses in every message, which the native link doesn't carry, and
-command ownership split across processes needs a protocol of its own. One process hosting
-services, as MAVSDK's `mavsdk_server` hosts its plugins (`GrpcServer::run` registers each
-plugin's service over one `Mavsdk` connection), needs neither; a later process that wants the
-vehicle talks to the pilot's HTTP routes.
+The link has one peer, so one companion program owns it: the pilot, which hosts every companion
+job on the link in one process, one job at a time commanding the vehicle. Its design, and the
+framework for composing pilots: [`pilot.md`](pilot.md).
 
 ### The bridge
 

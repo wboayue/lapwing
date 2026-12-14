@@ -112,8 +112,10 @@ Solid arrows are dependencies, dashed ones dev-dependencies (examples and tests)
   onboard MAVLink option ([#156](https://github.com/wboayue/stable-flight/issues/156)).
 * **`stable-flight-pilot`**: the companion's one program: owns the native link and hosts
   services on it, the bridge among them, one commanding at a time
-  ([the companion's program](docs/architecture/link.md#the-companions-program)). Never depends on
-  the sitl harness, so it runs the same against SITL and a board.
+  ([pilot](docs/architecture/pilot.md#pilot)). Never depends on the sitl harness, so it runs
+  the same against SITL and a board. Planned: a framework that operators compose their own
+  pilots from, with or without the bridge, `just pilot` one composition
+  ([#868](https://github.com/wboayue/stable-flight/issues/868)).
 * **`stable-flight-bridge`**: the library that translates the native link to MAVLink, the
   pilot's ground-station service.
 * **`stable-flight-sitl`**: the simulator-independent harness: joystick and scripted
@@ -219,7 +221,7 @@ pilot, owns the link (it has one peer) and hosts services on it in one process, 
 bridge, one such service, translates to MAVLink and never decides. A companion asks for a health report, the crash report, or a reboot; core
 computes the sensor rows and arm blockers, the link's report adds what the host owns (task,
 bus, and link counters). The bridge serves the requests as HTTP routes, which `fc_diag` reads.
-Details: [`link.md`](docs/architecture/link.md).
+Details: [`link.md`](docs/architecture/link.md); the pilot: [`pilot.md`](docs/architecture/pilot.md).
 
 ## Link Failsafe
 
