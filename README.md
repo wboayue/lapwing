@@ -27,12 +27,12 @@ The flight controller stabilizes the vehicle and guides it to the targets it is 
 
 | Aircraft | Simulator | Joystick | Waypoint script | QGroundControl (through the bridge) |
 |---|---|---|---|---|
-| QuadCopterX quadcopter | RealFlight | Yes, or a Spektrum transmitter | Yes | Yes, autotune included |
+| QuadCopterX quadcopter | RealFlight | Yes, or a Spektrum transmitter | Yes | Yes, autotune and missions included |
 | eXplora tailsitter | RealFlight | Hover, and stabilized plane flight with transitions both ways | Hover, or a mission with transitions, plane waypoint navigation, and aerobatics (doublets, rolls, loops) | Yes, transitions from the transition button |
 | Titan Cobra quadplane | RealFlight | No | Hover, copter legs with forward thrust, and a plane lap with transitions both ways | No |
 | Alia 250 eVTOL | X-Plane 12 | Hover | Transitions and plane legs | Hover |
 
-**Planned:** the companion's mission service, flying a QGroundControl plan in X-Plane ([mission-demo](https://github.com/wboayue/stable-flight/milestone/7)); the first board ([ark-fpv](https://github.com/wboayue/stable-flight/milestone/3)); and, for autonomy, a target horizon ([#658](https://github.com/wboayue/stable-flight/issues/658)), a flight envelope, arm checks, and return to launch on the flight controller ([#657](https://github.com/wboayue/stable-flight/issues/657), [#136](https://github.com/wboayue/stable-flight/issues/136), [#468](https://github.com/wboayue/stable-flight/issues/468)), and companion measurements and timestamps for perception ([#656](https://github.com/wboayue/stable-flight/issues/656), [#655](https://github.com/wboayue/stable-flight/issues/655)).
+**Planned:** a QGroundControl mission flown in X-Plane ([mission-demo](https://github.com/wboayue/stable-flight/milestone/7)); the first board ([ark-fpv](https://github.com/wboayue/stable-flight/milestone/3)); and, for autonomy, a target horizon ([#658](https://github.com/wboayue/stable-flight/issues/658)), a flight envelope, arm checks, and return to launch on the flight controller ([#657](https://github.com/wboayue/stable-flight/issues/657), [#136](https://github.com/wboayue/stable-flight/issues/136), [#468](https://github.com/wboayue/stable-flight/issues/468)), and companion measurements and timestamps for perception ([#656](https://github.com/wboayue/stable-flight/issues/656), [#655](https://github.com/wboayue/stable-flight/issues/655)).
 
 ## How It Fits Together
 
@@ -70,7 +70,7 @@ The repository is a Cargo workspace:
 | [`stable-flight`](crates/stable-flight) | Flight-control core: pipeline traits, guidance and cascaded-PID stabilizers for copters, planes, tailsitters, and quadplanes, mixers, and `FlightLoop` (one control tick). `no_std`, with no simulator or I/O dependencies |
 | [`stable-flight-link`](crates/stable-flight-link) | Wire protocol between the flight controller and a companion computer: `Uplink`/`Downlink` messages, versioned COBS frames, and the byte-level `Link` trait. `no_std` |
 | [`stable-flight-mavlink`](crates/stable-flight-mavlink) | MAVLink message builders for the bridge: pure functions from core values to MAVLink payloads |
-| [`stable-flight-pilot`](crates/stable-flight-pilot) | The companion computer's program: owns the flight controller's link, hosts services on it (the MAVLink bridge today; missions planned), one commanding at a time; `GET /status`, `GET /events`, and `--json` events for agents |
+| [`stable-flight-pilot`](crates/stable-flight-pilot) | The companion computer's program: owns the flight controller's link, hosts services on it (the MAVLink bridge and the mission service; planners planned), one commanding at a time; `GET /status`, `GET /events`, and `--json` events for agents |
 | [`stable-flight-bridge`](crates/stable-flight-bridge) | The pilot's ground-station service, a library translating the native link to MAVLink for ground stations (QGC): params, state, arming, joystick and offboard setpoints, land, copter autotune, VTOL state and transitions |
 | [`stable-flight-sitl`](crates/stable-flight-sitl) | Simulator-independent software-in-the-loop harness: commanders, the real-time `RealTimeRunner` + `ShutdownSignal`, and the per-tick `CsvRecorder` |
 | [`stable-flight-sitl-realflight`](crates/stable-flight-sitl-realflight) | RealFlight backend: `RealFlightVehicle`, tuned `airframes`, and the RealFlight examples |
