@@ -395,8 +395,9 @@ fn a_start_that_arms_stays_put_until_armed_then_flies() {
 }
 
 #[test]
-fn a_start_that_arms_stops_the_mission_unarmed_past_five_seconds() {
+fn a_start_that_arms_disarms_and_stops_unarmed_past_five_seconds() {
     let t0 = Instant::now();
+    let ms = Duration::from_millis;
     let (mut service, mut plan) = mission();
     disarmed_at(&mut service, [0.0; 3], t0);
     plan.replace(vec![takeoff(10.0)]).expect("not flying");
@@ -414,8 +415,17 @@ fn a_start_that_arms_stops_the_mission_unarmed_past_five_seconds() {
         "still arming at the timeout"
     );
 
+    // Past it, 50 ms after the last order: the disarm goes out at once, while still in control,
+    // so an arm the flight controller acts on late can't leave the vehicle armed.
     to_fc.clear();
-    service.step(t0 + ARM_TIMEOUT + Duration::from_millis(100), &mut to_fc);
+    service.step(t0 + ARM_TIMEOUT + ms(50), &mut to_fc);
+    assert!(
+        let [Control::Heartbeat, Control::Arm(false), Control::Command(_)] = &controls(&to_fc)[..]
+    );
+    check!(service.claims_control(), "in control for the disarm's pass");
+
+    to_fc.clear();
+    service.step(t0 + ARM_TIMEOUT + ms(200), &mut to_fc);
     check!(to_fc.is_empty());
     check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
     check!(!service.claims_control());
