@@ -78,8 +78,9 @@ Tasks talk through typed topics, as ROS nodes do, in process:
   rejected for that reason.
 * **Bounded.** Each subscription keeps its latest N messages and drops the oldest past that,
   counting the drops, which `GET /status` shows per task and topic, after ROS 2's keep-last
-  history (its semantics in rclcpp, cited in #868 once checked in source). A subscriber can
-  also read the latest message alone. Nothing grows without bound.
+  history (its semantics in rclcpp, cited in
+  [#868](https://github.com/wboayue/stable-flight/issues/868) once checked in source). A
+  subscriber can also read the latest message alone. Nothing grows without bound.
 * **Cloned per subscriber.** Each subscriber gets its own copy; a large message (a camera
   frame, a detection list) travels as an `Arc` so the copy is a reference count.
 * **Delivered next pass.** A message an inline task publishes in one pass reaches inline
@@ -96,12 +97,12 @@ No composition can break these; they live in framework code tasks can't reach:
 * `Uplink::Control` reaches the flight controller only from the active source, and the link
   heartbeat rides with it, so the flight controller's failsafe flies when the active source goes
   quiet.
-* A task that panics or goes quiet reads as not alive; as the active source, its control stops
-  and the failsafe flies. The framework catches a task's panic (`catch_unwind`, so the
-  companion's profile unwinds) and stops only that task. A threaded task that stalls stalls
+* A task that panics or goes quiet reads as not alive; as the active source, its control stops and
+  the failsafe flies. The framework catches a task's panic (`catch_unwind`; the companion's build
+  profile must unwind, not abort) and stops only that task. A threaded task that stalls stalls
   only its thread. An inline task that blocks stalls the hub, and with it every task and the
-  heartbeat: the flight controller's failsafe flies. Nothing can enforce that an inline task
-  never blocks, which is why blocking work goes on a thread.
+  heartbeat: the flight controller's failsafe flies. Nothing can enforce that an inline task never
+  blocks, which is why blocking work goes on a thread.
 * Stopping sends the flight controller nothing, never a disarm; the exit codes stay as the crate
   README documents them.
 
@@ -161,8 +162,9 @@ Three compositions ship as examples, with the how-to in the pilot README:
 ### Rejected
 
 * **ROS 2 itself:** a DDS middleware and its runtime to talk between tasks in one process, and a
-  C++ toolchain on the companion (sources cited in #868's investigation). Its model, nodes and
-  typed topics with keep-last queues, composed into one process, is what the framework takes.
+  C++ toolchain on the companion (sources cited in
+  [#868](https://github.com/wboayue/stable-flight/issues/868)'s investigation). Its model, nodes
+  and typed topics with keep-last queues, composed into one process, is what the framework takes.
 * **An async runtime (tokio):** stepping on one thread keeps tasks deterministic and tested
   without threads, and an async runtime would make every task and dependency async to gain
   little; the companion's I/O is a few sockets and a serial port, polled without blocking.
