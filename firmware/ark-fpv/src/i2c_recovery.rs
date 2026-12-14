@@ -73,8 +73,8 @@ impl FailureCount {
 }
 
 /// Frees a bus whose slave holds SDA low: pulses SCL until SDA reads high (at most
-/// [`MAX_CLEAR_PULSES`]), then sends a START, one SCL pulse, and a STOP. Call it with the bus's I2C peripheral dropped; the
-/// pins are left to the next `I2c::new`.
+/// [`MAX_CLEAR_PULSES`]), then sends a START, one SCL pulse, and a STOP. Call it with the bus's
+/// I2C peripheral dropped; the pins are left to the next `I2c::new`.
 ///
 /// Blocks for at most about 130 µs, plus up to 100 µs a pulse for a slave stretching the clock:
 /// it runs only on a bus that already failed, in the lowest priority task, and a timer per 5 µs
@@ -99,7 +99,9 @@ pub fn clear_bus(scl: Peri<'_, impl Pin>, sda: Peri<'_, impl Pin>) {
     // A START, a clock, then a STOP ends whatever transaction a slave thinks is open. The clock
     // keeps it from being a START straight into a STOP, a message I2C forbids (NXP UM10204,
     // "START and STOP conditions"): the IIS2MDC NACKs the transfer after one, so its restart
-    // failed (#849).
+    // failed (#849). The pulse doesn't wait out clock stretching, as PX4's `stm32_i2c_reset`
+    // doesn't: a slave stretches only while it handles a byte, and a START with no address
+    // gives it none.
     sda.set_low();
     half_period();
     scl.set_low();
