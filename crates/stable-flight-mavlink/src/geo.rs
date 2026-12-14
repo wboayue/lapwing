@@ -86,8 +86,9 @@ impl FlatEarth {
         })
     }
 
-    /// Latitude and longitude in degrees, and altitude in meters, of local `position_m`.
-    pub(crate) fn project(&self, position_m: [f32; 3]) -> (f64, f64, f64) {
+    /// Latitude and longitude in degrees, and altitude above mean sea level in meters, of local
+    /// `position_m` (north, east, up, in meters).
+    pub fn project(&self, position_m: [f32; 3]) -> (f64, f64, f64) {
         let [north, east, _] = position_m.map(f64::from);
         (
             self.origin.latitude_deg + north / self.m_per_deg_lat,

@@ -153,6 +153,9 @@ fn serve(args: &Args) -> Result<(), RunError> {
     info!("pilot on link {addr}");
 
     let mut hub = Hub::new(link_rx, link_tx);
+    if let Some(earth) = earth {
+        hub = hub.with_earth(earth);
+    }
     if let Some(path) = &args.log {
         hub = hub.with_log(flight_log(path)?);
     }

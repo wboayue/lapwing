@@ -6,15 +6,17 @@ use std::time::Instant;
 use log::debug;
 use stable_flight_bridge::ErrorReport;
 use stable_flight_link::flight_log::LogWriter;
+use stable_flight_link::stable_flight::Vec3;
 use stable_flight_link::{
     Downlink, LinkError, LinkRx, LinkTx, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink,
 };
+use stable_flight_mavlink::FlatEarth;
 use thiserror::Error;
 
 use crate::events::Event;
 use crate::fc::{DEFAULT_FC_TIMEOUT, FcHeartbeat, FcTracker};
 use crate::service::Service;
-use crate::status::{ServiceStatus, Status};
+use crate::status::{Position, ServiceStatus, Status};
 
 #[cfg(test)]
 mod tests;
@@ -97,6 +99,10 @@ pub struct Hub<R, T> {
     /// Index in `services` of the active source.
     active: Option<usize>,
     fc: FcTracker,
+    /// The flight controller's latest position, local north, east, up.
+    position_m: Option<Vec3>,
+    /// Where the local frame sits on the earth, for [`Status`]'s position.
+    earth: Option<FlatEarth>,
     events: Vec<Event>,
     /// Uplinks collected from one service in a pass; kept to reuse its allocation.
     uplinks: Vec<Uplink>,
@@ -121,6 +127,8 @@ where
             default_source: None,
             active: None,
             fc: FcTracker::new(DEFAULT_FC_TIMEOUT),
+            position_m: None,
+            earth: None,
             events: Vec::new(),
             uplinks: Vec::new(),
             log: None,
@@ -133,6 +141,15 @@ where
     pub fn with_log(self, log: FlightLog) -> Self {
         Self {
             log: Some(log),
+            ..self
+        }
+    }
+
+    /// The same hub, reporting its [`status`](Self::status)'s position on the earth through
+    /// `earth` as well as in the local frame.
+    pub fn with_earth(self, earth: FlatEarth) -> Self {
+        Self {
+            earth: Some(earth),
             ..self
         }
     }
@@ -210,12 +227,16 @@ where
         self.events.drain(..)
     }
 
-    /// The flight controller (while connected) and the services, as of the last
-    /// [`step`](Self::step); each service's liveness as of `now`. The mission is the host's to
-    /// fill in.
+    /// The flight controller and the vehicle's position (while connected) and the services, as
+    /// of the last [`step`](Self::step); each service's liveness as of `now`. The mission is the
+    /// host's to fill in.
     pub fn status(&self, now: Instant) -> Status {
+        let fc = self.fc.heartbeat();
         Status {
-            fc: self.fc.heartbeat(),
+            fc,
+            position: fc
+                .and(self.position_m)
+                .and_then(|p| Position::new(p, self.earth.as_ref())),
             active_source: self.active.map(|i| self.services[i].name()),
             services: self
                 .services
@@ -291,6 +312,9 @@ where
         }
         if let Some(heartbeat) = FcHeartbeat::from_downlink(msg) {
             self.fc.on_heartbeat(heartbeat, now, &mut self.events);
+        }
+        if let Downlink::State(state) = msg {
+            self.position_m = Some(state.position_m);
         }
         for service in &mut self.services {
             service.on_downlink(msg, now);

@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
 use stable_flight_bridge::http::{Response, Routes, error_body, method_not_allowed};
+use stable_flight_link::stable_flight::Vec3;
+use stable_flight_mavlink::FlatEarth;
 
 use crate::events::{EventLog, EventPage, MissionStatus};
 use crate::fc::FcHeartbeat;
@@ -17,12 +19,51 @@ mod tests;
 pub struct Status {
     /// The flight controller's latest heartbeat; `null` while it isn't on the link.
     pub fc: Option<FcHeartbeat>,
+    /// Where the vehicle is, from the flight controller's latest state; `null` while it isn't
+    /// on the link or has no position.
+    pub position: Option<Position>,
     /// The service that commands the flight controller; `null`: none.
     pub active_source: Option<&'static str>,
     /// Each service the pilot hosts.
     pub services: Vec<ServiceStatus>,
     /// Where the mission is; `null` before one starts, or after the plan changed.
     pub mission: Option<MissionStatus>,
+}
+
+/// Where the vehicle is: [`Status`]'s `position`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Position {
+    /// Local north of the flight controller's origin, in meters.
+    pub north_m: f32,
+    /// Local east of the origin, in meters.
+    pub east_m: f32,
+    /// Local up from the origin, in meters.
+    pub up_m: f32,
+    /// Latitude, north positive, through `--origin`; `null` with `--no-origin`.
+    pub latitude_deg: Option<f64>,
+    /// Longitude, east positive, through `--origin`; `null` with `--no-origin`.
+    pub longitude_deg: Option<f64>,
+    /// Altitude above mean sea level, in meters, through `--origin`; `null` with `--no-origin`.
+    pub altitude_m: Option<f64>,
+}
+
+impl Position {
+    /// `position_m` (local north, east, up, in meters), and where it is on the earth through
+    /// `earth`; `None` unless every coordinate is finite.
+    pub fn new(position_m: Vec3, earth: Option<&FlatEarth>) -> Option<Self> {
+        if !position_m.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let global = earth.map(|earth| earth.project(position_m.into()));
+        Some(Self {
+            north_m: position_m.x,
+            east_m: position_m.y,
+            up_m: position_m.z,
+            latitude_deg: global.map(|g| g.0),
+            longitude_deg: global.map(|g| g.1),
+            altitude_m: global.map(|g| g.2),
+        })
+    }
 }
 
 /// One service in [`Status`].
@@ -63,7 +104,7 @@ pub struct Shared {
 /// let api = Api(Arc::new(Mutex::new(Shared::default())));
 /// let (status, body) = api.route("GET", "/status", "", b"").expect("a pilot route");
 /// assert_eq!(status, "200 OK");
-/// assert_eq!(body, br#"{"fc":null,"active_source":null,"services":[],"mission":null}"#);
+/// assert_eq!(body, br#"{"fc":null,"position":null,"active_source":null,"services":[],"mission":null}"#);
 /// ```
 #[derive(Debug, Clone)]
 pub struct Api(pub Arc<Mutex<Shared>>);
