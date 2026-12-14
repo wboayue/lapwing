@@ -70,12 +70,14 @@ is tested with its inputs fed by hand and deployed fed by vision.
 
 One trait serves two placements, chosen when the pilot is composed, not by the task:
 
-* **Inline** (the default; F´'s passive component): stepped on the hub's thread, in the order
-  added. Deterministic, and tested by stepping, with no threads. An inline task never blocks.
-* **On a thread** (F´'s active component): the framework runs the task on a thread of its own at
-  a rate the composition sets, and carries its ports across through channels. Work that blocks or
-  takes long (vision inference, file or network I/O) goes here. The task's code doesn't change,
-  so it is tested inline and deployed threaded.
+* **Inline** (the default; close to F´'s queued component, to be confirmed in
+  [#868](https://github.com/wboayue/stable-flight/issues/868)): stepped on the hub's thread, in
+  the order added. Deterministic, and tested by stepping, with no threads. An inline task never
+  blocks.
+* **On a thread** (F´'s active component, likewise): the framework runs the task on a thread of
+  its own at a rate the composition sets, and carries its ports across through channels. Work that
+  blocks or takes long (vision inference, file or network I/O) goes here. The task's code doesn't
+  change, so it is tested inline and deployed threaded.
 
 ### Ports and wiring
 
@@ -102,13 +104,16 @@ Delivery rules for all three:
   so the order tasks were added never changes what they see.
 * **Cloned per input.** Each input gets its own copy; a large message (a camera frame) travels as
   an `Arc`, so the copy is a reference count.
-* **Built in:** the framework's own ports, the flight controller's downlink (a stream out),
-  the uplink (a stream in, through the active-source gate, which knows each message's sender),
-  and events. A task never holds the link.
+
+The framework has ports of its own: the flight controller's downlink (a stream out), the uplink (a
+stream in, through the active-source gate, which knows each message's sender), and events. A task
+never holds the link.
 
 ### Supervision
 
-Each task has a policy for when it panics or reports itself failed, set in the composition:
+Each task has a policy for when it panics, set in the composition. A task that isn't alive is
+not a failure (the `gcs` task with QGC closed): it stays running, and only as the active source
+does its silence matter, through the failsafe.
 
 * **Stop** (the default): the task stops, an event says why, and `GET /status` shows it stopped;
   the other tasks run on.
@@ -171,8 +176,9 @@ no special role. A pilot without it still has to do what QGC does today:
   active-source gate from any task.
 * **The arm policy names no source.** Whether the link may arm the vehicle is the flight
   controller's call, the same whichever task sends the arm. Today the link arms from disarmed
-  unrestricted; planned in [#231](https://github.com/wboayue/stable-flight/issues/231): with
-  external arming off, only the transmitter arms from disarmed.
+  whatever source sends it, with the flight controller's arm checks still applying; planned in
+  [#231](https://github.com/wboayue/stable-flight/issues/231): with external arming off, only the
+  transmitter arms from disarmed.
 
 ### Composing a pilot
 
@@ -203,8 +209,9 @@ Three compositions ship as examples, with the how-to in the pilot README:
   lives in every task and shows only at run time, and topics carry no notion of which source
   commands (ROS leaves that to add-ons such as `twist_mux`). Explicit wiring keeps both in the
   composition.
-* **ROS 2 itself:** a DDS middleware and its runtime to talk between tasks in one process, and a
-  C++ toolchain on the companion.
+* **ROS 2 itself:** its intra-process path skips DDS, but the DDS middleware and its runtime
+  still come with the build, with a C++ toolchain on the companion, for tasks that live in one
+  process (to be confirmed in [#868](https://github.com/wboayue/stable-flight/issues/868)).
 * **Actors addressing each other** (OTP, `ractor`): a sender naming its receiver couples tasks
   the way wiring avoids, and fanning out a stream to many readers is clumsy. OTP's supervision is
   taken, its addressing isn't.
