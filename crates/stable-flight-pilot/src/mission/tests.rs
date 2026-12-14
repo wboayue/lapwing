@@ -337,3 +337,165 @@ fn stops_when_the_flight_controller_goes_quiet_until_a_new_start() {
     service.step(back, &mut to_fc);
     check!(!to_fc.is_empty(), "a new start flies");
 }
+
+/// `service` hearing a disarmed vehicle at `position_m`, home at the origin.
+fn disarmed_at(service: &mut MissionService, position_m: [f32; 3], now: Instant) {
+    service.on_downlink(&heartbeat(false, home_at_origin()), now);
+    service.on_downlink(&state(position_m), now);
+}
+
+#[test]
+fn a_start_that_arms_stays_put_until_armed_then_flies() {
+    let t0 = Instant::now();
+    let ms = Duration::from_millis;
+    let (mut service, mut plan) = mission();
+    disarmed_at(&mut service, [3.0, 4.0, 0.0], t0);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start_arming(0, t0).expect("placeable");
+    check!(service.claims_control(), "arming takes control");
+    check!(service.alive(t0));
+    check!(plan.replace(Vec::new()) == Err(MissionBusy), "arming");
+
+    let mut to_fc = Vec::new();
+    service.step(t0, &mut to_fc);
+    assert!(
+        let [Control::Heartbeat, Control::Arm(true), Control::Command(command)] =
+            &controls(&to_fc)[..]
+    );
+    assert!(let ControlInput::Waypoint(stay) = command.input);
+    check!(stay.position_m == Vec2::new(3.0, 4.0), "where it sits");
+    check!(stay.altitude_m == 0.0);
+
+    to_fc.clear();
+    service.step(t0 + ms(50), &mut to_fc);
+    check!(to_fc.is_empty(), "every 100 ms");
+    service.on_downlink(&heartbeat(false, home_at_origin()), t0 + ms(90));
+    service.step(t0 + ms(100), &mut to_fc);
+    assert!(let [Control::Heartbeat, Control::Arm(true), Control::Command(_)] = &controls(&to_fc)[..]);
+
+    service.on_downlink(&heartbeat(true, home_at_origin()), t0 + ms(150));
+    to_fc.clear();
+    service.step(t0 + ms(200), &mut to_fc);
+    assert!(
+        let [Control::Heartbeat, Control::Command(command)] = &controls(&to_fc)[..],
+        "armed: flies the plan, no more arms"
+    );
+    assert!(let ControlInput::Waypoint(climb) = command.input);
+    check!(climb.altitude_m == 10.0);
+    check!(service.claims_control());
+
+    service.on_downlink(&heartbeat(false, home_at_origin()), t0 + ms(250));
+    to_fc.clear();
+    service.step(t0 + ms(300), &mut to_fc);
+    check!(
+        to_fc.is_empty(),
+        "a disarm in flight stops it: it arms only at its start"
+    );
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
+}
+
+#[test]
+fn a_start_that_arms_stops_the_mission_unarmed_past_five_seconds() {
+    let t0 = Instant::now();
+    let (mut service, mut plan) = mission();
+    disarmed_at(&mut service, [0.0; 3], t0);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start_arming(0, t0).expect("placeable");
+    let mut to_fc = Vec::new();
+    for s in 1..=4 {
+        service.on_downlink(
+            &heartbeat(false, home_at_origin()),
+            t0 + Duration::from_secs(s),
+        );
+    }
+    service.step(t0 + ARM_TIMEOUT, &mut to_fc);
+    check!(
+        controls(&to_fc).contains(&Control::Arm(true)),
+        "still arming at the timeout"
+    );
+
+    to_fc.clear();
+    service.step(t0 + ARM_TIMEOUT + Duration::from_millis(100), &mut to_fc);
+    check!(to_fc.is_empty());
+    check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
+    check!(!service.claims_control());
+    plan.replace(Vec::new()).expect("stopped");
+}
+
+#[test]
+fn a_takeover_while_arming_stops_the_arming() {
+    let t0 = Instant::now();
+    let (mut service, mut plan) = mission();
+    disarmed_at(&mut service, [0.0; 3], t0);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start_arming(0, t0).expect("placeable");
+    check!(plan.take_over(), "arming commands the vehicle");
+    check!(!service.claims_control());
+    let mut to_fc = Vec::new();
+    service.step(t0, &mut to_fc);
+    check!(to_fc.is_empty(), "no arm after a takeover");
+
+    service.on_downlink(&heartbeat(true, home_at_origin()), t0);
+    service.step(t0 + Duration::from_secs(1), &mut to_fc);
+    check!(
+        to_fc.is_empty(),
+        "armed by the ground station: the mission stays stopped"
+    );
+}
+
+#[test]
+fn only_a_start_that_arms_arms() {
+    let t0 = Instant::now();
+    // (case, armed, arming start, expected controls of the first pass)
+    let cases = [
+        ("a start on a disarmed vehicle", false, false, 0),
+        ("a start that arms on an armed vehicle", true, true, 2),
+        ("a start that arms on a disarmed vehicle", false, true, 3),
+    ];
+    for (case, armed, arming, sent) in cases {
+        let (mut service, mut plan) = mission();
+        service.on_downlink(&heartbeat(armed, home_at_origin()), t0);
+        service.on_downlink(&state([0.0; 3]), t0);
+        plan.replace(vec![takeoff(10.0)]).expect("not flying");
+        if arming {
+            plan.start_arming(0, t0).expect("placeable");
+        } else {
+            plan.start(0).expect("placeable");
+        }
+        check!(service.claims_control() == (armed || arming), "{case}");
+        let mut to_fc = Vec::new();
+        service.step(t0, &mut to_fc);
+        let controls = controls(&to_fc);
+        check!(controls.len() == sent, "{case}: {controls:?}");
+        check!(
+            controls.contains(&Control::Arm(true)) == (sent == 3),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_start_that_arms_does_not_arm() {
+    let t0 = Instant::now();
+    let (mut service, mut plan) = mission();
+    disarmed_at(&mut service, [0.0; 3], t0);
+    check!(plan.start_arming(0, t0) == Err(MissionRefused::Plan("no plan".into())));
+    check!(!service.claims_control());
+    let mut to_fc = Vec::new();
+    service.step(t0, &mut to_fc);
+    check!(to_fc.is_empty());
+}
+
+#[test]
+fn a_new_plan_or_start_ends_the_arming() {
+    let t0 = Instant::now();
+    let (mut service, mut plan) = mission();
+    disarmed_at(&mut service, [0.0; 3], t0);
+    plan.replace(vec![takeoff(10.0)]).expect("not flying");
+    plan.start_arming(0, t0).expect("placeable");
+    plan.start(0).expect("a plain start restarts it");
+    check!(!service.claims_control(), "disarmed, not arming");
+    let mut to_fc = Vec::new();
+    service.step(t0, &mut to_fc);
+    check!(to_fc.is_empty());
+}

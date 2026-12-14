@@ -253,6 +253,12 @@ impl Sequencer {
         true
     }
 
+    /// What to fly while the vehicle arms to start the mission: stay at `vehicle_m` (local
+    /// north, east, up), where it sits on the ground.
+    pub(crate) fn stay_at(&self, vehicle_m: Vec3) -> Order {
+        self.order(self.stop_at(vehicle_m.xy(), vehicle_m.z))
+    }
+
     /// Ends the mission where it is, or its hold at the plan's end.
     pub(crate) fn stop(&mut self) {
         if self.state.flies() {
