@@ -19,6 +19,9 @@ mod tests;
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longest request head (request line and headers) read; a longer one is cut off.
 const MAX_REQUEST_HEAD: u64 = 8 * 1024;
+/// Longest request body read, in bytes: a QGC plan of a few thousand items; a longer one is
+/// `413`.
+pub const MAX_REQUEST_BODY: usize = 1024 * 1024;
 
 /// The files a server answers with: URL path → body, all JSON.
 pub(crate) type Files = Vec<(String, Vec<u8>)>;
@@ -63,18 +66,19 @@ pub type Response = (&'static str, Vec<u8>);
 /// struct Status;
 ///
 /// impl Routes for Status {
-///     fn route(&self, method: &str, path: &str, _query: &str) -> Option<Response> {
+///     fn route(&self, method: &str, path: &str, _query: &str, _body: &[u8]) -> Option<Response> {
 ///         (method == "GET" && path == "/status").then(|| ("200 OK", br#"{"ok":true}"#.to_vec()))
 ///     }
 /// }
 ///
-/// assert!(Status.route("GET", "/status", "").is_some());
-/// assert!(Status.route("GET", "/other", "").is_none());
+/// assert!(Status.route("GET", "/status", "", b"").is_some());
+/// assert!(Status.route("GET", "/other", "", b"").is_none());
 /// ```
 pub trait Routes: Send + 'static {
-    /// The response to `method` on `path`, with `query` the text after `?` (empty without one);
-    /// `None` leaves the request to the bridge's own routes, then `404`.
-    fn route(&self, method: &str, path: &str, query: &str) -> Option<Response>;
+    /// The response to `method` on `path`, with `query` the text after `?` (empty without one)
+    /// and `body` the request's body (empty without a `Content-Length`); `None` leaves the
+    /// request to the bridge's own routes, then `404`.
+    fn route(&self, method: &str, path: &str, query: &str, body: &[u8]) -> Option<Response>;
 }
 
 /// Serves `files` and, with `diagnostics`, the flight controller's diagnostics on `listener`
@@ -90,7 +94,9 @@ pub trait Routes: Send + 'static {
 ///   timed out (its late reply could answer this one); `504` when the flight
 ///   controller doesn't reply in time. Serving one connection at a time keeps one request in
 ///   flight from here.
-/// - `routes`, the host's, answer before any of these.
+/// - `routes`, the host's, answer before any of these, with the request's body: as many bytes
+///   as its `Content-Length` says, `400` for one that isn't a number, `413` past
+///   [`MAX_REQUEST_BODY`]. Chunked bodies aren't read.
 /// - Any other path is `404`, and a listed path with another method `405`.
 ///
 /// Every error's body is `{"error": "<why>"}`.
@@ -138,14 +144,23 @@ fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
     reader.read_line(&mut request_line)?;
     // Drain the headers, up to the blank line, so the client sees its request consumed.
     let mut header = String::new();
+    let mut content_length = None;
     while reader.read_line(&mut header)? > 0 && header.trim_end() != "" {
+        if let Some((name, value)) = header.split_once(':')
+            && name.trim().eq_ignore_ascii_case("content-length")
+        {
+            content_length = Some(value.trim().to_owned());
+        }
         header.clear();
     }
 
     let mut parts = request_line.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let (status, body) = route(method, path, query, served);
+    let (status, body) = match read_body(&mut reader, content_length.as_deref())? {
+        Ok(request_body) => route(method, path, query, &request_body, served),
+        Err(refused) => refused,
+    };
     debug!("HTTP {method} {path}: {status}");
 
     let mut stream = reader.into_inner().into_inner();
@@ -158,11 +173,39 @@ fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
     stream.flush()
 }
 
-/// The status line and body for `method` on `path`, with `query` after its `?`.
-fn route(method: &str, path: &str, query: &str, served: &Served<'_>) -> Response {
+/// Reads the body `content_length` (a `Content-Length` header's value) announces from
+/// `reader`, past the request head: empty without one, or the response refusing it.
+fn read_body(
+    reader: &mut BufReader<io::Take<TcpStream>>,
+    content_length: Option<&str>,
+) -> io::Result<Result<Vec<u8>, Response>> {
+    let Some(value) = content_length else {
+        return Ok(Ok(Vec::new()));
+    };
+    let Ok(length) = value.parse::<usize>() else {
+        let why = format!("Content-Length {value} is not a number");
+        return Ok(Err(("400 Bad Request", error_body(&why))));
+    };
+    if length > MAX_REQUEST_BODY {
+        let why = format!("a body of {length} bytes is past the {MAX_REQUEST_BODY} this takes");
+        return Ok(Err(("413 Content Too Large", error_body(&why))));
+    }
+    // Part of the body may already sit in the reader's buffer, read with the head; let the
+    // stream give only the rest.
+    let buffered = reader.buffer().len();
+    let rest = u64::try_from(length.saturating_sub(buffered)).unwrap_or(u64::MAX);
+    reader.get_mut().set_limit(rest);
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    Ok(Ok(body))
+}
+
+/// The status line and body for `method` on `path`, with `query` after its `?` and the
+/// request's `body`.
+fn route(method: &str, path: &str, query: &str, body: &[u8], served: &Served<'_>) -> Response {
     if let Some(response) = served
         .routes
-        .and_then(|routes| routes.route(method, path, query))
+        .and_then(|routes| routes.route(method, path, query, body))
     {
         return response;
     }

@@ -209,12 +209,13 @@ fn without_diagnostics_their_paths_are_not_found() {
     check!(status == "HTTP/1.1 404 Not Found");
 }
 
-/// A host's routes: `/echo` answers with the query it got.
+/// A host's routes: `/echo` answers with the query and body it got.
 struct Echo;
 
 impl Routes for Echo {
-    fn route(&self, method: &str, path: &str, query: &str) -> Option<Response> {
-        (path == "/echo").then(|| ("200 OK", format!("{method} {query}").into_bytes()))
+    fn route(&self, method: &str, path: &str, query: &str, body: &[u8]) -> Option<Response> {
+        let body = String::from_utf8_lossy(body);
+        (path == "/echo").then(|| ("200 OK", format!("{method} {query}{body}").into_bytes()))
     }
 }
 
@@ -255,5 +256,67 @@ fn hosts_routes_answer_first_with_the_query_apart() {
         let response = exchange(&addr, request);
         check!(response.starts_with(status), "{case}: {response}");
         check!(response.ends_with(body), "{case}: {response}");
+    }
+}
+
+#[test]
+fn hands_host_routes_the_body_its_content_length_says() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    serve(listener, Vec::new(), None, Some(Box::new(Echo))).expect("spawns");
+    let long = "x".repeat(20_000);
+    let past_cap = MAX_REQUEST_BODY + 1;
+    // (case, request, expected status line, expected body)
+    let cases = [
+        (
+            "a body",
+            "POST /echo HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello".to_owned(),
+            "HTTP/1.1 200 OK",
+            "POST hello".to_owned(),
+        ),
+        (
+            "the header in any case, the body cut at its length",
+            "POST /echo HTTP/1.1\r\ncontent-LENGTH:3\r\n\r\nabcdef".to_owned(),
+            "HTTP/1.1 200 OK",
+            "POST abc".to_owned(),
+        ),
+        (
+            "a body longer than one buffered read",
+            format!("POST /echo HTTP/1.1\r\nContent-Length: 20000\r\n\r\n{long}"),
+            "HTTP/1.1 200 OK",
+            format!("POST {long}"),
+        ),
+        (
+            "a length that isn't a number",
+            "POST /echo HTTP/1.1\r\nContent-Length: ten\r\n\r\n".to_owned(),
+            "HTTP/1.1 400 Bad Request",
+            r#"{"error":"Content-Length ten is not a number"}"#.to_owned(),
+        ),
+        (
+            "past the cap, refused before reading it",
+            format!("POST /echo HTTP/1.1\r\nContent-Length: {past_cap}\r\n\r\n"),
+            "HTTP/1.1 413 Content Too Large",
+            format!(
+                r#"{{"error":"a body of {past_cap} bytes is past the {MAX_REQUEST_BODY} this takes"}}"#
+            ),
+        ),
+        (
+            "the cap itself is read",
+            format!(
+                "POST /echo HTTP/1.1\r\nContent-Length: {MAX_REQUEST_BODY}\r\n\r\n{}",
+                "y".repeat(MAX_REQUEST_BODY)
+            ),
+            "HTTP/1.1 200 OK",
+            format!("POST {}", "y".repeat(MAX_REQUEST_BODY)),
+        ),
+    ];
+    for (case, request, status, body) in cases {
+        let response = exchange(&addr, &request);
+        check!(
+            response.starts_with(status),
+            "{case}: {}",
+            &response[..80.min(response.len())]
+        );
+        check!(response.ends_with(&body), "{case}");
     }
 }

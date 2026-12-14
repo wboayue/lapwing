@@ -41,7 +41,7 @@ fn json_of(response: Option<Response>) -> (&'static str, serde_json::Value) {
 
 #[test]
 fn answers_status() {
-    let (status, json) = json_of(api().route("GET", "/status", ""));
+    let (status, json) = json_of(api().route("GET", "/status", "", b""));
     check!(status == "200 OK");
     check!(json["active_source"] == "gcs");
     check!(json["fc"]["armed"] == true);
@@ -61,7 +61,7 @@ fn answers_events_after_since() {
         ("x=9&since=2", vec![]),
     ];
     for (query, seqs) in cases {
-        let (status, json) = json_of(api.route("GET", "/events", query));
+        let (status, json) = json_of(api.route("GET", "/events", query, b""));
         check!(status == "200 OK", "{query}");
         let got: Vec<_> = json["events"]
             .as_array()
@@ -85,10 +85,10 @@ fn refuses_bad_requests_and_leaves_other_paths() {
         ("DELETE", "/events", "", "405 Method Not Allowed"),
     ];
     for (method, path, query, expected) in cases {
-        let (status, json) = json_of(api.route(method, path, query));
+        let (status, json) = json_of(api.route(method, path, query, b""));
         check!(status == expected, "{method} {path}?{query}");
         check!(json["error"].is_string(), "{method} {path}?{query}");
     }
-    check!(api.route("GET", "/diagnostics/health", "").is_none());
-    check!(api.route("GET", "/", "").is_none());
+    check!(api.route("GET", "/diagnostics/health", "", b"").is_none());
+    check!(api.route("GET", "/", "", b"").is_none());
 }
