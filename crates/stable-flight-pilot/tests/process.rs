@@ -11,9 +11,12 @@ use std::time::{Duration, Instant};
 
 use assert2::{assert, check};
 use stable_flight_link::flight_log::{self, LogEntry};
-use stable_flight_link::stable_flight::{ControlMode, FlightModeReport};
+use stable_flight_link::stable_flight::home::Home;
+use stable_flight_link::stable_flight::{
+    ControlInput, ControlMode, FlightModeReport, Vec2, VehicleState,
+};
 use stable_flight_link::udp::UdpLink;
-use stable_flight_link::{Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
+use stable_flight_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use stable_flight_pilot::run::{EXIT_FORCED, EXIT_START_FAILED, EXIT_STOPPED};
 
 const PILOT: &str = env!("CARGO_BIN_EXE_stable-flight-pilot");
@@ -66,6 +69,23 @@ fn get(addr: &str, path: &str) -> String {
         .split_once("\r\n\r\n")
         .map(|(_, body)| body.to_owned())
         .unwrap_or_default()
+}
+
+/// The status line and JSON body of `POST <path>` with `body`, as curl's `--data-binary` sends
+/// it, to the server at `addr`.
+fn post(addr: &str, path: &str, body: &str) -> (String, serde_json::Value) {
+    let mut stream = TcpStream::connect(addr).expect("connects");
+    write!(
+        stream,
+        "POST {path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("sends");
+    let mut response = String::new();
+    stream.read_to_string(&mut response).expect("reads");
+    let (head, body) = response.split_once("\r\n\r\n").expect("a response");
+    let status = head.lines().next().unwrap_or_default().to_owned();
+    (status, serde_json::from_str(body).expect("a JSON body"))
 }
 
 #[test]
@@ -205,4 +225,107 @@ fn stop_with_two_signals() -> Option<i32> {
     signal(&child, "CONT");
 
     child.wait().expect("exits").code()
+}
+
+/// A flight controller sitting disarmed at the origin, home there, as its heartbeat says.
+fn on_the_ground(armed: bool) -> Downlink {
+    Downlink::Heartbeat {
+        armed,
+        mode: ControlMode::Waypoint,
+        flight_mode: FlightModeReport::default(),
+        link_ok: armed,
+        landed: Some(true),
+        home: Home {
+            position_m: Some(Vec2::zeros()),
+            altitude_m: Some(0.0),
+        },
+    }
+}
+
+/// A plan file, as QGC saves one: a takeoff to 10 m where the vehicle is.
+const TAKEOFF_PLAN: &str = r#"{"fileType": "Plan", "version": 1, "groundStation": "QGroundControl",
+    "mission": {"version": 2, "items": [{"type": "SimpleItem", "command": 22, "frame": 3,
+        "autoContinue": true, "doJumpId": 1, "params": [0, 0, 0, null, 0, 0, 10]}]},
+    "geoFence": {"circles": [], "polygons": [], "version": 2},
+    "rallyPoints": {"points": [], "version": 2}}"#;
+
+/// An agent with no ground station uploads a plan over HTTP and starts it: the pilot takes
+/// control, arms the disarmed vehicle, and once armed flies the takeoff.
+#[test]
+fn an_agent_uploads_a_plan_and_starts_it_with_no_ground_station() {
+    let (pilot_addr, fc_addr, http) = (free_udp(), free_udp(), free_tcp());
+    let mut child = Command::new(PILOT)
+        .args(["--link", &format!("udp:{pilot_addr},{fc_addr}")])
+        .args(["--gcs", &format!("udpout:{}", free_udp())])
+        .args(["--http-bind", &http, "--no-metadata"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("starts");
+    let mut fc = UdpLink::bind(&fc_addr, &pilot_addr).expect("binds");
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    let mut tell = |fc: &mut UdpLink, armed: bool| {
+        fc.send_message(&on_the_ground(armed), &mut buf)
+            .expect("sends");
+        fc.send_message(&Downlink::State(VehicleState::default()), &mut buf)
+            .expect("sends");
+    };
+
+    // The pilot sees the vehicle, and where it is.
+    let deadline = Instant::now() + WAIT;
+    while TcpStream::connect(&http).is_err() {
+        assert!(Instant::now() < deadline, "the HTTP server never came up");
+        thread::sleep(Duration::from_millis(20));
+    }
+    loop {
+        assert!(Instant::now() < deadline, "no position on /status");
+        tell(&mut fc, false);
+        thread::sleep(Duration::from_millis(50));
+        let Ok(status) = serde_json::from_str::<serde_json::Value>(&get(&http, "/status")) else {
+            continue;
+        };
+        if status["position"]["latitude_deg"].is_f64() {
+            break;
+        }
+    }
+
+    let (status, json) = post(&http, "/mission", TAKEOFF_PLAN);
+    check!(status == "HTTP/1.1 200 OK");
+    check!(json == serde_json::json!({"items": 1}));
+    let (status, json) = post(&http, "/mission/start", "");
+    check!(status == "HTTP/1.1 200 OK");
+    check!(json == serde_json::json!({"item": 0, "total": 1, "state": "active"}));
+
+    // Collects the pilot's uplinks until `done` finds what it waits for, heartbeating as `armed`.
+    let mut recv = Vec::new();
+    let mut wait_for = |fc: &mut UdpLink, armed: bool, done: &dyn Fn(&Uplink) -> bool| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            assert!(Instant::now() < deadline, "not sent: {recv:?}");
+            tell(fc, armed);
+            thread::sleep(Duration::from_millis(20));
+            let mut rx = [0u8; MAX_FRAME_LEN];
+            while let Ok(Some(uplink)) = fc.recv_message::<Uplink>(&mut rx) {
+                if done(&uplink) {
+                    return;
+                }
+                recv.push(uplink);
+            }
+        }
+    };
+    wait_for(&mut fc, false, &|u| {
+        matches!(u, Uplink::Control(Control::Arm(true)))
+    });
+    wait_for(&mut fc, true, &|u| {
+        matches!(u, Uplink::Control(Control::Command(c))
+            if matches!(c.input, ControlInput::Waypoint(w) if w.altitude_m == 10.0))
+    });
+
+    let status: serde_json::Value =
+        serde_json::from_str(&get(&http, "/status")).expect("JSON status");
+    check!(status["active_source"] == "mission");
+    check!(status["mission"]["state"] == "active");
+
+    terminate(&child);
+    check!(child.wait().expect("exits").code() == Some(i32::from(EXIT_STOPPED)));
 }

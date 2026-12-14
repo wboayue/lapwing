@@ -1,15 +1,20 @@
 //! What `GET /status` answers: [`Status`], and the HTTP routes the pilot adds to the bridge's
-//! server ([`Api`]).
+//! server ([`Api`]): status, events, and the mission.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use serde::Serialize;
 use stable_flight_bridge::http::{Response, Routes, error_body, method_not_allowed};
+use stable_flight_bridge::{MissionRefused, Missions};
 use stable_flight_link::stable_flight::Vec3;
 use stable_flight_mavlink::FlatEarth;
+use stable_flight_mavlink::mission::MissionItem;
 
 use crate::events::{EventLog, EventPage, MissionStatus};
 use crate::fc::FcHeartbeat;
+use crate::mission::MissionPlan;
+use crate::plan;
 
 #[cfg(test)]
 mod tests;
@@ -84,14 +89,24 @@ pub struct Shared {
     pub events: EventLog,
 }
 
-/// The pilot's HTTP routes over [`Shared`]:
+/// The pilot's HTTP routes over [`Shared`] and the mission's [`MissionPlan`]:
 ///
 /// - `GET /status`: [`Status`] as JSON;
 /// - `GET /events?since=<seq>`: the events numbered after `seq` (default 0, every event kept)
 ///   as an [`EventPage`]; poll with the last page's `next`. `400` for a `since` that isn't a
-///   whole number.
+///   whole number;
+/// - `POST /mission`, a QGC plan file as the body ([`plan::parse`]): replaces the plan, as a
+///   ground station's upload does; `{"items": <count>}`. `400` for a plan it can't fly, `409`
+///   while a mission commands the vehicle;
+/// - `POST /mission/start?item=<n>`: flies the plan from item `n` (default 0), arming a
+///   disarmed vehicle first ([`MissionPlan::start_arming`]); the mission's [`MissionStatus`].
+///   `400` for an `item` that isn't a whole number, `409` for a start refused, with why;
+/// - `POST /mission/pause`, `POST /mission/continue`: pauses or continues the mission
+///   flying; its [`MissionStatus`]. `409` with no mission flying;
+/// - `POST /mission/clear`: empties the plan; `{"items": 0}`. `409` while a mission commands
+///   the vehicle.
 ///
-/// Another method on either path is `405`.
+/// Another method on any of these paths is `405`.
 ///
 /// # Examples
 ///
@@ -100,32 +115,96 @@ pub struct Shared {
 ///
 /// use stable_flight_bridge::http::Routes;
 /// use stable_flight_pilot::status::{Api, Shared};
+/// use stable_flight_pilot::{DEFAULT_CRUISE_SPEED_MPS, DEFAULT_RETURN_ALTITUDE_M, MissionService, Settings};
 ///
-/// let api = Api(Arc::new(Mutex::new(Shared::default())));
+/// let settings = Settings {
+///     cruise_speed_mps: DEFAULT_CRUISE_SPEED_MPS,
+///     return_altitude_m: DEFAULT_RETURN_ALTITUDE_M,
+/// };
+/// let (_service, plan) = MissionService::new(None, settings);
+/// let api = Api::new(Arc::new(Mutex::new(Shared::default())), plan);
 /// let (status, body) = api.route("GET", "/status", "", b"").expect("a pilot route");
 /// assert_eq!(status, "200 OK");
 /// assert_eq!(body, br#"{"fc":null,"position":null,"active_source":null,"services":[],"mission":null}"#);
+/// let (status, _) = api.route("POST", "/mission/start", "", b"").expect("a pilot route");
+/// assert_eq!(status, "409 Conflict");
 /// ```
 #[derive(Debug, Clone)]
-pub struct Api(pub Arc<Mutex<Shared>>);
+pub struct Api {
+    shared: Arc<Mutex<Shared>>,
+    plan: MissionPlan,
+}
 
 impl Api {
+    /// Routes over `shared`, which the pilot's loop updates, and the mission's `plan`.
+    pub fn new(shared: Arc<Mutex<Shared>>, plan: MissionPlan) -> Self {
+        Self { shared, plan }
+    }
+
     fn shared(&self) -> MutexGuard<'_, Shared> {
         // The loop only copies plain data in, so a panic mid-update leaves nothing half-done
         // that matters more than the answer.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `POST /mission`: the plan in `body` replaces the plan.
+    fn upload(&self, body: &[u8]) -> Response {
+        match plan::parse(body) {
+            Ok(items) => self.replace(items),
+            Err(why) => ("400 Bad Request", error_body(&why.to_string())),
+        }
+    }
+
+    /// Replaces the plan with `items`.
+    fn replace(&self, items: Vec<MissionItem>) -> Response {
+        let count = items.len();
+        match self.plan.clone().replace(items) {
+            Ok(()) => json(&serde_json::json!({ "items": count })),
+            Err(busy) => ("409 Conflict", error_body(&busy.to_string())),
+        }
+    }
+
+    /// `POST /mission/start?item=<n>`.
+    fn start(&self, query: &str) -> Response {
+        let first = match number(query, "item") {
+            Ok(first) => first.unwrap_or(0),
+            Err(why) => return ("400 Bad Request", error_body(&why)),
+        };
+        // A plan holds at most `u16::MAX` items, so a start past that is past its end, which the
+        // plan refuses.
+        let first = u16::try_from(first).unwrap_or(u16::MAX);
+        let started = self.plan.clone().start_arming(first, Instant::now());
+        self.mission(started)
+    }
+
+    /// The mission's status after `done`, or why it was refused.
+    fn mission(&self, done: Result<(), MissionRefused>) -> Response {
+        match done {
+            Ok(()) => json(&self.plan.progress().map(MissionStatus::from)),
+            Err(why) => ("409 Conflict", error_body(&why.to_string())),
+        }
     }
 }
 
 impl Routes for Api {
-    fn route(&self, method: &str, path: &str, query: &str, _body: &[u8]) -> Option<Response> {
-        let response = match path {
-            "/status" if method == "GET" => json(&self.shared().status),
-            "/events" if method == "GET" => match since(query) {
-                Ok(seq) => json::<EventPage>(&self.shared().events.since(seq)),
+    fn route(&self, method: &str, path: &str, query: &str, body: &[u8]) -> Option<Response> {
+        let response = match (method, path) {
+            ("GET", "/status") => json(&self.shared().status),
+            ("GET", "/events") => match number(query, "since") {
+                Ok(seq) => json::<EventPage>(&self.shared().events.since(seq.unwrap_or(0))),
                 Err(why) => ("400 Bad Request", error_body(&why)),
             },
-            "/status" | "/events" => method_not_allowed("GET"),
+            ("POST", "/mission") => self.upload(body),
+            ("POST", "/mission/start") => self.start(query),
+            ("POST", "/mission/pause") => self.mission(self.plan.clone().pause(true)),
+            ("POST", "/mission/continue") => self.mission(self.plan.clone().pause(false)),
+            ("POST", "/mission/clear") => self.replace(Vec::new()),
+            (_, "/status" | "/events") => method_not_allowed("GET"),
+            (
+                _,
+                "/mission" | "/mission/start" | "/mission/pause" | "/mission/continue"
+                | "/mission/clear",
+            ) => method_not_allowed("POST"),
             _ => return None,
         };
         Some(response)
@@ -139,15 +218,16 @@ fn json<V: Serialize>(value: &V) -> Response {
     ("200 OK", serde_json::to_vec(value).unwrap_or_default())
 }
 
-/// The `since` parameter of `query` (`a=1&since=3`), 0 without one.
-fn since(query: &str) -> Result<u64, String> {
-    let Some(value) = query
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("since="))
-    else {
-        return Ok(0);
+/// The whole number `query` (`a=1&since=3`) gives parameter `name`; `None` without one.
+fn number(query: &str, name: &str) -> Result<Option<u64>, String> {
+    let Some(value) = query.split('&').find_map(|pair| {
+        pair.strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('='))
+    }) else {
+        return Ok(None);
     };
     value
         .parse()
-        .map_err(|_| format!("since={value} is not a whole number"))
+        .map(Some)
+        .map_err(|_| format!("{name}={value} is not a whole number"))
 }

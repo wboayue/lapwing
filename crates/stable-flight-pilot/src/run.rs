@@ -148,7 +148,7 @@ fn serve(args: &Args) -> Result<(), RunError> {
     let progress = plan.clone();
     let gcs = args
         .bridge
-        .start(Some(Box::new(Api(Arc::clone(&shared)))))?
+        .start(Some(Box::new(Api::new(Arc::clone(&shared), plan.clone()))))?
         .with_missions(Box::new(plan));
     info!("pilot on link {addr}");
 
