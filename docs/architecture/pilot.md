@@ -37,57 +37,94 @@ vehicle talks to the pilot's HTTP routes.
 Planned in [#868](https://github.com/wboayue/stable-flight/issues/868); nothing in this section
 is built yet. Today's program fixes its one composition in `run::serve`, and the crate depends on
 the bridge, so no pilot runs without MAVLink and services share nothing but the link. The pilot
-becomes a framework for in-process tasks, as ROS is for nodes, and `just pilot` one composition
-of it. An operator composes their own pilot: with or without the MAVLink bridge, with a mission
-task, a planner, a vision task, or a task of their own.
+becomes a framework for in-process tasks, and `just pilot` one composition of it. An operator
+composes their own pilot: with or without the MAVLink bridge, with a mission task, a planner, a
+vision task, or a task of their own.
+
+The model is components with typed ports wired in one place, as NASA's F´ composes flight
+software, rather than ROS's global topics: the wiring of a pilot reads in one file and the
+compiler checks it. From elsewhere it takes ROS's keep-last queues and its split of streams,
+services, and actions; supervision from Erlang/OTP; and command arbitration as framework code,
+since which source flies the vehicle is the pilot's main safety property. The upstream behavior
+behind each is cited in [#868](https://github.com/wboayue/stable-flight/issues/868)'s
+investigation once checked in source.
 
 ### Roles
 
 * **The framework** (`stable-flight-pilot`) owns what every pilot needs and no task may bypass:
-  the link, the flight log, the active-source gate, events and status, the HTTP server and
-  diagnostics, signals, exit codes, and the run loop. It depends on the link crate only, never
-  on the bridge.
+  the link, the flight log, the active-source gate, supervision, events and status, the HTTP
+  server and diagnostics, signals, exit codes, and the run loop. It depends on the link crate
+  only, never on the bridge.
 * **A task** does one job: the ground station (`gcs`, from the bridge crate), missions,
   a planner, vision.
-* **A pilot** is a `main` that builds the framework with a set of tasks and names the active
-  source. The stock pilot, run by `just pilot`, is one such `main` in a package of its own
-  composing the framework and the bridge.
+* **A pilot** is a `main` that adds tasks, wires their ports, and names the active source. The
+  stock pilot, run by `just pilot`, is one such `main` in a package of its own composing the
+  framework and the bridge.
 
 ### Tasks
 
-A task, today's `Service` renamed, is the framework's node: it has a name, and at start it
-declares the topics it reads and writes and the HTTP routes it adds; then it steps, each step
-reading its subscriptions and publishing, and answers whether whatever drives it is alive.
+A task, today's `Service` renamed, has a name and typed ports, its inputs and outputs, declared
+as fields. Each step it reads its inputs, writes its outputs, and answers whether whatever drives
+it is alive. It never names another task: what feeds it is the composition's choice, so a planner
+is tested with its inputs fed by hand and deployed fed by vision.
 
 One trait serves two placements, chosen when the pilot is composed, not by the task:
 
-* **Inline** (the default): stepped on the hub's thread, in the order added. Deterministic, and
-  tested by stepping, with no threads. An inline task never blocks.
-* **On a thread:** the framework runs the task on a thread of its own at a rate the composition
-  sets, and carries its topics across through channels. Work that blocks or takes long (vision
-  inference, file or network I/O) goes here. The task's code doesn't change, so it is tested
-  inline and deployed threaded.
+* **Inline** (the default; F´'s passive component): stepped on the hub's thread, in the order
+  added. Deterministic, and tested by stepping, with no threads. An inline task never blocks.
+* **On a thread** (F´'s active component): the framework runs the task on a thread of its own at
+  a rate the composition sets, and carries its ports across through channels. Work that blocks or
+  takes long (vision inference, file or network I/O) goes here. The task's code doesn't change,
+  so it is tested inline and deployed threaded.
 
-### Topics
+### Ports and wiring
 
-Tasks talk through typed topics, as ROS nodes do, in process:
+The composition connects an output to inputs of the same type
+(`pilot.connect(&vision.detections, &planner.obstacles)`); a mismatch fails to compile, and an
+input left unconnected is an error when the pilot starts. One output may feed many inputs. Data
+flow is the list of `connect` calls, so a reviewer sees what feeds the planner without searching
+every task, and `GET /status` lists the wiring with each connection's counters.
 
-* **Typed.** A topic is a `const` pairing a name with a message type (`Topic<T>`, `T: Clone +
-  Send`), declared by the task or crate that owns the message. A publisher and a subscriber that
-  disagree on the type fail to compile; topics looked up by string and downcast at run time were
-  rejected for that reason.
-* **Bounded.** Each subscription keeps its latest N messages and drops the oldest past that,
-  counting the drops, which `GET /status` shows per task and topic, after ROS 2's keep-last
-  history (its semantics in rclcpp, cited in
-  [#868](https://github.com/wboayue/stable-flight/issues/868) once checked in source). A
-  subscriber can also read the latest message alone. Nothing grows without bound.
-* **Cloned per subscriber.** Each subscriber gets its own copy; a large message (a camera
-  frame, a detection list) travels as an `Arc` so the copy is a reference count.
-* **Delivered next pass.** A message an inline task publishes in one pass reaches inline
-  subscribers in the next, so the order tasks were added never changes what they see.
-* **Built in:** the flight controller's downlink, the uplink (through the active-source gate),
-  events, and status. A task never holds the link; it publishes uplinks, and the framework sends
-  those the gate allows.
+A port carries one of three kinds of interaction, each typed:
+
+* **Stream:** values flowing one way (detections, vehicle state). Each input keeps its latest N
+  and drops the oldest past that, counting the drops, which `GET /status` shows; or it keeps the
+  latest value alone, for state. Nothing grows without bound.
+* **Request:** a question with one answer (read or set a param). The answer arrives in a later
+  pass; nothing waits for it.
+* **Goal:** a job that runs over time with progress, a result, and a cancel (fly a mission, run
+  an autotune). The framework serves each goal a task exposes over HTTP in one shape (start,
+  progress, cancel, result), so an agent drives every long job the same way.
+
+Delivery rules for all three:
+
+* **Next pass.** A message an inline task writes in one pass reaches inline inputs in the next,
+  so the order tasks were added never changes what they see.
+* **Cloned per input.** Each input gets its own copy; a large message (a camera frame) travels as
+  an `Arc`, so the copy is a reference count.
+* **Built in:** the framework's own ports, the flight controller's downlink (a stream out),
+  the uplink (a stream in, through the active-source gate, which knows each message's sender),
+  and events. A task never holds the link.
+
+### Supervision
+
+Each task has a policy for when it panics or reports itself failed, set in the composition:
+
+* **Stop** (the default): the task stops, an event says why, and `GET /status` shows it stopped;
+  the other tasks run on.
+* **Restart,** up to a count in a window, then stop: for a task that isn't the active source
+  (vision, a logger).
+
+The active source is never restarted: a restart would resume control nobody chose. It stops, the
+flight controller's failsafe flies, and an operator or agent chooses the next source.
+
+### Record and replay
+
+The framework can record every message on every connection, with its pass and time, beside the
+flight log. Replaying feeds one task the inputs it saw and compares its outputs with the ones
+recorded: an inline task replays exactly, and a threaded one sees the same inputs it saw live.
+A planner's decision in flight is reproduced offline, and an agent judges a change to a task by
+replaying a recorded run through it.
 
 ### Invariants
 
@@ -99,10 +136,10 @@ No composition can break these; they live in framework code tasks can't reach:
   quiet.
 * A task that panics or goes quiet reads as not alive; as the active source, its control stops and
   the failsafe flies. The framework catches a task's panic (`catch_unwind`; the companion's build
-  profile must unwind, not abort) and stops only that task. A threaded task that stalls stalls
-  only its thread. An inline task that blocks stalls the hub, and with it every task and the
-  heartbeat: the flight controller's failsafe flies. Nothing can enforce that an inline task never
-  blocks, which is why blocking work goes on a thread.
+  profile must unwind, not abort) and applies its policy ([Supervision](#supervision)). A threaded
+  task that stalls stalls only its thread. An inline task that blocks stalls the hub, and with it
+  every task and the heartbeat: the flight controller's failsafe flies. Nothing can enforce that
+  an inline task never blocks, which is why blocking work goes on a thread.
 * Stopping sends the flight controller nothing, never a disarm; the exit codes stay as the crate
   README documents them.
 
@@ -114,7 +151,7 @@ rate-limited error reports, so these move from the bridge into the framework: `h
 MAVLink translation and its own options, and becomes a crate that depends on the framework and
 exports the `gcs` task. Mission storage, kept today in the bridge's `MissionList` (or a host's
 `Missions`), becomes a mission task's state; the bridge translates the MAVLink mission protocol to
-and from that task's topics ([#350](https://github.com/wboayue/stable-flight/issues/350)). The
+and from that task's ports ([#350](https://github.com/wboayue/stable-flight/issues/350)). The
 plan's item type, today `stable-flight-mavlink`'s `MissionItem`, moves to a crate with no MAVLink
 dependency that the mission task and the bridge share, and `stable-flight-mavlink` converts
 `MISSION_ITEM_INT` to and from it: a headless pilot can't depend on `mavlink`.
@@ -128,8 +165,8 @@ no special role. A pilot without it still has to do what QGC does today:
   controller in its link failsafe: safe, but it can't fly. A headless pilot makes another task
   active, typically a mission task an agent drives over HTTP.
 * **Params and autotune over HTTP.** In the pilot today they reach the flight controller only
-  through QGC. The framework serves them as routes of its own (read and set a param, start and
-  stop an autotune, its report), sending the link's param and autotune requests, which pass the
+  through QGC. The framework serves them as its own requests and goals over HTTP (read and set a
+  param; an autotune as a goal), sending the link's param and autotune requests, which pass the
   active-source gate from any task.
 * **The arm policy names no source.** Whether the link may arm the vehicle is the flight
   controller's call, the same whichever task sends the arm. Today the link arms from disarmed
@@ -138,17 +175,16 @@ no special role. A pilot without it still has to do what QGC does today:
 
 ### Composing a pilot
 
-A pilot is a builder chain in `main`. A sketch of the stock pilot, with names to be settled in
-#868:
+A pilot is a `main`. A sketch of the stock pilot, with names to be settled in
+[#868](https://github.com/wboayue/stable-flight/issues/868):
 
 ```rust
-let gcs = stable_flight_bridge::GcsTask::start(&args.bridge)?;
-Pilot::builder(link)
-    .log(args.log)
-    .http(args.http_bind)
-    .task(gcs)
-    .active("gcs")
-    .run() // until SIGTERM; returns the exit code
+let mut pilot = Pilot::builder(link).log(args.log).http(args.http_bind);
+let gcs = pilot.task(stable_flight_bridge::Gcs::start(&args.bridge)?);
+pilot.connect(&pilot.downlink(), &gcs.downlink);
+pilot.connect(&gcs.uplink, &pilot.uplink());
+pilot.active(&gcs);
+pilot.run() // until SIGTERM; returns the exit code
 ```
 
 Three compositions ship as examples, with the how-to in the pilot README:
@@ -157,15 +193,23 @@ Three compositions ship as examples, with the how-to in the pilot README:
 * **Headless:** a mission task, active, and no bridge: an agent posts a plan over HTTP and the
   pilot flies it, with no MAVLink in the build.
 * **Ground station, planner, and vision:** `gcs`, a planner, and a vision task on its own thread
-  publishing detections the planner subscribes to; the active source switched between `gcs` and
-  the planner over HTTP.
+  whose detections are wired to the planner; the active source switched between `gcs` and the
+  planner over HTTP.
 
 ### Rejected
 
+* **ROS's global topics:** any task may publish or subscribe to any name, so a pilot's data flow
+  lives in every task and shows only at run time, and topics carry no notion of which source
+  commands (ROS leaves that to add-ons such as `twist_mux`). Explicit wiring keeps both in the
+  composition.
 * **ROS 2 itself:** a DDS middleware and its runtime to talk between tasks in one process, and a
-  C++ toolchain on the companion (sources cited in
-  [#868](https://github.com/wboayue/stable-flight/issues/868)'s investigation). Its model, nodes
-  and typed topics with keep-last queues, composed into one process, is what the framework takes.
+  C++ toolchain on the companion.
+* **Actors addressing each other** (OTP, `ractor`): a sender naming its receiver couples tasks
+  the way wiring avoids, and fanning out a stream to many readers is clumsy. OTP's supervision is
+  taken, its addressing isn't.
+* **Arbitration by priority** (a mux handing control to the highest-priority live source): it
+  can hand the vehicle to a source nobody chose. The active source changes only when asked, and
+  each change is an event.
 * **An async runtime (tokio):** stepping on one thread keeps tasks deterministic and tested
   without threads, and an async runtime would make every task and dependency async to gain
   little; the companion's I/O is a few sockets and a serial port, polled without blocking.
