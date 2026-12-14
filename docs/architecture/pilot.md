@@ -120,6 +120,7 @@ flight controller's failsafe flies, and an operator or agent chooses the next so
 
 ### Record and replay
 
+Planned in [#870](https://github.com/wboayue/stable-flight/issues/870), after the ports.
 The framework can record every message on every connection, with its pass and time, beside the
 flight log. Replaying feeds one task the inputs it saw and compares its outputs with the ones
 recorded: an inline task replays exactly, and a threaded one sees the same inputs it saw live.
