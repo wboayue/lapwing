@@ -124,10 +124,13 @@ impl Missions for MissionPlan {
         }
     }
 
-    fn take_over(&mut self) {
-        if let Some(run) = &mut self.lock().run {
-            run.stop();
-        }
+    fn take_over(&mut self) -> bool {
+        let Some(run) = &mut self.lock().run else {
+            return false;
+        };
+        let commanding = run.commands();
+        run.stop();
+        commanding
     }
 
     fn progress(&self) -> Option<MissionProgress> {

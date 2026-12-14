@@ -77,9 +77,12 @@ pub trait Missions: fmt::Debug + Send {
     }
 
     /// The ground station took control back (a stick moved on purpose, an offboard setpoint, an
-    /// arm, land, or transition command): stop
-    /// flying the mission, which a start resumes. Nothing by default.
-    fn take_over(&mut self) {}
+    /// arm, land, or transition command): stop flying the mission, which a start resumes.
+    /// Returns whether a mission was commanding the vehicle (active, paused, or holding at a
+    /// plan's end), which the bridge tells the ground station. Nothing, `false`, by default.
+    fn take_over(&mut self) -> bool {
+        false
+    }
 
     /// Where the mission is, for `MISSION_CURRENT`; `None` before one starts. None by default.
     fn progress(&self) -> Option<MissionProgress> {
@@ -272,17 +275,11 @@ impl MissionService {
         true
     }
 
-    /// Whether a mission commands the vehicle: the ground station's deliberate acts take over.
-    pub(crate) fn flying(&self) -> bool {
-        self.plan.progress().is_some_and(|p| p.state.flies())
-    }
-
-    /// The ground station took control back: the mission stops, and says so.
+    /// The ground station took control back: a mission commanding stops, and says so.
     pub(crate) fn take_over(&mut self, out: &mut Outbox) {
-        if !self.flying() {
+        if !self.plan.take_over() {
             return;
         }
-        self.plan.take_over();
         out.to_gcs.push(MavMessage::STATUSTEXT(encode::statustext(
             "mission: ground station took control",
         )));

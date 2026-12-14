@@ -156,7 +156,7 @@ fn keeps_the_plan_until_a_mission_flies_it() {
     check!(plan.replace(Vec::new()) == Err(MissionBusy), "flying");
     check!(plan.items() == [takeoff(10.0)]);
 
-    plan.take_over();
+    check!(plan.take_over(), "flying");
     check!(plan.progress().map(|p| p.state) == Some(MissionState::Stopped));
     plan.replace(vec![MissionItem::ReturnToLaunch])
         .expect("stopped");
@@ -172,7 +172,7 @@ fn pauses_only_a_mission_flying() {
         "none started"
     );
     check!(plan.pause(false) == Err(MissionRefused::NotFlying));
-    plan.take_over();
+    check!(!plan.take_over(), "none started");
 
     armed_on_the_ground(&mut service, now);
     plan.replace(vec![takeoff(10.0)]).expect("not flying");
@@ -180,11 +180,12 @@ fn pauses_only_a_mission_flying() {
     check!(plan.pause(true) == Ok(()));
     check!(plan.progress().map(|p| p.state) == Some(MissionState::Paused));
     check!(plan.pause(false) == Ok(()));
-    plan.take_over();
+    check!(plan.take_over(), "flying");
     check!(
         plan.pause(false) == Err(MissionRefused::NotFlying),
         "taken over"
     );
+    check!(!plan.take_over(), "stopped already");
 }
 
 /// The control uplinks in `to_fc`.
@@ -246,7 +247,7 @@ fn a_paused_mission_still_claims_control_and_a_stopped_one_does_not() {
     plan.start(0).expect("placeable");
     plan.pause(true).expect("flying");
     check!(service.claims_control());
-    plan.take_over();
+    check!(plan.take_over(), "paused commands the vehicle");
     check!(!service.claims_control());
     check!(!service.alive(now));
 }
@@ -300,7 +301,7 @@ fn holds_at_the_end_of_a_plan_without_a_land_until_taken_over() {
     check!(service.alive(now));
     check!(plan.replace(Vec::new()) == Err(MissionBusy), "holding");
 
-    plan.take_over();
+    check!(plan.take_over(), "the hold commands the vehicle");
     check!(!service.claims_control());
     to_fc.clear();
     service.step(now + Duration::from_secs(1), &mut to_fc);
