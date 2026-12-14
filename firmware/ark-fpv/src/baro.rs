@@ -14,7 +14,7 @@ use stable_flight_drivers::bmp3xx::{self, Bmp3xx, Config, Odr, Oversampling};
 
 use crate::Mono;
 use crate::i2c_recovery::{self, FailureCount, Stopped};
-use crate::sensors::{BARO_QUEUE, RawReading, TaskStats};
+use crate::sensors::{RawReading, TaskStats};
 
 bind_interrupts!(struct Irqs {
     I2C2_EV => i2c::EventInterruptHandler<I2C2>;
@@ -68,7 +68,7 @@ pub struct Baro {
     pub pins: BaroPins,
     pub buffer: &'static mut BusBuffer,
     /// Where altitudes go, for [`BoardSensors`](crate::sensors::BoardSensors).
-    pub samples: Producer<'static, BaroSample, BARO_QUEUE>,
+    pub samples: Producer<'static, BaroSample>,
 }
 
 impl Baro {

@@ -250,7 +250,7 @@ mod app {
         usb_link: UsbLink,
         leds: [Output<'static>; 3],
         imu: Imu,
-        imu_samples: Producer<'static, ImuSample, IMU_QUEUE>,
+        imu_samples: Producer<'static, ImuSample>,
         tick_period: SamplePeriod,
         baro: baro::Baro,
         mag: mag::Mag,
