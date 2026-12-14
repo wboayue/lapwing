@@ -221,7 +221,8 @@ pilot, owns the link (it has one peer) and hosts services on it in one process, 
 bridge, one such service, translates to MAVLink and never decides. A companion asks for a health report, the crash report, or a reboot; core
 computes the sensor rows and arm blockers, the link's report adds what the host owns (task,
 bus, and link counters). The bridge serves the requests as HTTP routes, which `fc_diag` reads.
-Details: [`link.md`](docs/architecture/link.md); the pilot: [`pilot.md`](docs/architecture/pilot.md).
+Details: [`link.md`](docs/architecture/link.md); the pilot:
+[`pilot.md`](docs/architecture/pilot.md).
 
 ## Link Failsafe
 
