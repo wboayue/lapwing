@@ -7,8 +7,9 @@ use assert2::{assert, check};
 use stable_flight_bridge::{BridgeConfig, Pump};
 use stable_flight_link::autotune::AutotuneRequest;
 use stable_flight_link::loopback::{FailingLink, Loopback, LoopbackLink, LoopbackRx, LoopbackTx};
-use stable_flight_link::stable_flight::{ControlMode, FlightModeReport};
+use stable_flight_link::stable_flight::{ControlMode, FlightModeReport, VehicleState};
 use stable_flight_link::{Control, ParamRequest, ParamValue};
+use stable_flight_mavlink::DEFAULT_ORIGIN;
 use stable_flight_mavlink::mavlink::MavHeader;
 use stable_flight_mavlink::mavlink::common::{MavMessage, PARAM_REQUEST_LIST_DATA};
 use stable_flight_mavlink::testing::MockConnection;
@@ -398,6 +399,71 @@ fn reports_the_flight_controller_and_services() {
     hub.step(t0 + DEFAULT_FC_TIMEOUT + Duration::from_millis(1));
     check!(hub.status(t0).fc.is_none());
     check!(hub.take_events().collect::<Vec<_>>() == [Event::Lost]);
+}
+
+fn state(position_m: [f32; 3]) -> Downlink {
+    Downlink::State(VehicleState {
+        position_m: Vec3::from(position_m),
+        ..VehicleState::default()
+    })
+}
+
+#[test]
+fn reports_the_position_while_the_flight_controller_is_on_the_link() {
+    let earth = FlatEarth::new(DEFAULT_ORIGIN).expect("valid origin");
+    let loopback = Loopback::new();
+    let (hub, mut fc) = hub(&loopback);
+    let mut hub = hub.with_earth(earth);
+    let t0 = Instant::now();
+
+    send(&mut fc, &state([10.0, -20.0, 5.0]));
+    hub.step(t0);
+    check!(hub.status(t0).position.is_none(), "no heartbeat yet");
+
+    send(&mut fc, &heartbeat(true));
+    hub.step(t0);
+    let position = hub.status(t0).position.expect("a position");
+    check!((position.north_m, position.east_m, position.up_m) == (10.0, -20.0, 5.0));
+    let (latitude_deg, longitude_deg, altitude_m) = earth.project([10.0, -20.0, 5.0]);
+    check!(position.latitude_deg == Some(latitude_deg));
+    check!(position.longitude_deg == Some(longitude_deg));
+    check!(position.altitude_m == Some(altitude_m));
+    check!(
+        latitude_deg > DEFAULT_ORIGIN.latitude_deg,
+        "north of the origin"
+    );
+    check!(
+        longitude_deg < DEFAULT_ORIGIN.longitude_deg,
+        "west of the origin"
+    );
+
+    send(&mut fc, &state([f32::NAN, 0.0, 0.0]));
+    hub.step(t0);
+    check!(hub.status(t0).position.is_none(), "no position: NaN");
+
+    send(&mut fc, &state([1.0, 2.0, 3.0]));
+    hub.step(t0);
+    check!(hub.status(t0).position.is_some());
+    hub.step(t0 + DEFAULT_FC_TIMEOUT + Duration::from_millis(1));
+    check!(
+        hub.status(t0).position.is_none(),
+        "the flight controller gone"
+    );
+}
+
+#[test]
+fn reports_only_the_local_position_without_an_origin() {
+    let loopback = Loopback::new();
+    let (mut hub, mut fc) = hub(&loopback);
+    let t0 = Instant::now();
+    send(&mut fc, &heartbeat(false));
+    send(&mut fc, &state([1.0, 2.0, 3.0]));
+    hub.step(t0);
+    let position = hub.status(t0).position.expect("a position");
+    check!((position.north_m, position.east_m, position.up_m) == (1.0, 2.0, 3.0));
+    check!(position.latitude_deg.is_none());
+    check!(position.longitude_deg.is_none());
+    check!(position.altitude_m.is_none());
 }
 
 #[test]

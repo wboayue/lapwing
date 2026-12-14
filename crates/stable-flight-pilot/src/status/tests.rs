@@ -15,6 +15,7 @@ fn api() -> Api {
                 landed: Some(false),
                 home: Default::default(),
             }),
+            position: None,
             active_source: Some("gcs"),
             services: vec![ServiceStatus {
                 name: "gcs",
