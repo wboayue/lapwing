@@ -30,6 +30,11 @@ GPS](ark-sam-gps.md)'s IIS2MDC. Driver: `stable-flight-drivers::lis2mdl` (#132).
 - On the ARK FPV's I2C4, the first transfer straight after the bus is set up (WHO_AM_I) is
   NACKed at every boot, cold or after NRST; waiting 20 ms first clears it (bench 2026-12-11, a
   debug build reporting the failed step). I2C2's barometer doesn't show it.
+- After a START straight into a STOP with no clock between (a void message, which NXP UM10204
+  forbids), the chip NACKs its next transfer however long the bus then idles; the transfer
+  after that succeeds. A START, one SCL pulse, and a STOP don't upset it, as PX4's NuttX
+  `stm32_i2c_reset` sends them (bench 2026-12-14, `bench-bus-stall` builds reporting the failed
+  step, #849). I2C2's barometer takes either.
 - On the bare ARK FPV (bench 2026-12-11, `fc_diag mag-cal`, two 60 s runs): the board's hard
   iron is about (−27, −56, −12) µT in the driver's axes, repeating within 1.1 µT per axis between
   runs; soft iron within 6% of identity; residual 0.75 and 2.7 µT against a 45 µT field.

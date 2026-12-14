@@ -3,9 +3,10 @@
 //!
 //! A slave reset or glitched mid-byte waits for clocks that never come and keeps SDA low, so
 //! every transfer after fails (a busy bus, a timeout). Clocking SCL lets it shift out the rest
-//! of its byte and release SDA; a STOP then ends its transaction. PX4's NuttX `stm32_i2c_reset`
-//! (STM32H7) does the same: SDA released, SCL pulsed while SDA reads low, then a START and a
-//! STOP, at about 50 kHz. ArduPilot's `I2CBus::clear_bus` pulses SCL alone.
+//! of its byte and release SDA; a START, one clock, and a STOP then end its transaction. PX4's
+//! NuttX `stm32_i2c_reset` (STM32H7) does the same: SDA released, SCL pulsed while SDA reads low,
+//! then a START, an SCL pulse, and a STOP, at about 50 kHz. ArduPilot's `I2CBus::clear_bus`
+//! pulses SCL alone.
 
 use cortex_m::asm;
 use embassy_stm32::Peri;
@@ -72,10 +73,10 @@ impl FailureCount {
 }
 
 /// Frees a bus whose slave holds SDA low: pulses SCL until SDA reads high (at most
-/// [`MAX_CLEAR_PULSES`]), then sends a STOP. Call it with the bus's I2C peripheral dropped; the
+/// [`MAX_CLEAR_PULSES`]), then sends a START, one SCL pulse, and a STOP. Call it with the bus's I2C peripheral dropped; the
 /// pins are left to the next `I2c::new`.
 ///
-/// Blocks for at most about 120 µs, plus up to 100 µs a pulse for a slave stretching the clock:
+/// Blocks for at most about 130 µs, plus up to 100 µs a pulse for a slave stretching the clock:
 /// it runs only on a bus that already failed, in the lowest priority task, and a timer per 5 µs
 /// half period would cost more than it waits.
 pub fn clear_bus(scl: Peri<'_, impl Pin>, sda: Peri<'_, impl Pin>) {
@@ -95,9 +96,15 @@ pub fn clear_bus(scl: Peri<'_, impl Pin>, sda: Peri<'_, impl Pin>) {
         }
         half_period();
     }
-    // A START then a STOP (SDA falls, then rises, with SCL high) ends whatever transaction the
-    // slave thinks is open.
+    // A START, a clock, then a STOP ends whatever transaction a slave thinks is open. The clock
+    // keeps it from being a START straight into a STOP, a message I2C forbids (NXP UM10204,
+    // "START and STOP conditions"): the IIS2MDC NACKs the transfer after one, so its restart
+    // failed (#849).
     sda.set_low();
+    half_period();
+    scl.set_low();
+    half_period();
+    scl.set_high();
     half_period();
     sda.set_high();
     half_period();
