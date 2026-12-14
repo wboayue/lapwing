@@ -21,16 +21,16 @@ pub const MAG_QUEUE: usize = 3;
 /// The IMU's tick samples from its interrupt, and the barometer's and magnetometer's readings
 /// from their tasks, on the tick after each arrives.
 pub struct BoardSensors {
-    imu: Consumer<'static, ImuSample, IMU_QUEUE>,
-    baro: Consumer<'static, BaroSample, BARO_QUEUE>,
-    mag: Consumer<'static, MagSample, MAG_QUEUE>,
+    imu: Consumer<'static, ImuSample>,
+    baro: Consumer<'static, BaroSample>,
+    mag: Consumer<'static, MagSample>,
 }
 
 impl BoardSensors {
     pub fn new(
-        imu: Consumer<'static, ImuSample, IMU_QUEUE>,
-        baro: Consumer<'static, BaroSample, BARO_QUEUE>,
-        mag: Consumer<'static, MagSample, MAG_QUEUE>,
+        imu: Consumer<'static, ImuSample>,
+        baro: Consumer<'static, BaroSample>,
+        mag: Consumer<'static, MagSample>,
     ) -> Self {
         Self { imu, baro, mag }
     }
@@ -53,7 +53,7 @@ impl Sensors for BoardSensors {
 }
 
 /// The last item queued, emptying the queue.
-fn newest<T, const N: usize>(queue: &mut Consumer<'static, T, N>) -> Option<T> {
+fn newest<T>(queue: &mut Consumer<'static, T>) -> Option<T> {
     let mut newest = None;
     while let Some(item) = queue.dequeue() {
         newest = Some(item);

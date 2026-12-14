@@ -18,7 +18,7 @@ use stable_flight_drivers::{AxisMap, MagCalibration};
 
 use crate::Mono;
 use crate::i2c_recovery::{self, FailureCount, Stopped};
-use crate::sensors::{MAG_QUEUE, RawReading, TaskStats};
+use crate::sensors::{RawReading, TaskStats};
 
 bind_interrupts!(struct Irqs {
     I2C4_EV => i2c::EventInterruptHandler<I2C4>;
@@ -93,7 +93,7 @@ pub struct Mag {
     pub pins: MagPins,
     pub buffer: &'static mut BusBuffer,
     /// Where fields go, for [`BoardSensors`](crate::sensors::BoardSensors).
-    pub samples: Producer<'static, MagSample, MAG_QUEUE>,
+    pub samples: Producer<'static, MagSample>,
 }
 
 impl Mag {
