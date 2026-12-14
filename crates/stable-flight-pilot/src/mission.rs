@@ -28,6 +28,11 @@ pub const MISSION: &str = "mission";
 /// the bridge forwards a ground station's setpoints, well inside the link's staleness timeout.
 const ORDER_INTERVAL: Duration = Duration::from_millis(100);
 
+/// How long a [start that arms](MissionPlan::start_arming) waits for the flight controller to
+/// report the vehicle armed before it stops the mission: long enough for a few link heartbeats
+/// (each 0.5 s at most apart) and the arm itself.
+const ARM_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The default horizontal speed, in m/s: PX4's `MPC_XY_CRUISE` default.
 pub const DEFAULT_CRUISE_SPEED_MPS: f32 = 5.0;
 
@@ -40,6 +45,10 @@ struct Shared {
     plan: Vec<MissionItem>,
     /// The mission started from the plan; `None` before a start, or after the plan changed.
     run: Option<Sequencer>,
+    /// Since when the mission arms the vehicle before it flies: a
+    /// [start that arms](MissionPlan::start_arming) on a disarmed vehicle, until it arms or the
+    /// start gives up.
+    arming: Option<Instant>,
     vehicle: Option<Vehicle>,
     home: Home,
     earth: Option<FlatEarth>,
@@ -55,6 +64,24 @@ impl MissionPlan {
     fn lock(&self) -> MutexGuard<'_, Shared> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Starts the plan from `first` as [`Missions::start`] does, arming a disarmed vehicle
+    /// first: an agent's start (`POST /mission/start`), with no ground station to arm it, as
+    /// ArduCopter's `AUTO_OPTIONS` "Allow Arming" lets a start in Auto arm
+    /// (`ModeAuto::allows_arming`). The [`MissionService`] takes control and asks the flight
+    /// controller to arm, staying where the vehicle is; once armed it flies the plan, and if
+    /// the vehicle isn't armed within 5 s of `now` the mission stops.
+    ///
+    /// # Errors
+    ///
+    /// [`MissionRefused`] as [`Missions::start`] refuses.
+    pub fn start_arming(&mut self, first: u16, now: Instant) -> Result<(), MissionRefused> {
+        self.start(first)?;
+        let mut shared = self.lock();
+        let disarmed = shared.vehicle.is_some_and(|v| !v.armed);
+        shared.arming = disarmed.then_some(now);
+        Ok(())
+    }
 }
 
 impl Missions for MissionPlan {
@@ -67,6 +94,7 @@ impl Missions for MissionPlan {
         }
         shared.plan = items;
         shared.run = None;
+        shared.arming = None;
         Ok(())
     }
 
@@ -105,6 +133,7 @@ impl Missions for MissionPlan {
             home_m,
             vehicle_m,
         ));
+        shared.arming = None;
         Ok(())
     }
 
@@ -138,14 +167,18 @@ impl Missions for MissionPlan {
     }
 }
 
-/// Flies the [`MissionPlan`] once a ground station starts it: the service named `"mission"`.
-/// While the mission flies (active or paused, or holding at the end of a plan that didn't land)
-/// and the vehicle is armed, it [claims control](Service::claims_control) and sends the flight
-/// controller its order for the item flown (how each item flies: the crate README) and a link
-/// heartbeat every 100 ms; once it stops, lands, or the vehicle disarms, control goes back to
-/// the hub's default source, the ground station. A flight controller quiet for
-/// [`DEFAULT_FC_TIMEOUT`] stops the mission, which flies again only on a new start. It never
-/// arms: a link command's arm is ignored, and a mission starts only armed.
+/// Flies the [`MissionPlan`] once a ground station or an agent starts it: the service named
+/// `"mission"`. While the mission flies (active or paused, or holding at the end of a plan that
+/// didn't land) and the vehicle is armed, it [claims control](Service::claims_control) and
+/// sends the flight controller its order for the item flown (how each item flies: the crate
+/// README) and a link heartbeat every 100 ms; once it stops, lands, or the vehicle disarms,
+/// control goes back to the hub's default source, the ground station. A flight controller
+/// quiet for [`DEFAULT_FC_TIMEOUT`] stops the mission, which flies again only on a new start.
+///
+/// It arms only for a [start that arms](MissionPlan::start_arming): claiming control from the
+/// start, it sends a link heartbeat, an arm, and a hold where the vehicle is every 100 ms until
+/// the flight controller reports it armed, then flies; not armed within 5 s, or taken over, the
+/// mission stops. It never disarms: a land item's touchdown does.
 #[derive(Debug)]
 pub struct MissionService {
     plan: MissionPlan,
@@ -161,6 +194,7 @@ impl MissionService {
         let plan = MissionPlan(Arc::new(Mutex::new(Shared {
             plan: Vec::new(),
             run: None,
+            arming: None,
             vehicle: None,
             home: Home::default(),
             earth,
@@ -231,7 +265,10 @@ impl Service for MissionService {
             log::info!("mission stopped: the flight controller went quiet");
             run.stop();
         }
-        let Some(order) = shared.run.as_mut().and_then(|run| run.step(&vehicle, now)) else {
+        let staying = arm(&mut shared, &vehicle, now);
+        let arming = staying.is_some();
+        let order = staying.or_else(|| shared.run.as_mut().and_then(|run| run.step(&vehicle, now)));
+        let Some(order) = order else {
             return ServiceActivity::default();
         };
         if self
@@ -241,7 +278,7 @@ impl Service for MissionService {
             return ServiceActivity::default();
         }
         self.last_order = Some(now);
-        send(order, to_fc);
+        send(order, arming, to_fc);
         ServiceActivity::default()
     }
 
@@ -250,15 +287,40 @@ impl Service for MissionService {
     }
 
     fn claims_control(&self) -> bool {
-        let armed = self.plan.lock().vehicle.is_some_and(|v| v.armed);
-        armed && self.commands()
+        let shared = self.plan.lock();
+        let armed = shared.vehicle.is_some_and(|v| v.armed);
+        let commands = shared.run.as_ref().is_some_and(Sequencer::commands);
+        commands && (armed || shared.arming.is_some())
     }
 }
 
-/// Queues `order` for the flight controller: a link heartbeat, the regime it needs, and what to
-/// fly.
-fn send(order: Order, to_fc: &mut Vec<Uplink>) {
+/// One pass at `now` of arming `vehicle` for `shared`'s mission: the order to stay put while it
+/// arms, or `None` when it doesn't arm (armed: the mission flies; taken over, or not armed in
+/// time: the mission stops).
+fn arm(shared: &mut Shared, vehicle: &Vehicle, now: Instant) -> Option<Order> {
+    let since = shared.arming?;
+    let run = shared.run.as_mut().filter(|run| run.commands());
+    match run {
+        Some(run) if !vehicle.armed => {
+            if now.saturating_duration_since(since) <= ARM_TIMEOUT {
+                return Some(run.stay_at(vehicle.position_m));
+            }
+            log::info!("mission stopped: the vehicle didn't arm within {ARM_TIMEOUT:?}");
+            run.stop();
+        }
+        _ => {}
+    }
+    shared.arming = None;
+    None
+}
+
+/// Queues `order` for the flight controller: a link heartbeat, an arm while `arming`, the regime
+/// it needs, and what to fly.
+fn send(order: Order, arming: bool, to_fc: &mut Vec<Uplink>) {
     to_fc.push(Uplink::Control(Control::Heartbeat));
+    if arming {
+        to_fc.push(Uplink::Control(Control::Arm(true)));
+    }
     if let Some(regime) = order.regime {
         to_fc.push(Uplink::Control(Control::Regime(regime)));
     }
