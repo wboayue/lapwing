@@ -153,3 +153,28 @@ the check for realism.
   conformance scenario like a backend, but it has no simulator client, so it isn't a
   `lapwing-sitl-<simulator>` crate. Core can't take it as a dev-dependency (a cycle
   builds two copies of core), so the closed-loop tests live in its `tests/`.
+
+### Hardware in the Loop
+
+Hardware in the loop (HIL) flies the board's own firmware against a simulator: the host reads the
+simulated vehicle through a `SensorModel` and sends each tick's `SensorFrame` over the link
+(`Uplink::Sensors`); the board runs its flight loop and estimator on target, on
+`Fused<LinkSensors, _>`, and answers with the tick's `ActuatorCommand` (`Downlink::Actuators`),
+which the host applies to the simulator. Sensor-level, as PX4's `HIL_SENSOR` and
+`HIL_ACTUATOR_CONTROLS` are, so the board's estimator is what flies
+([#243](https://github.com/wboayue/lapwing/issues/243)).
+
+* **The host's frames clock the board (lockstep).** The board steps once per frame, on the
+  frame's `dt`, and answers it with the frame's `seq`; the host applies that answer, reads the
+  next frame, and sends it (`lapwing_link::hil::HilPlant`). Every tick sees one IMU reading, as
+  on a board, and the board flies exactly as the same loop on `Sensed` in one process
+  (`lapwing-sim`'s `tests/hil.rs` checks it bit for bit). The board's own clock was rejected:
+  RealFlight answers at about 205 Hz at best and 60–120 Hz in its display-paced dips
+  ([finding](../findings/realflight-physics-follows-the-wall.md), #438), so a 250 Hz board would
+  tick without readings a fifth of the time or more, and the estimator would show faults HIL
+  made. The tick's cost on the chip is measured either way.
+* **The answer rides the publisher.** `LinkPublisher` sends the tick's `record.actuators` first,
+  before the rest of the tick's telemetry, so no actuator type or queue is added to the board.
+* **Same messages in every build.** Both ends must agree on the enums, so a board built without
+  HIL still decodes `Uplink::Sensors`; its router has no queue for it and drops it.
+

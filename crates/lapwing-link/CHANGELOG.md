@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `hil` (#243): hardware in the loop over the link. `Uplink::Sensors` (`HilSensors`) carries a
+  tick's sensor readings to the board and `Downlink::Actuators` (`HilActuators`) its actuator
+  commands back; `HilLink::wire` adds them to an `FcLink`'s poller and publisher and returns
+  `LinkSensors`, the board's `Sensors`; `HilPlant` is the host's simulator side.
+- `UplinkRouter::with_sensors`: routes `Uplink::Sensors` to a queue.
+
+### Changed
+
+- **Breaking:** `PROTOCOL_VERSION` 22 (#243): `Uplink::Sensors` and `Downlink::Actuators` are
+  new variants. Both ends must be rebuilt.
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed
