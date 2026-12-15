@@ -21,11 +21,12 @@ const MIN_SPAN_S: f64 = 0.5;
 /// relocation, or a restart, not time passing: the window starts over.
 const MAX_STEP_S: f32 = 1.0;
 
-/// The ratio's bounds: past them a stray reading would more than double or halve every `dt`.
-/// Well clear of the measured hosts: X-Plane 1.04–1.20 over 5 s windows (#789), a slow
-/// RealFlight host up to 1.5 over 6 s (#874).
+/// The ratio's bounds, past which a stray reading is taken for a fault rather than a host. They
+/// clear the measured hosts: X-Plane 1.04–1.20 over 5 s windows (#789), a slow RealFlight host
+/// up to 1.5 over 6 s, and RealFlight's display lock at 60 Hz under a 250 Hz loop, 4.2 (#438).
+/// On the sim a GNSS route held its estimate at 4.2 (#874).
 const MIN_RATIO: f32 = 0.5;
-const MAX_RATIO: f32 = 2.0;
+const MAX_RATIO: f32 = 5.0;
 
 /// Simulator seconds per loop second over the last second of the loop's clock.
 ///
@@ -41,7 +42,7 @@ const MAX_RATIO: f32 = 2.0;
 /// It reads 1 (the nominal `dt`) until the window spans half a second: after starting, after a
 /// reading with no simulator time (paused, silent: the clock stood still, so a window across
 /// it would read near 0), and after a jump in simulator time (backward, or more than 1 s
-/// forward). It stays within [0.5, 2].
+/// forward). It stays within [0.5, 5].
 ///
 /// Simulator times are `f32`, as both simulators report them: after 18 hours, a step of
 /// 8 ms moves a 1 s window's ratio under 1%.

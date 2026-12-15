@@ -25,7 +25,8 @@ fn reads_simulator_seconds_per_loop_second() {
         (1.116, 1.116),
         (1.3, 1.3),
         (0.9, 0.9),
-        (3.0, MAX_RATIO),
+        (4.2, 4.2),
+        (6.0, MAX_RATIO),
         (0.2, MIN_RATIO),
     ];
     for (rate, expected) in rows {
