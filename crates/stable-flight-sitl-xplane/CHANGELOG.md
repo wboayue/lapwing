@@ -13,9 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vehicle's newest state, outside the flight loop that owns it. The examples that take
   `--record` end each row in it, `sim_time_s` (`SimTimeColumns`), so a run reads on X-Plane's
   clock without a capture beside it.
-- `XPlaneVehicle::clock_ratio` (#789): X-Plane's simulator seconds per host second over the
-  last second of frames; X-Plane steps a long frame further than it took, so its clock ran
-  1.10–1.11 times the host's.
+- `XPlaneVehicle::sim_time_s` (#789, #874): X-Plane's simulator time of the newest state for
+  the runner to follow, `None` while X-Plane is silent or paused. X-Plane steps a long frame
+  further than it took, so its clock ran 1.10–1.11 times the host's.
 - `capture::read_capture_with` reads a capture's own columns beside its samples, and
   `capture-state-xplane` ends each row in `wall_s`, the host's clock, so a capture shows where
   X-Plane's clock ran apart from the wall's (#701).
@@ -37,10 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2–2.5 s on the 45 m/s leg. Pitch tracking error RMS over the transition lap fell to
   0.46–0.49° from 0.55–0.56°, and its peak sink to 3.04–3.05 m/s from 3.36; the descent
   lap's turning descent sinks 4.74 m/s against 4.62 (#582).
-- **Breaking (behavior):** the X-Plane examples run under `RealTimeRunner::run_scaled` with
-  `XPlaneVehicle::clock_ratio`, so each tick's `dt` covers X-Plane's simulator time, about
-  12% more than the 4 ms period on the Alia's descent lap (#789): rate and position
-  derivatives read lower, integrators, ramps, and timeouts run faster against the airframe.
+- **Breaking (behavior):** the X-Plane examples run under `RealTimeRunner::run_on_sim_clock`
+  with `XPlaneVehicle::sim_time_s`, so each tick's `dt` covers X-Plane's simulator time, about
+  12% more than the 4 ms period on the Alia's descent lap (#789), and more on a host that
+  ticks slower than 250 Hz (#874): rate and position derivatives read lower, integrators,
+  ramps, and timeouts run faster against the airframe.
 - **Breaking (behavior):** `airframes::alia250()`'s plane roll rate limit is 12°/s
   (`PSTAB_RMAX_X`, was 15°/s): within the 0.8 of the aileron the plane design holds a rate
   with, where at 15°/s its roll design flipped between τ 0.6 and 1.4 s over three runs (#694).

@@ -33,6 +33,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The eXplora's drag along the span rises from 0.14/s at 1 m/s to 0.26/s at 3 m/s](explora-span-drag.md) | 2026-12-09 | #616 |
 | [X-Plane steps a long frame further than it took](xplane-long-frames-step-ahead.md) | 2026-12-08 | #789 |
 | [X-Plane's Alia 250 moves in pitch in calm air; level at 50 m/s, its pusher, pitch, and frame timing don't drive it](xplane-alia-calm-air-pitch-motion.md) | 2026-12-08 | #582 |
+| [RealFlight's physics follows the wall clock, whatever the exchange rate](realflight-physics-follows-the-wall.md) | 2026-12-14 | #874 |
 
 ## Format
 

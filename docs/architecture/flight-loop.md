@@ -325,17 +325,39 @@ sequenceDiagram
   would slow every `dt`-based clock: integrators, pacing, failsafe timeouts). After a longer
   stall (e.g. a simulator reconnect) it drops the missed deadlines and resyncs rather than
   replaying them, since a long burst would step stale state; heavy resyncing therefore slows
-  `dt`-based clocks. Feeding the pipeline the measured time instead was rejected: a stall would
+  `dt`-based clocks, unless they follow the simulator's (below). Feeding the pipeline the measured time instead was rejected: a stall would
   hand the integrators one huge step.
-* Under `run_scaled`, multiplies each tick's `dt` by a scale read from the loop before it: a
-  simulator whose clock runs apart from the host's (X-Plane's runs ahead,
-  [finding](../findings/xplane-long-frames-step-ahead.md)) reports its simulator seconds per
-  host second, so `dt`-based clocks keep the physics' time while ticks stay paced on the host's.
-  Pacing ticks on simulator time instead was rejected: it gives the same loop time but moves the
-  wall rate (270–300 Hz at X-Plane's ratios) and the slow-host watch's nominal rate with it. So
-  was stepping each tick by the simulator time since the last: exact over a lap, but X-Plane's
-  time arrives in frame-sized jumps, so `dt` swung 1.6–14 ms
-  ([#789](https://github.com/wboayue/stable-flight/issues/789)).
+* Under `run_on_sim_clock`, each tick's `dt` follows the simulator's clock. RealFlight and
+  X-Plane run their physics on their own clocks whatever pace the loop keeps: RealFlight's
+  follows the wall's at any exchange rate
+  ([finding](../findings/realflight-physics-follows-the-wall.md)), and X-Plane's runs ahead of
+  it ([finding](../findings/xplane-long-frames-step-ahead.md)). On a host that ticks a 250 Hz
+  loop at 190 Hz, a nominal `dt` covers 23% less physics than each tick saw, and the estimator
+  undercounts every turn until it rejects the GNSS
+  ([#874](https://github.com/wboayue/stable-flight/issues/874)). So before each tick the runner
+  reads the simulator's time from the loop, and `SimClock` measures the simulator seconds per
+  second of the loop's own time (its ticks times the period) over the last second; the tick's
+  `dt` is the period times that ratio, within [0.5, 5] (RealFlight's 60 Hz display lock reads 4.2), and the period while the window spans
+  under half a second (after starting, a pause, or a jump in simulator time). Ticks stay paced
+  on the host's clock. A resync doesn't restart the window: a host steadily too slow resyncs
+  every few tenths of a second while the simulator steps the same each tick.
+  Rejected alternatives:
+  * Pacing ticks on simulator time gives the same loop time, but moves the wall rate
+    (270–300 Hz at X-Plane's ratios) and the slow-host watch's nominal rate with it.
+  * Stepping each tick by the simulator time since the last is exact over a lap, but the
+    simulator's time arrives unevenly: X-Plane's in frame-sized jumps (`dt` swung 1.6–14 ms,
+    [#789](https://github.com/wboayue/stable-flight/issues/789)), and RealFlight's per-exchange
+    steps from 0 to over 100 ms. A step of 0.2 s handed to the estimator whole lost the
+    estimate on every seed of a simulated GNSS route, as its IMU timeout restarted it.
+  * Measuring simulator seconds per host second, as X-Plane's examples did before, misses a
+    slow host: the simulator keeps the wall's time, so the ratio reads 1 while each tick
+    covers more of it.
+  * Compensating in the estimator (gyro scale-factor noise growing with the turn rate) held the
+    GNSS route on the sim but widened the tilt uncertainty past the 5° limit on real board
+    logs, and ArduPilot's EKF3 and PX4's EKF2 carry no such term (#874).
+
+  Stalls of 0.2 s or more still lose the estimate whatever the `dt`: the IMU never saw the
+  rotation inside the gap. The tick-rate screen keeps catching them.
 * Returns `RunStats` (ticks, elapsed, average rate, overruns, skipped ticks, slow stretches and
   time slow, and the loop time: the `dt`s summed). The examples write it beside the recording as a `RunSummary` sidecar
   (`<stem>.summary.json`), so a run's tick rate is screened from data, not log lines.

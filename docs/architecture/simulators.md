@@ -78,9 +78,9 @@ longitude (`f32` on the wire: 0.4–0.8 m steps).
 
 X-Plane's simulator clock runs ahead of the host's: a frame that takes long to draw steps the
 physics further than it took ([finding](../findings/xplane-long-frames-step-ahead.md)).
-`XPlaneVehicle::clock_ratio` measures the simulator time over the host's across the last second
-of frames, and the X-Plane examples run under `RealTimeRunner::run_scaled` with it, so each
-tick's `dt` covers the physics it steers. Their recordings end each row in `sim_time_s`
+The X-Plane examples run under `RealTimeRunner::run_on_sim_clock` with
+`XPlaneVehicle::sim_time_s`, so each tick's `dt` covers the physics it steers
+([flight loop](flight-loop.md#real-time-loop-management)). Their recordings end each row in `sim_time_s`
 (`XPlaneVehicle::sim_time`, through sitl's `SimTimeColumns`), for reading a run on the clock its
 physics kept. Rejected: simulator time in core's `TelemetryRecord`, a contract change every
 backend and the link would carry for one simulator; the X-Plane crate supplying the column
