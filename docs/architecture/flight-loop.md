@@ -332,7 +332,7 @@ sequenceDiagram
   follows the wall's at any exchange rate
   ([finding](../findings/realflight-physics-follows-the-wall.md)), and X-Plane's runs ahead of
   it ([finding](../findings/xplane-long-frames-step-ahead.md)). On a host that ticks a 250 Hz
-  loop at 190 Hz, a nominal `dt` covers 23% less physics than each tick saw, and the estimator
+  loop at 190 Hz, a nominal `dt` covers 24% less physics than each tick saw, and the estimator
   undercounts every turn until it rejects the GNSS
   ([#874](https://github.com/wboayue/stable-flight/issues/874)). So before each tick the runner
   reads the simulator's time from the loop, and `SimClock` measures the simulator seconds per
