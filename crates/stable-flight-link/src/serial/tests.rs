@@ -152,8 +152,11 @@ fn writes_resume_once_the_other_end_reads_again() {
     let filler = vec![1u8; MAX_FRAME_LEN - 1];
     let start = Instant::now();
     while tx.send(&filler).is_ok() && start.elapsed() < DEADLINE {}
+    // Past a write's timeout (0.1 s), so the writer's current write has failed.
+    thread::sleep(Duration::from_millis(350));
 
-    // Drain everything queued, then a new frame still gets through.
+    // Drain everything queued, then a new frame still gets through: a failed write while the
+    // link is open doesn't stop the writer.
     let marker = status("still writing");
     let start = Instant::now();
     let mut seen = Vec::new();
