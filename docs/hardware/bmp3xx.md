@@ -1,7 +1,7 @@
 # BMP388 / BMP390
 
 Bosch barometers, the [ARK FPV](ark-fpv.md)'s barometer. Driver:
-`stable-flight-drivers::bmp3xx` (#131).
+`lapwing-drivers::bmp3xx` (#131).
 
 ## Identity
 

@@ -1,10 +1,10 @@
-# Stable Flight
+# Lapwing
 
 **A Rust autopilot for VTOL aircraft, split between a flight controller and a companion computer.**
 
-[![Build](https://github.com/wboayue/stable-flight/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/wboayue/stable-flight/actions/workflows/test.yaml)
+[![Build](https://github.com/wboayue/lapwing/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/wboayue/lapwing/actions/workflows/test.yaml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Coverage Status](https://coveralls.io/repos/github/wboayue/stable-flight/badge.svg?branch=main)](https://coveralls.io/github/wboayue/stable-flight?branch=main)
+[![Coverage Status](https://coveralls.io/repos/github/wboayue/lapwing/badge.svg?branch=main)](https://coveralls.io/github/wboayue/lapwing?branch=main)
 
 - **Tested `no_std` core.** Closed-loop behavior (loops, guidance, failsafes, transitions) is
   tested on an in-repo simulator, and changes to flight-critical code are held to full branch
@@ -32,11 +32,11 @@ The flight controller stabilizes the vehicle and guides it to the targets it is 
 | Titan Cobra quadplane | RealFlight | No | Hover, copter legs with forward thrust, and a plane lap with transitions both ways | No |
 | Alia 250 eVTOL | X-Plane 12 | Hover | Transitions and plane legs | Hover |
 
-**Planned:** a QGroundControl mission flown in X-Plane ([mission-demo](https://github.com/wboayue/stable-flight/milestone/7)); the first board ([ark-fpv](https://github.com/wboayue/stable-flight/milestone/3)); and, for autonomy, a target horizon ([#658](https://github.com/wboayue/stable-flight/issues/658)), a flight envelope, arm checks, and return to launch on the flight controller ([#657](https://github.com/wboayue/stable-flight/issues/657), [#136](https://github.com/wboayue/stable-flight/issues/136), [#468](https://github.com/wboayue/stable-flight/issues/468)), and companion measurements and timestamps for perception ([#656](https://github.com/wboayue/stable-flight/issues/656), [#655](https://github.com/wboayue/stable-flight/issues/655)).
+**Planned:** a QGroundControl mission flown in X-Plane ([mission-demo](https://github.com/wboayue/lapwing/milestone/7)); the first board ([ark-fpv](https://github.com/wboayue/lapwing/milestone/3)); and, for autonomy, a target horizon ([#658](https://github.com/wboayue/lapwing/issues/658)), a flight envelope, arm checks, and return to launch on the flight controller ([#657](https://github.com/wboayue/lapwing/issues/657), [#136](https://github.com/wboayue/lapwing/issues/136), [#468](https://github.com/wboayue/lapwing/issues/468)), and companion measurements and timestamps for perception ([#656](https://github.com/wboayue/lapwing/issues/656), [#655](https://github.com/wboayue/lapwing/issues/655)).
 
 ## How It Fits Together
 
-A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the pilot (`stable-flight-pilot`) owns that native link and hosts services on it: the bridge turns it into MAVLink for a ground station, and the mission service keeps the plan, from the ground station or an agent, and streams its targets over it.
+A simulator example (RealFlight or X-Plane) is the flight controller: it runs `FlightLoop` against the simulator and serves telemetry, params, and link commands to a companion. On the companion, the pilot (`lapwing-pilot`) owns that native link and hosts services on it: the bridge turns it into MAVLink for a ground station, and the mission service keeps the plan, from the ground station or an agent, and streams its targets over it.
 
 ```mermaid
 flowchart LR
@@ -47,7 +47,7 @@ flowchart LR
         fclink["FcLink<br/>telemetry, params,<br/>link commands"]
         loop <--> fclink
     end
-    subgraph companion ["Companion computer: stable-flight-pilot"]
+    subgraph companion ["Companion computer: lapwing-pilot"]
         hub["Hub<br/>owns the link,<br/>one active source"]
         bridge["Bridge service<br/>MAVLink translation"]
         mission["Mission service<br/>sequencing<br/>(replanning planned)"]
@@ -60,7 +60,7 @@ flowchart LR
     agent["Agent"] -->|"HTTP: .plan, start,<br/>status, events"| mission
 ```
 
-`link_pilot` can take the pilot's place for scripted link flights. On a board, sensor and ESC drivers take RealFlight's place, and the link runs over USB (built for the ARK FPV, its bench check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)) or a UART (planned).
+`link_pilot` can take the pilot's place for scripted link flights. On a board, sensor and ESC drivers take RealFlight's place, and the link runs over USB (built for the ARK FPV, its bench check pending, [#155](https://github.com/wboayue/lapwing/issues/155)) or a UART (planned).
 
 ## Crates
 
@@ -68,23 +68,23 @@ The repository is a Cargo workspace:
 
 | Crate | Purpose |
 |---|---|
-| [`stable-flight`](crates/stable-flight) | Flight-control core: pipeline traits, guidance and cascaded-PID stabilizers for copters, planes, tailsitters, and quadplanes, mixers, and `FlightLoop` (one control tick). `no_std`, with no simulator or I/O dependencies |
-| [`stable-flight-link`](crates/stable-flight-link) | Wire protocol between the flight controller and a companion computer: `Uplink`/`Downlink` messages, versioned COBS frames, and the byte-level `Link` trait. `no_std` |
-| [`stable-flight-mavlink`](crates/stable-flight-mavlink) | MAVLink message builders for the bridge: pure functions from core values to MAVLink payloads |
-| [`stable-flight-pilot`](crates/stable-flight-pilot) | The companion computer's program: owns the flight controller's link, hosts services on it (the MAVLink bridge and the mission service; planners planned), one commanding at a time; for agents, `GET /status`, `GET /events`, `--json` events, and missions from a QGC plan file (`POST /mission`) |
-| [`stable-flight-bridge`](crates/stable-flight-bridge) | The pilot's ground-station service, a library translating the native link to MAVLink for ground stations (QGC): params, state, arming, joystick and offboard setpoints, land, copter autotune, VTOL state and transitions |
-| [`stable-flight-sitl`](crates/stable-flight-sitl) | Simulator-independent software-in-the-loop harness: commanders, the real-time `RealTimeRunner` + `ShutdownSignal`, and the per-tick `CsvRecorder` |
-| [`stable-flight-sitl-realflight`](crates/stable-flight-sitl-realflight) | RealFlight backend: `RealFlightVehicle`, tuned `airframes`, and the RealFlight examples |
-| [`stable-flight-sitl-xplane`](crates/stable-flight-sitl-xplane) | X-Plane backend: `XPlaneVehicle` over UDP datarefs, frame conversion, local-origin tracking, raw state captures, the tuned Alia 250, and the X-Plane examples |
-| [`stable-flight-drivers`](crates/stable-flight-drivers) | Sensor drivers (unpublished) over `embedded-hal`: the IIM-42653 IMU, BMP3xx barometer, and LIS2MDL magnetometer; mounting into the body frame, IMU averaging, pressure altitude, mag calibration. `no_std` |
-| [`stable-flight-sim`](crates/stable-flight-sim) | Deterministic rigid-body multirotor, airplane, tailsitter, and quadplane simulator (unpublished) for closed-loop tests in `cargo test` and CI. `no_std` |
-| [`stable-flight-tools`](crates/stable-flight-tools) | Developer binaries (unpublished): `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag` (the flight controller's diagnostics through the bridge), `check_frames`, `log_to_csv` (a flight log to a recorder CSV), and the flight-check tools `watch_run`, `lap_stats`, and `estimator_stats` |
+| [`lapwing`](crates/lapwing) | Flight-control core: pipeline traits, guidance and cascaded-PID stabilizers for copters, planes, tailsitters, and quadplanes, mixers, and `FlightLoop` (one control tick). `no_std`, with no simulator or I/O dependencies |
+| [`lapwing-link`](crates/lapwing-link) | Wire protocol between the flight controller and a companion computer: `Uplink`/`Downlink` messages, versioned COBS frames, and the byte-level `Link` trait. `no_std` |
+| [`lapwing-mavlink`](crates/lapwing-mavlink) | MAVLink message builders for the bridge: pure functions from core values to MAVLink payloads |
+| [`lapwing-pilot`](crates/lapwing-pilot) | The companion computer's program: owns the flight controller's link, hosts services on it (the MAVLink bridge and the mission service; planners planned), one commanding at a time; for agents, `GET /status`, `GET /events`, `--json` events, and missions from a QGC plan file (`POST /mission`) |
+| [`lapwing-bridge`](crates/lapwing-bridge) | The pilot's ground-station service, a library translating the native link to MAVLink for ground stations (QGC): params, state, arming, joystick and offboard setpoints, land, copter autotune, VTOL state and transitions |
+| [`lapwing-sitl`](crates/lapwing-sitl) | Simulator-independent software-in-the-loop harness: commanders, the real-time `RealTimeRunner` + `ShutdownSignal`, and the per-tick `CsvRecorder` |
+| [`lapwing-sitl-realflight`](crates/lapwing-sitl-realflight) | RealFlight backend: `RealFlightVehicle`, tuned `airframes`, and the RealFlight examples |
+| [`lapwing-sitl-xplane`](crates/lapwing-sitl-xplane) | X-Plane backend: `XPlaneVehicle` over UDP datarefs, frame conversion, local-origin tracking, raw state captures, the tuned Alia 250, and the X-Plane examples |
+| [`lapwing-drivers`](crates/lapwing-drivers) | Sensor drivers (unpublished) over `embedded-hal`: the IIM-42653 IMU, BMP3xx barometer, and LIS2MDL magnetometer; mounting into the body frame, IMU averaging, pressure altitude, mag calibration. `no_std` |
+| [`lapwing-sim`](crates/lapwing-sim) | Deterministic rigid-body multirotor, airplane, tailsitter, and quadplane simulator (unpublished) for closed-loop tests in `cargo test` and CI. `no_std` |
+| [`lapwing-tools`](crates/lapwing-tools) | Developer binaries (unpublished): `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag` (the flight controller's diagnostics through the bridge), `check_frames`, `log_to_csv` (a flight log to a recorder CSV), and the flight-check tools `watch_run`, `lap_stats`, and `estimator_stats` |
 
 Board firmware lives outside the workspace, one nested workspace per board:
 
 | Board | Firmware | Status |
 |---|---|---|
-| [ARK FPV](https://arkelectron.com/product/ark-fpv/) (STM32H743) | [`firmware/ark-fpv`](firmware/ark-fpv) | Stub, does not fly: runs `FlightLoop` at 250 Hz on RTIC 2 with placeholder inputs; no sensors or motors yet; the USB link is built, its bench check pending ([#155](https://github.com/wboayue/stable-flight/issues/155)) |
+| [ARK FPV](https://arkelectron.com/product/ark-fpv/) (STM32H743) | [`firmware/ark-fpv`](firmware/ark-fpv) | Stub, does not fly: runs `FlightLoop` at 250 Hz on RTIC 2 with placeholder inputs; no sensors or motors yet; the USB link is built, its bench check pending ([#155](https://github.com/wboayue/lapwing/issues/155)) |
 
 ## Supported Simulators
 
@@ -92,12 +92,12 @@ Each simulator backend is its own crate, so a backend's dependencies never reach
 
 | Simulator | Crate | Status |
 |---|---|---|
-| [RealFlight](https://www.realflight.com) | [`stable-flight-sitl-realflight`](crates/stable-flight-sitl-realflight) | Flies QuadCopterX, the eXplora, and the Titan Cobra ([status](#overview)) |
-| [X-Plane 12](https://www.x-plane.com) | [`stable-flight-sitl-xplane`](crates/stable-flight-sitl-xplane) | Flies the Alia 250, its QGC map matching X-Plane's ([status](#overview)) |
+| [RealFlight](https://www.realflight.com) | [`lapwing-sitl-realflight`](crates/lapwing-sitl-realflight) | Flies QuadCopterX, the eXplora, and the Titan Cobra ([status](#overview)) |
+| [X-Plane 12](https://www.x-plane.com) | [`lapwing-sitl-xplane`](crates/lapwing-sitl-xplane) | Flies the Alia 250, its QGC map matching X-Plane's ([status](#overview)) |
 
-For `cargo test` and CI, [`stable-flight-sim`](crates/stable-flight-sim) flies the pipeline closed loop on deterministic in-repo multirotor, airplane, tailsitter, and quadplane models: no realism, no setup, the same flight every run.
+For `cargo test` and CI, [`lapwing-sim`](crates/lapwing-sim) flies the pipeline closed loop on deterministic in-repo multirotor, airplane, tailsitter, and quadplane models: no realism, no setup, the same flight every run.
 
-Other simulators (Gazebo, JSBSim) can be added as `stable-flight-sitl-<simulator>` crates; [simulators](docs/architecture/simulators.md) gives why RealFlight and X-Plane were chosen.
+Other simulators (Gazebo, JSBSim) can be added as `lapwing-sitl-<simulator>` crates; [simulators](docs/architecture/simulators.md) gives why RealFlight and X-Plane were chosen.
 
 ## Test Models
 
@@ -111,8 +111,8 @@ The ArduPilot repository also provides a helpful [collection of models](https://
 ## Prerequisites
 
 * **Rust**: 1.89 or newer; install with [rustup](https://rustup.rs/).
-* **RealFlight Simulator**: developed on RealFlight Evolution. RealFlight runs natively on Windows, and on macOS under virtualization software like Parallels. After installing it, enable RealFlight Link as described in the [`stable-flight-sitl-realflight` README](crates/stable-flight-sitl-realflight/README.md#setup).
-* **X-Plane 12** (for the Alia 250): setup in the [`stable-flight-sitl-xplane` README](crates/stable-flight-sitl-xplane/README.md#setup).
+* **RealFlight Simulator**: developed on RealFlight Evolution. RealFlight runs natively on Windows, and on macOS under virtualization software like Parallels. After installing it, enable RealFlight Link as described in the [`lapwing-sitl-realflight` README](crates/lapwing-sitl-realflight/README.md#setup).
+* **X-Plane 12** (for the Alia 250): setup in the [`lapwing-sitl-xplane` README](crates/lapwing-sitl-xplane/README.md#setup).
 
 ## Getting Started
 
@@ -136,25 +136,25 @@ Runnable entrypoints are the crate examples (`crates/*/examples/`); run them fro
 
 Scripts and joysticks fly the flight controller directly, for development and tests; missions come from the companion.
 
-Every flight serves telemetry and params over the link, so `just bridge` + QGC can watch any of them. The tailsitter, quadplane, and autotune commands are in the [`stable-flight-sitl-realflight` README](crates/stable-flight-sitl-realflight/README.md#examples), the Alia's in the [`stable-flight-sitl-xplane` README](crates/stable-flight-sitl-xplane/README.md#examples); the commands behind the copter recipes:
+Every flight serves telemetry and params over the link, so `just bridge` + QGC can watch any of them. The tailsitter, quadplane, and autotune commands are in the [`lapwing-sitl-realflight` README](crates/lapwing-sitl-realflight/README.md#examples), the Alia's in the [`lapwing-sitl-xplane` README](crates/lapwing-sitl-xplane/README.md#examples); the commands behind the copter recipes:
 
 ```bash
 # The pilot, with its MAVLink bridge: the examples send params and telemetry over the native
 # link, and it speaks MAVLink to QGC (UDP 14550). Start it once; it keeps running across
 # flights. Or: just pilot (just bridge is the same)
-cargo run -p stable-flight-pilot
+cargo run -p lapwing-pilot
 
 # Joystick (Logitech Extreme 3D) controlling a quadcopter in RealFlight
 # (RealFlight host defaults to 10.211.55.3:8080; override with --host; --commander spektrum
 # for a Spektrum transmitter through the WS3000T dongle). Or: just fly-manual
-cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight
+cargo run -p lapwing-sitl-realflight --example copter-manual-realflight
 
 # Scripted figure-eight in RealFlight (script path is the first arg, --host to override host). Or: just fly-auto
-cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight
+cargo run -p lapwing-sitl-realflight --example copter-auto-realflight
 
 # Flown from the native link, holding when it goes quiet; link_pilot plays the companion instead
 # of the bridge. Or: just fly-companion, then just link-pilot
-cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight
+cargo run -p lapwing-sitl-realflight --example copter-companion-realflight
 cargo run --bin link_pilot
 
 # Joystick smoke test (no simulator required)
@@ -173,7 +173,7 @@ loads and loops them.
 To inspect a scripted path without flying it, render it as a static 3D image with the
 `plot_flight` binary (altitude on the vertical axis, path segments colored by cruise speed,
 a ground-projected shadow for depth). It reads any waypoint CSV in the `flights/` format and
-lives in the unpublished `stable-flight-tools` crate, so the library doesn't depend on `plotters`
+lives in the unpublished `lapwing-tools` crate, so the library doesn't depend on `plotters`
 (`--help` lists its options):
 
 ```bash
@@ -184,8 +184,8 @@ cargo run --bin plot_flight -- flights/figure_eight.csv figure_eight.svg
 cargo run --bin plot_flight -- flights/figure_eight.csv top.png --pitch 80 --yaw 0
 ```
 
-Each example wires the same six-component pipeline. The [`stable-flight` README](crates/stable-flight/README.md) covers the pipeline, guidance, stabilizers, and mixers; the [`stable-flight-sitl` README](crates/stable-flight-sitl/README.md) covers the commanders and real-time runner; the [`stable-flight-sitl-realflight` README](crates/stable-flight-sitl-realflight/README.md) covers the RealFlight vehicle and airframes.
+Each example wires the same six-component pipeline. The [`lapwing` README](crates/lapwing/README.md) covers the pipeline, guidance, stabilizers, and mixers; the [`lapwing-sitl` README](crates/lapwing-sitl/README.md) covers the commanders and real-time runner; the [`lapwing-sitl-realflight` README](crates/lapwing-sitl-realflight/README.md) covers the RealFlight vehicle and airframes.
 
 ## Getting Involved
 
-Ask questions and share ideas or flights in [Discussions](https://github.com/wboayue/stable-flight/discussions), [open an issue](https://github.com/wboayue/stable-flight/issues) for a bug or planned work, or submit a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to send a change and [SECURITY.md](SECURITY.md) to report a vulnerability.
+Ask questions and share ideas or flights in [Discussions](https://github.com/wboayue/lapwing/discussions), [open an issue](https://github.com/wboayue/lapwing/issues) for a bug or planned work, or submit a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to send a change and [SECURITY.md](SECURITY.md) to report a vulnerability.

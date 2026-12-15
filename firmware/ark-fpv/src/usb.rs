@@ -23,7 +23,7 @@ use embassy_time::{Duration, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, Receiver, Sender, State};
 use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, UsbDevice};
-use stable_flight_link::stream::{FrameQueues, StreamIn, StreamOut};
+use lapwing_link::stream::{FrameQueues, StreamIn, StreamOut};
 
 bind_interrupts!(struct Irqs {
     OTG_FS => InterruptHandler<USB_OTG_FS>;
@@ -150,7 +150,7 @@ fn build<'d>(
     );
 
     let mut config = embassy_usb::Config::new(USB_VID, USB_PID);
-    config.manufacturer = Some("Stable Flight");
+    config.manufacturer = Some("Lapwing");
     config.product = Some("ARK FPV");
     // It flies on its battery, the cable plugged or not.
     config.self_powered = true;

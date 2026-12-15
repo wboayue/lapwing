@@ -63,5 +63,5 @@ with its rpm reproduces it.
 
 **So:** the sim eXplora's hover and cruise are matched to these setpoints, and its prop's
 zero-thrust speed falls with rpm (`ThrustFalloff::PitchSpeed`), in
-`crates/stable-flight-sim/src/airframes/explora.rs`; compare thrust in setpoints, not the
+`crates/lapwing-sim/src/airframes/explora.rs`; compare thrust in setpoints, not the
 recorder's `thrust` column.

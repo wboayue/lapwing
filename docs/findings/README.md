@@ -6,7 +6,7 @@ Each finding is one file: what was measured, where, the result, and what follows
 the issue holding the data. The rules they back live in the
 [flight-check skill](../../.claude/skills/flight-check/SKILL.md) and `AGENTS.md`; tuned values
 cite their evidence in code. RealFlight's tick rate is measured in the sitl-realflight README's
-[**Timing**](../../crates/stable-flight-sitl-realflight/README.md#timing).
+[**Timing**](../../crates/lapwing-sitl-realflight/README.md#timing).
 
 A finding states what was measured, not what the code does now: when a simulator update or a
 change makes one wrong, re-measure and update it, or delete it.

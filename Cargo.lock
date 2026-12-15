@@ -840,6 +840,180 @@ dependencies = [
 ]
 
 [[package]]
+name = "lapwing"
+version = "0.4.0"
+dependencies = [
+ "approx",
+ "assert2",
+ "fusion-nav",
+ "libm",
+ "log",
+ "nalgebra",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-bridge"
+version = "0.4.0"
+dependencies = [
+ "assert2",
+ "clap",
+ "crc",
+ "lapwing",
+ "lapwing-link",
+ "lapwing-mavlink",
+ "log",
+ "mavlink",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-drivers"
+version = "0.4.0"
+dependencies = [
+ "approx",
+ "assert2",
+ "embedded-hal",
+ "embedded-hal-async",
+ "embedded-io-async",
+ "lapwing",
+ "libm",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-link"
+version = "0.4.0"
+dependencies = [
+ "assert2",
+ "cobs 0.5.1",
+ "crc",
+ "heapless 0.9.4",
+ "lapwing",
+ "lapwing-link",
+ "postcard",
+ "serde",
+ "serde_json",
+ "serialport",
+]
+
+[[package]]
+name = "lapwing-mavlink"
+version = "0.4.0"
+dependencies = [
+ "approx",
+ "assert2",
+ "lapwing",
+ "mavlink",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-pilot"
+version = "0.4.0"
+dependencies = [
+ "assert2",
+ "clap",
+ "env_logger",
+ "lapwing-bridge",
+ "lapwing-link",
+ "lapwing-mavlink",
+ "log",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "serialport",
+ "signal-hook",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-sim"
+version = "0.4.0"
+dependencies = [
+ "approx",
+ "assert2",
+ "lapwing",
+ "lapwing-link",
+ "lapwing-sitl",
+ "libm",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-sitl"
+version = "0.4.0"
+dependencies = [
+ "approx",
+ "assert2",
+ "clap",
+ "gilrs",
+ "lapwing",
+ "lapwing-link",
+ "log",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "thiserror",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "lapwing-sitl-realflight"
+version = "0.4.0"
+dependencies = [
+ "assert2",
+ "clap",
+ "env_logger",
+ "lapwing",
+ "lapwing-link",
+ "lapwing-sim",
+ "lapwing-sitl",
+ "log",
+ "realflight-bridge",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-sitl-xplane"
+version = "0.4.0"
+dependencies = [
+ "approx",
+ "assert2",
+ "clap",
+ "env_logger",
+ "lapwing",
+ "lapwing-link",
+ "lapwing-sim",
+ "lapwing-sitl",
+ "log",
+ "thiserror",
+ "xplane-bridge",
+]
+
+[[package]]
+name = "lapwing-tools"
+version = "0.4.0"
+dependencies = [
+ "approx",
+ "assert2",
+ "clap",
+ "cobs 0.5.1",
+ "crc",
+ "lapwing",
+ "lapwing-link",
+ "lapwing-sitl",
+ "lapwing-sitl-realflight",
+ "lapwing-sitl-xplane",
+ "plotters",
+ "serde_json",
+ "serialport",
+ "thiserror",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1495,180 +1669,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
  "lock_api",
-]
-
-[[package]]
-name = "stable-flight"
-version = "0.4.0"
-dependencies = [
- "approx",
- "assert2",
- "fusion-nav",
- "libm",
- "log",
- "nalgebra",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-bridge"
-version = "0.4.0"
-dependencies = [
- "assert2",
- "clap",
- "crc",
- "log",
- "mavlink",
- "serde_json",
- "stable-flight",
- "stable-flight-link",
- "stable-flight-mavlink",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-drivers"
-version = "0.4.0"
-dependencies = [
- "approx",
- "assert2",
- "embedded-hal",
- "embedded-hal-async",
- "embedded-io-async",
- "libm",
- "stable-flight",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-link"
-version = "0.4.0"
-dependencies = [
- "assert2",
- "cobs 0.5.1",
- "crc",
- "heapless 0.9.4",
- "postcard",
- "serde",
- "serde_json",
- "serialport",
- "stable-flight",
- "stable-flight-link",
-]
-
-[[package]]
-name = "stable-flight-mavlink"
-version = "0.4.0"
-dependencies = [
- "approx",
- "assert2",
- "mavlink",
- "stable-flight",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-pilot"
-version = "0.4.0"
-dependencies = [
- "assert2",
- "clap",
- "env_logger",
- "log",
- "num-traits",
- "serde",
- "serde_json",
- "serialport",
- "signal-hook",
- "stable-flight-bridge",
- "stable-flight-link",
- "stable-flight-mavlink",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-sim"
-version = "0.4.0"
-dependencies = [
- "approx",
- "assert2",
- "libm",
- "stable-flight",
- "stable-flight-link",
- "stable-flight-sitl",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-sitl"
-version = "0.4.0"
-dependencies = [
- "approx",
- "assert2",
- "clap",
- "gilrs",
- "log",
- "serde",
- "serde_json",
- "signal-hook",
- "stable-flight",
- "stable-flight-link",
- "thiserror",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "stable-flight-sitl-realflight"
-version = "0.4.0"
-dependencies = [
- "assert2",
- "clap",
- "env_logger",
- "log",
- "realflight-bridge",
- "stable-flight",
- "stable-flight-link",
- "stable-flight-sim",
- "stable-flight-sitl",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-sitl-xplane"
-version = "0.4.0"
-dependencies = [
- "approx",
- "assert2",
- "clap",
- "env_logger",
- "log",
- "stable-flight",
- "stable-flight-link",
- "stable-flight-sim",
- "stable-flight-sitl",
- "thiserror",
- "xplane-bridge",
-]
-
-[[package]]
-name = "stable-flight-tools"
-version = "0.4.0"
-dependencies = [
- "approx",
- "assert2",
- "clap",
- "cobs 0.5.1",
- "crc",
- "plotters",
- "serde_json",
- "serialport",
- "stable-flight",
- "stable-flight-link",
- "stable-flight-sitl",
- "stable-flight-sitl-realflight",
- "stable-flight-sitl-xplane",
- "thiserror",
 ]
 
 [[package]]

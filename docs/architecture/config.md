@@ -66,7 +66,7 @@ contract:
 
 ### Params
 
-`stable_flight::params` is the naming layer for live tuning (e.g. MAVLink `PARAM_SET`): a flat
+`lapwing::params` is the naming layer for live tuning (e.g. MAVLink `PARAM_SET`): a flat
 name → `f32` view over the same configs, not a second store. Each composite config lists its
 fields in a `ParamTable` (`STAB_RATE_RLL_P` → `body_rate.roll_gains.p`). Any `Configurable` with a
 table gets `Params`, whose `set_param` writes a copy of the config and commits it through
@@ -88,6 +88,6 @@ stabilizer's params.
   Out-of-range values are rejected, never clamped, so a link can confirm a write by echoing it.
 * **Over the link:** the commander that decodes a request and the publisher that sends replies
   both run inside the tick, with no `&mut` to guidance or the stabilizer. So two bounded queues
-  carry requests to `stable_flight_link::params::ParamServer`, polled between ticks (sitl
+  carry requests to `lapwing_link::params::ParamServer`, polled between ticks (sitl
   `RealTimeRunner::run_with`, or the firmware loop task), and its replies to the publisher.
 * Out of scope: persistence and non-`f32` params.

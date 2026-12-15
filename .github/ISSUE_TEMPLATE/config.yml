@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Ask a question or share an idea
-    url: https://github.com/wboayue/stable-flight/discussions
+    url: https://github.com/wboayue/lapwing/discussions
     about: Questions, ideas, and flights to show go in Discussions; issues are for actionable work.
   - name: Report a security vulnerability
-    url: https://github.com/wboayue/stable-flight/security/advisories/new
+    url: https://github.com/wboayue/lapwing/security/advisories/new
     about: Report privately; see SECURITY.md.

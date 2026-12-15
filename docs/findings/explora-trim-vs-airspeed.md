@@ -43,4 +43,4 @@ below 14 m/s, as RealFlight's replay has it, drifts 0.60°, so the sim's low sid
 the pauses, not the replay.
 
 **So:** compare centered-sticks drift per m/s of airspeed lost, not in degrees
-(`explora_centered_rate_sticks_hold_pitch`, `crates/stable-flight-sim/tests/maneuver.rs`).
+(`explora_centered_rate_sticks_hold_pitch`, `crates/lapwing-sim/tests/maneuver.rs`).

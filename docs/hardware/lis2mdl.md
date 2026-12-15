@@ -1,7 +1,7 @@
 # LIS2MDL / IIS2MDC
 
 ST 3-axis magnetometers: the [ARK FPV](ark-fpv.md)'s onboard magnetometer, and the [ARK SAM
-GPS](ark-sam-gps.md)'s IIS2MDC. Driver: `stable-flight-drivers::lis2mdl` (#132).
+GPS](ark-sam-gps.md)'s IIS2MDC. Driver: `lapwing-drivers::lis2mdl` (#132).
 
 ## Identity
 

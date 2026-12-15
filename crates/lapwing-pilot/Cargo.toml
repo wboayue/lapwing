@@ -1,0 +1,34 @@
+[package]
+name = "lapwing-pilot"
+description = "Companion-computer program for a Lapwing flight controller: owns its native link and hosts the MAVLink ground-station bridge and later mission and planning services"
+readme = "README.md"
+keywords = ["mavlink", "flight-controller", "drone", "companion-computer", "qgroundcontrol"]
+categories = ["aerospace::drones", "command-line-utilities"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lapwing-bridge = { path = "../lapwing-bridge", version = "0.4.0" }
+lapwing-link = { path = "../lapwing-link", version = "0.4.0", features = ["serial"] }
+lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.4.0" }
+clap.workspace = true
+log.workspace = true
+# MAVLink commands and frames from their numbers in a plan file; mavlink's own dependency.
+num-traits = { version = "0.2.19", default-features = false }
+env_logger = "0.11.6"
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+signal-hook = "0.4.1"
+thiserror.workspace = true
+
+[dev-dependencies]
+# The flight-controller side of the link, for end-to-end tests.
+lapwing-link = { path = "../lapwing-link", features = ["serial", "testing"] }
+lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.4.0", features = ["testing"] }
+assert2.workspace = true
+# The serial link test's pseudo-terminal pair.
+serialport = { version = "4.10", default-features = false }

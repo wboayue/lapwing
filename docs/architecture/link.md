@@ -2,7 +2,7 @@ Part of the [architecture overview](../../architecture.md).
 
 ## Link
 
-`stable-flight-link` is the native protocol between the flight controller and a companion
+`lapwing-link` is the native protocol between the flight controller and a companion
 computer. The wire format is the core types themselves (`Command`, `VehicleState`, an owned
 `TelemetryRecord`) in postcard, so the flight controller carries no MAVLink dialect; the bridge
 translates to MAVLink in `std` code.
@@ -25,7 +25,7 @@ translates to MAVLink in `std` code.
 |---|---|
 | Tests | `loopback::Loopback` (`testing` feature) |
 | SITL flight controller and bridge on one host | `udp::UdpLink` (`std` feature) |
-| Board (ARK FPV, USB) | `stream::QueueRx`/`QueueTx` over the board's USB-CDC port ([`firmware/ark-fpv`](../../firmware/ark-fpv/README.md); bench check pending, [#155](https://github.com/wboayue/stable-flight/issues/155)) |
+| Board (ARK FPV, USB) | `stream::QueueRx`/`QueueTx` over the board's USB-CDC port ([`firmware/ark-fpv`](../../firmware/ark-fpv/README.md); bench check pending, [#155](https://github.com/wboayue/lapwing/issues/155)) |
 | Bridge to a board | `serial::SerialLink` (`serial` feature), the board's USB port or a UART |
 
 A byte stream (USB-CDC, a UART, a serial port) carries frames back to back, so its receiver
@@ -59,7 +59,7 @@ framework for composing pilots: [`pilot.md`](pilot.md).
 
 ### The bridge
 
-The pilot's `gcs` service, `stable-flight-bridge`, presents the flight controller as MAVLink system 1,
+The pilot's `gcs` service, `lapwing-bridge`, presents the flight controller as MAVLink system 1,
 component 1, so MAVLink never runs on the board. It is a pure state machine (messages in,
 messages out, clock injected) behind a thin I/O loop, holding only what translation needs: the
 flight controller's last heartbeat (to send `HEARTBEAT` only while it is alive, and to confirm an
@@ -70,7 +70,7 @@ active source), and a param cache (to answer `PARAM_REQUEST_READ`
 without a round trip). Param listings and writes go to the flight controller, whose echo is
 forwarded unchanged, so the flight controller stays the only judge of a value. Staleness,
 failsafe, and arm decisions stay on the flight controller; the bridge translates and never
-decides. What it translates: the [bridge README](../../crates/stable-flight-bridge/README.md).
+decides. What it translates: the [bridge README](../../crates/lapwing-bridge/README.md).
 
 Home is the flight controller's too: `LinkPublisher` keeps it from each arming (core
 `HomeTracker`) and sends it in every `Downlink::Heartbeat`, so a bridge restarted in flight
@@ -90,8 +90,8 @@ the loop's tick number and its time since the first tick, so a log has its own t
 time gap past the interval shows the records lost. Time, not ticks: the publisher paces records
 on measured time, and a loop catching up after a stall packs more ticks into one interval (a
 RealFlight run's 39-tick gap held no lost record,
-[#751](https://github.com/wboayue/stable-flight/pull/751)). A full-rate log is the board's SD
-card's job ([#408](https://github.com/wboayue/stable-flight/issues/408)), in the same format.
+[#751](https://github.com/wboayue/lapwing/pull/751)). A full-rate log is the board's SD
+card's job ([#408](https://github.com/wboayue/lapwing/issues/408)), in the same format.
 
 * **Link frames on disk.** The COBS delimiter resyncs at the next frame and the CRC catches a
   flipped bit, so damage costs one frame. Each frame follows a `0x00` of its own, so a write
@@ -178,7 +178,7 @@ reports go.
   refused while armed, silently. Rejected: one DFU request frame frozen across versions, which
   keeps a reply but puts a permanent exception into the link's versioning and still fails when
   the link's framing breaks.
-* **A SITL host fills the report from its runner.** `stable_flight_sitl::diagnostics` gives the
+* **A SITL host fills the report from its runner.** `lapwing_sitl::diagnostics` gives the
   flight loop one task row from `RunStats`: the average rate since priming (at 250 Hz, one
   tick in or out of the runner's 0.5 s rate window moves its rate 0.8%, most of a 1% check),
   the longest `step`, steps longer than
@@ -230,7 +230,7 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   command was an armed land, finishes the land at the same position (as PX4 does). It latches the
   altitude apart from the horizontal position, so a vehicle without one holds its height and
   drifts with the wind; landing there instead is
-  [#421](https://github.com/wboayue/stable-flight/issues/421).
+  [#421](https://github.com/wboayue/lapwing/issues/421).
 * **Returns** only after the primary has been fresh for `recover_after_s` without a break, and
   the fallback allows it (`can_release`: a landing must finish).
 * **Arming:** the fallback may keep the vehicle armed or disarm it but never arms it; a fresh
@@ -247,7 +247,7 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   `takeover_stick_delta` from where it was at recovery, so a forgotten joystick at low throttle
   can't drop the vehicle out of a hold; a waypoint, or anything to a disarmed vehicle, takes over
   at once. Stopping an external commander from arming at all waits for a pilot arm source (RC,
-  [#134](https://github.com/wboayue/stable-flight/issues/134)).
+  [#134](https://github.com/wboayue/lapwing/issues/134)).
 * The state reaches telemetry through `Commander::failsafe` → `TelemetryRecord::failsafe`
   (`Primary`, `Fallback`, or `AwaitingSticks`); the link heartbeat's `link_ok` is `false` while
   the fallback flies, and each change is announced once as status text, which the bridge shows
@@ -260,4 +260,4 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   across a handover keeps its detector; any interruption (a hold, a disarm, another input)
   starts it over.
 
-Estimator-health failsafes are [#66](https://github.com/wboayue/stable-flight/issues/66).
+Estimator-health failsafes are [#66](https://github.com/wboayue/lapwing/issues/66).

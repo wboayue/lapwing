@@ -1,6 +1,6 @@
 ---
 name: verify-pr
-description: Verify a finished stable-flight PR with a fresh agent that didn't build it. Use before a PR merges, when asked to verify one, or to recheck one after fixes. Covers briefing the verifier, its checks, its report, and recording the result in the PR.
+description: Verify a finished lapwing PR with a fresh agent that didn't build it. Use before a PR merges, when asked to verify one, or to recheck one after fixes. Covers briefing the verifier, its checks, its report, and recording the result in the PR.
 ---
 
 # Verify a PR

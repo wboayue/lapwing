@@ -7,18 +7,18 @@ are in core rustdoc.
 
 ## Design Principles
 
-Stable Flight is an autonomous flight stack for VTOL aircraft, split across two computers: a
+Lapwing is an autonomous flight stack for VTOL aircraft, split across two computers: a
 `no_std` flight controller that keeps the vehicle flying, and a companion computer that decides
 where it goes. The [link](docs/architecture/link.md#link) between them is the boundary.
 
 * **The flight controller** owns everything that closes a loop at tick rate or that the vehicle
   needs with the companion gone: state estimation, stabilization and mixing, guidance to the
   targets it is given (hover, waypoint, land, transition, loiter), the arm gate and its checks
-  ([#136](https://github.com/wboayue/stable-flight/issues/136), planned), failsafes, home (the
+  ([#136](https://github.com/wboayue/lapwing/issues/136), planned), failsafes, home (the
   takeoff point, sent on the link heartbeat for the bridge to mirror), return to launch
-  ([#468](https://github.com/wboayue/stable-flight/issues/468), planned), and params. Guidance
+  ([#468](https://github.com/wboayue/lapwing/issues/468), planned), and params. Guidance
   flies the current target; a horizon of the current target and the next is planned
-  ([#658](https://github.com/wboayue/stable-flight/issues/658)), never a whole mission.
+  ([#658](https://github.com/wboayue/lapwing/issues/658)), never a whole mission.
 * **The companion** owns everything above that horizon: mission storage, sequencing, and
   replanning (the pilot's mission service flies a QGC plan; replanning planned; after a link loss
   it resumes only on a new start), and the
@@ -28,15 +28,15 @@ where it goes. The [link](docs/architecture/link.md#link) between them is the bo
 * **The link carries** commands, target horizons, and companion measurements up, and
   timestamped state, telemetry, and status down; raw sensor data never crosses it. Measurements (visual odometry, height above
   ground) enter the flight controller's estimator as one more gated sensor
-  ([#656](https://github.com/wboayue/stable-flight/issues/656), planned); attitude and rates
+  ([#656](https://github.com/wboayue/lapwing/issues/656), planned); attitude and rates
   stay onboard. Perception pairs its frames with state through flight-controller timestamps
-  and a timesync exchange ([#655](https://github.com/wboayue/stable-flight/issues/655),
+  and a timesync exchange ([#655](https://github.com/wboayue/lapwing/issues/655),
   planned), while freshness and failsafe timing stay on the flight controller's own `dt`.
 * **The flight controller doesn't rely on the companion to stay safe.** A
   quiet companion ends in a failsafe the flight controller chooses
   ([Link Failsafe](docs/architecture/link.md#link-failsafe)). A misbehaving one stays inside a flight envelope the flight
   controller enforces on every command, whoever sends it: geofence, altitude, and distance
-  limits ([#657](https://github.com/wboayue/stable-flight/issues/657), planned), and arming
+  limits ([#657](https://github.com/wboayue/lapwing/issues/657), planned), and arming
   will pass the flight controller's own checks. Avoiding traffic and obstacles is the companion's
   job; the envelope is the backstop.
 
@@ -47,7 +47,7 @@ missions come from the companion.
 
 Missions stay off the flight controller. If it held the mission, every replan would be a
 re-upload, and after the companion went quiet it would fly on with a plan nobody can correct. The failsafe flies instead: a hold, or in plane a loiter
-then return to launch ([#468](https://github.com/wboayue/stable-flight/issues/468)).
+then return to launch ([#468](https://github.com/wboayue/lapwing/issues/468)).
 
 **Pay for autotune only while tuning.** Autotune is in every build, but the components it tunes
 hold none of its memory: whoever wires autotune lends the flight loop one probe buffer, which a
@@ -83,49 +83,49 @@ The repository is a Cargo workspace. Dependencies point one way:
 
 ```mermaid
 flowchart TB
-    tools["stable-flight-tools<br/>(unpublished)"] --> sitl & realflight & xplane & link
-    sitl["stable-flight-sitl"] --> core
-    realflight["stable-flight-sitl-realflight"] --> core
+    tools["lapwing-tools<br/>(unpublished)"] --> sitl & realflight & xplane & link
+    sitl["lapwing-sitl"] --> core
+    realflight["lapwing-sitl-realflight"] --> core
     realflight -. dev .-> sitl & link
-    xplane["stable-flight-sitl-xplane"] --> core
+    xplane["lapwing-sitl-xplane"] --> core
     xplane -. dev .-> sitl
-    pilot["stable-flight-pilot"] --> bridge & link
-    bridge["stable-flight-bridge"] --> link & mavlink & core
-    link["stable-flight-link<br/>no_std"] --> core
-    mavlink["stable-flight-mavlink"] --> core
-    sim["stable-flight-sim<br/>no_std (unpublished)"] --> core
+    pilot["lapwing-pilot"] --> bridge & link
+    bridge["lapwing-bridge"] --> link & mavlink & core
+    link["lapwing-link<br/>no_std"] --> core
+    mavlink["lapwing-mavlink"] --> core
+    sim["lapwing-sim<br/>no_std (unpublished)"] --> core
     firmware["firmware/ark-fpv<br/>(own workspace)"] --> core
-    core["stable-flight<br/>no_std"]
+    core["lapwing<br/>no_std"]
 ```
 
 Solid arrows are dependencies, dashed ones dev-dependencies (examples and tests).
 
-* **`stable-flight`**: the flight-control core: pipeline traits, the data passed between them
+* **`lapwing`**: the flight-control core: pipeline traits, the data passed between them
   (`Command`/`ControlInput`, `Setpoint`, `VehicleState`, `ControlOutput`, `ActuatorCommand`,
   `TelemetryRecord`), guidance, stabilizers and their PID `controllers`, mixers, and
   `FlightLoop`. No simulator, I/O, clock, or thread dependencies, and `no_std`, so it runs on
   hardware.
-* **`stable-flight-link`**: the flight controller ⇄ companion wire protocol ([Link](docs/architecture/link.md#link)).
+* **`lapwing-link`**: the flight controller ⇄ companion wire protocol ([Link](docs/architecture/link.md#link)).
   `no_std`; depends only on the core (`serde` feature).
-* **`stable-flight-mavlink`**: pure functions from core values to `mavlink` payloads, plus the
+* **`lapwing-mavlink`**: pure functions from core values to `mavlink` payloads, plus the
   telemetry-only estimates they need (landed state, geodetic projection). Depends only on
   the core and `mavlink`, so the bridge's encoding is testable without I/O and reusable by an
-  onboard MAVLink option ([#156](https://github.com/wboayue/stable-flight/issues/156)).
-* **`stable-flight-pilot`**: the companion's one program: owns the native link and hosts
+  onboard MAVLink option ([#156](https://github.com/wboayue/lapwing/issues/156)).
+* **`lapwing-pilot`**: the companion's one program: owns the native link and hosts
   services on it, the bridge among them, one commanding at a time
   ([pilot](docs/architecture/pilot.md#pilot)). Never depends on the sitl harness, so it runs
   the same against SITL and a board. Planned: a framework that operators compose their own
   pilots from, with or without the bridge, `just pilot` one composition
-  ([#868](https://github.com/wboayue/stable-flight/issues/868)).
-* **`stable-flight-bridge`**: the library that translates the native link to MAVLink, the
+  ([#868](https://github.com/wboayue/lapwing/issues/868)).
+* **`lapwing-bridge`**: the library that translates the native link to MAVLink, the
   pilot's ground-station service.
-* **`stable-flight-sitl`**: the simulator-independent harness: joystick and scripted
+* **`lapwing-sitl`**: the simulator-independent harness: joystick and scripted
   commanders, `RealTimeRunner`, and `ShutdownSignal`.
-* **`stable-flight-sitl-realflight`**, **`stable-flight-sitl-xplane`**: the RealFlight and
+* **`lapwing-sitl-realflight`**, **`lapwing-sitl-xplane`**: the RealFlight and
   X-Plane backends ([Simulator Backends](docs/architecture/simulators.md#simulator-backends)).
-* **`stable-flight-sim`**: the in-repo simulator for closed-loop tests ([In-Repo
+* **`lapwing-sim`**: the in-repo simulator for closed-loop tests ([In-Repo
   Simulator](docs/architecture/simulators.md#in-repo-simulator)). `no_std`; depends only on the core.
-* **`stable-flight-tools`**: unpublished developer binaries, so library consumers never compile
+* **`lapwing-tools`**: unpublished developer binaries, so library consumers never compile
   their dependencies.
 * **`firmware/`**: excluded from the workspace; each board is its own nested workspace. RTIC 2
   schedules, `embassy-stm32` drives the hardware: [board
@@ -203,7 +203,7 @@ state: [`config.md`](docs/architecture/config.md).
 
 ### Params
 
-`stable_flight::params` is a flat name → `f32` view over the same configs, named to fit
+`lapwing::params` is a flat name → `f32` view over the same configs, named to fit
 MAVLink's `param_id`, in degrees at the edge, indexed, and validated through `set_config`.
 Details: [`config.md#params`](docs/architecture/config.md#params).
 
@@ -217,7 +217,7 @@ flight: [`flight-regimes.md`](docs/architecture/flight-regimes.md).
 
 ## Link
 
-`stable-flight-link` carries the core types in postcard, in COBS frames with a version byte and
+`lapwing-link` carries the core types in postcard, in COBS frames with a version byte and
 a CRC, fixed-size and transport-agnostic (UDP to SITL, a serial port to a board). On the companion, one program, the
 pilot, owns the link (it has one peer) and hosts services on it in one process, as MAVSDK's
 `mavsdk_server` hosts its plugins; one service at a time, the active source, sends control. The
@@ -248,7 +248,7 @@ Details: [`simulators.md#x-plane`](docs/architecture/simulators.md#x-plane).
 
 ### In-Repo Simulator
 
-`stable-flight-sim` is the plant for closed-loop tests in `cargo test`: deterministic, lockstep
+`lapwing-sim` is the plant for closed-loop tests in `cargo test`: deterministic, lockstep
 copter, plane, tailsitter, and quadplane models whose geometry comes from the mixer, held to spec
 bands across swept perturbations. Details:
 [`simulators.md#in-repo-simulator`](docs/architecture/simulators.md#in-repo-simulator).

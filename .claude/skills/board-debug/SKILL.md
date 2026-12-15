@@ -1,6 +1,6 @@
 ---
 name: board-debug
-description: Find why stable-flight firmware misbehaves on the ARK FPV with no debug probe attached (dark LEDs, no USB device, a hang or a fault). Covers bisecting by features, LED markers, a fault record read back over DFU, and stack frame sizes from the ELF.
+description: Find why lapwing firmware misbehaves on the ARK FPV with no debug probe attached (dark LEDs, no USB device, a hang or a fault). Covers bisecting by features, LED markers, a fault record read back over DFU, and stack frame sizes from the ELF.
 ---
 
 # Board debug without a probe

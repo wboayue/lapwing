@@ -3,7 +3,7 @@
 **Measured:** 2026-12-07, RealFlight, Titan Cobra VTOL, Eli Field, hovering at heading 38°,
 `copter-autotune-realflight --airframe titan-cobra --stages none --step-test --record`, build
 `1429b582`, 245–250 ticks/s. **Data:**
-[#569](https://github.com/wboayue/stable-flight/issues/569) (runs `cb569-1` to `cb569-4`).
+[#569](https://github.com/wboayue/lapwing/issues/569) (runs `cb569-1` to `cb569-4`).
 
 A roll angle step tilts the hover 5° and holds it for 1.5 s (`COPTER_TILT_STEP`), so the Cobra
 accelerates sideways the whole time and ends at 0.6–1.5 m/s. Every step rises in 152–212 ms and
@@ -61,4 +61,4 @@ P and 0.060 for angle P 9.
 
 **So:** judge the Cobra's roll angle steps on their first second, not on the drift after it: its
 run-to-run overshoot past that (0.04–0.11) isn't a gain to tune away. The shorter window is
-[#781](https://github.com/wboayue/stable-flight/issues/781).
+[#781](https://github.com/wboayue/lapwing/issues/781).

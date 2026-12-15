@@ -1,0 +1,40 @@
+[package]
+name = "lapwing-tools"
+description = "Developer tools for Lapwing: flight-path plotting, waypoint-script generation, a native-link pilot, a diagnostics client, a simulator frame checker, a run watchdog, lap metrics, and estimator metrics"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lapwing = { path = "../lapwing" }
+lapwing-sitl = { path = "../lapwing-sitl" }
+# `serial`: `fc_diag --serial` asks the board on its USB port directly.
+lapwing-link = { path = "../lapwing-link", features = ["std", "serial"] }
+lapwing-sitl-realflight = { path = "../lapwing-sitl-realflight" }
+lapwing-sitl-xplane = { path = "../lapwing-sitl-xplane" }
+clap.workspace = true
+thiserror.workspace = true
+serde_json.workspace = true
+plotters = { version = "0.3", default-features = false, features = [
+    "bitmap_backend",   # BitMapBackend (in-memory raster)
+    "bitmap_encoder",   # save rasters to .png
+    "svg_backend",      # SVGBackend
+    "line_series",      # LineSeries
+    "ttf",              # text layout via system fonts (resolves "sans-serif")
+] }
+
+[dev-dependencies]
+# The end-to-end flight log test flies a loop on the testing doubles and the link's loopback.
+lapwing-link = { path = "../lapwing-link", features = ["std", "serial", "testing"] }
+# Hand-built frames of another protocol version.
+cobs = "0.5"
+crc.workspace = true
+approx.workspace = true
+assert2.workspace = true
+# `fc_diag`'s serial tests: the board on a pseudo-terminal pair.
+serialport = { version = "4.10", default-features = false }
+lapwing = { path = "../lapwing", features = ["testing"] }

@@ -4,9 +4,9 @@ The changelogs are the reference; release notes are the announcement. A reader s
 from the first screen, what they can fly now, whether their code or tune breaks, and what to
 do. Every claim comes from a changelog bullet or the root README **Status**; nothing new.
 
-## Umbrella release (`stable-flight` tag)
+## Umbrella release (`lapwing` tag)
 
-Title `stable-flight x.y.z`. Sections in this order:
+Title `lapwing x.y.z`. Sections in this order:
 
 1. **Lead:** one sentence on what a user can now fly or do, only what has flown (README
    **Status**). A first release says what the crate is.
@@ -58,9 +58,9 @@ No emoji headings, no badge rows, no headings below `###`.
 
 | Crate | Version | Role | Links |
 |---|---|---|---|
-| `stable-flight` | x.y.z | flight control core | [crates.io](https://crates.io/crates/stable-flight) · [docs](https://docs.rs/stable-flight/x.y.z) · [changelog](https://github.com/wboayue/stable-flight/blob/stable-flight-vx.y.z/crates/stable-flight/CHANGELOG.md) |
+| `lapwing` | x.y.z | flight control core | [crates.io](https://crates.io/crates/lapwing) · [docs](https://docs.rs/lapwing/x.y.z) · [changelog](https://github.com/wboayue/lapwing/blob/lapwing-vx.y.z/crates/lapwing/CHANGELOG.md) |
 
-<details><summary><b>stable-flight</b> x.y.z changelog</summary>
+<details><summary><b>lapwing</b> x.y.z changelog</summary>
 
 <the crate's changelog section>
 
@@ -74,5 +74,5 @@ Title `<crate> x.y.z`.
 ```markdown
 <Crate role in one line.> This release: <the one or two changes that matter for this crate>.
 
-**Full notes:** [stable-flight x.y.z](https://github.com/wboayue/stable-flight/releases/tag/stable-flight-vx.y.z) · [crates.io](https://crates.io/crates/<crate>) · [docs](https://docs.rs/<crate>/x.y.z) · [changelog](https://github.com/wboayue/stable-flight/blob/<crate>-vx.y.z/crates/<crate>/CHANGELOG.md)
+**Full notes:** [lapwing x.y.z](https://github.com/wboayue/lapwing/releases/tag/lapwing-vx.y.z) · [crates.io](https://crates.io/crates/<crate>) · [docs](https://docs.rs/<crate>/x.y.z) · [changelog](https://github.com/wboayue/lapwing/blob/<crate>-vx.y.z/crates/<crate>/CHANGELOG.md)
 ```

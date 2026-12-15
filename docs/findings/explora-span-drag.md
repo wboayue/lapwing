@@ -25,6 +25,6 @@ the belly):
 
 **So:** the span coefficient isn't what carried 3 m/s span legs 1.8 m past their waypoint: the
 leg back, to the script's last waypoint and so flown to a stop, overshoots 0.04 m, and on
-`stable-flight-sim` with the span drag scaled to these values, span coefficients from 0 to
+`lapwing-sim` with the span drag scaled to these values, span coefficients from 0 to
 0.45/s all overshoot under 0.2 m (#616). The sim eXplora's span drag (bluff, 0.56/m) is 6× this
 at 3 m/s.

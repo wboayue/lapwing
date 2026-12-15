@@ -240,7 +240,7 @@ feedback and a search from the start gains were rejected (see the [design search
 * **Robustness:** the claim is that the method, not one tune, transfers to hardware, so the sim
   checks it on a table of plants (airframes × delay, gyro noise, trim moments) from a low and a
   high start, each result held to the published step targets on its own plant
-  ([`robustness`](../../crates/stable-flight-sim/README.md#closed-loop-tests)). Rows that fail stay
+  ([`robustness`](../../crates/lapwing-sim/README.md#closed-loop-tests)). Rows that fail stay
   ignored on the issue blocking them rather than loosening the targets.
 * **Design search** (`StagePlan::copter_design_search`, the copter default): fit, design,
   then search: [`autotune-design-search.md`](autotune-design-search.md).

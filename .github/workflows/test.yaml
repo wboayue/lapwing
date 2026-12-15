@@ -62,15 +62,15 @@ jobs:
       # or jq fails the step instead of passing it.
       run: |
         set -euo pipefail
-        crates=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name | select(startswith("stable-flight-sitl-"))')
+        crates=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[].name | select(startswith("lapwing-sitl-"))')
         if [ -z "$crates" ]; then
-          echo "::error::no stable-flight-sitl-* backend crates found"
+          echo "::error::no lapwing-sitl-* backend crates found"
           exit 1
         fi
         for crate in $crates; do
           tree=$(cargo tree --locked -p "$crate" -e normal --target all --prefix none)
-          if grep -q '^stable-flight-sitl v' <<< "$tree"; then
-            echo "::error::$crate has stable-flight-sitl as a normal dependency (dev-dependency only)"
+          if grep -q '^lapwing-sitl v' <<< "$tree"; then
+            echo "::error::$crate has lapwing-sitl as a normal dependency (dev-dependency only)"
             exit 1
           fi
         done
@@ -136,15 +136,15 @@ jobs:
 
     - name: build core, link, drivers, and sim (thumbv7em-none-eabihf)
       run: |
-        cargo build -p stable-flight --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight --features testing --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight --features serde --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight --features param-metadata --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight --features fusion-nav --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight-link --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight-link --features testing --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight-drivers --locked --target thumbv7em-none-eabihf
-        cargo build -p stable-flight-sim --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing --features testing --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing --features serde --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing --features param-metadata --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing --features fusion-nav --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing-link --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing-link --features testing --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing-drivers --locked --target thumbv7em-none-eabihf
+        cargo build -p lapwing-sim --locked --target thumbv7em-none-eabihf
 
     # The firmware is a nested workspace; run from its dir so its .cargo/config.toml (target,
     # linker script) applies. A core change that breaks the link fails here, and so does flash use

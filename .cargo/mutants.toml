@@ -1,8 +1,8 @@
 # cargo-mutants settings (AGENTS.md, Criticality levels).
-# Core's closed-loop tests live in stable-flight-sim, so every mutant runs both packages' tests;
+# Core's closed-loop tests live in lapwing-sim, so every mutant runs both packages' tests;
 # release keeps the sim tests fast. Run with CARGO_TARGET_DIR unset: jobs sharing one target dir
 # fail to compile doctests, which counts as caught.
-test_package = ["stable-flight", "stable-flight-sim"]
+test_package = ["lapwing", "lapwing-sim"]
 profile = "release"
 # The auto-set timeout comes from a baseline of core's tests alone; a mutant also runs the sim's
 # (about 20 s in all), so the floor keeps a healthy run from timing out.

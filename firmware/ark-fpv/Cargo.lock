@@ -42,11 +42,11 @@ dependencies = [
  "embassy-usb",
  "embedded-hal-bus",
  "heapless 0.9.4",
+ "lapwing",
+ "lapwing-drivers",
+ "lapwing-link",
  "rtic",
  "rtic-monotonics",
- "stable-flight",
- "stable-flight-drivers",
- "stable-flight-link",
 ]
 
 [[package]]
@@ -666,6 +666,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "lapwing"
+version = "0.4.0"
+dependencies = [
+ "fusion-nav",
+ "libm",
+ "log",
+ "nalgebra",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-drivers"
+version = "0.4.0"
+dependencies = [
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "embedded-io-async 0.7.0",
+ "lapwing",
+ "libm",
+ "thiserror",
+]
+
+[[package]]
+name = "lapwing-link"
+version = "0.4.0"
+dependencies = [
+ "cobs 0.5.1",
+ "crc",
+ "heapless 0.9.4",
+ "lapwing",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -979,42 +1015,6 @@ dependencies = [
  "approx",
  "num-complex",
  "num-traits",
-]
-
-[[package]]
-name = "stable-flight"
-version = "0.4.0"
-dependencies = [
- "fusion-nav",
- "libm",
- "log",
- "nalgebra",
- "serde",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-drivers"
-version = "0.4.0"
-dependencies = [
- "embedded-hal 1.0.0",
- "embedded-hal-async",
- "embedded-io-async 0.7.0",
- "libm",
- "stable-flight",
- "thiserror",
-]
-
-[[package]]
-name = "stable-flight-link"
-version = "0.4.0"
-dependencies = [
- "cobs 0.5.1",
- "crc",
- "heapless 0.9.4",
- "postcard",
- "serde",
- "stable-flight",
 ]
 
 [[package]]

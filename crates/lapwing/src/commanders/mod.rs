@@ -1,0 +1,38 @@
+//! Hardware-independent [`Commander`](crate::Commander) implementations.
+//!
+//! Commanders that need an OS, files, or input devices (joysticks, CSV scripts) live in
+//! `lapwing-sitl`; they build on the ones here.
+
+pub mod arming;
+pub mod autotune_hold;
+pub mod estimator_failsafe;
+pub mod failsafe;
+pub mod maneuver;
+pub mod touchdown;
+pub mod tune_hold;
+pub mod waypoint;
+
+#[doc(inline)]
+pub use arming::{ArmBlocker, ArmBlockers};
+#[doc(inline)]
+pub use autotune_hold::{AutotuneHold, AutotuneHoldConfig, DEFAULT_OVERRIDE_STICK};
+#[doc(inline)]
+pub use estimator_failsafe::{DEFAULT_LOST_FOR_S, EstimatorFailsafe, EstimatorFailsafeConfig};
+#[doc(inline)]
+pub use failsafe::{
+    DEFAULT_HOLD_SPEED_MPS, FailsafeCommander, FailsafeConfig, Fallback, HoldCommander,
+    LinkedCommander,
+};
+#[doc(inline)]
+pub use maneuver::{Maneuver, ManeuverConfig, ManeuverRunner};
+#[doc(inline)]
+pub use touchdown::{
+    DEFAULT_ACCEL_FILTER_S, DEFAULT_CUT_S, DEFAULT_FALL_ACCEL_MPS2, DEFAULT_FALL_WINDOW_S,
+    DEFAULT_MAX_AIRSPEED_MPS, DEFAULT_MAX_GROUND_SPEED_MPS, DEFAULT_MAX_ROTATION_RADPS,
+    DEFAULT_STILL_ACCEL_MPS2, DEFAULT_STOPPED_MPS, DEFAULT_TOUCHDOWN_HOLD_S, DescendStep,
+    DescendTouchdown, DescendTouchdownConfig, TouchdownConfig, TouchdownDetector,
+};
+#[doc(inline)]
+pub use tune_hold::{PlaneTuneHold, PlaneTuneHoldConfig};
+#[doc(inline)]
+pub use waypoint::{EmptyWaypoints, RouteEnd, WaypointFollower};

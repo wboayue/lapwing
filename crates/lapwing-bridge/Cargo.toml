@@ -1,0 +1,31 @@
+[package]
+name = "lapwing-bridge"
+description = "Companion-computer bridge library between a Lapwing flight controller's native link and MAVLink ground stations, hosted by lapwing-pilot"
+readme = "README.md"
+keywords = ["mavlink", "flight-controller", "drone", "companion-computer", "qgroundcontrol"]
+categories = ["aerospace::drones"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lapwing-link = { path = "../lapwing-link", version = "0.4.0", features = ["serial"] }
+lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.4.0" }
+# The param tables' descriptions, units, and ranges, served to QGC as component metadata.
+lapwing = { path = "../lapwing", version = "0.4.0", features = ["param-metadata"] }
+mavlink.workspace = true
+clap.workspace = true
+log.workspace = true
+crc.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+# The flight-controller side of the link, for end-to-end tests.
+lapwing-link = { path = "../lapwing-link", features = ["serial", "testing"] }
+lapwing = { path = "../lapwing", features = ["testing"] }
+lapwing-mavlink = { path = "../lapwing-mavlink", features = ["testing"] }
+assert2.workspace = true

@@ -18,15 +18,15 @@ lint:
 # Builds the no_std core (plain, `testing`, `serde`, `param-metadata`, `fusion-nav`), link, and sim crates for a bare-metal target, and the firmware (as CI does)
 embedded: && fw-build
     rustup target add thumbv7em-none-eabihf
-    cargo build -p stable-flight --target thumbv7em-none-eabihf
-    cargo build -p stable-flight --features testing --target thumbv7em-none-eabihf
-    cargo build -p stable-flight --features serde --target thumbv7em-none-eabihf
-    cargo build -p stable-flight --features param-metadata --target thumbv7em-none-eabihf
-    cargo build -p stable-flight --features fusion-nav --target thumbv7em-none-eabihf
-    cargo build -p stable-flight-link --target thumbv7em-none-eabihf
-    cargo build -p stable-flight-link --features testing --target thumbv7em-none-eabihf
-    cargo build -p stable-flight-drivers --target thumbv7em-none-eabihf
-    cargo build -p stable-flight-sim --target thumbv7em-none-eabihf
+    cargo build -p lapwing --target thumbv7em-none-eabihf
+    cargo build -p lapwing --features testing --target thumbv7em-none-eabihf
+    cargo build -p lapwing --features serde --target thumbv7em-none-eabihf
+    cargo build -p lapwing --features param-metadata --target thumbv7em-none-eabihf
+    cargo build -p lapwing --features fusion-nav --target thumbv7em-none-eabihf
+    cargo build -p lapwing-link --target thumbv7em-none-eabihf
+    cargo build -p lapwing-link --features testing --target thumbv7em-none-eabihf
+    cargo build -p lapwing-drivers --target thumbv7em-none-eabihf
+    cargo build -p lapwing-sim --target thumbv7em-none-eabihf
 
 # Release build of the ARK FPV firmware (default features: `link-native`, the USB link); `features` replaces the defaults, so `just fw-build bench-armed` builds the stub armed, without the link, for timing checks
 fw-build features="":
@@ -164,31 +164,31 @@ cover *ARGS="--html":
 
 # Joystick-flown quadcopter in RealFlight, params and telemetry over the native link for `just bridge`, e.g. `just fly-manual --host 192.168.1.20:8080` or `just fly-manual --record flight.csv`
 fly-manual *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example copter-manual-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example copter-manual-realflight -- {{ARGS}}
 
 # Joystick-flown eXplora VTOL tailsitter hover in RealFlight, e.g. `just fly-tailsitter --record hover.csv`
 fly-tailsitter *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example tailsitter-manual-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example tailsitter-manual-realflight -- {{ARGS}}
 
 # Scripted eXplora VTOL tailsitter hover flight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land]
 fly-tailsitter-auto *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example tailsitter-auto-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example tailsitter-auto-realflight -- {{ARGS}}
 
 # Scripted Titan Cobra VTOL quadplane flight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land] [--record csv]
 fly-quadplane-auto *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example quadplane-auto-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- {{ARGS}}
 
 # Quadcopter in RealFlight flown from the native link, holding when the link goes quiet; drive it with `just link-pilot`
 fly-companion *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example copter-companion-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- {{ARGS}}
 
 # eXplora tailsitter in RealFlight flown from the link, transitions included; pair with `just bridge --vehicle-type tailsitter` and QGC
 fly-tailsitter-companion *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example tailsitter-companion-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example tailsitter-companion-realflight -- {{ARGS}}
 
 # Autotune of the rate and angle loops in RealFlight (--airframe quadcopter-x, titan-cobra, explora): climbs to the hover point, tunes, prints the gains, lands; e.g. `just fly-autotune --step-test`
 fly-autotune *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example copter-autotune-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example copter-autotune-realflight -- {{ARGS}}
 
 # Plays the companion for `just fly-companion`: heartbeats, arm, a scripted waypoint flight (`--autotune`: an autotune after the hover, then land); Ctrl-C to go quiet
 link-pilot *ARGS:
@@ -196,11 +196,11 @@ link-pilot *ARGS:
 
 # The companion's program: owns the flight controller's link and serves QGC through the bridge (`--json`: events on stdout; `GET /status`, `GET /events`), e.g. `just pilot --gcs udpout:192.168.1.20:14550`
 pilot *ARGS:
-    cargo run -p stable-flight-pilot -- {{ARGS}}
+    cargo run -p lapwing-pilot -- {{ARGS}}
 
 # `just pilot`, under the name the docs and `fc-diag` use for the MAVLink side
 bridge *ARGS:
-    cargo run -p stable-flight-pilot -- {{ARGS}}
+    cargo run -p lapwing-pilot -- {{ARGS}}
 
 # The flight controller's diagnostics through `just bridge`: health, crash, raw, reboot, dfu, mag-cal (`--json`: as data); e.g. `just fc-diag health`
 fc-diag *ARGS:
@@ -208,43 +208,43 @@ fc-diag *ARGS:
 
 # Scripted figure-eight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land] [--estimator complementary|fusion-nav] [--fly-on truth|estimate]
 fly-auto *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example copter-auto-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- {{ARGS}}
 
 # Joystick-flown Alia 250 in X-Plane (hover, D-pad Right plane, Left copter), params and telemetry over the native link for `just bridge`, e.g. `just fly-xplane --record flight.csv` or `just fly-xplane --host oya.local:49000`
 fly-xplane *ARGS:
-    cargo run --release -p stable-flight-sitl-xplane --example quadplane-manual-xplane -- {{ARGS}}
+    cargo run --release -p lapwing-sitl-xplane --example quadplane-manual-xplane -- {{ARGS}}
 
 # Alia 250 in X-Plane through a waypoint script with plane legs (default flights/alia_transition_lap.csv), e.g. `just fly-xplane-auto --end land --record lap.csv --param TRAN_ASPD_MIN=40`
 fly-xplane-auto *ARGS:
-    cargo run --release -p stable-flight-sitl-xplane --example quadplane-auto-xplane -- {{ARGS}}
+    cargo run --release -p lapwing-sitl-xplane --example quadplane-auto-xplane -- {{ARGS}}
 
 # Alia 250 in X-Plane (copter flight) flown from the native link (QGC through `just bridge --origin <logged origin>`, or `just link-pilot`), holding when the link goes quiet
 fly-xplane-companion *ARGS:
-    cargo run --release -p stable-flight-sitl-xplane --example copter-companion-xplane -- {{ARGS}}
+    cargo run --release -p lapwing-sitl-xplane --example copter-companion-xplane -- {{ARGS}}
 
 # Autotune of a VTOL's plane side in RealFlight (--airframe explora|titan-cobra): flies into plane flight at 100 m, tunes roll and pitch from an attitude hold, flies home, lands; e.g. `just fly-plane-autotune --stages none --step-test`
 fly-plane-autotune *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example plane-autotune-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example plane-autotune-realflight -- {{ARGS}}
 
 # Autotune of the Alia 250's hover in X-Plane: climbs to 20 m over the spawn, tunes, prints the gains, lands; e.g. `just fly-xplane-autotune --stages none --step-test`
 fly-xplane-autotune *ARGS:
-    cargo run --release -p stable-flight-sitl-xplane --example copter-autotune-xplane -- {{ARGS}}
+    cargo run --release -p lapwing-sitl-xplane --example copter-autotune-xplane -- {{ARGS}}
 
 # Autotune of the Alia 250's cruise side in X-Plane: plane flight 6 km offshore from Oceano, an attitude hold, roll then pitch by the plane design, home, land; e.g. `just fly-xplane-plane-autotune --stages none --step-test`
 fly-xplane-plane-autotune *ARGS:
-    cargo run --release -p stable-flight-sitl-xplane --example plane-autotune-xplane -- {{ARGS}}
+    cargo run --release -p lapwing-sitl-xplane --example plane-autotune-xplane -- {{ARGS}}
 
 # Lift-engine sweep of a multirotor on the X-Plane runway: yaw sign per diagonal, liftoff throttle, motor lag, moment response, e.g. `just xplane-sweep --output sweep.csv`
 xplane-sweep *ARGS:
-    cargo run --release -p stable-flight-sitl-xplane --example engine-sweep-xplane -- {{ARGS}}
+    cargo run --release -p lapwing-sitl-xplane --example engine-sweep-xplane -- {{ARGS}}
 
 # Raw X-Plane state to CSV while flown with X-Plane's own controls (no override), e.g. `just capture-xplane --host oya.local:49000 --output roll.csv`
 capture-xplane *ARGS:
-    cargo run -p stable-flight-sitl-xplane --example capture-state-xplane -- {{ARGS}}
+    cargo run -p lapwing-sitl-xplane --example capture-state-xplane -- {{ARGS}}
 
 # Joystick flight (as fly-manual) recording raw RealFlight state to CSV, e.g. `just capture --output roll.csv`
 capture *ARGS:
-    cargo run -p stable-flight-sitl-realflight --example capture-state-realflight -- {{ARGS}}
+    cargo run -p lapwing-sitl-realflight --example capture-state-realflight -- {{ARGS}}
 
 # Renders a waypoint script as a 3D flight path, e.g. `just plot flights/figure_eight.csv out.svg`
 plot *ARGS:
@@ -254,7 +254,7 @@ plot *ARGS:
 gen-figure-eight *ARGS:
     cargo run --bin generate_figure_eight -- {{ARGS}}
 
-# Tags a crate release, e.g. `just tag stable-flight-sitl 0.1.0` -> stable-flight-sitl-v0.1.0
+# Tags a crate release, e.g. `just tag lapwing-sitl 0.1.0` -> lapwing-sitl-v0.1.0
 tag CRATE VERSION:
     echo "Tagging repo with {{CRATE}}-v{{VERSION}}"
     git tag {{CRATE}}-v{{VERSION}} -m "{{CRATE}} {{VERSION}}"

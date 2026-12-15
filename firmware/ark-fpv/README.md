@@ -1,6 +1,6 @@
 # ark-fpv
 
-Stable Flight firmware for the [ARK FPV](https://arkelectron.com/product/ark-fpv/) flight
+Lapwing firmware for the [ARK FPV](https://arkelectron.com/product/ark-fpv/) flight
 controller (STM32H743, Cortex-M7), on [RTIC 2](https://rtic.rs/2/book/en/). Pins, buses, clocks,
 memory map, flashing, and bench quirks: the [ARK FPV spec sheet](../../docs/hardware/ark-fpv.md).
 
@@ -20,10 +20,10 @@ sets it up again. Each solution reaches the estimator with its age (the receiver
 wait for the tick); the motors are placeholders
 (`src/stub.rs`); the companion link runs over USB (`link-native`, the default):
 
-| Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/stable-flight/milestone/3)) |
+| Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/lapwing/milestone/3)) |
 |---|---|---|
-| Commander | `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/stable-flight/issues/134)) |
-| State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/stable-flight/issues/133)) |
+| Commander | `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
+| State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/lapwing/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz. Without `link-native`, `()` | |
 
@@ -68,7 +68,7 @@ its size, so a core change that breaks the link fails the PR and flash growth sh
 ## Companion link over USB
 
 With `link-native`, the board's USB port is a CDC-ACM serial device (`1209:0001`, "ARK FPV")
-carrying the link ([`stable-flight-link`](../../crates/stable-flight-link/README.md)): `/dev/ttyACM*`
+carrying the link ([`lapwing-link`](../../crates/lapwing-link/README.md)): `/dev/ttyACM*`
 on Linux, `/dev/cu.usbmodem*` on macOS. Plug it in and run the pilot on it, then open QGC:
 
 ```bash
@@ -80,9 +80,9 @@ The baud rate is ignored. The board boots into its failsafe hold (disarmed) and 
 companion's commands once its frames have flowed for a second; when they stop for a second it holds
 again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. The pilot passes
 the bridge's heartbeats, which it sends only while a ground station is connected ([bridge
-README](../../crates/stable-flight-bridge/README.md)): the board holds until a ground station (QGC)
+README](../../crates/lapwing-bridge/README.md)): the board holds until a ground station (QGC)
 connects, however long the pilot has run, and takes commands a second after
-([#836](https://github.com/wboayue/stable-flight/issues/836)). Unplugging and replugging the cable
+([#836](https://github.com/wboayue/lapwing/issues/836)). Unplugging and replugging the cable
 (on battery power) or restarting the pilot reconnects without a reboot. The board writes only while
 a host program has the port open (DTR set: the pilot sets it when it opens the port and clears it
 when it closes), dropping frames as they queue otherwise, so a reconnected pilot starts from
@@ -93,10 +93,10 @@ loop never waits on the bus; a full transmit queue drops the newest frame, count
 publisher's `send_errors`. Params are served between ticks. `just fc-diag health` reports the flight
 loop's and the IMU's rates, their longest runs (the loop's from the IMU read that completed its
 sample to the step's end, in µs), overruns, and SPI1's reads and errors; the crash record waits for
-[#805](https://github.com/wboayue/stable-flight/issues/805). `just fc-diag reboot` restarts the
+[#805](https://github.com/wboayue/lapwing/issues/805). `just fc-diag reboot` restarts the
 board and `just fc-diag dfu` restarts it into the ROM DFU bootloader, both refused while armed. The
 pilot on a Raspberry Pi: the [pilot
-README](../../crates/stable-flight-pilot/README.md#on-a-raspberry-pi).
+README](../../crates/lapwing-pilot/README.md#on-a-raspberry-pi).
 
 ## Flash
 
@@ -128,7 +128,7 @@ the old firmware again within ~40 s.
 
 Run the board suite after a firmware or driver change and before any flight:
 `just board-check` checks the board, each sensor, and the outputs with props off, over the link
-([#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the bench
+([#820](https://github.com/wboayue/lapwing/issues/820), planned; until then the bench
 check below). Flight logic itself is verified on the host
 ([verification](../../docs/architecture/verification.md)).
 

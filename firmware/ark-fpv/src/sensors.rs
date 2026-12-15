@@ -9,7 +9,7 @@ use cortex_m::peripheral::DWT;
 use critical_section::Mutex;
 use heapless::spsc::Consumer;
 use rtic_monotonics::systick::prelude::*;
-use stable_flight::estimation::{
+use lapwing::estimation::{
     BaroSample, GnssSample, ImuSample, MagSample, SensorFrame, Sensors,
 };
 

@@ -1,0 +1,33 @@
+[package]
+name = "lapwing-sitl-realflight"
+description = "RealFlight simulator backend for the Lapwing flight controller"
+readme = "README.md"
+keywords = ["realflight", "flight-simulator", "sitl", "drone", "robotics"]
+categories = ["aerospace::simulation", "aerospace::drones"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Never the sitl harness: a backend must stay usable with any runner. sitl is a
+# dev-dependency for the examples; CI checks it never becomes a normal dependency.
+[dependencies]
+lapwing = { path = "../lapwing", version = "0.4.0" }
+realflight-bridge = "3.0.0"
+log.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+assert2.workspace = true
+lapwing = { path = "../lapwing", version = "0.4.0", features = ["testing"] }
+# Tests only: the sim eXplora the plane side is tuned on.
+lapwing-sim = { path = "../lapwing-sim" }
+# Examples only: runner, commanders.
+lapwing-sitl = { path = "../lapwing-sitl", version = "0.4.0" }
+# Examples only: params and telemetry over the native link.
+lapwing-link = { path = "../lapwing-link", version = "0.4.0", features = ["std"] }
+env_logger = "0.11.6"
+# Examples parse their CLI args with clap.
+clap.workspace = true
