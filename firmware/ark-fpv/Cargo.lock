@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "fusion-nav",
  "libm",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-drivers"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-link"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cobs 0.5.1",
  "crc",

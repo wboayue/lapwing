@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - The MAVLink mission protocol (#350): a ground station uploads a plan of mission type
@@ -77,8 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EXTENDED_SYS_STATE`'s landed state follows the flight controller's ground reading from
   its heartbeat (#395), so an armed landing above home reads on the ground; without one, the
   height above home, as before.
-- **Breaking:** speaks link `PROTOCOL_VERSION` 16 (#307, #395, #722); pair it with flight
-  controllers built on the same link release.
+- **Breaking:** speaks link `PROTOCOL_VERSION` 21 (#307, #395, #722, #736, #804, #132, #842,
+  #828, #129); pair it with flight controllers built on the same link release.
 
 ### Fixed
 
@@ -154,7 +156,8 @@ First release.
   served to QGC as component metadata (plain JSON over HTTP at CRC-versioned paths;
   `--http-bind`, `--http-url`, `--no-metadata`).
 
-[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-bridge-v0.3.0...HEAD
+[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-bridge-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-bridge-v0.4.0
 [0.3.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-bridge-v0.3.0
 [0.2.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-bridge-v0.2.0
 [0.1.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-bridge-v0.1.0

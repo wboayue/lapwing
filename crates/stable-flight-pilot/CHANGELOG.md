@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+First release.
+
 The companion computer's one program (#847). It owns the flight controller's native link
 (`--link`, UDP or serial) and hosts the MAVLink ground-station bridge on it as the `gcs` service,
 with every option the `stable-flight-bridge` binary had. One service at a time, the active
@@ -29,3 +33,6 @@ An agent flies a mission with no ground station (#847): `POST /mission` takes a 
 (simple items, checked as an upload is), `POST /mission/start?item=<n>` arms a disarmed vehicle
 and flies it (stopping if it isn't armed in 5 s), and `POST /mission/{pause,continue,clear}`;
 `GET /status` reports the vehicle's `position`, local and through `--origin`.
+
+[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-pilot-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-pilot-v0.4.0

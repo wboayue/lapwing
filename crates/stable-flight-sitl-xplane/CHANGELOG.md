@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - `XPlaneVehicle::sim_time` (#790): a `SimTime` handle reading the simulator time of the
@@ -134,6 +136,7 @@ X-Plane 12 simulator backend over [xplane-bridge](https://crates.io/crates/xplan
 - `sweep::EngineSweep` and `engine-sweep-xplane`: a multirotor's yaw sign per diagonal,
   liftoff throttle, motor lag, and moment response, measured on the runway.
 
-[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-sitl-xplane-v0.3.0...HEAD
+[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-sitl-xplane-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-sitl-xplane-v0.4.0
 [0.3.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-sitl-xplane-v0.3.0
 [0.2.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-sitl-xplane-v0.2.0

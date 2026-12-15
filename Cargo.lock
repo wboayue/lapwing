@@ -1135,9 +1135,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -1499,7 +1499,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "assert2",
@@ -1513,7 +1513,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-bridge"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert2",
  "clap",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-drivers"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "assert2",
@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-link"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert2",
  "cobs 0.5.1",
@@ -1559,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-mavlink"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "assert2",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-pilot"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert2",
  "clap",
@@ -1589,7 +1589,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-sim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "assert2",
@@ -1602,7 +1602,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-sitl"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "assert2",
@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-sitl-realflight"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert2",
  "clap",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-sitl-xplane"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "assert2",
@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "stable-flight-tools"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "approx",
  "assert2",
