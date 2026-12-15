@@ -1,0 +1,350 @@
+//! Flies a scripted figure-eight in RealFlight using a [`ScriptCommander`].
+//!
+//! The commander replays the waypoints in a CSV script (default `flights/figure_eight.csv`,
+//! which starts and ends over the QuadCopterX spawn point; regenerate it with
+//! `cargo run --bin generate_figure_eight`) once, then follows `--end`:
+//! `hold` (the default) hovers on the last waypoint until interrupted, `loop` flies the path
+//! again and again, and `land` lands on the last waypoint and disarms on touchdown.
+//!
+//! Params and telemetry go over the native link for the bridge (`just bridge`), as
+//! `copter-manual-realflight` does, so QGC shows the path and params can be tuned while it
+//! flies.
+//!
+//! The script path is the first argument (default `flights/figure_eight.csv`); the RealFlight
+//! host defaults to `10.211.55.3:8080` via `--host`; the link addresses are `--link-bind` and
+//! `--link-peer`. `--record` writes one row per tick (`CopterColumns`).
+//!
+//! An estimator runs on sensor readings synthesized from RealFlight's true state, GNSS
+//! included, and the record has both states (`EstimationColumns`), so the estimator's error
+//! shows on a route that repeats. `--estimator` picks it: the reference filter (the default) or
+//! the board's (`fusion-nav`). `--fly-on` picks the state the loop flies: RealFlight's truth (the
+//! default), or the estimate, which needs `--estimator fusion-nav`: the reference filter has no
+//! horizontal position. On the estimate the script's start is where the estimate starts, and
+//! nothing lands a flight that loses its position (`copter-companion-realflight` has the
+//! estimator failsafe). The script arms once the estimator trusts its tilt, as a board's arming
+//! check would, so the estimator starts at rest rather than in the climb; on the estimate, once
+//! it trusts its heading, height, and horizontal position too. `--gyro-bias-step-degps` adds a
+//! gyro bias about body z to the estimator's readings from `--gyro-bias-step-at-s` on, one it
+//! didn't measure at its start: the recording shows how far its heading turns off, whether it is
+//! distrusted (`est_heading_ok`), and how fast it comes back.
+//!
+//! ```text
+//! cargo run -p lapwing-pilot   # once, in a second terminal
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --end loop
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --end land --record fig8.csv
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --fly-on estimate --record fig8.csv
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- flights/wide.csv --host 192.168.1.20:8080
+//! ```
+
+use std::time::Duration;
+
+use clap::{Parser, ValueEnum};
+use env_logger::Builder;
+use log::{debug, info, warn};
+
+use lapwing::commanders::RouteEnd;
+use lapwing::estimation::complementary::ComplementaryFilter;
+use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
+use lapwing::estimation::{Estimator, EstimatorHealth, SensorFrame};
+use lapwing::guidance::copter::CopterGuidance;
+use lapwing::stabilizers::copter::CopterStabilizer;
+use lapwing::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
+use lapwing_link::fc::FcLink;
+use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
+use lapwing_sitl::commanders::ScriptCommander;
+use lapwing_sitl::estimation::{EstimatorChoice, RecordedSensed};
+use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
+use lapwing_sitl::{RealTimeRunner, ShutdownSignal};
+use lapwing_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
+use lapwing_sitl_realflight::{
+    REMOTE_IO_TIMEOUT, RealFlightConfiguration, RealFlightVehicle, airframes,
+};
+
+/// Connect timeout for the RealFlight proxy; a reconnect attempt blocks its tick.
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Scripted figure-eight flight in RealFlight.
+#[derive(Parser)]
+struct Args {
+    /// Waypoint CSV to fly (columns: x,y,altitude,cruise_speed).
+    #[arg(default_value = "flights/figure_eight.csv")]
+    script: String,
+
+    /// RealFlight host to connect to (`host:port`).
+    #[arg(long, default_value = "10.211.55.3:8080")]
+    host: String,
+
+    /// What to do after the last waypoint.
+    #[arg(long, value_enum, default_value_t = End::Hold)]
+    end: End,
+
+    /// Local address the link listens on.
+    #[arg(long, default_value = DEFAULT_FC_ADDR)]
+    link_bind: String,
+    /// The bridge's link address.
+    #[arg(long, default_value = DEFAULT_BRIDGE_ADDR)]
+    link_peer: String,
+    /// Write one CSV row per tick to this file.
+    #[arg(long)]
+    record: Option<String>,
+    /// Estimator run on the synthesized readings, recorded beside the truth.
+    #[arg(long, value_enum, default_value_t = Beside::Complementary)]
+    estimator: Beside,
+    /// State the loop flies on: the estimate needs `--estimator fusion-nav`.
+    #[arg(long, value_enum, default_value_t = Flown::Truth)]
+    fly_on: Flown,
+    /// Gyro bias, in °/s about body z (nose right), added to the estimator's readings from
+    /// `--gyro-bias-step-at-s` on. 0 adds none.
+    #[arg(long, default_value_t = 0.0)]
+    gyro_bias_step_degps: f32,
+    /// When the gyro bias step begins, in s after the start.
+    #[arg(long, default_value_t = 30.0)]
+    gyro_bias_step_at_s: f32,
+}
+
+/// An estimator whose gyro reads `step_radps` more about body z from `at_s` on.
+struct GyroBiasStep<E> {
+    estimator: E,
+    step_radps: f32,
+    at_s: f32,
+    elapsed_s: f32,
+}
+
+impl<E: Estimator> Estimator for GyroBiasStep<E> {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        self.elapsed_s += dt.as_secs_f32();
+        let mut frame = *frame;
+        if let Some(imu) = frame.imu.as_mut().filter(|_| self.elapsed_s >= self.at_s) {
+            imu.gyro_radps.z += self.step_radps;
+        }
+        self.estimator.estimate(dt, &frame)
+    }
+
+    fn health(&self) -> EstimatorHealth {
+        self.estimator.health()
+    }
+}
+
+/// `--fly-on`: the core [`FlyOn`], as a CLI value.
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Flown {
+    /// RealFlight's true state.
+    Truth,
+    /// The `--estimator`'s estimate.
+    Estimate,
+}
+
+impl From<Flown> for FlyOn {
+    fn from(flown: Flown) -> Self {
+        match flown {
+            Flown::Truth => FlyOn::Truth,
+            Flown::Estimate => FlyOn::Estimate,
+        }
+    }
+}
+
+impl Flown {
+    /// Whether `health` lets the script arm: a trusted tilt, and on the estimate every part a
+    /// waypoint flies on.
+    fn ready(self, health: EstimatorHealth) -> bool {
+        match self {
+            Flown::Truth => health.tilt,
+            Flown::Estimate => {
+                health.tilt && health.heading && health.vertical && health.horizontal
+            }
+        }
+    }
+}
+
+/// `--estimator`: the estimator that runs beside the flight.
+#[derive(Clone, Copy, ValueEnum)]
+enum Beside {
+    /// The reference filter (`ComplementaryFilter`).
+    Complementary,
+    /// The board estimator (`FusionNav`).
+    FusionNav,
+}
+
+impl Beside {
+    /// The estimator, told the barometer noise `sensors` synthesize.
+    fn estimator(self, sensors: &SensorModelConfig) -> EstimatorChoice {
+        match self {
+            Beside::Complementary => EstimatorChoice::Complementary(ComplementaryFilter::default()),
+            Beside::FusionNav => EstimatorChoice::fusion_nav_for(sensors),
+        }
+    }
+}
+
+/// `--end`: the core [`RouteEnd`], as a CLI value.
+#[derive(Clone, Copy, ValueEnum)]
+enum End {
+    /// Hover on the last waypoint.
+    Hold,
+    /// Fly the path again.
+    Loop,
+    /// Land on the last waypoint and disarm.
+    Land,
+}
+
+impl From<End> for RouteEnd {
+    fn from(end: End) -> Self {
+        match end {
+            End::Hold => RouteEnd::Hold,
+            End::Loop => RouteEnd::Loop,
+            End::Land => RouteEnd::Land,
+        }
+    }
+}
+
+/// The script, held disarmed until the estimator is ready ([`Flown::ready`]).
+struct ArmWhenReady {
+    script: ScriptCommander,
+    ready: bool,
+}
+
+impl Commander for ArmWhenReady {
+    fn next_command(&mut self, dt: f32, current_state: &VehicleState) -> Command {
+        if !self.ready {
+            return Command::default();
+        }
+        self.script.next_command(dt, current_state)
+    }
+}
+
+fn main() {
+    // Initialize logger
+    Builder::from_default_env().format_timestamp_millis().init();
+
+    let args = Args::parse();
+    if args.fly_on == Flown::Estimate && !matches!(args.estimator, Beside::FusionNav) {
+        eprintln!(
+            "--fly-on estimate needs --estimator fusion-nav: the reference filter has no position"
+        );
+        std::process::exit(2);
+    }
+
+    // Replays the waypoints from the CSV script, then holds the last, loops, or lands.
+    let script = ScriptCommander::new(&args.script)
+        .expect("failed to load flight script")
+        .with_route_end(args.end.into())
+        .anchored();
+    let commander = ArmWhenReady {
+        script,
+        ready: false,
+    };
+
+    // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
+    // Reference: https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/Multicopters/QuadCopterX
+    let airframe = airframes::quadcopter_x();
+
+    // A lost or stalled RealFlight connection is dropped and rebuilt with backoff; short
+    // timeouts bound each attempt's stall.
+    let host = args.host.clone();
+    let connect =
+        move || RealFlightRemoteBridge::with_timeouts(&host, CONNECT_TIMEOUT, REMOTE_IO_TIMEOUT);
+    let vehicle = RealFlightVehicle::new(RealFlightConfiguration::from_airframe(
+        &airframe,
+        connect().expect("Failed to create bridge"),
+    ))
+    .with_reconnect(connect);
+
+    // Sensor readings synthesized from the true state feed the `--estimator`; the loop flies on
+    // the state `--fly-on` picks, and both are recorded.
+    let sensors = SensorModelConfig::default();
+    let vehicle = RecordedSensed::new(Sensed::new(
+        vehicle,
+        SensorModel::new(sensors),
+        GyroBiasStep {
+            estimator: args.estimator.estimator(&sensors),
+            step_radps: args.gyro_bias_step_degps.to_radians(),
+            at_s: args.gyro_bias_step_at_s,
+            elapsed_s: 0.0,
+        },
+        args.fly_on.into(),
+    ));
+
+    // Position loops that turn each waypoint into an attitude setpoint.
+    let guidance = CopterGuidance::new(airframe.guidance);
+
+    let stabilizer = CopterStabilizer::new(airframe.stabilizer);
+
+    let mixer = airframe.mixer;
+
+    // The link: the publisher writes it each tick (the flight loop's telemetry), and the poller
+    // reads it and serves params between ticks. Queue sizes: 32 param requests, 16 replies.
+    let (link_rx, link_tx) = UdpLink::bind(&args.link_bind, &args.link_peer)
+        .expect("failed to open link socket")
+        .into_halves();
+    let mut fc_link = FcLink::<32, 16>::new();
+    let (mut poller, telemetry) = fc_link.wire(link_rx, link_tx);
+
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sensed().vehicle().sim_time();
+    let columns = SimTimeColumns::new(vehicle.columns(CopterColumns), move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
+        .expect("failed to create the record CSV");
+
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        vehicle,
+        guidance,
+        stabilizer,
+        mixer,
+        (telemetry, recorder),
+    );
+
+    // What flew, beside the recording (`<stem>.meta.json`).
+    RunMeta::new(
+        env!("CARGO_BIN_NAME"),
+        "quadcopter_x",
+        std::env::args().skip(1),
+    )
+    .write_beside(args.record.as_deref());
+
+    // Ctrl-C stops the loop cleanly (RealFlightVehicle re-enables RC control on drop).
+    let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
+
+    let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
+    let mut complete = false;
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
+        |flight_loop, _| {
+            if !flight_loop.commander().ready
+                && args
+                    .fly_on
+                    .ready(flight_loop.vehicle().sensed().estimator().health())
+            {
+                info!("estimator ready: arming");
+                flight_loop.commander_mut().ready = true;
+            }
+            if !complete && flight_loop.commander().script.follower().is_complete() {
+                complete = true;
+                match args.end {
+                    End::Land => {
+                        let position_m = flight_loop.state().position_m
+                            - flight_loop.commander().script.origin_m();
+                        info!(
+                            "touched down {:.2} m north, {:.2} m east of the start: disarmed",
+                            position_m.x, position_m.y
+                        );
+                    }
+                    End::Hold => info!("reached the last waypoint: holding"),
+                    End::Loop => {}
+                }
+            }
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
+            }
+        },
+    );
+    runner.summary(&stats).write_beside(args.record.as_deref());
+}

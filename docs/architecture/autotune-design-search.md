@@ -3,7 +3,7 @@ Part of the [architecture overview](../../architecture.md).
 ## Design search
 
 **Design search** (`StagePlan::copter_design_search`, the copter default;
-[#312](https://github.com/wboayue/stable-flight/issues/312)). A search from the start gains
+[#312](https://github.com/wboayue/lapwing/issues/312)). A search from the start gains
 spends most of each stage settling before each step: on the sim, a rate stage's 50 s holds about 5 s of
 stepping, an angle stage's 61 s about 24 s (182–627 s per row); QuadCopterX in RealFlight
 takes about 9 min. The design search fits each axis and designs its gains, then searches

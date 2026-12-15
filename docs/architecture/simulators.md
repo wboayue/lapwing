@@ -2,17 +2,17 @@ Part of the [architecture overview](../../architecture.md).
 
 ## Simulator Backends
 
-Each simulator gets its own `stable-flight-sitl-<simulator>` crate, so its dependencies
+Each simulator gets its own `lapwing-sitl-<simulator>` crate, so its dependencies
 (protocol clients, FFI, system libraries) never reach the core, the harness, or another backend.
 
 RealFlight is the main backend for its physics model, its API for external drone control, its
 wide selection of RC aircraft, and custom aircraft models. X-Plane adds real-world scenery for
-mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
+mission demos ([#352](https://github.com/wboayue/lapwing/issues/352)).
 
 * **Dependency rule.** A backend depends on the core, its simulator client, and small shared
-  utilities, and on `stable-flight-sitl` only as a dev-dependency (examples), so it works with
+  utilities, and on `lapwing-sitl` only as a dev-dependency (examples), so it works with
   any runner: the sitl runners, a HIL rig, or a third-party harness. CI fails if a backend lists
-  `stable-flight-sitl` under `cargo tree -e normal`.
+  `lapwing-sitl` under `cargo tree -e normal`.
 * **Frame contract.** Every `StateSource` reports `VehicleState` in one convention (the table in
   its rustdoc), whatever the simulator uses natively, so nothing downstream knows which
   simulator is attached. The body frame is the airframe's own: a tailsitter's is the airplane's
@@ -23,7 +23,7 @@ mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
 * **Timing contract.** `FlightLoop` calls `state` then `actuate` once per tick, so a backend
   says which call talks to the simulator and how old its state is. The `Vehicle` rustdoc is the
   reference; each backend documents its own timing.
-* **Conformance.** `stable_flight::testing::conformance` (core `testing` feature) lists physical
+* **Conformance.** `lapwing::testing::conformance` (core `testing` feature) lists physical
   scenarios and the `VehicleState` each must yield; `conformance_tests!` runs a backend's native
   fixtures through them. It lives in the core so backends and in-core estimators test against it
   without the harness.
@@ -39,7 +39,7 @@ mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
   sixth to an eighth of its actual spread: an estimator that took them at their word would
   trust the fix too far, and the sim has to show that. Faults (`GnssFaults`: silent, no fix, degraded, a
   position jump, stuck) are scheduled by time, for failsafe tests. Rejected
-  ([#809](https://github.com/wboayue/stable-flight/issues/809)): ArduPilot SITL's defaults alone
+  ([#809](https://github.com/wboayue/lapwing/issues/809)): ArduPilot SITL's defaults alone
   (an error-free fix that reports 0.3 m: the estimator's gate never sees error) and PX4's
   Gauss-Markov amplitudes (2.5 cm, RTK grade, the same problem); errors reported as their own
   σs (an honest receiver, which real ones aren't, #129). The estimator always runs and `FlyOn` picks
@@ -52,7 +52,7 @@ mission demos ([#352](https://github.com/wboayue/stable-flight/issues/352)).
   `estimator_stats` compares each position's change from that row rather than the positions.
   `Sensed` is a combinator rather than `ComposedVehicle<Fused<..>, _>` because the sensors need
   the state the actuator's simulator exchange returns. Rejected
-  ([#79](https://github.com/wboayue/stable-flight/issues/79)): gyro readings from the change
+  ([#79](https://github.com/wboayue/lapwing/issues/79)): gyro readings from the change
   in attitude over the tick, which follow a simulator running ahead of the loop but spike the
   rate loop after a gap in the ticks; and the truth in `TelemetryRecord`, which a board has none
   of.
@@ -95,7 +95,7 @@ recover a lost datagram, where a write per frame refreshes everything anyway.
 ### In-Repo Simulator
 
 RealFlight and X-Plane can't run in `cargo test` or CI, so without another plant
-the pipeline's closed loop is only checked by hand. `stable-flight-sim` is that plant: a rigid
+the pipeline's closed loop is only checked by hand. `lapwing-sim` is that plant: a rigid
 body on a ground plane in deterministic wind, as a multirotor (motor lag, quadratic thrust,
 linear drag), an airplane (stability-derivative aerodynamics, servo-driven surfaces, a
 tractor prop), or a tailsitter (the airplane's aerodynamics with its motors along the wing and
@@ -151,5 +151,5 @@ the check for realism.
   board's.
 * **Not a backend crate.** It meets the frame and timing contracts and covers every
   conformance scenario like a backend, but it has no simulator client, so it isn't a
-  `stable-flight-sitl-<simulator>` crate. Core can't take it as a dev-dependency (a cycle
+  `lapwing-sitl-<simulator>` crate. Core can't take it as a dev-dependency (a cycle
   builds two copies of core), so the closed-loop tests live in its `tests/`.

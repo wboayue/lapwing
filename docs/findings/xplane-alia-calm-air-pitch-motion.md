@@ -50,12 +50,12 @@ With pitch weighting airspeed 0.8 instead of 1 (`PGUID_SPDWEIGHT`), two X-Plane 
 smaller than those laps' own 0.25° spread, so it doesn't separate. Their pitch tracking error
 RMS over the lap does: 0.46–0.49° against 0.55–0.56°.
 
-**Frame timing in the loop.** The test flew `stable-flight-sim`'s Alia with X-Plane's gains and
+**Frame timing in the loop.** The test flew `lapwing-sim`'s Alia with X-Plane's gains and
 replayed the captured X-Plane frames as held samples. The plant stepped only at each recorded
 frame, by that frame's simulator step, and took commands only on the first tick after a frame,
 as `XPlaneVehicle` writes them. Pitch peak to peak stayed at 0.011° on the copter leg, 0.011°
 level, and 0.10° at 45 m/s, against 0.012°, 0.012°, and 0.029° in lockstep.
 
 **So:** in calm air, X-Plane's Alia moves in pitch from its own plant, which the sim's model
-leaves out (`stable-flight-sim` README, **Limits**). A setting judged on that motion needs an
+leaves out (`lapwing-sim` README, **Limits**). A setting judged on that motion needs an
 X-Plane flight ([flight-check, Sim model gaps](../../.claude/skills/flight-check/SKILL.md#rules)).

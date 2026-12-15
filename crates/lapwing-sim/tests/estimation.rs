@@ -1,0 +1,1333 @@
+//! The copter flown on an estimate instead of the true state, from readings synthesized on the
+//! simulated vehicle (`Sensed`): the reference estimator (`ComplementaryFilter`), and the board
+//! estimator (`FusionNav`) navigating on GNSS.
+
+mod common;
+
+use std::f32::consts::SQRT_2;
+use std::time::Duration;
+
+use assert2::check;
+use lapwing::commanders::{
+    DEFAULT_ACCEL_FILTER_S, DEFAULT_CUT_S, DEFAULT_TOUCHDOWN_HOLD_S, EstimatorFailsafe,
+    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
+    RouteEnd, WaypointFollower,
+};
+use lapwing::estimation::complementary::{ComplementaryFilter, DEFAULT_ALIGN_S};
+use lapwing::estimation::fusion_nav::FusionNav;
+use lapwing::estimation::synthetic::{
+    DEFAULT_GNSS_HORIZONTAL_ERROR_M, GnssFault, GnssFaultKind, GnssFaults, GnssModelConfig,
+    SensorModel, SensorModelConfig,
+};
+use lapwing::estimation::{Estimator, EstimatorHealth, SensorFrame};
+use lapwing::guidance::copter::{CopterGuidance, DEFAULT_DESCEND_SPEED_MPS};
+use lapwing::mixers::TableMixer;
+use lapwing::nalgebra::UnitQuaternion;
+use lapwing::stabilizers::copter::CopterStabilizer;
+use lapwing::{
+    Actuator, ActuatorCommand, AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop,
+    FlightRegime, FlyOn, LandCommand, Sensed, Setpoint, StateSource, Vec2, Vec3, VehicleState,
+    WaypointCommand, wrap_angle,
+};
+use lapwing_sim::{SimCopter, Wind, airframes};
+use lapwing_sitl::runner::SimClock;
+
+use common::{Plant, TICK, seconds, ticks};
+
+/// Climbs for 4 s on altitude hold, then flies what `then` says at each second, counted from
+/// when the estimate starts (finite body rates): it asks to arm from then, as an arm before
+/// is refused.
+struct ClimbThen<F> {
+    elapsed_s: f32,
+    then: F,
+    /// Whether the estimate has started.
+    started: fn(&VehicleState) -> bool,
+    /// How long after the start it asks to arm, in s.
+    arm_after_s: f32,
+}
+
+impl<F> ClimbThen<F> {
+    fn new(then: F) -> Self {
+        Self {
+            elapsed_s: 0.0,
+            then,
+            started: |state| state.angular_velocity_radps.iter().all(|r| r.is_finite()),
+            arm_after_s: 0.0,
+        }
+    }
+
+    /// Counted from when the estimate has a horizontal position instead, and asking to arm a
+    /// second later: [`FusionNav`] reports the raw gyro's rates while it aligns, a position
+    /// once it has fused a fix, and trusts its tilt only after holding it 0.5 s
+    /// (`DEFAULT_TILT_HOLD_S`).
+    fn once_positioned(then: F) -> Self {
+        Self {
+            started: |state| state.position_m.xy().iter().all(|m| m.is_finite()),
+            arm_after_s: 1.0,
+            ..Self::new(then)
+        }
+    }
+}
+
+impl<F: FnMut(f32) -> ControlInput> Commander for ClimbThen<F> {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        if self.elapsed_s > 0.0 || (self.started)(state) {
+            self.elapsed_s += dt;
+        }
+        let input = if self.elapsed_s < 4.0 {
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb: 1.0,
+                ..Default::default()
+            })
+        } else {
+            (self.then)(self.elapsed_s)
+        };
+        Command::new(self.elapsed_s > self.arm_after_s, input)
+    }
+}
+
+type SensedLoop<C, E = ComplementaryFilter> = FlightLoop<
+    EstimatorFailsafe<C>,
+    Sensed<SimCopter, E>,
+    CopterGuidance,
+    CopterStabilizer,
+    TableMixer<4>,
+    (),
+>;
+
+/// `plant` on the ground, flown by `commander` on the estimate from `sensors`, primed. An
+/// [`EstimatorFailsafe`] over `commander` holds it disarmed until the estimate aligns.
+fn sensed_loop<C: Commander>(
+    plant: &Plant,
+    sensors: SensorModelConfig,
+    commander: C,
+) -> SensedLoop<C> {
+    sensed_loop_on(
+        plant,
+        sensors,
+        commander,
+        FlyOn::Estimate,
+        EstimatorFailsafeConfig::default(),
+    )
+}
+
+/// [`sensed_loop`], flown on `fly_on` (the estimate, or the true state with the estimator
+/// beside it), with the failsafe per `failsafe`.
+fn sensed_loop_on<C: Commander>(
+    plant: &Plant,
+    sensors: SensorModelConfig,
+    commander: C,
+    fly_on: FlyOn,
+    failsafe: EstimatorFailsafeConfig,
+) -> SensedLoop<C> {
+    sensed_loop_with(
+        plant,
+        sensors,
+        commander,
+        ComplementaryFilter::default(),
+        fly_on,
+        failsafe,
+    )
+}
+
+/// [`sensed_loop_on`], estimated by `estimator`.
+fn sensed_loop_with<C: Commander, E: Estimator>(
+    plant: &Plant,
+    sensors: SensorModelConfig,
+    commander: C,
+    estimator: E,
+    fly_on: FlyOn,
+    failsafe: EstimatorFailsafeConfig,
+) -> SensedLoop<C, E> {
+    let commander = EstimatorFailsafe::new(commander, failsafe).expect("valid config");
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        Sensed::new(
+            plant.vehicle(),
+            SensorModel::new(sensors),
+            estimator,
+            fly_on,
+        ),
+        CopterGuidance::new(plant.airframe.guidance),
+        CopterStabilizer::new(plant.airframe.stabilizer),
+        plant.airframe.mixer,
+        (),
+    );
+    flight_loop.prime();
+    flight_loop
+}
+
+/// Flies `flight_loop` for `seconds`, handing the commander the estimator's health before each
+/// tick and calling `each` after it with the time flown.
+fn fly<C: Commander, E: Estimator>(
+    flight_loop: &mut SensedLoop<C, E>,
+    seconds: f32,
+    mut each: impl FnMut(&SensedLoop<C, E>, f32),
+) {
+    for tick in 1..=ticks(seconds) {
+        let health = flight_loop.vehicle().estimator().health();
+        flight_loop.commander_mut().set_health(health);
+        flight_loop.step(TICK);
+        each(flight_loop, self::seconds(tick));
+    }
+}
+
+/// Angle between the down axes of two attitudes, in degrees.
+fn tilt_between_deg(a: &UnitQuaternion<f32>, b: &UnitQuaternion<f32>) -> f32 {
+    let down = Vec3::new(0.0, 0.0, 1.0);
+    (a.inverse() * down)
+        .angle(&(b.inverse() * down))
+        .to_degrees()
+}
+
+/// Half stick each way on roll, then on pitch, then a turn, hovering between, on altitude hold.
+fn stick_pushes(t: f32) -> ControlInput {
+    let (roll, pitch, yaw) = match t {
+        12.0..14.0 => (0.5, 0.0, 0.0),
+        14.0..16.0 => (-0.5, 0.0, 0.0),
+        20.0..22.0 => (0.0, -0.5, 0.0),
+        22.0..24.0 => (0.0, 0.5, 0.0),
+        30.0..33.0 => (0.0, 0.0, 0.5),
+        _ => (0.0, 0.0, 0.0),
+    };
+    ControlInput::AltitudeHold(AltitudeHoldCommand {
+        roll,
+        pitch,
+        yaw,
+        climb: 0.0,
+    })
+}
+
+/// The estimate's worst errors over a flight, and how it ended.
+#[derive(Debug)]
+struct Flown {
+    tilt_error_deg: f32,
+    heading_error_deg: f32,
+    height_error_m: f32,
+    /// The most the vehicle truly tilted.
+    tilt_deg: f32,
+    end_speed_mps: f32,
+    end_height_m: f32,
+}
+
+/// A minute of [`stick_pushes`] on `plant`, after the estimate aligns, flown on it from
+/// `sensors`.
+fn fly_stick_pushes(plant: &Plant, sensors: SensorModelConfig) -> Flown {
+    let mut flight_loop = sensed_loop(plant, sensors, ClimbThen::new(stick_pushes));
+    let mut flown = Flown {
+        tilt_error_deg: 0.0,
+        heading_error_deg: 0.0,
+        height_error_m: 0.0,
+        tilt_deg: 0.0,
+        end_speed_mps: 0.0,
+        end_height_m: 0.0,
+    };
+    fly(
+        &mut flight_loop,
+        DEFAULT_ALIGN_S + 60.0,
+        |flight_loop, _| {
+            let truth = flight_loop.vehicle().truth();
+            let estimate = flight_loop.state();
+            let tilt_error_deg = tilt_between_deg(&estimate.attitude, &truth.attitude);
+            let heading_error_rad = wrap_angle(estimate.heading_rad - truth.heading_rad);
+            let height_error_m = estimate.position_m.z - truth.position_m.z;
+            let tilt_deg = tilt_between_deg(&truth.attitude, &UnitQuaternion::identity());
+            flown.tilt_error_deg = flown.tilt_error_deg.max(tilt_error_deg);
+            flown.heading_error_deg = flown
+                .heading_error_deg
+                .max(heading_error_rad.abs().to_degrees());
+            flown.height_error_m = flown.height_error_m.max(height_error_m.abs());
+            flown.tilt_deg = flown.tilt_deg.max(tilt_deg);
+        },
+    );
+    let truth = flight_loop.vehicle().truth();
+    flown.end_speed_mps = truth.velocity_mps.norm();
+    flown.end_height_m = truth.position_m.z;
+    flown
+}
+
+#[test]
+fn altitude_hold_flies_on_the_estimate_through_stick_pushes() {
+    /// The most each error may be: the worst measured over seeds 0–19 (#79, #728), a third over.
+    struct Bands {
+        /// Most of it from the pushes, which an accelerometer reads as tilt.
+        tilt_error_deg: f32,
+        /// Through the pushes and the turn.
+        heading_error_deg: f32,
+        height_error_m: f32,
+        /// The drift the pushes leave, and an accelerometer bias, which nothing measures.
+        end_speed_mps: f32,
+    }
+    let noise_free = [SensorModelConfig::noise_free()];
+    // Among them the worst of the 20 for height (12, 13), heading (14), tilt (15), and speed (19).
+    let noisy = [0, 12, 13, 14, 15, 19].map(|seed| SensorModelConfig {
+        seed,
+        ..Default::default()
+    });
+    let rows: [(&str, f32, &[SensorModelConfig], Bands); 3] = [
+        (
+            "noise-free",
+            1.0,
+            &noise_free,
+            // Measured 6.7°, 7.5°, 0.20 m, 0.07 m/s.
+            Bands {
+                tilt_error_deg: 9.0,
+                heading_error_deg: 10.0,
+                height_error_m: 0.27,
+                end_speed_mps: 0.1,
+            },
+        ),
+        (
+            "noisy",
+            1.0,
+            &noisy,
+            // Measured 7.3°, 9.1°, 0.25 m, 0.39 m/s.
+            Bands {
+                tilt_error_deg: 9.8,
+                heading_error_deg: 12.2,
+                height_error_m: 0.33,
+                end_speed_mps: 0.52,
+            },
+        ),
+        (
+            // RealFlight at 223 Hz under the 250 Hz loop.
+            "noisy, physics 12% ahead of the ticks",
+            1.12,
+            &noisy,
+            // Measured 9.9°, 10.1°, 0.26 m, 0.35 m/s.
+            Bands {
+                tilt_error_deg: 13.2,
+                heading_error_deg: 13.5,
+                height_error_m: 0.34,
+                end_speed_mps: 0.46,
+            },
+        ),
+    ];
+    for (name, time_scale, sensors, bands) in rows {
+        let mut plant = Plant::clean(airframes::quad_x());
+        plant.perturbations.time_scale = time_scale;
+        for &config in sensors {
+            let flown = fly_stick_pushes(&plant, config);
+            let row = format!("{name}, seed {}: {flown:?}", config.seed);
+            check!(flown.tilt_deg > 15.0, "the pushes should tilt it; {row}");
+            check!(flown.tilt_error_deg < bands.tilt_error_deg, "{row}");
+            check!(flown.heading_error_deg < bands.heading_error_deg, "{row}");
+            check!(flown.height_error_m < bands.height_error_m, "{row}");
+            check!(flown.end_speed_mps < bands.end_speed_mps, "{row}");
+            check!(flown.end_height_m > 5.0, "{row}");
+        }
+    }
+}
+
+#[test]
+fn a_waypoint_with_no_position_to_fly_by_is_hovered_level() {
+    /// Worst tilt, in degrees, and distance from 8 m over the start at the end, in m: both
+    /// measured 0 in still air (#241). Flown on a position of 0 they are 39° and 578 m.
+    const TILT_DEG: f32 = 0.5;
+    const OFF_M: f32 = 0.1;
+
+    let plant = Plant::clean(airframes::quad_x());
+    // Guidance alone: the failsafe's land on the missing position held off.
+    let failsafe = EstimatorFailsafeConfig {
+        lost_for_s: 1e6,
+        ..Default::default()
+    };
+    let mut flight_loop = sensed_loop_on(
+        &plant,
+        SensorModelConfig::noise_free(),
+        ClimbThen::new(|_| {
+            ControlInput::Waypoint(WaypointCommand {
+                position_m: Vec2::new(10.0, 0.0),
+                altitude_m: 8.0,
+                ..Default::default()
+            })
+        }),
+        FlyOn::Estimate,
+        failsafe,
+    );
+    let mut tilt_deg = 0.0_f32;
+    fly(&mut flight_loop, 40.0, |flight_loop, _| {
+        let truth = flight_loop.vehicle().truth();
+        tilt_deg = tilt_deg.max(tilt_between_deg(
+            &truth.attitude,
+            &UnitQuaternion::identity(),
+        ));
+    });
+
+    let vehicle = flight_loop.vehicle();
+    check!(tilt_deg < TILT_DEG);
+    check!((vehicle.truth().position_m - Vec3::new(0.0, 0.0, 8.0)).norm() < OFF_M);
+    let everything_but_horizontal = EstimatorHealth {
+        tilt: true,
+        heading: true,
+        vertical: true,
+        horizontal: false,
+    };
+    check!(vehicle.estimator().health() == everything_but_horizontal);
+}
+
+/// A link that arms, climbs, and hovers on altitude hold, flies `stick` for its last 2 s, and goes
+/// quiet.
+struct LostLink {
+    elapsed_s: f32,
+    stick: f32,
+    requested_arm: bool,
+    armed: bool,
+}
+
+impl LostLink {
+    /// When it arms, once the failsafe has taken the link up and the estimate aligned (an arm
+    /// before is refused), and how long it climbs, in s.
+    const ARM_S: f32 = DEFAULT_ALIGN_S + 0.5;
+    const CLIMB_S: f32 = 4.0;
+    /// When it was last heard, in s.
+    const LAST_HEARD_S: f32 = 14.0;
+
+    fn new(stick: f32) -> Self {
+        Self {
+            elapsed_s: 0.0,
+            stick,
+            requested_arm: false,
+            armed: false,
+        }
+    }
+}
+
+impl Commander for LostLink {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        if self.elapsed_s >= Self::ARM_S && !self.requested_arm {
+            self.requested_arm = true;
+            self.armed = true;
+        }
+        let climb = if self.elapsed_s < Self::ARM_S + Self::CLIMB_S {
+            1.0
+        } else if self.elapsed_s > Self::LAST_HEARD_S - 2.0 {
+            self.stick
+        } else {
+            0.0
+        };
+        Command::new(
+            self.armed,
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb,
+                ..Default::default()
+            }),
+        )
+    }
+}
+
+impl LinkedCommander for LostLink {
+    fn since_update_s(&self) -> Option<f32> {
+        Some((self.elapsed_s - Self::LAST_HEARD_S).max(0.0))
+    }
+
+    fn sync_arm(&mut self, armed: bool) {
+        self.armed = armed;
+    }
+
+    fn sync_regime(&mut self, _regime: FlightRegime) {}
+}
+
+#[test]
+fn a_lost_link_holds_the_height_without_a_position() {
+    /// The furthest the height may go from where the hold took over, in m, over 30 s: a third
+    /// over the worst measured over seeds 0–19, 0.098 m from a hover (seed 13) and 1.58 m from a
+    /// full climb (seed 16), which is the braking (#715, #728).
+    const FROM_HOVER_M: f32 = 0.13;
+    const FROM_CLIMB_M: f32 = 2.1;
+
+    let failsafe = FailsafeConfig::default();
+    let engaged_s = LostLink::LAST_HEARD_S + failsafe.timeout_s;
+    for (stick, band_m) in [(0.0, FROM_HOVER_M), (1.0, FROM_CLIMB_M)] {
+        // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
+        for thrust in [0.9, 1.0, 1.1] {
+            for seed in [0, 10, 13, 16] {
+                let mut plant = Plant::clean(airframes::quad_x());
+                plant.perturbations.motor_thrust_scale = [thrust; 8];
+                let sensors = SensorModelConfig {
+                    seed,
+                    ..Default::default()
+                };
+                let commander = FailsafeCommander::new(
+                    LostLink::new(stick),
+                    HoldCommander::default(),
+                    failsafe,
+                )
+                .expect("valid config");
+                let mut flight_loop = sensed_loop(&plant, sensors, commander);
+                let mut held_m = 0.0;
+                let mut off_m = 0.0_f32;
+                fly(&mut flight_loop, engaged_s + 30.0, |flight_loop, t| {
+                    let height_m = flight_loop.vehicle().truth().position_m.z;
+                    if t <= engaged_s {
+                        held_m = height_m;
+                    } else {
+                        off_m = off_m.max((height_m - held_m).abs());
+                    }
+                });
+                let row = format!("stick {stick}, thrust {thrust}, seed {seed}");
+                check!(held_m > 5.0, "{row}: should be flying");
+                check!(off_m < band_m, "{row}: left {held_m:.1} m by {off_m:.3} m");
+            }
+        }
+    }
+}
+
+/// A link that arms, climbs on altitude hold, hovers, then lands at `position_m`.
+struct LandsAt {
+    position_m: Vec2,
+    elapsed_s: f32,
+    requested_arm: bool,
+    armed: bool,
+}
+
+impl LandsAt {
+    /// When it arms, once the failsafe has taken the link up and the estimate aligned (an arm
+    /// before is refused), stops climbing, and lands, in s.
+    const ARM_S: f32 = DEFAULT_ALIGN_S + 0.5;
+    const CLIMB_END_S: f32 = Self::ARM_S + 4.0;
+    const LAND_S: f32 = Self::ARM_S + 8.0;
+}
+
+impl Commander for LandsAt {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        if self.elapsed_s >= Self::ARM_S && !self.requested_arm {
+            self.requested_arm = true;
+            self.armed = true;
+        }
+        let input = if self.elapsed_s < Self::LAND_S {
+            let climb = if self.elapsed_s < Self::CLIMB_END_S {
+                1.0
+            } else {
+                0.0
+            };
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb,
+                ..Default::default()
+            })
+        } else {
+            ControlInput::Land(LandCommand {
+                position_m: self.position_m,
+            })
+        };
+        Command::new(self.armed, input)
+    }
+}
+
+impl LinkedCommander for LandsAt {
+    fn since_update_s(&self) -> Option<f32> {
+        Some(0.0)
+    }
+
+    fn sync_arm(&mut self, armed: bool) {
+        self.armed = armed;
+    }
+
+    fn sync_regime(&mut self, _regime: FlightRegime) {}
+}
+
+#[test]
+fn a_land_with_no_position_descends_level_and_disarms() {
+    /// Mean sink from 4 m to 1 m, in m/s: PX4's `MPC_LAND_SPEED` (0.7), the land speed copter
+    /// guidance defaults to, ± 0.1. Measured 0.698–0.709 (#421, #728).
+    const LAND_SPEED_MPS: f32 = 0.7;
+    const SINK_BAND_MPS: f32 = 0.1;
+    /// Longest from touchdown to disarm, in s: PX4's land detector waits 1 s
+    /// (`MulticopterLandDetector::_update_topics`, near the ground) and ArduPilot's
+    /// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s here, so 0.46 s of margin (#421).
+    const DISARM_WITHIN_S: f32 = 1.5;
+    /// Change in the estimated heading from the land's start to the disarm, in degrees: guidance
+    /// holds it, as PX4's `FlightTaskDescend` keeps its heading. Twice the most measured, 0.49°
+    /// (#728); the true heading turns more with the estimate's heading drift
+    /// (#421).
+    const HEADING_DEG: f32 = 1.0;
+    /// True height under which the vehicle is on the ground, in m: it rests at 0.00 on the sim's
+    /// ground, so 3 cm is contact settling, not a hop off it.
+    const ON_GROUND_M: f32 = 0.03;
+
+    for (name, airframe) in [
+        ("quad_x", airframes::quad_x()),
+        ("heavy_quad", airframes::heavy_quad()),
+    ] {
+        // On the estimate, with no horizontal position: NaN, and 10 m north, which it can't fly
+        // to and ignores. On the truth, with a position: NaN, no position to hold, in a 3 m/s
+        // crosswind that carries it off the spot it climbed from.
+        let nan = Vec2::repeat(f32::NAN);
+        let crosswind_mps = Vec3::new(0.0, 3.0, 0.0);
+        for (fly_on, land_m, wind_mps) in [
+            (FlyOn::Estimate, nan, Vec3::zeros()),
+            (FlyOn::Estimate, Vec2::new(10.0, 0.0), Vec3::zeros()),
+            (FlyOn::Truth, nan, crosswind_mps),
+        ] {
+            // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
+            for thrust in [0.9, 1.0, 1.1] {
+                for seed in [0, 10] {
+                    let wind = Wind {
+                        steady_mps: wind_mps,
+                        gust: None,
+                    };
+                    let mut plant = Plant::in_wind(airframe, wind);
+                    plant.perturbations.motor_thrust_scale = [thrust; 8];
+                    let sensors = SensorModelConfig {
+                        seed,
+                        ..Default::default()
+                    };
+                    let commander = FailsafeCommander::new(
+                        LandsAt {
+                            position_m: land_m,
+                            elapsed_s: 0.0,
+                            requested_arm: false,
+                            armed: false,
+                        },
+                        HoldCommander::default(),
+                        FailsafeConfig::default(),
+                    )
+                    .expect("valid config");
+                    let mut flight_loop = sensed_loop_on(
+                        &plant,
+                        sensors,
+                        commander,
+                        fly_on,
+                        EstimatorFailsafeConfig::default(),
+                    );
+                    let mut below_4_m_s = None;
+                    let mut below_1_m_s = None;
+                    let mut touchdown_s = None;
+                    let mut disarm = None;
+                    let mut land_heading_rad = f32::NAN;
+                    let mut level = true;
+                    fly(&mut flight_loop, 60.0, |flight_loop, t| {
+                        let truth = flight_loop.vehicle().truth();
+                        let height_m = truth.position_m.z;
+                        if t < LandsAt::LAND_S {
+                            land_heading_rad = flight_loop.state().heading_rad;
+                            return;
+                        }
+                        if let (None, Setpoint::Attitude(setpoint)) =
+                            (disarm, flight_loop.setpoint())
+                        {
+                            // `==` is false for NaN: a NaN tilt isn't level.
+                            level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+                        }
+                        if height_m < 4.0 {
+                            below_4_m_s.get_or_insert(t);
+                        }
+                        if height_m < 1.0 {
+                            below_1_m_s.get_or_insert(t);
+                        }
+                        if height_m < ON_GROUND_M {
+                            touchdown_s.get_or_insert(t);
+                        }
+                        if disarm.is_none() && !flight_loop.armed() {
+                            disarm = Some((t, height_m, flight_loop.state().heading_rad));
+                        }
+                    });
+                    let row = format!(
+                        "{name} on {fly_on:?}, land at ({}, {}), thrust {thrust}, seed {seed}",
+                        land_m.x, land_m.y
+                    );
+                    let (
+                        Some(from_s),
+                        Some(to_s),
+                        Some(touchdown_s),
+                        Some((disarm_s, disarm_m, heading_rad)),
+                    ) = (below_4_m_s, below_1_m_s, touchdown_s, disarm)
+                    else {
+                        panic!("{row}: should descend through 4 and 1 m, touch down, and disarm");
+                    };
+                    let sink_mps = 3.0 / (to_s - from_s);
+                    let turned_deg = wrap_angle(heading_rad - land_heading_rad)
+                        .abs()
+                        .to_degrees();
+                    check!(
+                        (sink_mps - LAND_SPEED_MPS).abs() < SINK_BAND_MPS,
+                        "{row}: sank at {sink_mps:.2} m/s"
+                    );
+                    check!(level, "{row}: asked for a tilt");
+                    check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
+                    check!(
+                        disarm_s - touchdown_s < DISARM_WITHIN_S,
+                        "{row}: disarmed {:.2} s after touchdown",
+                        disarm_s - touchdown_s
+                    );
+                    check!(turned_deg < HEADING_DEG, "{row}: turned {turned_deg:.1}°");
+                }
+            }
+        }
+    }
+}
+
+/// What a commander flies at each second.
+type Flight = fn(f32) -> ControlInput;
+
+/// A sensor that stops reading.
+#[derive(Debug, Clone, Copy)]
+enum Sensor {
+    Barometer,
+    Magnetometer,
+}
+
+/// The reference filter, with `lost`'s readings, if any, dropped from `after_s` on.
+struct Losing {
+    filter: ComplementaryFilter,
+    lost: Option<Sensor>,
+    after_s: f32,
+    elapsed_s: f32,
+}
+
+impl Estimator for Losing {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        self.elapsed_s += dt.as_secs_f32();
+        let mut frame = *frame;
+        if self.elapsed_s >= self.after_s {
+            match self.lost {
+                Some(Sensor::Barometer) => frame.baro = None,
+                Some(Sensor::Magnetometer) => frame.mag = None,
+                None => {}
+            }
+        }
+        self.filter.estimate(dt, &frame)
+    }
+
+    fn health(&self) -> EstimatorHealth {
+        self.filter.health()
+    }
+}
+
+#[test]
+fn a_waypoint_that_loses_its_position_lands_and_a_hover_that_loses_its_height_descends() {
+    /// When the sensor stops, in s: hovering at about 10 m after the climb.
+    const LOST_S: f32 = 12.0;
+    /// Height under which the vehicle is on the ground, in m (as in the land test).
+    const ON_GROUND_M: f32 = 0.03;
+
+    let hover = |_| ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    let to_10_m_north = |_| {
+        ControlInput::Waypoint(WaypointCommand {
+            position_m: Vec2::new(10.0, 0.0),
+            altitude_m: 4.0,
+            ..Default::default()
+        })
+    };
+    // (what, its flight, the sensor lost, lands, descends): a waypoint to a position lands once
+    // the flight has had none for a second, as the reference filter never has one; a flight on
+    // the height descends once it has had none for a second, a land included.
+    let rows: [(&str, Flight, Option<Sensor>, bool, bool); 4] = [
+        (
+            "height, holding altitude",
+            hover,
+            Some(Sensor::Barometer),
+            false,
+            true,
+        ),
+        (
+            "position, then height, to a waypoint",
+            to_10_m_north,
+            Some(Sensor::Barometer),
+            true,
+            true,
+        ),
+        (
+            "heading, holding altitude",
+            hover,
+            Some(Sensor::Magnetometer),
+            false,
+            false,
+        ),
+        ("position, to a waypoint", to_10_m_north, None, true, false),
+    ];
+    for (what, flight, lost, lands, descends) in rows {
+        for seed in [0, 10] {
+            let plant = Plant::clean(airframes::quad_x());
+            let sensors = SensorModelConfig {
+                seed,
+                ..Default::default()
+            };
+            let estimator = Losing {
+                filter: ComplementaryFilter::default(),
+                lost,
+                after_s: LOST_S,
+                elapsed_s: 0.0,
+            };
+            let mut flight_loop = sensed_loop_with(
+                &plant,
+                sensors,
+                ClimbThen::new(flight),
+                estimator,
+                FlyOn::Estimate,
+                EstimatorFailsafeConfig::default(),
+            );
+            let (mut landed, mut descended) = (false, false);
+            let mut level = true;
+            let mut disarm = None;
+            fly(&mut flight_loop, 60.0, |flight_loop, t| {
+                let failsafe = flight_loop.commander();
+                landed |= failsafe.is_landing();
+                descended |= failsafe.is_descending();
+                if (failsafe.is_landing() || failsafe.is_descending())
+                    && let Setpoint::Attitude(setpoint) = flight_loop.setpoint()
+                {
+                    level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+                }
+                if disarm.is_none() && (landed || descended) && !flight_loop.armed() {
+                    disarm = Some((t, flight_loop.vehicle().truth().position_m.z));
+                }
+            });
+            let row = format!(
+                "{what}, seed {seed}: landed {landed}, descended {descended}, disarmed {disarm:?}"
+            );
+            let height_m = flight_loop.vehicle().truth().position_m.z;
+            check!(landed == lands && descended == descends, "{row}");
+            if !lands && !descends {
+                check!(flight_loop.armed(), "{row}: at {height_m:.1} m");
+                continue;
+            }
+            check!(level, "{row}: asked for a tilt");
+            check!(
+                disarm.is_some_and(|(_, height_m)| height_m < ON_GROUND_M),
+                "{row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hover_that_loses_its_height_descends_and_disarms_on_the_ground() {
+    /// When the barometer stops, in s after the estimate starts: hovering after the climb.
+    const LOST_S: f32 = 16.0;
+    /// Height under which the vehicle is on the ground, in m (as in the land test).
+    const ON_GROUND_M: f32 = 0.03;
+    /// Fastest touchdown, in m/s: the descend's sink rate, `DEFAULT_DESCEND_SPEED_MPS`. Its
+    /// climb rate, integrated from the accelerometer alone, drifts toward reading a faster sink
+    /// than the vehicle flies on this airframe, so it touches down slower: measured 0.46–0.85
+    /// m/s from 6, 11, and 26 m (#736).
+    const TOUCHDOWN_MPS: f32 = DEFAULT_DESCEND_SPEED_MPS;
+    /// Latest disarm after touchdown, in s: held still for `DEFAULT_TOUCHDOWN_HOLD_S` (1 s,
+    /// ArduCopter's `LAND_DETECTOR_TRIGGER_SEC`), then a `DEFAULT_CUT_S` (0.2 s) thrust cut that
+    /// moves nothing, after three `DEFAULT_ACCEL_FILTER_S` (0.25 s) for the acceleration's
+    /// low-pass to shed the landing's jolt; measured 1.50–1.81 s (#736).
+    const DISARM_WITHIN_S: f32 =
+        DEFAULT_TOUCHDOWN_HOLD_S + DEFAULT_CUT_S + 3.0 * DEFAULT_ACCEL_FILTER_S;
+
+    // (what, climb past `ClimbThen`'s 4 s in s, then sink in s): the climb stick at full
+    // either way.
+    let rows = [
+        ("from 6 m", 0.0, 4.0),
+        ("from 11 m", 0.0, 0.0),
+        ("from 26 m", 6.0, 0.0),
+    ];
+    // The airframe's drag, and none: without drag the climb rate drifts the other way and the
+    // vehicle touches down faster than the descend's sink rate, 0.98–1.89 m/s measured (#736),
+    // so that case is held only to touching down and disarming on the ground.
+    let drags = [("its drag", None), ("no drag", Some(0.0))];
+    for ((what, climb_s, sink_s), (drag, drag_n_per_mps), seed) in rows
+        .into_iter()
+        .flat_map(|row| drags.into_iter().map(move |drag| (row, drag)))
+        .flat_map(|(row, drag)| [0, 10].map(|seed| (row, drag, seed)))
+    {
+        let flight = move |t: f32| {
+            let climb = if t < 4.0 + climb_s {
+                1.0
+            } else if t < 4.0 + climb_s + sink_s {
+                -1.0
+            } else {
+                0.0
+            };
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb,
+                ..Default::default()
+            })
+        };
+        let mut plant = Plant::clean(airframes::quad_x());
+        if let Some(drag_n_per_mps) = drag_n_per_mps {
+            plant.airframe.model.drag_n_per_mps = drag_n_per_mps;
+        }
+        let sensors = SensorModelConfig {
+            seed,
+            ..Default::default()
+        };
+        let estimator = Losing {
+            filter: ComplementaryFilter::default(),
+            lost: Some(Sensor::Barometer),
+            after_s: LOST_S,
+            elapsed_s: 0.0,
+        };
+        let mut flight_loop = sensed_loop_with(
+            &plant,
+            sensors,
+            ClimbThen::new(flight),
+            estimator,
+            FlyOn::Estimate,
+            EstimatorFailsafeConfig::default(),
+        );
+        let mut descending = false;
+        let mut level = true;
+        let mut touchdown = None;
+        let mut last_climb_mps = 0.0;
+        let mut disarm = None;
+        fly(&mut flight_loop, 90.0, |flight_loop, t| {
+            let truth = flight_loop.vehicle().truth();
+            descending |= flight_loop.commander().is_descending();
+            if !descending || disarm.is_some() {
+                last_climb_mps = truth.velocity_mps.z;
+                return;
+            }
+            if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
+                level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+            }
+            if touchdown.is_none() && truth.position_m.z < ON_GROUND_M {
+                touchdown = Some((t, -last_climb_mps));
+            }
+            if !flight_loop.armed() {
+                disarm = Some((t, truth.position_m.z));
+            }
+            last_climb_mps = truth.velocity_mps.z;
+        });
+        let row =
+            format!("{what}, {drag}, seed {seed}: touched down {touchdown:?}, disarmed {disarm:?}");
+        let (Some((touchdown_s, sink_mps)), Some((disarm_s, disarm_m))) = (touchdown, disarm)
+        else {
+            panic!("{row}: should descend, touch down, and disarm");
+        };
+        check!(level, "{row}: asked for a tilt");
+        check!(
+            drag_n_per_mps.is_some() || sink_mps < TOUCHDOWN_MPS,
+            "{row}: touched down at {sink_mps:.2} m/s"
+        );
+        check!(disarm_m < ON_GROUND_M, "{row}: disarmed {disarm_m:.2} m up");
+        check!(
+            disarm_s - touchdown_s < DISARM_WITHIN_S,
+            "{row}: disarmed {:.2} s after touchdown",
+            disarm_s - touchdown_s
+        );
+    }
+}
+
+#[test]
+fn arms_once_aligned_and_climbs_on_a_settled_estimate() {
+    /// Worst tilt error from arming through a 4 s climb and 6 s hover, in degrees: PX4's EKF2
+    /// calls its tilt aligned at 3° (`controlFusionModes`, its tilt variance under (3°)²).
+    const TILT_DEG: f32 = 3.0;
+    /// Worst heading error over the same, in degrees: the most measured, 1.3°, a third over
+    /// (#728). Armed 5 s after an unaligned start it was 5.8°, and 44° on 8 times the gyro bias.
+    const HEADING_DEG: f32 = 1.75;
+    /// Latest arming after the start, in s: the alignment, the tick it ends on, and the tick
+    /// its health takes to reach the commander (measured 2.008 s).
+    const ARMED_BY_S: f32 = DEFAULT_ALIGN_S + 0.02;
+
+    let default_bias_radps = SensorModelConfig::default().gyro_bias_radps;
+    let rows = [0, 10, 20]
+        .map(|seed| SensorModelConfig {
+            seed,
+            ..Default::default()
+        })
+        .into_iter()
+        .chain([4.0, 8.0].map(|times| SensorModelConfig {
+            gyro_bias_radps: default_bias_radps.component_mul(&Vec3::new(times, -times, times)),
+            ..Default::default()
+        }));
+    for sensors in rows {
+        let plant = Plant::clean(airframes::quad_x());
+        let mut flight_loop = sensed_loop(
+            &plant,
+            sensors,
+            ClimbThen::new(|_| ControlInput::AltitudeHold(AltitudeHoldCommand::default())),
+        );
+        let mut armed_s = None;
+        let mut tilt_deg = 0.0_f32;
+        let mut heading_deg = 0.0_f32;
+        fly(&mut flight_loop, ARMED_BY_S + 10.0, |flight_loop, t| {
+            if !flight_loop.armed() {
+                return;
+            }
+            armed_s.get_or_insert(t);
+            let truth = flight_loop.vehicle().truth();
+            let estimate = flight_loop.state();
+            tilt_deg = tilt_deg.max(tilt_between_deg(&estimate.attitude, &truth.attitude));
+            let heading_error_rad = wrap_angle(estimate.heading_rad - truth.heading_rad);
+            heading_deg = heading_deg.max(heading_error_rad.abs().to_degrees());
+        });
+        let row = format!(
+            "seed {}, gyro bias {:?}: armed at {armed_s:?}, {tilt_deg:.2}°, {heading_deg:.2}°",
+            sensors.seed, sensors.gyro_bias_radps
+        );
+        check!(armed_s.is_some_and(|s| s <= ARMED_BY_S), "{row}");
+        check!(tilt_deg < TILT_DEG, "{row}");
+        check!(heading_deg < HEADING_DEG, "{row}");
+    }
+}
+
+/// ArduPilot's waypoint radius (`AC_WPNav`, `WPNAV_RADIUS_M`, 2 m): within it of a waypoint, a
+/// copter has reached it. Both the route's acceptance radius and its track band.
+const WPNAV_RADIUS_M: f32 = 2.0;
+
+/// Climbs as [`ClimbThen`] does, then flies `route`.
+struct ClimbThenRoute {
+    climb: ClimbThen<fn(f32) -> ControlInput>,
+    route: WaypointFollower<[WaypointCommand; 4]>,
+}
+
+impl ClimbThenRoute {
+    fn new(route: [WaypointCommand; 4]) -> Self {
+        let hover: fn(f32) -> ControlInput =
+            |_| ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+        Self {
+            climb: ClimbThen::once_positioned(hover),
+            route: WaypointFollower::new(route)
+                .expect("waypoints")
+                .with_route_end(RouteEnd::Hold)
+                .with_acceptance_radius(WPNAV_RADIUS_M),
+        }
+    }
+}
+
+impl Commander for ClimbThenRoute {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        let climbing = self.climb.next_command(dt, state);
+        if self.climb.elapsed_s < 4.0 {
+            return climbing;
+        }
+        self.route.next_command(dt, state)
+    }
+}
+
+/// Where `point` is on the leg from `from` to `to`: the fraction of the leg flown along it,
+/// and the distance off its line, in m.
+fn leg_position(point: Vec2, from: Vec2, to: Vec2) -> (f32, f32) {
+    let leg = to - from;
+    let along = (point - from).dot(&leg) / leg.norm_squared();
+    (along, (point - (from + leg * along)).norm())
+}
+
+/// Latest a GNSS route may finish, in s: 80 m at 3 m/s after the 2 s alignment and 4 s climb,
+/// with 10 s of corners and hold left before the flight's 90 s end.
+const COMPLETED_BY_S: f32 = 80.0;
+/// Furthest the estimate may stray from the truth on the noisy receiver, in m: the worst
+/// measured over seeds 0–19, 4.51 m (seed 12), a third over (#129). The receiver's
+/// start-relative error alone is its error now less its error at the first fix, at most
+/// √2 × its 1.7 m σ, 2.4 m on each axis.
+const NOISY_ESTIMATE_M: f32 = 6.0;
+/// How far the truth may be from a leg's line or the route's end on the noisy receiver, in
+/// m. It is wider than the waypoint radius because guidance holds the estimate within the
+/// radius, and the estimate sits off the truth by the receiver's error now less its error at
+/// the first fix: at most √2 × its 1.7 m σ ([`DEFAULT_GNSS_HORIZONTAL_ERROR_M`]), 2.4 m on
+/// each axis. Radius plus 2σ: 6.81 m, 1.68 m over the worst of seeds 0–19 (4.05 m off a leg,
+/// seed 6; 5.13 m from the end, seed 16) (#129).
+const NOISY_TRUTH_M: f32 = WPNAV_RADIUS_M + 2.0 * SQRT_2 * DEFAULT_GNSS_HORIZONTAL_ERROR_M;
+
+/// How a route flown on [`FusionNav`] went.
+#[derive(Debug)]
+struct RouteFlown {
+    /// Furthest the true position strayed from a leg's line on its middle half, from the first
+    /// corner on; the ends round the corners, which the follower switches 2 m short of.
+    true_off_track_m: f32,
+    /// Furthest the estimate strayed from the truth while the route was flown.
+    estimate_error_m: f32,
+    completed_s: Option<f32>,
+    /// From the last corner at the end of a 10 s hold on it: the estimate's distance and the
+    /// truth's.
+    estimate_from_end_m: f32,
+    truth_from_end_m: f32,
+    /// Whether the horizontal health held from the climb's end.
+    healthy: bool,
+}
+
+/// The host a flight runs on, as the SITL runner meets it.
+#[derive(Debug, Clone, Copy)]
+struct Host {
+    /// Simulator seconds per tick's nominal `dt`: above 1, a host that ticks slower than the
+    /// loop's rate while the simulator's physics keeps its own clock (RealFlight's follows the
+    /// wall's at any exchange rate, #874).
+    physics_per_tick: f32,
+    /// Whether each tick's `dt` follows the simulator's clock as the runner's
+    /// `run_on_sim_clock` gives it ([`SimClock`]), rather than the nominal [`TICK`].
+    on_sim_clock: bool,
+}
+
+impl Host {
+    /// A host that keeps the loop's rate.
+    const KEEPING: Host = Host {
+        physics_per_tick: 1.0,
+        on_sim_clock: false,
+    };
+}
+
+/// A simulator on its own clock: each step advances the copter's physics by `step`, whatever
+/// `dt` the loop passes, as RealFlight's does.
+struct OwnClock {
+    copter: SimCopter,
+    step: Duration,
+}
+
+impl StateSource for OwnClock {
+    fn state(&mut self, dt: Duration) -> VehicleState {
+        // Priming (`Duration::ZERO`) steps nothing, as on the copter itself.
+        let step = if dt.is_zero() { dt } else { self.step };
+        self.copter.state(step)
+    }
+}
+
+impl Actuator for OwnClock {
+    fn actuate(&mut self, actuator_command: &ActuatorCommand) {
+        self.copter.actuate(actuator_command);
+    }
+}
+
+/// A 20 m square at 5 m and 3 m/s, flown on [`FusionNav`] from `sensors` on `host`, ending in
+/// a hold. Times are the simulator's.
+fn fly_square_on_gnss(sensors: SensorModelConfig, host: Host) -> RouteFlown {
+    let corner = |north_m, east_m| WaypointCommand {
+        position_m: Vec2::new(north_m, east_m),
+        altitude_m: 5.0,
+        cruise_speed_mps: 3.0,
+        ..Default::default()
+    };
+    let route = [
+        corner(20.0, 0.0),
+        corner(20.0, 20.0),
+        corner(0.0, 20.0),
+        corner(0.0, 0.0),
+    ];
+    let corners = route.map(|corner| corner.position_m);
+    let end_m = route[3].position_m;
+    let plant = Plant::clean(airframes::quad_x());
+    let commander = EstimatorFailsafe::new(
+        ClimbThenRoute::new(route),
+        EstimatorFailsafeConfig::default(),
+    )
+    .expect("valid config");
+    let vehicle = OwnClock {
+        copter: plant.vehicle(),
+        step: TICK.mul_f32(host.physics_per_tick),
+    };
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        Sensed::new(
+            vehicle,
+            SensorModel::new(sensors),
+            FusionNav::default(),
+            FlyOn::Estimate,
+        ),
+        CopterGuidance::new(plant.airframe.guidance),
+        CopterStabilizer::new(plant.airframe.stabilizer),
+        plant.airframe.mixer,
+        (),
+    );
+    flight_loop.prime();
+    let mut flown = RouteFlown {
+        true_off_track_m: 0.0,
+        estimate_error_m: 0.0,
+        completed_s: None,
+        estimate_from_end_m: f32::NAN,
+        truth_from_end_m: f32::NAN,
+        healthy: true,
+    };
+    let mut sim_clock = SimClock::new();
+    let mut tick = 0_u32;
+    let sim_time_s = |flight_loop: &FlightLoop<_, Sensed<OwnClock, FusionNav>, _, _, _, _>| {
+        flight_loop.vehicle().vehicle().copter.time_s()
+    };
+    while sim_time_s(&flight_loop) < 90.0 {
+        let health = flight_loop.vehicle().estimator().health();
+        flight_loop.commander_mut().set_health(health);
+        let dt = if host.on_sim_clock {
+            let loop_time_s = f64::from(tick) * TICK.as_secs_f64();
+            sim_clock.observe(Some(sim_time_s(&flight_loop) as f32), loop_time_s);
+            TICK.mul_f32(sim_clock.ratio())
+        } else {
+            TICK
+        };
+        flight_loop.step(dt);
+        tick += 1;
+        let t = sim_time_s(&flight_loop) as f32;
+
+        let failsafe = flight_loop.commander();
+        let commander = failsafe.inner();
+        if commander.climb.elapsed_s < 4.0 {
+            continue;
+        }
+        flown.healthy &= flight_loop.vehicle().estimator().health().horizontal;
+        let truth = flight_loop.vehicle().truth().position_m.xy();
+        let estimate = flight_loop.state().position_m.xy();
+        let route = &commander.route;
+        let leg = route.current_index();
+        if leg >= 1 && flown.completed_s.is_none() {
+            let (along, off_m) = leg_position(truth, corners[leg - 1], corners[leg]);
+            if (0.25..=0.75).contains(&along) {
+                flown.true_off_track_m = flown.true_off_track_m.max(off_m);
+            }
+            flown.estimate_error_m = flown.estimate_error_m.max((estimate - truth).norm());
+        }
+        if route.is_complete() {
+            flown.completed_s.get_or_insert(t);
+        }
+        flown.estimate_from_end_m = (estimate - end_m).norm();
+        flown.truth_from_end_m = (truth - end_m).norm();
+    }
+    flown
+}
+
+#[test]
+fn flies_a_waypoint_route_on_gnss() {
+    let noise_free = SensorModelConfig::noise_free();
+    let noisy = |seed| SensorModelConfig {
+        seed,
+        ..Default::default()
+    };
+    let rows = [("noise-free", noise_free)]
+        .into_iter()
+        // The worst of seeds 0–19 for the estimate's error (12, 6), its distance from the end
+        // (8, 1.49 m), and the truth's off a leg (6) and from the end (16, 19).
+        .chain([12, 6, 8, 16, 19].map(|seed| ("noisy", noisy(seed))));
+    for (what, sensors) in rows {
+        let flown = fly_square_on_gnss(sensors, Host::KEEPING);
+        let row = format!("{what}, seed {}: {flown:?}", sensors.seed);
+        check!(flown.healthy, "{row}");
+        check!(
+            flown.completed_s.is_some_and(|s| s < COMPLETED_BY_S),
+            "{row}"
+        );
+        // Guidance flies the estimate to the waypoint.
+        check!(flown.estimate_from_end_m < WPNAV_RADIUS_M, "{row}");
+        if what == "noise-free" {
+            // On a perfect receiver the truth follows: on the route's lines and at its end.
+            check!(flown.true_off_track_m < WPNAV_RADIUS_M, "{row}");
+            check!(flown.truth_from_end_m < WPNAV_RADIUS_M, "{row}");
+        } else {
+            check!(flown.estimate_error_m < NOISY_ESTIMATE_M, "{row}");
+            check!(flown.true_off_track_m < NOISY_TRUTH_M, "{row}");
+            check!(flown.truth_from_end_m < NOISY_TRUTH_M, "{row}");
+        }
+    }
+}
+
+/// On a host that ticks the loop 1.3 times slower than the simulator's clock runs, each tick's
+/// `dt` following that clock as the SITL runner gives it keeps [`FusionNav`]'s horizontal
+/// estimate, and the route flies as on a host that keeps time: the same bands as
+/// [`flies_a_waypoint_route_on_gnss`]. On the nominal `dt` the estimator undercounts every turn by
+/// the 23% of physics it misses and rejects the GNSS; these seeds lost the horizontal health
+/// (16 of seeds 0–39 did), and seed 13 ended 85 m from the route's end (#874).
+#[test]
+fn a_slow_host_on_the_simulator_clock_keeps_the_estimate() {
+    /// RealFlight at 192 Hz under a 250 Hz loop: the run that lost the estimate spent 6.6 s at
+    /// 1.5 (#874).
+    const SLOW: Host = Host {
+        physics_per_tick: 1.3,
+        on_sim_clock: true,
+    };
+
+    // The seeds furthest off on the nominal `dt`: the estimate's distance from the end (13),
+    // the truth's (26), the truth off a leg (21), and the estimate's error (25).
+    for seed in [13, 26, 21, 25] {
+        let sensors = SensorModelConfig {
+            seed,
+            ..Default::default()
+        };
+        let flown = fly_square_on_gnss(sensors, SLOW);
+        let row = format!("seed {seed}: {flown:?}");
+        check!(flown.healthy, "{row}");
+        check!(
+            flown.completed_s.is_some_and(|s| s < COMPLETED_BY_S),
+            "{row}"
+        );
+        check!(flown.estimate_from_end_m < WPNAV_RADIUS_M, "{row}");
+        check!(flown.estimate_error_m < NOISY_ESTIMATE_M, "{row}");
+        check!(flown.true_off_track_m < NOISY_TRUTH_M, "{row}");
+        check!(flown.truth_from_end_m < NOISY_TRUTH_M, "{row}");
+    }
+}
+
+#[test]
+fn a_fix_lost_mid_leg_is_flagged_and_the_failsafe_lands() {
+    /// When the fix goes, in s from the start: on the leg north, at about 3 m/s.
+    const LOST_AT_S: f32 = 14.0;
+    /// Latest the estimator may flag the position after the last fix, in s: fusion-nav's
+    /// dead-reckoning timeout, PX4's `EKF2_NOAID_TOUT`.
+    const FLAGGED_WITHIN_S: f32 = 5.0;
+    /// Latest the failsafe may land after the flag, in s: `DEFAULT_LOST_FOR_S` (ArduPilot's
+    /// `Copter::ekf_check`, 1 s), and three ticks for the summed `f32` time (measured 1.000 s).
+    const LANDS_WITHIN_S: f32 = 1.0 + 3.0 * 0.004;
+    /// Height under which the vehicle is on the ground, in m (as in the land test).
+    const ON_GROUND_M: f32 = 0.03;
+
+    let north = |_| {
+        ControlInput::Waypoint(WaypointCommand {
+            position_m: Vec2::new(60.0, 0.0),
+            altitude_m: 5.0,
+            cruise_speed_mps: 3.0,
+            ..Default::default()
+        })
+    };
+    for kind in [GnssFaultKind::Silent, GnssFaultKind::NoFix] {
+        for seed in [0, 10] {
+            let gnss = GnssModelConfig {
+                faults: GnssFaults::NONE.with(GnssFault {
+                    start: Duration::from_secs_f32(LOST_AT_S),
+                    end: Duration::from_secs(1000),
+                    kind,
+                }),
+                ..Default::default()
+            };
+            let sensors = SensorModelConfig {
+                gnss: Some(gnss),
+                seed,
+                ..Default::default()
+            };
+            let plant = Plant::clean(airframes::quad_x());
+            let mut flight_loop = sensed_loop_with(
+                &plant,
+                sensors,
+                ClimbThen::once_positioned(north),
+                FusionNav::default(),
+                FlyOn::Estimate,
+                EstimatorFailsafeConfig::default(),
+            );
+            let mut healthy_before = true;
+            let mut flagged_s = None;
+            let mut landing_s = None;
+            let mut level = true;
+            let mut disarm = None;
+            let mut moving_mps: f32 = 0.0;
+            fly(&mut flight_loop, 60.0, |flight_loop, t| {
+                let horizontal = flight_loop.vehicle().estimator().health().horizontal;
+                let truth = flight_loop.vehicle().truth();
+                if t > 8.0 && t < LOST_AT_S {
+                    healthy_before &= horizontal;
+                    moving_mps = moving_mps.max(truth.velocity_mps.xy().norm());
+                }
+                if t >= LOST_AT_S && !horizontal {
+                    flagged_s.get_or_insert(t);
+                }
+                if flight_loop.commander().is_landing() {
+                    landing_s.get_or_insert(t);
+                    if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
+                        level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+                    }
+                }
+                if landing_s.is_some() && disarm.is_none() && !flight_loop.armed() {
+                    disarm = Some(truth.position_m.z);
+                }
+            });
+            let row = format!(
+                "{kind:?}, seed {seed}: flagged {flagged_s:?}, landing {landing_s:?}, \
+                 disarmed at {disarm:?}, moving at {moving_mps:.1} m/s"
+            );
+            check!(healthy_before, "{row}");
+            check!(moving_mps > 2.0, "{row}: should be on the leg");
+            check!(
+                flagged_s.is_some_and(|s| s <= LOST_AT_S + FLAGGED_WITHIN_S),
+                "{row}"
+            );
+            check!(
+                landing_s
+                    .zip(flagged_s)
+                    .is_some_and(|(landing, flagged)| landing - flagged <= LANDS_WITHIN_S),
+                "{row}"
+            );
+            check!(level, "{row}: asked for a tilt");
+            check!(disarm.is_some_and(|m| m < ON_GROUND_M), "{row}");
+        }
+    }
+}

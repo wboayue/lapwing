@@ -1,12 +1,12 @@
 ---
 name: flight-check
-description: Fly, screen, and compare RealFlight or X-Plane runs in stable-flight. Use before any simulator flight (a PR's flight check, a tuning or test flight, a capture) and when analyzing a recorder CSV or run log from one.
+description: Fly, screen, and compare RealFlight or X-Plane runs in lapwing. Use before any simulator flight (a PR's flight check, a tuning or test flight, a capture) and when analyzing a recorder CSV or run log from one.
 ---
 
 # Flight check
 
 How to fly simulator runs that compare row against row, and how to read them. Simulator setup
-is in each backend's README (`crates/stable-flight-sitl-realflight`, `crates/stable-flight-sitl-xplane`);
+is in each backend's README (`crates/lapwing-sitl-realflight`, `crates/lapwing-sitl-xplane`);
 measured facts behind these rules are in [`docs/findings/`](../../../docs/findings/README.md).
 
 Read the file for the simulator before a run:
@@ -19,8 +19,8 @@ Read the file for the simulator before a run:
 ## Rules
 
 - **Which flights:** a PR's are the RealFlight suite's that cover the change
-  ([#819](https://github.com/wboayue/stable-flight/issues/819), planned); a failure is
-  reproduced on `stable-flight-sim` before it's fixed
+  ([#819](https://github.com/wboayue/lapwing/issues/819), planned); a failure is
+  reproduced on `lapwing-sim` before it's fixed
   ([verification](../../../docs/architecture/verification.md)).
 - **Launch only on the go** of whoever is at the simulator: a run takes over their sim. A
   batch go covers back-to-back runs. When asking, say whether the run needs them at the
@@ -45,13 +45,13 @@ Read the file for the simulator before a run:
   and handling. Sticks confound VTOL flights: a stick's throttle flies a quadplane's pusher in
   plane and its lift rotors in copter, so a back transition hands full throttle to the lift
   (#392), and the D-pad doesn't hold a plane request under X-Plane (#446).
-- **Sim model gaps:** a setting that depends on a gap in the `stable-flight-sim` README's
+- **Sim model gaps:** a setting that depends on a gap in the `lapwing-sim` README's
   **Limits** needs a RealFlight flight; the sim passing it isn't enough.
 
 ## A run
 
 1. **Build release once** in the worktree under test:
-   `cargo build --release -p stable-flight-sitl-<sim> --example <example>` and
+   `cargo build --release -p lapwing-sitl-<sim> --example <example>` and
    `cargo build --release --bin watch_run --bin lap_stats --bin estimator_stats`.
 2. **Launch the binary itself in the background**, one run per command, logging from the
    environment (without `RUST_LOG` the examples print nothing: no mode changes, no exit
@@ -70,7 +70,7 @@ Read the file for the simulator before a run:
    `signaled`, `after_s`, `max_height_m`, the limit's numbers; `watch_run`'s rustdoc has the
    table).
 4. **Stop with SIGTERM** (or Ctrl-C), never a kill: `ShutdownSignal` lets the vehicle hand
-   control back. `--record` columns are in `stable_flight_sitl::recorder` (e.g.
+   control back. `--record` columns are in `lapwing_sitl::recorder` (e.g.
    `TailsitterColumns`). On stopping, the example writes the run summary beside the CSV,
    `<scratch>/run-N.summary.json` (`ticks`, `elapsed_s`, `nominal_hz`, `average_hz`,
    `overruns`, `skipped_ticks`, `slow_stretches`, `slow_s`; sitl's `RunSummary`). What flew is

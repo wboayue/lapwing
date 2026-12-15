@@ -1,0 +1,452 @@
+//! Diagnostics over the link: a companion asks how the flight controller is doing
+//! ([`HealthReport`]), why it last reset ([`CrashReport`]), what its sensors read before
+//! calibration ([`RawSensors`]), or for a reboot ([`DiagnosticsRequest`]), and the flight controller answers each request once
+//! ([`DiagnosticsReply`]). Nothing is sent unasked: a companion restarting mid-flight asks again.
+//!
+//! Core computes what it owns ([`EstimatorHealth`], each sensor's
+//! [`SensorStatus`](lapwing::estimation::SensorStatus), the [`ArmBlockers`]); the report
+//! adds what only the flight controller's host knows (task timing,
+//! bus and link counters, versions, uptime). The host, a board or a SITL runner, takes the
+//! requests from [`FcPoller::diagnostics_request`] between ticks and hands its answer to
+//! [`FcPoller::reply_diagnostics`]; the [`LinkPublisher`](crate::publisher::LinkPublisher)
+//! sends it on its next tick.
+//!
+//! [`FcPoller::diagnostics_request`]: crate::fc::FcPoller::diagnostics_request
+//! [`FcPoller::reply_diagnostics`]: crate::fc::FcPoller::reply_diagnostics
+
+use core::panic::Location;
+
+use serde::{Deserialize, Serialize};
+use lapwing::Vec3;
+use lapwing::commanders::ArmBlockers;
+use lapwing::estimation::{EstimatorHealth, GnssSample, SensorReport};
+
+use crate::PROTOCOL_VERSION;
+use crate::router::RouteStats;
+
+#[cfg(test)]
+mod tests;
+
+/// What a companion asks of the flight controller's diagnostics:
+/// [`Uplink::Diagnostics`](crate::Uplink::Diagnostics). Each is answered with one
+/// [`DiagnosticsReply`] of the same kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DiagnosticsRequest {
+    /// How the flight controller is doing now: answered with [`DiagnosticsReply::Health`].
+    Health,
+    /// Why the flight controller last reset: answered with [`DiagnosticsReply::CrashReport`].
+    CrashReport,
+    /// The sensors' newest readings before calibration, for a calibration a companion fits
+    /// (`fc_diag mag-cal`): answered with [`DiagnosticsReply::RawSensors`].
+    RawSensors,
+    /// Restart the flight controller, into its bootloader (to flash new firmware) when
+    /// `to_bootloader`, as MAVLink's `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` does with
+    /// `REBOOT_SHUTDOWN_ACTION_REBOOT_TO_BOOTLOADER`. Answered with
+    /// [`DiagnosticsReply::Reboot`] before the restart.
+    Reboot {
+        /// Restart into the bootloader rather than the firmware.
+        to_bootloader: bool,
+    },
+}
+
+/// The answer to a [`DiagnosticsRequest`]:
+/// [`Downlink::Diagnostics`](crate::Downlink::Diagnostics).
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::{DiagnosticsReply, RebootReply};
+/// use lapwing_link::{Downlink, MAX_FRAME_LEN, Message};
+///
+/// let refused = Downlink::Diagnostics(DiagnosticsReply::Reboot(RebootReply::RefusedArmed));
+/// let mut frame = [0u8; MAX_FRAME_LEN];
+/// let len = refused.encode(&mut frame).unwrap();
+/// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(refused));
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "no heap to box a HealthReport in no_std; a reply lives on the stack or in a queue"
+)]
+pub enum DiagnosticsReply {
+    /// The flight controller's health.
+    Health(HealthReport),
+    /// What the flight controller kept from before its last reset; `None` where it keeps
+    /// nothing (a simulator).
+    CrashReport(Option<CrashReport>),
+    /// The sensors' newest readings before calibration.
+    RawSensors(RawSensors),
+    /// What became of a reboot request.
+    Reboot(RebootReply),
+}
+
+/// The sensors' newest readings before calibration: what a calibration fits.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::{DiagnosticsReply, RawSensors};
+/// use lapwing_link::lapwing::Vec3;
+/// use lapwing_link::{Downlink, MAX_FRAME_LEN, Message};
+///
+/// let raw = RawSensors {
+///     mag_ut: Some(Vec3::new(21.0, -3.5, 44.0)),
+///     specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.8)),
+///     baro_altitude_m: Some(0.4),
+///     gnss: None,
+/// };
+/// let reply = Downlink::Diagnostics(DiagnosticsReply::RawSensors(raw));
+/// let mut frame = [0u8; MAX_FRAME_LEN];
+/// let len = reply.encode(&mut frame).unwrap();
+/// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(reply));
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct RawSensors {
+    /// The magnetometer's field, in µT along its driver's axes, before hard- and soft-iron
+    /// calibration and its mounting rotation; `None` without a magnetometer.
+    pub mag_ut: Option<Vec3>,
+    /// What the accelerometer feels, in m/s² along forward, right, and down, before its
+    /// offset is taken off; `None` without an IMU.
+    pub specific_force_mps2: Option<Vec3>,
+    /// The barometer's height above where the board booted, in meters (up positive), before
+    /// the estimator blends it with the accelerometer; `None` without a barometer or before it
+    /// has set where it booted.
+    pub baro_altitude_m: Option<f32>,
+    /// The GNSS receiver's newest solution as it sent it, its age zero (the receiver doesn't
+    /// know its own lag); `None` without a receiver or before its first solution.
+    pub gnss: Option<GnssSample>,
+}
+
+/// What became of a [`DiagnosticsRequest::Reboot`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RebootReply {
+    /// The flight controller restarts once this reply is sent.
+    Accepted,
+    /// Refused: the motors are armed. There is no override, unlike ArduPilot's
+    /// `GCS_MAVLINK::handle_preflight_reboot`, which reboots armed on a force value.
+    RefusedArmed,
+    /// The flight controller can't restart itself (a simulator).
+    Unsupported,
+}
+
+/// Longest [`HealthReport::firmware_version`] in bytes.
+pub const MAX_FIRMWARE_VERSION_LEN: usize = 16;
+
+/// [`HealthReport::firmware_version`] text, at most [`MAX_FIRMWARE_VERSION_LEN`] bytes, e.g.
+/// `0.3.0` or a commit's short hash. `u8` length: smaller in memory, same on the wire.
+pub type FirmwareVersion = heapless::String<MAX_FIRMWARE_VERSION_LEN, u8>;
+
+/// `text`'s first [`MAX_FIRMWARE_VERSION_LEN`] bytes as a [`FirmwareVersion`], cut on a
+/// character boundary: a build stamp longer than the field keeps its commit and `-dirty`.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::firmware_version_from;
+///
+/// let version = firmware_version_from("0123456789-dirty.0a1b2c3d");
+/// assert_eq!(version.as_str(), "0123456789-dirty");
+/// ```
+pub fn firmware_version_from(text: &str) -> FirmwareVersion {
+    let mut end = text.len().min(MAX_FIRMWARE_VERSION_LEN);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    // At most `MAX_FIRMWARE_VERSION_LEN` bytes, so it fits.
+    FirmwareVersion::try_from(&text[..end]).unwrap_or_default()
+}
+
+/// Most [`HealthReport::tasks`] rows.
+pub const MAX_TASKS: usize = 6;
+
+/// Most [`HealthReport::buses`] rows: a board's IMU, barometer, and magnetometer buses, and
+/// UARTs for satellite navigation, the receiver, and telemetry.
+pub const MAX_BUSES: usize = 6;
+
+/// How the flight controller is doing: the answer to [`DiagnosticsRequest::Health`].
+///
+/// The host fills it when asked, between ticks: core's parts from the estimator, the
+/// [`EstimatorFailsafe`](lapwing::commanders::EstimatorFailsafe), and the state source's
+/// [`SensorStats`](lapwing::estimation::SensorStats); the rest from its own counters.
+/// Every field is fixed-size, and the largest report fits one frame.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::{
+///     DiagnosticsReply, HealthReport, TaskHealth, TaskId,
+/// };
+/// use lapwing_link::lapwing::estimation::SensorStats;
+/// use lapwing_link::{Downlink, MAX_FRAME_LEN, Message};
+///
+/// let mut report = HealthReport {
+///     uptime_ms: 12_000,
+///     firmware_version: "0.3.0".try_into().unwrap(),
+///     sensors: SensorStats::default().report(),
+///     ..HealthReport::default()
+/// };
+/// let flight_loop = TaskHealth {
+///     task: TaskId::FlightLoop,
+///     runs: 3_000,
+///     target_rate_hz: 250,
+///     rate_hz: 249.8,
+///     max_run_us: 950,
+///     overruns: 0,
+///     slips: 1,
+/// };
+/// report.tasks.push(flight_loop).unwrap();
+///
+/// let reply = Downlink::Diagnostics(DiagnosticsReply::Health(report));
+/// let mut frame = [0u8; MAX_FRAME_LEN];
+/// let len = reply.encode(&mut frame).unwrap();
+/// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(reply));
+/// ```
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealthReport {
+    /// Time since the flight controller booted, in ms, saturating (49 days).
+    pub uptime_ms: u32,
+    /// The [`PROTOCOL_VERSION`] the flight controller speaks.
+    pub protocol_version: u8,
+    /// The firmware's version.
+    pub firmware_version: FirmwareVersion,
+    /// Which parts of the estimate can be flown on
+    /// ([`Estimator::health`](lapwing::estimation::Estimator::health)).
+    pub estimator: EstimatorHealth,
+    /// What refuses an arm request now
+    /// ([`EstimatorFailsafe::arm_blockers`](lapwing::commanders::EstimatorFailsafe::arm_blockers));
+    /// empty when the vehicle may arm.
+    pub arm_blockers: ArmBlockers,
+    /// Each sensor's row ([`SensorStats::report`](lapwing::estimation::SensorStats::report)).
+    pub sensors: SensorReport,
+    /// Each task's timing, in the host's order.
+    pub tasks: heapless::Vec<TaskHealth, MAX_TASKS, u8>,
+    /// Each bus's counters, in the host's order.
+    pub buses: heapless::Vec<BusHealth, MAX_BUSES, u8>,
+    /// The link's counters.
+    pub link: LinkHealth,
+}
+
+impl Default for HealthReport {
+    /// Nothing known yet, at this crate's [`PROTOCOL_VERSION`]: no time, no version text, an
+    /// estimate trusted for nothing, nothing blocking an arm, no sensor read, no tasks or buses.
+    fn default() -> Self {
+        Self {
+            uptime_ms: 0,
+            protocol_version: PROTOCOL_VERSION,
+            firmware_version: FirmwareVersion::new(),
+            estimator: EstimatorHealth::default(),
+            arm_blockers: ArmBlockers::default(),
+            sensors: SensorReport::default(),
+            tasks: heapless::Vec::new(),
+            buses: heapless::Vec::new(),
+            link: LinkHealth::default(),
+        }
+    }
+}
+
+/// A task the flight controller schedules: [`TaskHealth::task`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum TaskId {
+    /// The flight loop: sensors, estimate, and one [`FlightLoop`](lapwing::FlightLoop)
+    /// step.
+    FlightLoop,
+    /// Reading the IMU, where it runs apart from the flight loop.
+    Imu,
+    /// Reading the barometer.
+    Baro,
+    /// Reading the magnetometer.
+    Mag,
+    /// Reading satellite navigation.
+    Gnss,
+    /// Reading the radio receiver.
+    Rc,
+    /// Serving the link between ticks ([`FcPoller::poll`](crate::fc::FcPoller::poll)).
+    Link,
+    /// The USB stack.
+    Usb,
+}
+
+/// One task's timing since boot, as ArduPilot's `AP_Scheduler` keeps per task
+/// (`PerfInfo::TaskInfo`): how often it ran against how often it should, its longest run, and
+/// how often it ran long or late.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TaskHealth {
+    /// The task.
+    pub task: TaskId,
+    /// Runs since boot, saturating.
+    pub runs: u32,
+    /// The rate it is scheduled at, in Hz.
+    pub target_rate_hz: u16,
+    /// The rate it ran at, measured over the host's last window, in Hz.
+    pub rate_hz: f32,
+    /// Its longest run since boot, in µs, saturating.
+    pub max_run_us: u32,
+    /// Runs since boot that took longer than its period, saturating.
+    pub overruns: u32,
+    /// Runs since boot that started a period or more late, saturating. A sensor task the host
+    /// restarts when its sensor stops answering counts each restart here, as a run that came
+    /// many periods late.
+    pub slips: u32,
+}
+
+/// A bus the flight controller talks to its sensors on: [`BusHealth::bus`]. Each carries the
+/// peripheral's number (`Spi(1)` for SPI1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum BusId {
+    /// An SPI peripheral.
+    Spi(u8),
+    /// An I²C peripheral.
+    I2c(u8),
+    /// A UART.
+    Uart(u8),
+}
+
+/// One bus's counters since boot, as ArduPilot's `PM` log message counts SPI and I²C
+/// transactions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BusHealth {
+    /// The bus.
+    pub bus: BusId,
+    /// Transfers started, saturating.
+    pub transactions: u32,
+    /// Transfers that failed (a timeout, a NACK, an overrun), saturating.
+    pub errors: u32,
+}
+
+/// The link's counters since boot, on the flight controller's side.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkHealth {
+    /// Frames received, decoded or not ([`RouteStats::frames`]), saturating.
+    pub frames_in: u32,
+    /// Frames received that failed to decode ([`RouteStats::decode_errors`]), saturating.
+    pub decode_errors: u32,
+    /// Decoded messages dropped: their queue was full, or nothing consumes them
+    /// ([`RouteStats::dropped`]), saturating.
+    pub dropped_in: u32,
+    /// Frames sent ([`LinkPublisher::frames_sent`](crate::publisher::LinkPublisher::frames_sent)),
+    /// saturating.
+    pub frames_out: u32,
+    /// Sends that failed, the frame lost
+    /// ([`LinkPublisher::send_errors`](crate::publisher::LinkPublisher::send_errors)),
+    /// saturating.
+    pub send_errors: u32,
+}
+
+impl LinkHealth {
+    /// The counters from what the router received since boot
+    /// ([`FcPoller::received`](crate::fc::FcPoller::received)) and what the publisher sent.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing_link::diagnostics::LinkHealth;
+    /// use lapwing_link::router::RouteStats;
+    ///
+    /// let received = RouteStats { frames: 10, decode_errors: 1, dropped: 2 };
+    /// let link = LinkHealth::new(received, 500, 3);
+    /// assert_eq!((link.frames_in, link.frames_out, link.send_errors), (10, 500, 3));
+    /// ```
+    pub fn new(received: RouteStats, frames_sent: u32, send_errors: u32) -> Self {
+        Self {
+            frames_in: saturate(received.frames),
+            decode_errors: saturate(received.decode_errors),
+            dropped_in: saturate(received.dropped),
+            frames_out: frames_sent,
+            send_errors,
+        }
+    }
+}
+
+fn saturate(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+/// What the flight controller kept across its last reset: the answer to
+/// [`DiagnosticsRequest::CrashReport`], as ArduPilot's `CrashDump` and PX4's `hardfault_log`
+/// keep one, at this protocol's size.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrashReport {
+    /// Where the firmware panicked before the reset; `None` when the reset wasn't a panic.
+    pub panic: Option<PanicLocation>,
+    /// What reset the flight controller.
+    pub reset_cause: ResetCause,
+}
+
+/// Longest [`PanicLocation::file`] in bytes.
+pub const MAX_PANIC_FILE_LEN: usize = 64;
+
+/// [`PanicLocation::file`] text, at most [`MAX_PANIC_FILE_LEN`] bytes. `u8` length: smaller in
+/// memory, same on the wire.
+pub type PanicFile = heapless::String<MAX_PANIC_FILE_LEN, u8>;
+
+/// Where a panic happened, from its [`Location`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanicLocation {
+    /// The source file's path, its last [`MAX_PANIC_FILE_LEN`] bytes where it is longer: the
+    /// end names the file.
+    pub file: PanicFile,
+    /// The line, from 1.
+    pub line: u32,
+    /// The column, from 1.
+    pub column: u32,
+}
+
+impl PanicLocation {
+    /// `file`, `line`, and `column`, the path cut to its last [`MAX_PANIC_FILE_LEN`] bytes on a
+    /// character boundary.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing_link::diagnostics::{MAX_PANIC_FILE_LEN, PanicLocation};
+    ///
+    /// let long = format!("{}/src/main.rs", "deep/".repeat(20));
+    /// let location = PanicLocation::new(&long, 42, 7);
+    /// assert_eq!(location.file.len(), MAX_PANIC_FILE_LEN);
+    /// assert!(location.file.ends_with("/src/main.rs"));
+    /// ```
+    pub fn new(file: &str, line: u32, column: u32) -> Self {
+        let mut start = file.len().saturating_sub(MAX_PANIC_FILE_LEN);
+        while !file.is_char_boundary(start) {
+            start += 1;
+        }
+        // The tail is at most `MAX_PANIC_FILE_LEN` bytes, so it fits.
+        let kept = PanicFile::try_from(&file[start..]).unwrap_or_default();
+        Self {
+            file: kept,
+            line,
+            column,
+        }
+    }
+}
+
+impl From<&Location<'_>> for PanicLocation {
+    fn from(location: &Location<'_>) -> Self {
+        Self::new(location.file(), location.line(), location.column())
+    }
+}
+
+/// What reset the flight controller, from the MCU's reset flags (the STM32's `RCC_RSR`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ResetCause {
+    /// Power came on.
+    PowerOn,
+    /// The supply sagged below the brownout threshold.
+    Brownout,
+    /// The reset pin (a button, a debugger).
+    Pin,
+    /// The firmware asked for it: a reboot request, or a panic handler.
+    Software,
+    /// The independent watchdog: the firmware stopped feeding it.
+    Watchdog,
+    /// The window watchdog: fed too early or too late.
+    WindowWatchdog,
+    /// Entering a low-power mode reset it.
+    LowPower,
+    /// No flag the firmware knows.
+    Unknown,
+}

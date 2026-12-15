@@ -6,9 +6,9 @@
 
 use core::hint::black_box;
 
-use stable_flight::{Actuator, ActuatorCommand};
+use lapwing::{Actuator, ActuatorCommand};
 #[cfg(not(feature = "link-native"))]
-use stable_flight::{Command, Commander, ControlInput, VehicleState};
+use lapwing::{Command, Commander, ControlInput, VehicleState};
 
 /// Whether [`HoldCommander`] arms: only with the `bench-armed` feature.
 #[cfg(not(feature = "link-native"))]

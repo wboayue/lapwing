@@ -11,7 +11,7 @@ edition = "2024"
 rust-version = "1.89"
 authors = ["Wil Boayue <wil@wsblabs.com>"]
 license = "MIT"
-repository = "https://github.com/wboayue/stable-flight"
+repository = "https://github.com/wboayue/lapwing"
 
 [workspace.dependencies]
 # nalgebra stays no_std (`libm` for float math) everywhere; host crates don't need its `std` feature.

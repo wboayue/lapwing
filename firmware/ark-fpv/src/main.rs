@@ -1,4 +1,4 @@
-//! Stable Flight firmware for the ARK FPV (STM32H743).
+//! Lapwing firmware for the ARK FPV (STM32H743).
 //!
 //! Runs the core `FlightLoop` at [`LOOP_RATE_HZ`], paced by the IMU: its data-ready interrupt
 //! reads each sample, and every [`IMU_SAMPLES_PER_TICK`]th spawns a tick on their mean
@@ -12,10 +12,10 @@
 //! and params are served between ticks. Without it, the stub `HoldCommander` flies alone with no
 //! telemetry. RTIC schedules the tasks; `embassy-stm32`
 //! drives the hardware, without the Embassy executor
-//! ([board runtime](https://github.com/wboayue/stable-flight/blob/main/docs/architecture/flight-loop.md#board-runtime)).
+//! ([board runtime](https://github.com/wboayue/lapwing/blob/main/docs/architecture/flight-loop.md#board-runtime)).
 //! Board setup (clocks, LEDs) comes from
 //! [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery); the memory map
-//! (`memory.x`) is in the [spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/ark-fpv.md).
+//! (`memory.x`) is in the [spec sheet](https://github.com/wboayue/lapwing/blob/main/docs/hardware/ark-fpv.md).
 //!
 //! | Task            | Trigger                       | Prio | Role                                            |
 //! |-----------------|-------------------------------|------|-------------------------------------------------|
@@ -64,9 +64,9 @@ use embassy_stm32::pac;
 
 use rtic_monotonics::systick::prelude::*;
 
-use stable_flight::estimation::Fused;
-use stable_flight::estimation::fusion_nav::FusionNav;
-use stable_flight::{
+use lapwing::estimation::Fused;
+use lapwing::estimation::fusion_nav::FusionNav;
+use lapwing::{
     ComposedVehicle, FlightLoop,
     guidance::copter::{CopterGuidance, CopterGuidanceConfig},
     mixers::TableMixer,
@@ -74,23 +74,23 @@ use stable_flight::{
 };
 
 #[cfg(feature = "link-native")]
-use stable_flight::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
+use lapwing::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
 #[cfg(feature = "link-native")]
-use stable_flight_link::commander::LinkCommander;
+use lapwing_link::commander::LinkCommander;
 #[cfg(feature = "link-native")]
-use stable_flight_link::fc::{FcLink, FcLinkConfig, FcPoller};
+use lapwing_link::fc::{FcLink, FcLinkConfig, FcPoller};
 #[cfg(feature = "link-native")]
-use stable_flight_link::publisher::{LinkPublisher, LinkPublisherConfig};
+use lapwing_link::publisher::{LinkPublisher, LinkPublisherConfig};
 #[cfg(feature = "link-native")]
-use stable_flight_link::stream::{QueueRx, QueueTx};
+use lapwing_link::stream::{QueueRx, QueueTx};
 #[cfg(feature = "link-native")]
 use usb::UsbLink;
 
 use heapless::spsc::{Producer, Queue};
 use imu::{Imu, ImuPins};
 use sensors::{BARO_QUEUE, BoardSensors, GNSS_QUEUE, GnssArrival, IMU_QUEUE, MAG_QUEUE};
-use stable_flight::estimation::{BaroSample, ImuSample, MagSample};
-use stable_flight_drivers::SamplePeriod;
+use lapwing::estimation::{BaroSample, ImuSample, MagSample};
+use lapwing_drivers::SamplePeriod;
 use stub::NullActuator;
 
 #[cfg(all(feature = "bench-armed", feature = "link-native"))]
@@ -269,7 +269,7 @@ mod app {
         gnss_queue: Queue<GnssArrival, GNSS_QUEUE> = Queue::new(),
         gnss_ring: gnss::RingBuffer = [0; gnss::RING_BYTES],
         // In AXI SRAM, which DMA1 reaches; the mag's is in SRAM4 (`mag::take_bus_buffer`).
-        baro_bus: baro::BusBuffer = [0; stable_flight_drivers::bmp3xx::BUS_BUFFER_BYTES],
+        baro_bus: baro::BusBuffer = [0; lapwing_drivers::bmp3xx::BUS_BUFFER_BYTES],
     ])]
     fn init(cx: init::Context) -> (Shared, Local) {
         let mut core = cx.core;

@@ -1,5 +1,5 @@
 //! The ARK SAM GPS's u-blox SAM-M10Q on the GPS port's USART1 (FC TX PB6, FC RX PB7), read by an
-//! async task over DMA1 ([spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/ark-sam-gps.md)).
+//! async task over DMA1 ([spec sheet](https://github.com/wboayue/lapwing/blob/main/docs/hardware/ark-sam-gps.md)).
 //!
 //! The receiver is set up at every boot, in its RAM, at the 9600 baud it powers up at: NAV-PVT
 //! alone at 5 Hz is about half the link. Keeping its baud means a board reset, which doesn't
@@ -13,8 +13,8 @@ use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
 use rtic_monotonics::fugit::ExtU32;
 use rtic_monotonics::systick::prelude::*;
-use stable_flight::estimation::GnssSample;
-use stable_flight_drivers::ublox_m10::{Config, UbloxM10};
+use lapwing::estimation::GnssSample;
+use lapwing_drivers::ublox_m10::{Config, UbloxM10};
 
 use crate::Mono;
 use crate::i2c_recovery::{FailureCount, Stopped};
@@ -31,7 +31,7 @@ const BAUD: u32 = 9_600;
 /// Solutions a second, for the diagnostics.
 #[cfg(feature = "link-native")]
 pub const RATE_HZ: u32 =
-    1_000 / stable_flight_drivers::ublox_m10::DEFAULT_MEASUREMENT_INTERVAL_MS as u32;
+    1_000 / lapwing_drivers::ublox_m10::DEFAULT_MEASUREMENT_INTERVAL_MS as u32;
 /// Longest wait for the receiver to acknowledge its configuration, in ms. Its NMEA at 9600 baud
 /// can hold an acknowledgement back over a second; PX4 waits 2 s (`GPSDriverUBX::configure`),
 /// and the constellation change adds a 0.5 s restart.

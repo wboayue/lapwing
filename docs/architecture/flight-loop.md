@@ -90,7 +90,7 @@ supplies pacing.
   on a lost tilt (neither ArduPilot nor PX4 disarms a flying vehicle on a bad estimate; PX4's
   last resort is flight termination); a land at the last position when the position was what
   was lost; for the descend
-  ([#736](https://github.com/wboayue/stable-flight/issues/736)), PX4's thrust alone, 0.3 m/s²
+  ([#736](https://github.com/wboayue/lapwing/issues/736)), PX4's thrust alone, 0.3 m/s²
   below hover (`FlightTaskDescend`: on the sim it touched down at 2.8–3.8 m/s, 3.9–8.2 m/s
   without drag), a thrust band whose top is hover (with little drag it can't take back the sink
   each thrust cut in the air adds: 1.7–3.9 m/s), and the land's `TouchdownDetector` (on the
@@ -145,7 +145,7 @@ supplies pacing.
   along the body. The estimate reaches telemetry through `Guidance::wind`, not the link yet.
 * **Stabilizer**: the inner loops, attitude then body rate, from setpoint error to
   `ControlOutput` (setpoint units: `Setpoint` rustdoc; each loop's form:
-  [loop shapes](../../crates/stable-flight/src/controllers/README.md#loop-shapes)).
+  [loop shapes](../../crates/lapwing/src/controllers/README.md#loop-shapes)).
 * **Mixer**: maps thrust and moments to `ActuatorCommand`'s generic motor and servo slots. The
   mixer sets what each slot means; the backend's mapping (e.g. `ActuatorMapping`) sets which
   channel it drives. `TableMixer` covers multirotors and thrust-and-servo frames with one table
@@ -158,7 +158,7 @@ supplies pacing.
   and has no lateral-thrust consumer; and a composite mixer over two tables, which needs slot
   offsets on `TableMixer` and a second overlap check.
 * **TelemetryPublisher**: receives each tick's `TelemetryRecord`. A tuple `(A, B)` fans out to
-  both, and `()` is the no-op sink (`stable_flight::composition`).
+  both, and `()` is the no-op sink (`lapwing::composition`).
 * **View**: `View<T>` runs any guidance or stabilizer in a body frame rotated by a constant: the
   state goes in rotated, and a stabilizer's moments come back in the body frame. A tailsitter
   hovers on the copter guidance and stabilizer in `View::tailsitter` (90° in pitch), where
@@ -187,9 +187,9 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   where the vehicle points. Armed at [ground idle](../glossary.md), `CopterStabilizer` holds its
   integrals and keeps them out of the moments for the same reason, so they neither wind up
   against the ground nor push a trim into it, and a liftoff without disarming starts from the
-  trim the last flight built ([#397](https://github.com/wboayue/stable-flight/issues/397)); the
+  trim the last flight built ([#397](https://github.com/wboayue/lapwing/issues/397)); the
   heading target follows the vehicle, which can't turn to it on the ground
-  ([#443](https://github.com/wboayue/stable-flight/issues/443)). Guidance marks the setpoint
+  ([#443](https://github.com/wboayue/lapwing/issues/443)). Guidance marks the setpoint
   `idle`, since only it knows the pilot's throttle and the mode: thrust alone can't tell,
   because the altitude loop asks for zero thrust in the air (shedding a climb) and a piloted
   idle throttle needn't be exactly zero. Altitude-hold, waypoint, and land flight read the
@@ -197,7 +197,7 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   second means the ground holds it up, unless that second starts with it crossing faster
   than 1.5 m/s, as PX4's ground contact requires (`LNDMC_XY_VEL_MAX`): at full tilt, a fast
   leg down to a low waypoint can't follow its target either, and idled at 0.66 m on the sim
-  ([#720](https://github.com/wboayue/stable-flight/issues/720)). Only the start: gated
+  ([#720](https://github.com/wboayue/lapwing/issues/720)). Only the start: gated
   throughout, a landing in a 12 m/s crosswind slid past the limit and never idled. Rejected
   for the fast leg: no large tilt request, as ArduPilot's land detector requires
   (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
@@ -215,7 +215,7 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   the way. ArduPilot's and PX4's legs descend along the same line (`SCurve::calculate_track`
   under `AC_WPNav`, PX4's `PositionSmoothing`). Holding the margin from the leg's start, at
   full tilt alia250_hover met the ground 91 m short of a 100 m leg and never idled
-  ([#726](https://github.com/wboayue/stable-flight/issues/726)). Rejected for that leg:
+  ([#726](https://github.com/wboayue/lapwing/issues/726)). Rejected for that leg:
   serving altitude before tilt, as PX4's `PositionControl` does with `MPC_THR_XY_MARG`, which
   never binds on the sim (alia250_hover holds level legs at full tilt within 4 cm); and
   capping the lean from the throttle, as ArduPilot's
@@ -227,7 +227,7 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   since a target at or just under the ground holds 78–92% of hover thrust; aiming below
   from the start of the leg, which met the ground 28 m short of a 50 m leg at 11 m/s; and
   aiming deeper, which touched down at 1.3–1.9 m/s with the leash as the depth
-  ([#717](https://github.com/wboayue/stable-flight/issues/717)). Spooling up for a liftoff
+  ([#717](https://github.com/wboayue/lapwing/issues/717)). Spooling up for a liftoff
   flies, not idle: the yaw I term builds the trim against the ground still holding the
   heading. Rejected: clearing the integrals at idle restarts QuadCopterX's yaw trim at every
   liftoff (on the sim's second altitude-hold hop, a 4.6° heading swing against 1.0°, liftoff
@@ -245,10 +245,10 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   Rejected: keeping the I terms across a disarm, which neither autopilot does, swings 4.1° from
   a cold start all the same and carries one flight's windup into the next arming; seeding them
   from the last flight needs that flight's trim learned and saved, the same trim, set by hand
-  ([#712](https://github.com/wboayue/stable-flight/issues/712)). A land the
+  ([#712](https://github.com/wboayue/lapwing/issues/712)). A land the
   commander disarms (`TouchdownDetector`, 1 s after the descent stops) disarms before guidance
   reads the ground; one held armed (a link's) idles at zero thrust. `arm` is a level the commander
-  returns every tick; arming checks are commander-side policy ([#136](https://github.com/wboayue/stable-flight/issues/136),
+  returns every tick; arming checks are commander-side policy ([#136](https://github.com/wboayue/lapwing/issues/136),
   [link failsafe](link.md#link-failsafe)).
 * **The copter's rate path** (`CopterStabilizer`): the rate loop flies the body rates through
   a two-pole Butterworth low-pass (`gyro_cutoff_hz`, 40 Hz, PX4's `IMU_GYRO_CUTOFF`), and its D
@@ -313,11 +313,11 @@ sequenceDiagram
   The pipeline steps by the nominal `dt`; the measured time rides on
   `TelemetryRecord::elapsed`, so a publisher pacing its streams on it keeps their rates through
   an overrun or resync, which nominal `dt`s undercount
-  ([#81](https://github.com/wboayue/stable-flight/issues/81)). The ARK FPV firmware measures it
+  ([#81](https://github.com/wboayue/lapwing/issues/81)). The ARK FPV firmware measures it
   the same way, but its `dt` isn't nominal: the IMU's clock paces the loop, and its period
   against the MCU's (0.6% fast on the bench) is measured and smoothed (`SamplePeriod` in
-  `stable-flight-drivers`), so the estimator integrates the gyro over the tick's real length
-  ([#130](https://github.com/wboayue/stable-flight/issues/130)).
+  `lapwing-drivers`), so the estimator integrates the gyro over the tick's real length
+  ([#130](https://github.com/wboayue/lapwing/issues/130)).
 * Checks the `ShutdownSignal` before each tick; SIGINT or SIGTERM (Unix) / Ctrl-C or Ctrl-Break
   (Windows) set it once installed, and a second stop signal terminates the process.
 * Catches up when up to 100 ms behind: deadlines accumulate, so simulator jitter is absorbed by
@@ -334,7 +334,7 @@ sequenceDiagram
   it ([finding](../findings/xplane-long-frames-step-ahead.md)). On a host that ticks a 250 Hz
   loop at 190 Hz, a nominal `dt` covers 24% less physics than each tick saw, and the estimator
   undercounts every turn until it rejects the GNSS
-  ([#874](https://github.com/wboayue/stable-flight/issues/874)). So before each tick the runner
+  ([#874](https://github.com/wboayue/lapwing/issues/874)). So before each tick the runner
   reads the simulator's time from the loop, and `SimClock` measures the simulator seconds per
   second of the loop's own time (its ticks times the period) over the last second; the tick's
   `dt` is the period times that ratio, within [0.5, 5] (RealFlight's 60 Hz display lock reads 4.2), and the period while the window spans
@@ -346,7 +346,7 @@ sequenceDiagram
     (270–300 Hz at X-Plane's ratios) and the slow-host watch's nominal rate with it.
   * Stepping each tick by the simulator time since the last is exact over a lap, but the
     simulator's time arrives unevenly: X-Plane's in frame-sized jumps (`dt` swung 1.6–14 ms,
-    [#789](https://github.com/wboayue/stable-flight/issues/789)), and RealFlight's per-exchange
+    [#789](https://github.com/wboayue/lapwing/issues/789)), and RealFlight's per-exchange
     steps from 0 to over 100 ms. A step of 0.2 s handed to the estimator whole lost the
     estimate on every seed of a simulated GNSS route, as its IMU timeout restarted it.
   * Measuring simulator seconds per host second, as X-Plane's examples did before, misses a
@@ -365,9 +365,9 @@ sequenceDiagram
 Wiring a vehicle means one implementation per trait (commander, `RealFlightVehicle`, guidance and
 stabilizer with an airframe's gains, the airframe's mixer, `LinkPublisher` via `FcLink`), a
 `FlightLoop`, and a `RealTimeRunner::run_with` whose callback polls the link so params are served
-between ticks. Runnable code: the [`stable-flight-sitl`
-README](../../crates/stable-flight-sitl/README.md#running-the-loop) and
-`crates/stable-flight-sitl-realflight/examples/`.
+between ticks. Runnable code: the [`lapwing-sitl`
+README](../../crates/lapwing-sitl/README.md#running-the-loop) and
+`crates/lapwing-sitl-realflight/examples/`.
 
 ### Board runtime
 
@@ -376,7 +376,7 @@ On a board, scheduling and hardware access are split between two frameworks, eac
 * **RTIC 2 owns scheduling:** the tasks, their priorities, what paces the flight task (the
   IMU's data-ready interrupt: a hardware task reads each sample and spawns a tick on every
   few samples' mean, so each tick takes the freshest motion with no phase drift against a
-  second clock, [#130](https://github.com/wboayue/stable-flight/issues/130)), and the channels between tasks
+  second clock, [#130](https://github.com/wboayue/lapwing/issues/130)), and the channels between tasks
   (`heapless::spsc` queues, lock-free, on the flight task's paths; `rtic-sync` channels, which
   take short critical sections, elsewhere). The flight task preempts every other task (NVIC
   priorities) and RTIC checks priority ceilings at compile time, so a slow USB or log task can't
@@ -390,7 +390,7 @@ On a board, scheduling and hardware access are split between two frameworks, eac
   executor's tasks and doesn't link without it. `embassy-stm32` enables its interrupts at the highest NVIC priority by default;
   the firmware sets each one to a level just above the flight task instead. Their handlers are
   short, and the levels above stay free for hard timing such as DShot
-  ([#135](https://github.com/wboayue/stable-flight/issues/135)).
+  ([#135](https://github.com/wboayue/lapwing/issues/135)).
 * **`FlightLoop` stays sync:** the flight task reads the latest sample and hands commands to the
   output driver; async I/O happens in other tasks, outside `step`.
 

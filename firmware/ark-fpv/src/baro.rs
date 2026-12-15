@@ -1,5 +1,5 @@
 //! The BMP388/390 barometer on I2C2 (SCL PF1, SDA PF0, address 0x76), read by an async task
-//! over DMA1 ([spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/bmp3xx.md)).
+//! over DMA1 ([spec sheet](https://github.com/wboayue/lapwing/blob/main/docs/hardware/bmp3xx.md)).
 
 use cortex_m::peripheral::DWT;
 use embassy_stm32::i2c::{self, I2c};
@@ -8,9 +8,9 @@ use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
 use rtic_monotonics::fugit::ExtU32;
 use rtic_monotonics::systick::prelude::*;
-use stable_flight::estimation::BaroSample;
-use stable_flight_drivers::PressureAltitude;
-use stable_flight_drivers::bmp3xx::{self, Bmp3xx, Config, Odr, Oversampling};
+use lapwing::estimation::BaroSample;
+use lapwing_drivers::PressureAltitude;
+use lapwing_drivers::bmp3xx::{self, Bmp3xx, Config, Odr, Oversampling};
 
 use crate::Mono;
 use crate::i2c_recovery::{self, FailureCount, Stopped};

@@ -63,10 +63,10 @@ Code comments and docs link here instead of redefining a term.
   transition command. It stops the mission where it is; a stick held still never takes over.
 - **Target horizon:** the targets the flight controller is flying toward: the current one and
   the next, so plane legs can turn before a waypoint. The companion replaces it as the mission
-  advances (planned, [#658](https://github.com/wboayue/stable-flight/issues/658)).
+  advances (planned, [#658](https://github.com/wboayue/lapwing/issues/658)).
 - **Flight envelope:** limits the flight controller holds every command inside, whoever sent
   it: geofence, altitude, and distance from home. Not the autotune envelope (planned,
-  [#657](https://github.com/wboayue/stable-flight/issues/657)).
+  [#657](https://github.com/wboayue/lapwing/issues/657)).
 - **Offboard:** setpoints sent by a companion computer or ground station rather than sticks.
 - **Failsafe:** what the vehicle flies on its own when the link goes quiet: a fallback
   commander takes over ([architecture](architecture/link.md#link-failsafe)).
@@ -98,7 +98,7 @@ Code comments and docs link here instead of redefining a term.
 - **Cascade:** loops nested outer to inner, each one's output the next one's setpoint. For a
   copter: position → velocity → attitude angle → body rate → moment. Inner loops run at least
   as fast and are tuned first. Each loop's form:
-  [loop shapes](../crates/stable-flight/src/controllers/README.md#loop-shapes).
+  [loop shapes](../crates/lapwing/src/controllers/README.md#loop-shapes).
 - **PID:** a loop's output as the sum of three terms: **P** proportional to the error, **I**
   the accumulated error over time (removes steady offsets), **D** the error's rate of change
   (damps overshoot). Gains `p`, `i`, `d` (`controllers::Gains`) scale each term.
@@ -119,7 +119,7 @@ Code comments and docs link here instead of redefining a term.
 - **Derivative kick:** a D-term spike when the setpoint jumps or a loop starts with no previous
   sample; the loops skip it on their first tick, and a loop taking D on the measurement avoids
   the kick a setpoint jump causes
-  ([loop shapes](../crates/stable-flight/src/controllers/README.md#loop-shapes)).
+  ([loop shapes](../crates/lapwing/src/controllers/README.md#loop-shapes)).
 - **D on measurement:** a PID whose D term damps the measured value's change instead of the
   error's: the same inside the loop, but a setpoint step moves the output through P and I only.
 - **Trim:** the steady output that holds the vehicle in balance with no error (a plane's

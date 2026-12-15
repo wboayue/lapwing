@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2024"
 authors = ["Wil Boayue <wil@wsblabs.com>"]
 license = "MIT"
-description = "Stable Flight firmware for the ARK FPV (STM32H743) flight controller"
-repository = "https://github.com/wboayue/stable-flight"
+description = "Lapwing firmware for the ARK FPV (STM32H743) flight controller"
+repository = "https://github.com/wboayue/lapwing"
 # Board firmware binary, not a library.
 publish = false
 
@@ -23,7 +23,7 @@ bench = false
 # The companion link over USB-CDC: a link-fed commander with a hold fallback, and telemetry over
 # the link. Off: `HoldCommander` alone and no telemetry, as the stub without USB.
 default = ["link-native"]
-link-native = ["dep:embassy-usb", "dep:embassy-futures", "dep:stable-flight-link"]
+link-native = ["dep:embassy-usb", "dep:embassy-futures", "dep:lapwing-link"]
 # Arms `HoldCommander` so every tick runs guidance, the stabilizer, and the mixer: for bench
 # timing checks (blue LED) only. Never combine with real ESC output (#135).
 bench-armed = []
@@ -34,10 +34,10 @@ bench-bus-stall = []
 
 [dependencies]
 # `fusion-nav`: the board estimator (#133 feeds it the board's sensors).
-stable-flight = { path = "../../crates/stable-flight", features = ["fusion-nav"] }
+lapwing = { path = "../../crates/lapwing", features = ["fusion-nav"] }
 
 # The board's sensor drivers, host-tested; this crate only wires them.
-stable-flight-drivers = { path = "../../crates/stable-flight-drivers" }
+lapwing-drivers = { path = "../../crates/lapwing-drivers" }
 # `ExclusiveDevice`: SPI1 and the IMU's chip select as one `SpiDevice`.
 embedded-hal-bus = "0.3"
 # The queue carrying IMU samples from the data-ready interrupt to the tick.
@@ -73,7 +73,7 @@ embassy-usb = { version = "0.5", default-features = false, optional = true }
 embassy-futures = { version = "0.1", optional = true }
 
 # The link protocol and its stream transport, behind `link-native`.
-stable-flight-link = { path = "../../crates/stable-flight-link", optional = true }
+lapwing-link = { path = "../../crates/lapwing-link", optional = true }
 
 # Size-tuned: see #87 for the flash measurements behind these settings.
 [profile.release]

@@ -1,6 +1,6 @@
 ---
 name: build-issue
-description: Build one stable-flight issue as a spawned builder agent, alone or beside other builders, from plan to an open PR. Use when told to build an issue as an agent. Covers the worktree, sharing the machine (load, holds for flights), what a builder may not do, and the report back.
+description: Build one lapwing issue as a spawned builder agent, alone or beside other builders, from plan to an open PR. Use when told to build an issue as an agent. Covers the worktree, sharing the machine (load, holds for flights), what a builder may not do, and the report back.
 ---
 
 # Build an issue
@@ -15,7 +15,7 @@ Whoever spawned you is "main": it runs simulator flights, spawns the verifier, a
 1. `gh issue view <n>` and the code it names. Plan, review the plan against the Workflow lenses,
    and keep both in a scratch dir. A flight-behavior fix measures its candidates with a throwaway
    `#[ignore]` sweep first. Being told to build the issue is the go past the plan.
-2. **Worktree:** `git worktree add /Users/wboayue/projects/worktrees/stable-flight/<n>-<slug>
+2. **Worktree:** `git worktree add /Users/wboayue/projects/worktrees/lapwing/<n>-<slug>
    -b <n>-<slug> origin/main`, with `CARGO_TARGET_DIR=<worktree>/target`. Never work in the
    main checkout.
 3. Implement with tests; show each guarding test fails with the fix reverted (AGENTS.md,

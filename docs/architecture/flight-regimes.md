@@ -27,7 +27,7 @@ deliberately. The pieces:
   Height is a guard against starting a transition, not a mode: `guidance::vtol::Transition`
   refuses below a height above the arming point (`ModeRefusal::BelowMinAltitude`), which
   covers the ground too (`OnGround` waits for a landed estimator,
-  [#66](https://github.com/wboayue/stable-flight/issues/66)). `Land` implies copter.
+  [#66](https://github.com/wboayue/lapwing/issues/66)). `Land` implies copter.
 * **Flip, not blend.** A tailsitter drives the same elevons and motors in both regimes, so a
   transition hands control from one controller to the other instead of weighting both: one
   active controller and integrator set, testable per mode, one controller per tick. ArduPilot

@@ -11,9 +11,9 @@ It covers the RealFlight QuadCopterX, flown from the link by `copter-companion-r
 ## What you need
 
 - RealFlight with the QuadCopterX loaded and RealFlight Link on
-  ([setup](../../crates/stable-flight-sitl-realflight/README.md#setup)).
+  ([setup](../../crates/lapwing-sitl-realflight/README.md#setup)).
 - QGroundControl on the same machine as the bridge, or reachable over UDP
-  ([pilot options](../../crates/stable-flight-pilot/README.md#options)).
+  ([pilot options](../../crates/lapwing-pilot/README.md#options)).
 - Room to hover: the angle steps tilt the copter 5° at a time and it drifts about a meter
   while they run. The run fails a stage past 35° of tilt, 4 rad/s, or 3 m of sink
   (`Envelope::default`). Calm wind.
@@ -21,7 +21,7 @@ It covers the RealFlight QuadCopterX, flown from the link by `copter-companion-r
 ## Set up QGC once
 
 1. Copy
-   [`crates/stable-flight-bridge/qgc/AutotuneActions.json`](../../crates/stable-flight-bridge/qgc/AutotuneActions.json)
+   [`crates/lapwing-bridge/qgc/AutotuneActions.json`](../../crates/lapwing-bridge/qgc/AutotuneActions.json)
    into QGC's `MavlinkActions` folder. On a desktop that is
    `Documents/QGroundControl/MavlinkActions`; QGC shows the folder it reads under Application
    Settings → Fly View → MAVLink Actions.
@@ -52,8 +52,8 @@ just bridge          # link ⇄ MAVLink for QGC on UDP 14550
    stages**.
 4. **Follow it** in QGC's messages (the bell, top right). QGC speaks the `NOTICE` lines.
 5. **Let it finish:** 3 to 5 minutes: the design search took 202–280 s on the in-repo sim
-   ([#296](https://github.com/wboayue/stable-flight/issues/296)) and 288 s on the RealFlight QuadCopterX
-   ([#703](https://github.com/wboayue/stable-flight/pull/703)). **AutoTune: complete: keep,
+   ([#296](https://github.com/wboayue/lapwing/issues/296)) and 288 s on the RealFlight QuadCopterX
+   ([#703](https://github.com/wboayue/lapwing/pull/703)). **AutoTune: complete: keep,
    or stop to revert** ends it; the tuned gains fly from then on. The copter keeps holding
    where it is, whatever the throttle stick says, as ArduPilot's AUTOTUNE mode does, until you
    take it back.
@@ -90,7 +90,7 @@ The tuned gains fly once the run completes, and stay until the flight controller
 Nothing is saved on the flight controller.
 
 - **Keep them:** copy the snippet the flight controller printed at completion into the
-  airframe (`airframes::quadcopter_x()` in `stable-flight-sitl-realflight`), citing the
+  airframe (`airframes::quadcopter_x()` in `lapwing-sitl-realflight`), citing the
   flight, as the [tuning guides](README.md) say. QGC's Parameters page shows them meanwhile,
   and can save them to a file.
 - **Drop them:** Actions → **Autotune stop / revert**, in the air or after landing. QGC shows

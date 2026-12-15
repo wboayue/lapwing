@@ -2,9 +2,9 @@ Part of the [architecture overview](../../architecture.md).
 
 ## Pilot
 
-The link has one peer, so one companion program owns it: the pilot (`stable-flight-pilot`). It hosts
+The link has one peer, so one companion program owns it: the pilot (`lapwing-pilot`). It hosts
 every companion job on the link as a `Service` in one process: the MAVLink bridge and the mission
-service today, planners ([#772](https://github.com/wboayue/stable-flight/issues/772)) planned. A
+service today, planners ([#772](https://github.com/wboayue/lapwing/issues/772)) planned. A
 `Hub` reads the link, writes the flight log, hands every downlink to every service, and steps each
 in turn on one thread; a service does its own I/O without blocking, and a slow job (vision) runs on
 its own thread behind a channel its service polls. A step-polled service on one thread keeps the hub
@@ -51,7 +51,7 @@ vehicle talks to the pilot's HTTP routes.
 
 ## A framework for composing pilots (planned)
 
-Planned in [#868](https://github.com/wboayue/stable-flight/issues/868); nothing in this section
+Planned in [#868](https://github.com/wboayue/lapwing/issues/868); nothing in this section
 is built yet. Today's program fixes its one composition in `run::serve`, and the crate depends on
 the bridge, so no pilot runs without MAVLink and services share nothing but the link. The pilot
 becomes a framework for in-process tasks, and `just pilot` one composition of it. An operator
@@ -63,12 +63,12 @@ software, rather than ROS's global topics: the wiring of a pilot reads in one fi
 compiler checks it. From elsewhere it takes ROS's keep-last queues and its split of streams,
 services, and actions; supervision from Erlang/OTP; and command arbitration as framework code,
 since which source flies the vehicle is the pilot's main safety property. The upstream behavior
-behind each is cited in [#868](https://github.com/wboayue/stable-flight/issues/868)'s
+behind each is cited in [#868](https://github.com/wboayue/lapwing/issues/868)'s
 investigation once checked in source.
 
 ### Roles
 
-* **The framework** (`stable-flight-pilot`) owns what every pilot needs and no task may bypass:
+* **The framework** (`lapwing-pilot`) owns what every pilot needs and no task may bypass:
   the link, the flight log, the active-source gate, supervision, events and status, the HTTP
   server and diagnostics, signals, exit codes, and the run loop. It depends on the link crate
   only, never on the bridge.
@@ -88,7 +88,7 @@ is tested with its inputs fed by hand and deployed fed by vision.
 One trait serves two placements, chosen when the pilot is composed, not by the task:
 
 * **Inline** (the default; close to F´'s queued component, to be confirmed in
-  [#868](https://github.com/wboayue/stable-flight/issues/868)): stepped on the hub's thread, in
+  [#868](https://github.com/wboayue/lapwing/issues/868)): stepped on the hub's thread, in
   the order added. Deterministic, and tested by stepping, with no threads. An inline task never
   blocks.
 * **On a thread** (F´'s active component, likewise): the framework runs the task on a thread of
@@ -142,7 +142,7 @@ flight controller's failsafe flies, and an operator or agent chooses the next so
 
 ### Record and replay
 
-Planned in [#870](https://github.com/wboayue/stable-flight/issues/870), after the ports.
+Planned in [#870](https://github.com/wboayue/lapwing/issues/870), after the ports.
 The framework can record every message on every connection, with its pass and time, beside the
 flight log. Replaying feeds one task the inputs it saw and compares its outputs with the ones
 recorded: an inline task replays exactly, and a threaded one sees the same inputs it saw live.
@@ -174,9 +174,9 @@ rate-limited error reports, so these move from the bridge into the framework: `h
 MAVLink translation and its own options, and becomes a crate that depends on the framework and
 exports the `gcs` task. Mission storage, kept today in the bridge's `MissionList` (or a host's
 `Missions`), becomes a mission task's state; the bridge translates the MAVLink mission protocol to
-and from that task's ports ([#350](https://github.com/wboayue/stable-flight/issues/350)). The
-plan's item type, today `stable-flight-mavlink`'s `MissionItem`, moves to a crate with no MAVLink
-dependency that the mission task and the bridge share, and `stable-flight-mavlink` converts
+and from that task's ports ([#350](https://github.com/wboayue/lapwing/issues/350)). The
+plan's item type, today `lapwing-mavlink`'s `MissionItem`, moves to a crate with no MAVLink
+dependency that the mission task and the bridge share, and `lapwing-mavlink` converts
 `MISSION_ITEM_INT` to and from it: a headless pilot can't depend on `mavlink`.
 
 ### Without a ground station
@@ -194,17 +194,17 @@ no special role. A pilot without it still has to do what QGC does today:
 * **The arm policy names no source.** Whether the link may arm the vehicle is the flight
   controller's call, the same whichever task sends the arm. Today the link arms from disarmed
   whatever source sends it, with the flight controller's arm checks still applying; planned in
-  [#231](https://github.com/wboayue/stable-flight/issues/231): with external arming off, only the
+  [#231](https://github.com/wboayue/lapwing/issues/231): with external arming off, only the
   transmitter arms from disarmed.
 
 ### Composing a pilot
 
 A pilot is a `main`. A sketch of the stock pilot, with names to be settled in
-[#868](https://github.com/wboayue/stable-flight/issues/868):
+[#868](https://github.com/wboayue/lapwing/issues/868):
 
 ```rust
 let mut pilot = Pilot::builder(link).log(args.log).http(args.http_bind);
-let gcs = pilot.task(stable_flight_bridge::Gcs::start(&args.bridge)?);
+let gcs = pilot.task(lapwing_bridge::Gcs::start(&args.bridge)?);
 pilot.connect(&pilot.downlink(), &gcs.downlink);
 pilot.connect(&gcs.uplink, &pilot.uplink());
 pilot.active(&gcs);
@@ -228,7 +228,7 @@ Three compositions ship as examples, with the how-to in the pilot README:
   composition.
 * **ROS 2 itself:** its intra-process path skips DDS, but the DDS middleware and its runtime
   still come with the build, with a C++ toolchain on the companion, for tasks that live in one
-  process (to be confirmed in [#868](https://github.com/wboayue/stable-flight/issues/868)).
+  process (to be confirmed in [#868](https://github.com/wboayue/lapwing/issues/868)).
 * **Actors addressing each other** (OTP, `ractor`): a sender naming its receiver couples tasks
   the way wiring avoids, and fanning out a stream to many readers is clumsy. OTP's supervision is
   taken, its addressing isn't.

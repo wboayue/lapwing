@@ -22,5 +22,5 @@ The eXplora differs: its takeoff reads about linear ([explora-thrust.md](explora
 
 **So:** the QuadCopterX's props are quadratic, and the `thrust_curve_exponent` that linearizes
 them is 0.5
-([`DEFAULT_THRUST_CURVE_EXPONENT`](../../crates/stable-flight/src/stabilizers/copter.rs)). The
+([`DEFAULT_THRUST_CURVE_EXPONENT`](../../crates/lapwing/src/stabilizers/copter.rs)). The
 same liftoff-window method measures another airframe's curve (#759).

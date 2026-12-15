@@ -1,0 +1,36 @@
+[package]
+name = "lapwing-sitl-xplane"
+description = "X-Plane simulator backend for the Lapwing flight controller"
+readme = "README.md"
+keywords = ["x-plane", "flight-simulator", "sitl", "drone", "robotics"]
+categories = ["aerospace::simulation", "aerospace::drones"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Never the sitl harness: a backend must stay usable with any runner. sitl is a
+# dev-dependency for the examples; CI checks it never becomes a normal dependency.
+[dependencies]
+lapwing = { path = "../lapwing", version = "0.4.0" }
+xplane-bridge = "0.1"
+log.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+assert2.workspace = true
+approx.workspace = true
+lapwing = { path = "../lapwing", version = "0.4.0", features = ["testing"] }
+# Tests only: the Alia's gains are the sim model's (path only, so publishing drops it).
+lapwing-sim = { path = "../lapwing-sim" }
+# Tests drive the vehicle against a scripted X-Plane.
+xplane-bridge = { version = "0.1", features = ["testing"] }
+# Examples only: runner, commanders, recorder, shutdown signal.
+lapwing-sitl = { path = "../lapwing-sitl", version = "0.4.0" }
+# Examples only: params and telemetry over the native link.
+lapwing-link = { path = "../lapwing-link", version = "0.4.0", features = ["std"] }
+env_logger = "0.11.6"
+# Examples parse their CLI args with clap.
+clap.workspace = true

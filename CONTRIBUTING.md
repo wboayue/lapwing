@@ -1,16 +1,16 @@
 # Contributing
 
-Thanks for your interest in Stable Flight. Bug reports, questions, and pull requests are welcome.
+Thanks for your interest in Lapwing. Bug reports, questions, and pull requests are welcome.
 
 ## Discussions and issues
 
 - **Questions, ideas, and flights to show:** start a thread in
-  [Discussions](https://github.com/wboayue/stable-flight/discussions) (Q&A, Ideas, Show and
+  [Discussions](https://github.com/wboayue/lapwing/discussions) (Q&A, Ideas, Show and
   tell). Issues are for actionable work; a discussion that turns into one gets converted.
 - **Bugs:** what you ran (command, simulator, airframe), what you expected, what happened, and
   logs or telemetry if you have them.
 - **Features and larger changes:** open an issue first to agree on the approach before writing
-  code. Outstanding work is tracked in [issues](https://github.com/wboayue/stable-flight/issues),
+  code. Outstanding work is tracked in [issues](https://github.com/wboayue/lapwing/issues),
   grouped by milestone.
 - **Security problems:** don't open an issue; see [SECURITY.md](SECURITY.md).
 

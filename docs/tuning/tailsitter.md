@@ -7,7 +7,7 @@ Tunes a two-motor, two-elevon tailsitter flown with `TailsitterGuidance` and
 - **Between them:** a `Transition`.
 
 The worked example is the RealFlight eXplora VTOL. Its values are quoted below, but
-[`airframes::explora_vtol()`](../../crates/stable-flight-sitl-realflight/src/airframes.rs) is
+[`airframes::explora_vtol()`](../../crates/lapwing-sitl-realflight/src/airframes.rs) is
 the authority, with the flight behind each value cited beside it.
 
 ## What makes a tailsitter different
@@ -30,7 +30,7 @@ end in the ground.
 1. **Frame and mapping.** Sweep the channels (`channel-sweep-realflight`), capture a flight,
    and check it against the frame contract: `cargo run --bin check_frames -- capture.csv
    --pitch-deg 90`. Mixer: `TableMixer::tailsitter_2p()`. Body rotation: +90° pitch for a
-   model that reads level on its tail. Use the `stable-flight-sitl-realflight` README for the
+   model that reads level on its tail. Use the `lapwing-sitl-realflight` README for the
    setup.
 2. **Live tuning.** Run `just bridge`, then `just fly-tailsitter` (joystick) or
    `just fly-tailsitter-auto <script>` (scripted), then QGC.
@@ -38,7 +38,7 @@ end in the ground.
      value works, copy it into the airframe, citing the flight.
    - **Restarts:** the examples start from the airframe's values on each run.
 3. **Recording.** Add `--record <csv>` to either example. These columns matter most; the
-   [`TailsitterColumns`](../../crates/stable-flight-sitl/src/recorder.rs) rustdoc has the full
+   [`TailsitterColumns`](../../crates/lapwing-sitl/src/recorder.rs) rustdoc has the full
    list:
 
    | Column | Meaning |
@@ -107,7 +107,7 @@ Params in degrees are marked (deg); thrusts are linear (before the thrust curve)
     past the reach; at 0.84, +0.07 and −0.05, with near still past it.
 - **The exponent** linearizes the motors: 1/*n* for thrust that goes as command^*n*, 0.5 for
   props, so the altitude loop answers as hard at any throttle. The eXplora flies 2, which its
-  gains and transition thrusts were tuned on ([#759](https://github.com/wboayue/stable-flight/issues/759)).
+  gains and transition thrusts were tuned on ([#759](https://github.com/wboayue/lapwing/issues/759)).
 - **Symptom when wrong:** waypoint holds settle off target at first, then creep onto it as the
   integral winds.
 - **The integral's band** (`GUID_ALT_IBAND`, `hover.altitude.integration_band_m`, 1 m): the
@@ -136,7 +136,7 @@ The axes are the hover view's:
   `just fly-autotune --airframe explora --step-test --record <csv>`. Fly it in calm air, from
   a script's hover point (`flights/explora_hover.csv`). It prints the gains to copy into the
   airframe; `--stages none --step-test` measures the gains already there. Tune it first on a
-  sim model sized from the airframe (stable-flight-sim `airframes::explora`, `tests/explora.rs`),
+  sim model sized from the airframe (lapwing-sim `airframes::explora`, `tests/explora.rs`),
   then confirm in the simulator.
 - **The fits:** the identify step fits each axis's delay and acceleration per unit moment.
   On the eXplora:
@@ -469,7 +469,7 @@ eXplora (#343), 25°/s to 20°, back request at about 29.5 m and 13.9 m/s:
 | **0.75** | 2.9 s | +1.7 m/s | never | +9.3 m | chosen |
 
 The in-repo sim flew 0.6 cleanly where the eXplora couldn't, so tune this on RealFlight or
-hardware ([#399](https://github.com/wboayue/stable-flight/issues/399)).
+hardware ([#399](https://github.com/wboayue/lapwing/issues/399)).
 
 **The hover leg after the handover.** The hover takes over at rest and flies on to its
 point. Unshaped, the lateral loop asks for the leg's whole speed in one tick: on the lap's
@@ -483,7 +483,7 @@ velocity target at the vehicle's velocity and gains speed at that rate, so a leg
 | `GUID_LAT_ACC` | `hover.lateral.max_accel_mps2` | 1 m/s² (core default 0: off) |
 | `GUID_YAW_SLEW` | `hover.waypoint_yaw_radps` | 0: holds the heading (core default 60°/s): facing a leg flies it belly first |
 | `GUID_HDG_RATE` | `hover.heading_rate_radps` | 30°/s (core default 60°/s): turns to a waypoint's `heading`; turned 90° in 3 mph wind and held (#417) |
-| `GUID_YAW_YLD_S` | `hover.heading_yield_s` | 0: never yields the heading (core default 1 s); `GUID_WND_HDG_SPD` turns a wingtip into the wind ([#470](https://github.com/wboayue/stable-flight/issues/470)) |
+| `GUID_YAW_YLD_S` | `hover.heading_yield_s` | 0: never yields the heading (core default 1 s); `GUID_WND_HDG_SPD` turns a wingtip into the wind ([#470](https://github.com/wboayue/lapwing/issues/470)) |
 
 eXplora (#418), `explora_transition_lap.csv --end land`, runs at 250 Hz around the handover:
 
@@ -589,7 +589,7 @@ plane, transitions back, hovers over the start, and lands there. It prints the g
   `loop:<m>`, `doublet_roll:<deg/s>`, …; the `ScriptCommander` rustdoc lists them).
   `flights/explora_rolls.csv` flies 90 and 180°/s rolls both ways on the same rectangle, for
   each roll's height lost and gained against its entry (the eXplora lost 5.1–5.2 m at 90°/s,
-  1.6 m at 180°/s, [#619](https://github.com/wboayue/stable-flight/issues/619)).
+  1.6 m at 180°/s, [#619](https://github.com/wboayue/lapwing/issues/619)).
 - **Maneuver thrust:** `airframes::explora_maneuvers()`. Rolls and loops fly at full thrust;
   doublets fly at cruise thrust (0.85), since the prop wash over the elevons makes the rate a
   moment gives grow with thrust.
@@ -608,7 +608,7 @@ plane, transitions back, hovers over the start, and lands there. It prints the g
 - **Trim:** the mean `moment_y` on level plane legs at trim airspeed, times (airspeed / trim
   airspeed)² off it (the loop scales trim by that factor squared). It holds the nose at zero
   rate without waiting for the I term. The eXplora's: 0.09 at 14–15 m/s.
-- **Sim first:** `stable-flight-sim`'s `airframes::explora()` is sized from the eXplora's
+- **Sim first:** `lapwing-sim`'s `airframes::explora()` is sized from the eXplora's
   `.RFX` and calibrated to its default-gain doublets, nose-up moment, and level thrust; tune
   feedforward and I on it (`tests/maneuver.rs`), then confirm in RealFlight.
 - **eXplora in RealFlight** (the script at 60 m, wind off): doublets peak at 1.03× (roll) and

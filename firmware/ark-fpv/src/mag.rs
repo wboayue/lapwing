@@ -1,5 +1,5 @@
 //! The IIS2MDC magnetometer on I2C4 (SCL PF14, SDA PF15, address 0x1E), read by an async task
-//! over the BDMA ([spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/lis2mdl.md)).
+//! over the BDMA ([spec sheet](https://github.com/wboayue/lapwing/blob/main/docs/hardware/lis2mdl.md)).
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,11 +10,11 @@ use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
 use rtic_monotonics::fugit::ExtU32;
 use rtic_monotonics::systick::prelude::*;
-use stable_flight::Vec3;
-use stable_flight::estimation::MagSample;
-use stable_flight::nalgebra::Matrix3;
-use stable_flight_drivers::lis2mdl::{self, Lis2mdl, Odr};
-use stable_flight_drivers::{AxisMap, MagCalibration};
+use lapwing::Vec3;
+use lapwing::estimation::MagSample;
+use lapwing::nalgebra::Matrix3;
+use lapwing_drivers::lis2mdl::{self, Lis2mdl, Odr};
+use lapwing_drivers::{AxisMap, MagCalibration};
 
 use crate::Mono;
 use crate::i2c_recovery::{self, FailureCount, Stopped};

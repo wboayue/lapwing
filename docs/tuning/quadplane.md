@@ -7,11 +7,11 @@ Tunes a lift+cruise VTOL (quadplane) flown with `QuadPlaneGuidance` and
 - **Between them:** a `LiftTransition`, both sides at once.
 
 The reference airframes are the simulator's
-[`airframes::quadplane()`](../../crates/stable-flight-sim/src/airframes/quadplane.rs), checked
-in `crates/stable-flight-sim/tests/quadplane_transition.rs`, and RealFlight's Titan Cobra VTOL,
-[`airframes::titan_cobra()`](../../crates/stable-flight-sitl-realflight/src/airframes.rs),
+[`airframes::quadplane()`](../../crates/lapwing-sim/src/airframes/quadplane.rs), checked
+in `crates/lapwing-sim/tests/quadplane_transition.rs`, and RealFlight's Titan Cobra VTOL,
+[`airframes::titan_cobra()`](../../crates/lapwing-sitl-realflight/src/airframes.rs),
 whose rustdoc holds its values and the flights behind them
-([#433](https://github.com/wboayue/stable-flight/issues/433)).
+([#433](https://github.com/wboayue/lapwing/issues/433)).
 
 ## What makes a quadplane different
 
@@ -23,21 +23,21 @@ rotors' thrust and moments are weighted by a lift share, and the wing flies in f
   the lift to the wing over a fixed time.
 - **Back:** the pusher is cut, and the lift rotors take the lift back while drag slows it.
 - **Copter flight at speed:** tilted nose down, the wing at negative α pushes it down, and
-  tail first it can flip ([#427](https://github.com/wboayue/stable-flight/issues/427)).
+  tail first it can flip ([#427](https://github.com/wboayue/lapwing/issues/427)).
   Forward thrust hands the nose-down pitch to the pusher (below). Waypoint legs turn the nose
   along the leg first (`GUID_YAW_SLEW`, 60°/s; 0 holds the heading), so the pusher can help.
   Waypoint and offboard position flight slow while the nose is more than 20° off the
   waypoint, as ArduPilot's quadplane does: `OFFNOSE_SPD` (15 m/s) just past `OFFNOSE_FREE`
   (20°), divided by `OFFNOSE_DIV` (3: 5 m/s) from `OFFNOSE_FULL` (160°), tail first. Uncut,
   the Cobra flipped at 11–16 m/s backward, pitching up past its lift rotors' authority
-  ([#437](https://github.com/wboayue/stable-flight/issues/437)). Sticks and land flight
+  ([#437](https://github.com/wboayue/lapwing/issues/437)). Sticks and land flight
   aren't cut: fly sticks slow tail first.
 - **Heading in wind:** the fin swings the nose into the wind, and the lift rotors' yaw can't
   hold it off: in the sim, 5 m/s from behind turned it around. When the heading stays more
   than `GUID_YAW_YLD_ERR` (30°) off its target without yawing toward it for `GUID_YAW_YLD_S`
   (1 s), waypoint flight yields the heading to the nose until the next waypoint. A crosswind
   takeoff then climbs as fast as into a headwind, within 1.4 s, instead of 8 s slower
-  ([#431](https://github.com/wboayue/stable-flight/issues/431)).
+  ([#431](https://github.com/wboayue/lapwing/issues/431)).
 
 ## Order
 
@@ -60,7 +60,7 @@ rotors' thrust and moments are weighted by a lift share, and the wing flies in f
 3. **Plane.** Tune the wing as an airplane (`PSTAB_*`, `PGUID_*`). Set `PGUID_CRUISE` to the
    pusher thrust that holds level flight at trim airspeed, as a share of the full pusher: the
    pusher spans its whole range, whatever the lift rotors' thrust factor
-   ([#448](https://github.com/wboayue/stable-flight/issues/448)). Then the total energy
+   ([#448](https://github.com/wboayue/lapwing/issues/448)). Then the total energy
    control below. The roll and pitch rate and angle loops can be autotuned in plane flight
    (`just fly-plane-autotune --airframe titan-cobra` in RealFlight, `just
    fly-xplane-plane-autotune` for the X-Plane Alia, as the tailsitter guide's
@@ -82,7 +82,7 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
   follow a step; 0.8 doubles it with the hover still under the ceiling. At the default yaw
   ratio 2.5, a full yaw clipped one diagonal and nearly stopped the other, and the mixer gave
   up collective: the Alia sank 53 m at full throttle. Yaw ratio 1 stops it, at the cost of
-  holding heading at a few m/s sideways ([#440](https://github.com/wboayue/stable-flight/issues/440)).
+  holding heading at a few m/s sideways ([#440](https://github.com/wboayue/lapwing/issues/440)).
 - **Rate and angle:** the sim autotune on a model sized from the sweep, with the probes
   scaled to the aircraft (`StagePlan::large_copter_search`: 0.2 rad/s rate steps, 5° angle
   steps, a 30 s settle): rate P 1.52 roll, 2.57 pitch, no D; angle P 1.03. Rate I 0.2 trims
@@ -91,7 +91,7 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
   gains. With D cancelling the 0.17 s motor lag, the design is rate P near 30 with D near 5:
   it meets the steps on the clean model. But the search after it keeps that D at its P cap
   of 3 and never settles, and gyro noise drives that D into the motor limits
-  ([#572](https://github.com/wboayue/stable-flight/issues/572)).
+  ([#572](https://github.com/wboayue/lapwing/issues/572)).
 - **Confirm in X-Plane:** the same search there (`just fly-xplane-autotune --step-test`,
   13 min) lowers both rate loops on bounce-back and overshoot and takes both angle loops to
   its floor (P 1.0). Keep a lowered loop only if its step test beats the start's:
@@ -99,7 +99,7 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
   - Roll rate P 1.28 left 4 of 6 steps short of 90% where 1.52 left none, so roll keeps 1.52.
   - The angle loops end short of their steps at every P tried (roll 21–26% at 1.0–1.34,
     pitch 13–18% at 1.0–1.03), so angle P isn't what limits them; they keep 1.03
-    ([#540](https://github.com/wboayue/stable-flight/issues/540)).
+    ([#540](https://github.com/wboayue/lapwing/issues/540)).
 - **Angle I against the airframe:** a held tilt drifts the Alia sideways (1–2.6 m/s within a 5°
   step), and holding a roll step then takes a moment that grows with that drift (+0.04 to
   +0.05 by the step's end), likely the wing's. The sim's multirotor model has only drag. At
@@ -109,7 +109,7 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
   - Roll 0.25 and pitch 0.15 end within 7% of the step with every step rising. Nose-up pitch
     steps still overshoot 6–10%, one-sided as the pitch rate steps' overshoot is.
   - Pitch at 0.25 overshoots its rate step tests (6%, #579), and at 0.5 its angle steps 25%.
-  ([#576](https://github.com/wboayue/stable-flight/issues/576)).
+  ([#576](https://github.com/wboayue/lapwing/issues/576)).
 - **Yaw and heading:** the quad values limit-cycled at ±1 moment; yaw rate P 5 without I and
   heading P 0.8 step 29° with 2% overshoot.
 - **Position:** core's lateral loop swayed into the tilt cap after a 5° step;
@@ -180,21 +180,21 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   autotuning. The design search (`copter-autotune-realflight --airframe titan-cobra`, at a
   steady 250 ticks/s) then sets every hover loop: rate P 0.48 roll and 0.40 pitch with D 0,
   since its fit puts the motor lag under a tick inside a 36–40 ms delay
-  ([#563](https://github.com/wboayue/stable-flight/issues/563)); yaw rate 1.8; angle P 7.1
+  ([#563](https://github.com/wboayue/lapwing/issues/563)); yaw rate 1.8; angle P 7.1
   roll and 6.5 pitch. The rate I terms hold up to 0.29 of moment
   (`max_integral`), past the 0.18–0.19 pitch trim. Every loop's step test rises
-  ([#538](https://github.com/wboayue/stable-flight/issues/538)). Roll angle steps overshoot
+  ([#538](https://github.com/wboayue/lapwing/issues/538)). Roll angle steps overshoot
   0.04–0.11 on the + side from run to run: held for 1.5 s, a step carries the Cobra sideways
   past 0.7 m/s, where it rolls into the drift. Neither a larger roll rate I (the rate steps'
   overshoot rose about fivefold) nor a larger angle P (it rang) fixes that
   ([finding](../findings/titan-cobra-hover-roll-in.md)); a shorter window for its angle steps
-  is [#781](https://github.com/wboayue/stable-flight/issues/781).
+  is [#781](https://github.com/wboayue/lapwing/issues/781).
 - **Copter legs:** an uncapped 300 m leg (`flights/cobra_out_back.csv`) reaches 16.7 m/s;
   the linear loop overshot it 15–20 m. `GUID_LAT_BRK` 1.5, which stops a sim model fitted to
   its coast and top speed within 1.9 m, took one stop 5.5 m past: the velocity I kept the
   pusher on until the Cobra ran 1.5 m/s over the curve, and its pitch trailed the setpoint by
   8–10°. 1.2 stops every leg from 3 m short to 0.1 m past
-  ([#488](https://github.com/wboayue/stable-flight/issues/488)). Judge such legs only on
+  ([#488](https://github.com/wboayue/lapwing/issues/488)). Judge such legs only on
   runs that hold 245 ticks/s while braking: at RealFlight's 120 the shaped legs
   (`GUID_LAT_ACC` 1) overshot 16–36 m, and at 250 stopped within 1.3 m.
 - **Surfaces:** ArduPilot's parameter file reverses none; the probe confirmed each axis at
@@ -204,18 +204,18 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   2.6 m, the lap at 27–32 m and 13–15 m/s, back within 2.6 m. The back transition ended on
   `TRAN_VT_TIMEOUT` still at 6.7 m/s, slowed by drag only.
 - **Plane autotune** (`plane-autotune-realflight --airframe titan-cobra`, Eli Field, calm,
-  `flights/cobra_plane_tune.csv`; [#536](https://github.com/wboayue/stable-flight/issues/536)):
+  `flights/cobra_plane_tune.csv`; [#536](https://github.com/wboayue/lapwing/issues/536)):
   - **Trim airspeed:** at ArduPilot's `TRIM_ARSPD_CM` 12.4 m/s, 10° nose-up steps on the hold's
     fixed thrust bled to 10.0 m/s, under `ARSPD_FBW_MIN` 11, and sank back to 0.56–0.68 of the
     step. `PSTAB_ASPD_TRIM` 14, the scripts' cruise, holds them.
   - **Roll:** all damping (17.6–20.9/s) on weak ailerons (30–35 rad/s²), and a banked Cobra
     rolls further in (roll-in 6.9–8.4/s²), which a large I holds: at a small I its 30° steps
-    hold 2–13% past the target ([#635](https://github.com/wboayue/stable-flight/issues/635)).
+    hold 2–13% past the target ([#635](https://github.com/wboayue/lapwing/issues/635)).
     FF at damping over control (0.61) runs 8°/s rate steps 27% fast, and FF 0.48 runs them
     9% fast, so the design sets FF to end that step within 5%
-    ([#640](https://github.com/wboayue/stable-flight/issues/640)): 0–0.13 at the I the Cobra
+    ([#640](https://github.com/wboayue/lapwing/issues/640)): 0–0.13 at the I the Cobra
     needs (2.51–5.01).
-  - **Spread over runs** ([#768](https://github.com/wboayue/stable-flight/issues/768)): three
+  - **Spread over runs** ([#768](https://github.com/wboayue/lapwing/issues/768)): three
     runs put roll's P and I in three cells (0.482/5.01, 0.482/2.51, 0.29/5.01), with τ
     0.234–0.445 s. Each run's own gains ended 8°/s steps 1.00–1.05 and overshot 30° steps at
     most 0.044, so the spread doesn't reach the steps. The airframe flies each gain's median:
@@ -224,20 +224,20 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
     stopped three pitch verify steps in a row, which failed the stage, so those runs gave no
     pitch gains; a design stage now runs each stopped step again, up to
     `PlaneDesignPlan::max_stalled` (10) in a row
-    ([#777](https://github.com/wboayue/stable-flight/issues/777)). A run without a
+    ([#777](https://github.com/wboayue/lapwing/issues/777)). A run without a
     `complete` line gives no gains.
   - **Pitch:** stiff (53.5–55.2/s²), lightly damped (3.1–4.4/s); I 5.01 every run,
     P 0.29–0.482 (median 0.29). The hand tune's pitch steps reached half the step. Held
     4 s, 10° nose-down steps gained 3.3–3.6 m/s and peaked 0.1–0.5 m/s under the Cobra's
     18 m/s (`PSTAB_ASPD_MAX`); a step started above trim, after a slow host stopped six in a
     row, passed it and ended the run on `AirspeedHigh`
-    ([#536](https://github.com/wboayue/stable-flight/issues/536),
-    [#787](https://github.com/wboayue/stable-flight/issues/787)). So the `--step-test` pitch
+    ([#536](https://github.com/wboayue/lapwing/issues/536),
+    [#787](https://github.com/wboayue/lapwing/issues/787)). So the `--step-test` pitch
     step holds only as long as a dive takes to gain the 4 m/s between `PSTAB_ASPD_TRIM` and
     `PSTAB_ASPD_MAX` on gravity alone: 2.35 s, its peak 0.8–1.1 m/s lower. The table's pitch
     angle row is from 4 s steps. The design's pitch verify steps are cut the same way:
     held 4 s, its nose-down steps peaked 17.46–17.66 m/s, 0.34–0.54 under the maximum
-    ([#799](https://github.com/wboayue/stable-flight/issues/799)).
+    ([#799](https://github.com/wboayue/lapwing/issues/799)).
   - **Accepted costs:** pitch rate steps overshoot 0.07 (0.03 on the #536 set, whose pitch FF
     was 0.18 against the design's 0.25), and 10° pitch steps rise 46 ms slower.
   - **Laps:** on `flights/cobra_transition_lap.csv`, roll tracking RMS falls from 8.7° to 7.2°
@@ -255,7 +255,7 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
 ## Plane altitude and airspeed (total energy control)
 
 Waypoint flight holds altitude and airspeed together
-([#454](https://github.com/wboayue/stable-flight/issues/454)): thrust for the total energy,
+([#454](https://github.com/wboayue/lapwing/issues/454)): thrust for the total energy,
 pitch for its balance. Its knobs are ArduPilot's `TECS_*`, under `PGUID_`:
 
 | Param | Field | Set it to |
@@ -265,11 +265,11 @@ pitch for its balance. Its knobs are ArduPilot's `TECS_*`, under `PGUID_`:
 | `PGUID_ASPD_MIN`, `_MAX` | `plane.tecs.min_airspeed_mps`, … | the stabilizer's `PSTAB_ASPD_MIN`, `_MAX` |
 | `PGUID_TCONST` | `plane.tecs.time_constant_s` | 5 s; the Alia 3 s, for descents in turns |
 | `PGUID_PTCH_DAMP`, `PGUID_THR_DAMP`, `PGUID_INTEG` | … | ArduPilot's 0.3, 0.5, 0.3 |
-| `PGUID_PTCH_INTEG` | `plane.tecs.pitch_integrator_gain` | 0.2: the middle of the 0.1–0.3 that passes the sim suite on every airframe ([#505](https://github.com/wboayue/stable-flight/issues/505)) |
+| `PGUID_PTCH_INTEG` | `plane.tecs.pitch_integrator_gain` | 0.2: the middle of the 0.1–0.3 that passes the sim suite on every airframe ([#505](https://github.com/wboayue/lapwing/issues/505)) |
 | `PGUID_SPDWEIGHT` | `plane.tecs.speed_weight` | 1; toward 0 to hold height before speed, 2 the reverse; the Alia 0.8, against pitch hunting on airspeed |
 | `PGUID_RLL2THR` | `plane.tecs.roll_compensation` | 10; more if turns lose airspeed |
 | `PGUID_HDEM_TC` | `plane.tecs.height_demand_time_constant_s` | ArduPilot's `TECS_HDEM_TCONST`, 3 s; higher for gentler pitch where climbs start and end |
-| `PGUID_KE_HPF_TC` | `plane.tecs.kinetic_rate_high_pass_s` | 1 s; 0.5–2 s passes the sim suite, 3 s or more misses regained altitude in rolls ([#505](https://github.com/wboayue/stable-flight/issues/505)) |
+| `PGUID_KE_HPF_TC` | `plane.tecs.kinetic_rate_high_pass_s` | 1 s; 0.5–2 s passes the sim suite, 3 s or more misses regained altitude in rolls ([#505](https://github.com/wboayue/lapwing/issues/505)) |
 
 The climb and sink set where full and least thrust sit, so measure them: fly a leg at full
 thrust and one at least, or read them off a fitted model (the Alia's
@@ -289,8 +289,8 @@ thrust and one at least, or read them off a fitted model (the Alia's
   into its 100 m descent, the X-Plane Alia peaked at 5.65 m/s on 5 s and pitch I 0.5, and
   5.14–5.24 m/s on 3 s and pitch I 1; either alone left it at 5.40–5.44. The cost is the
   forward transition's handoff, which sinks faster: 3.2 m/s against 2.1
-  ([#547](https://github.com/wboayue/stable-flight/issues/547)). The autotuned pitch I 10
-  peaks at 4.64 m/s ([#694](https://github.com/wboayue/stable-flight/issues/694)).
+  ([#547](https://github.com/wboayue/lapwing/issues/547)). The autotuned pitch I 10
+  peaks at 4.64 m/s ([#694](https://github.com/wboayue/lapwing/issues/694)).
 - **Pitch hunts every 2–2.5 s at a steady speed:** total energy control and the pitch loop
   ring on the simulator's own airspeed motion, with pitch following the airspeed's rate. Lower
   `PGUID_SPDWEIGHT`, so pitch chases airspeed less and thrust takes more of it; it costs a
@@ -301,7 +301,7 @@ thrust and one at least, or read them off a fitted model (the Alia's
   the 0.01–0.09° gap is smaller than those laps' own 0.25° spread, so it doesn't separate. The descent lap sank 4.74 m/s against 4.62. On 0.7 the
   sim Alia's turning descent sinks past the limit. A harder airspeed-rate filter
   (`PGUID_ASPD_RT_TC` 1) changed nothing in X-Plane
-  ([#582](https://github.com/wboayue/stable-flight/issues/582)).
+  ([#582](https://github.com/wboayue/lapwing/issues/582)).
 - **Forward transition times out short of `TRAN_ASPD_MIN`:** the plane guidance already
   pitches for airspeed at the transition's limits (3°, 8° on the ramp), so what's left is
   thrust and time: raise `TRAN_PSH_SLEW`, or `TRAN_TIMEOUT`. The sim Alia reaches its
@@ -364,10 +364,10 @@ pusher reaches only `FWD_THR_GAIN · tan 27°`, so the rule alone can leave it s
 it holds in an 11 m/s headwind but flies upwind at 0.6 m/s instead of 5. 1.8 (0.9 of
 ArduPilot's default 2) gets there but balloons 16 m on an uncapped 100 m leg. 1.08 flies the
 11 m/s leg at 5 m/s and balloons 4 m at most
-([#427](https://github.com/wboayue/stable-flight/issues/427)).
+([#427](https://github.com/wboayue/lapwing/issues/427)).
 
 **Worked example (Titan Cobra in RealFlight):** on an uncapped 100 m copter leg ahead, gain 0
 pitched 31–33° nose down at 19 m/s, lost 3.5–4.7 m and ballooned 6 m braking; gain 1.08 held
 the nose within 7°, lost 0.5 m and ballooned 1.2–1.4 m, at 13 m/s (two runs each,
-[#433](https://github.com/wboayue/stable-flight/issues/433)). PX4's limit is 20 m
+[#433](https://github.com/wboayue/lapwing/issues/433)). PX4's limit is 20 m
 (`VT_QC_T_ALT_LOSS`).

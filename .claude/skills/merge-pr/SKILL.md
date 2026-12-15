@@ -1,6 +1,6 @@
 ---
 name: merge-pr
-description: Merge a stable-flight PR once the maintainer says to merge. Covers confirming CI and verification on the head commit, squash or rebase, and merging the bottom of a PR stack without closing the PRs above it.
+description: Merge a lapwing PR once the maintainer says to merge. Covers confirming CI and verification on the head commit, squash or rebase, and merging the bottom of a PR stack without closing the PRs above it.
 ---
 
 # Merge a PR

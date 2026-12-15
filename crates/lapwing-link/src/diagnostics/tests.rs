@@ -1,0 +1,517 @@
+use core::time::Duration;
+
+use assert2::check;
+use lapwing::commanders::ArmBlocker;
+use lapwing::estimation::{GnssFix, SensorStatus};
+use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
+use lapwing::{TelemetryPublisher, VehicleState};
+
+use super::*;
+use crate::fc::FcLink;
+use crate::loopback::{FailingLink, Loopback};
+use crate::{Downlink, MAX_FRAME_LEN, Message, RecvMessage, SendMessage, Uplink, encode_vec};
+
+fn round_trip<M: Message + Clone + PartialEq + core::fmt::Debug>(msg: &M) -> usize {
+    let mut frame = encode_vec(msg);
+    let len = frame.len();
+    check!(M::decode(&mut frame) == Ok(msg.clone()));
+    len
+}
+
+/// A sensor row at the top of every range.
+fn largest_sensor() -> SensorStatus {
+    SensorStatus {
+        present: true,
+        enabled: true,
+        healthy: true,
+        samples: u32::MAX,
+        unusable: u32::MAX,
+        since_last_ms: Some(u32::MAX),
+        rate_hz: u16::MAX,
+    }
+}
+
+/// A task row at the top of every range.
+fn largest_task(task: TaskId) -> TaskHealth {
+    TaskHealth {
+        task,
+        runs: u32::MAX,
+        target_rate_hz: u16::MAX,
+        rate_hz: f32::MAX,
+        max_run_us: u32::MAX,
+        overruns: u32::MAX,
+        slips: u32::MAX,
+    }
+}
+
+/// The largest report: every row at the top of its range, every list full, every text at its
+/// longest.
+fn largest_report() -> HealthReport {
+    let sensor = largest_sensor();
+    let tasks: [TaskId; MAX_TASKS] = [
+        TaskId::FlightLoop,
+        TaskId::Imu,
+        TaskId::Baro,
+        TaskId::Mag,
+        TaskId::Gnss,
+        TaskId::Usb,
+    ];
+    let buses: [BusId; MAX_BUSES] = [
+        BusId::Spi(u8::MAX),
+        BusId::I2c(u8::MAX),
+        BusId::I2c(u8::MAX),
+        BusId::Uart(u8::MAX),
+        BusId::Uart(u8::MAX),
+        BusId::Uart(u8::MAX),
+    ];
+    HealthReport {
+        uptime_ms: u32::MAX,
+        protocol_version: u8::MAX,
+        firmware_version: FirmwareVersion::try_from("V".repeat(MAX_FIRMWARE_VERSION_LEN).as_str())
+            .expect("fits"),
+        estimator: EstimatorHealth {
+            tilt: true,
+            heading: true,
+            vertical: true,
+            horizontal: true,
+        },
+        arm_blockers: ArmBlocker::ALL.into_iter().collect(),
+        sensors: SensorReport {
+            imu: sensor,
+            baro: sensor,
+            mag: sensor,
+            gnss: sensor,
+            rc: sensor,
+        },
+        tasks: tasks.map(largest_task).into_iter().collect(),
+        buses: buses
+            .map(|bus| BusHealth {
+                bus,
+                transactions: u32::MAX,
+                errors: u32::MAX,
+            })
+            .into_iter()
+            .collect(),
+        link: LinkHealth {
+            frames_in: u32::MAX,
+            decode_errors: u32::MAX,
+            dropped_in: u32::MAX,
+            frames_out: u32::MAX,
+            send_errors: u32::MAX,
+        },
+    }
+}
+
+/// The smallest report: every row at the bottom of its range.
+fn smallest_report() -> HealthReport {
+    let mut report = HealthReport {
+        protocol_version: 0,
+        ..HealthReport::default()
+    };
+    report
+        .tasks
+        .push(TaskHealth {
+            task: TaskId::Link,
+            runs: 0,
+            target_rate_hz: 0,
+            rate_hz: 0.0,
+            max_run_us: 0,
+            overruns: 0,
+            slips: 0,
+        })
+        .expect("room");
+    report
+        .buses
+        .push(BusHealth {
+            bus: BusId::Spi(0),
+            transactions: 0,
+            errors: 0,
+        })
+        .expect("room");
+    report
+}
+
+fn largest_crash_report() -> CrashReport {
+    CrashReport {
+        panic: Some(PanicLocation {
+            file: PanicFile::try_from("F".repeat(MAX_PANIC_FILE_LEN).as_str()).expect("fits"),
+            line: u32::MAX,
+            column: u32::MAX,
+        }),
+        reset_cause: ResetCause::Unknown,
+    }
+}
+
+fn full_raw_sensors() -> RawSensors {
+    RawSensors {
+        mag_ut: Some(Vec3::new(-4_915.2, 4_915.05, 0.15)),
+        specific_force_mps2: Some(Vec3::new(f32::MAX, f32::MIN, -9.806_65)),
+        baro_altitude_m: Some(-1_234.5),
+        // The largest a NAV-PVT can say: every field at its type's end.
+        gnss: Some(GnssSample {
+            fix: GnssFix::Fix3d,
+            latitude_deg: -89.999_999_9,
+            longitude_deg: 179.999_999_9,
+            height_m: i32::MAX as f32 / 1_000.0,
+            velocity_ned_mps: Vec3::new(f32::MAX, f32::MIN, -0.001),
+            horizontal_accuracy_m: u32::MAX as f32 / 1_000.0,
+            vertical_accuracy_m: u32::MAX as f32 / 1_000.0,
+            speed_accuracy_mps: u32::MAX as f32 / 1_000.0,
+            satellites: u8::MAX,
+            age: Duration::from_millis(u64::MAX),
+        }),
+    }
+}
+
+#[test]
+fn every_request_round_trips() {
+    let requests = [
+        DiagnosticsRequest::Health,
+        DiagnosticsRequest::CrashReport,
+        DiagnosticsRequest::RawSensors,
+        DiagnosticsRequest::Reboot {
+            to_bootloader: false,
+        },
+        DiagnosticsRequest::Reboot {
+            to_bootloader: true,
+        },
+    ];
+    for request in requests {
+        round_trip(&Uplink::Diagnostics(request));
+    }
+}
+
+#[test]
+fn every_reply_round_trips() {
+    let mut late_task = largest_task(TaskId::Rc);
+    late_task.rate_hz = f32::INFINITY;
+    let mut odd_rates = smallest_report();
+    odd_rates.tasks[0] = late_task;
+    odd_rates
+        .tasks
+        .push(largest_task(TaskId::Link))
+        .expect("room");
+    let mut replies = vec![
+        DiagnosticsReply::Health(HealthReport::default()),
+        DiagnosticsReply::Health(smallest_report()),
+        DiagnosticsReply::Health(largest_report()),
+        DiagnosticsReply::Health(odd_rates),
+        DiagnosticsReply::CrashReport(None),
+        DiagnosticsReply::CrashReport(Some(largest_crash_report())),
+        DiagnosticsReply::CrashReport(Some(CrashReport {
+            panic: Some(PanicLocation::new("", 0, 0)),
+            reset_cause: ResetCause::Software,
+        })),
+        DiagnosticsReply::Reboot(RebootReply::Accepted),
+        DiagnosticsReply::Reboot(RebootReply::RefusedArmed),
+        DiagnosticsReply::Reboot(RebootReply::Unsupported),
+        DiagnosticsReply::RawSensors(RawSensors::default()),
+        DiagnosticsReply::RawSensors(full_raw_sensors()),
+    ];
+    let causes = [
+        ResetCause::PowerOn,
+        ResetCause::Brownout,
+        ResetCause::Pin,
+        ResetCause::Software,
+        ResetCause::Watchdog,
+        ResetCause::WindowWatchdog,
+        ResetCause::LowPower,
+        ResetCause::Unknown,
+    ];
+    replies.extend(causes.map(|reset_cause| {
+        DiagnosticsReply::CrashReport(Some(CrashReport {
+            panic: None,
+            reset_cause,
+        }))
+    }));
+    for reply in replies {
+        round_trip(&Downlink::Diagnostics(reply));
+    }
+}
+
+#[test]
+fn the_largest_replies_fit_one_frame() {
+    let health = round_trip(&Downlink::Diagnostics(DiagnosticsReply::Health(
+        largest_report(),
+    )));
+    check!(health <= MAX_FRAME_LEN);
+    let crash = round_trip(&Downlink::Diagnostics(DiagnosticsReply::CrashReport(Some(
+        largest_crash_report(),
+    ))));
+    check!(crash <= MAX_FRAME_LEN);
+    let raw = round_trip(&Downlink::Diagnostics(DiagnosticsReply::RawSensors(
+        full_raw_sensors(),
+    )));
+    check!(raw <= MAX_FRAME_LEN);
+}
+
+/// Every reply reads back from JSON, as the bridge serves it, with the arm blockers by name.
+#[test]
+fn every_reply_round_trips_through_json() {
+    let replies = [
+        DiagnosticsReply::Health(largest_report()),
+        DiagnosticsReply::Health(smallest_report()),
+        DiagnosticsReply::CrashReport(Some(largest_crash_report())),
+        DiagnosticsReply::CrashReport(None),
+        DiagnosticsReply::Reboot(RebootReply::Unsupported),
+        DiagnosticsReply::RawSensors(full_raw_sensors()),
+        DiagnosticsReply::RawSensors(RawSensors::default()),
+    ];
+    for reply in replies {
+        let json = serde_json::to_string(&reply).expect("serializes");
+        let read: DiagnosticsReply = serde_json::from_str(&json).expect("deserializes");
+        check!(read == reply, "{json}");
+    }
+}
+
+/// JSON lists the blockers by name; postcard keeps the bits a derive wrote (one varint byte),
+/// so the wire is unchanged.
+#[test]
+fn arm_blockers_read_as_names_in_json_and_bits_on_the_wire() {
+    // (case, blockers, JSON, postcard bytes)
+    let cases: [(&str, &[ArmBlocker], &str, &[u8]); 3] = [
+        ("none", &[], "[]", &[0]),
+        (
+            "tilt",
+            &[ArmBlocker::EstimatorTilt],
+            r#"["EstimatorTilt"]"#,
+            &[1],
+        ),
+        (
+            "every one",
+            &ArmBlocker::ALL,
+            r#"["EstimatorTilt","EstimatorHeading","EstimatorVertical","EstimatorHorizontal"]"#,
+            &[0b1111],
+        ),
+    ];
+    for (case, list, json, wire) in cases {
+        let blockers: ArmBlockers = list.iter().copied().collect();
+        check!(
+            serde_json::to_string(&blockers).expect("serializes") == json,
+            "{case}"
+        );
+        let read: ArmBlockers = serde_json::from_str(json).expect("deserializes");
+        check!(read == blockers, "{case}");
+
+        let mut buf = [0u8; 4];
+        let bytes = postcard::to_slice(&blockers, &mut buf).expect("encodes");
+        check!(&bytes[..] == wire, "{case}");
+        check!(
+            postcard::from_bytes::<ArmBlockers>(wire) == Ok(blockers),
+            "{case}"
+        );
+    }
+    check!(serde_json::from_str::<ArmBlockers>(r#"["Unknown"]"#).is_err());
+    let not_a_list = serde_json::from_str::<ArmBlockers>("3").expect_err("a number");
+    check!(not_a_list.to_string().contains("a list of arm blockers"));
+}
+
+#[test]
+fn a_new_report_speaks_this_protocol_and_knows_nothing() {
+    let report = HealthReport::default();
+    check!(report.protocol_version == PROTOCOL_VERSION);
+    check!(report.estimator == EstimatorHealth::default());
+    check!(report.arm_blockers.is_empty());
+    check!(report.tasks.is_empty());
+    check!(report.buses.is_empty());
+}
+
+#[test]
+fn a_panic_keeps_the_end_of_its_path() {
+    let long_ascii = format!("{}main.rs", "a/".repeat(40));
+    // A path whose cut would land inside the two-byte 'é': the cut moves past it.
+    let accented = format!("{}é{}", "b".repeat(10), "c".repeat(MAX_PANIC_FILE_LEN - 1));
+    // (what, path, kept)
+    let rows = [
+        (
+            "short",
+            "src/main.rs".to_string(),
+            "src/main.rs".to_string(),
+        ),
+        ("empty", String::new(), String::new()),
+        (
+            "exactly the limit",
+            "d".repeat(MAX_PANIC_FILE_LEN),
+            "d".repeat(MAX_PANIC_FILE_LEN),
+        ),
+        (
+            "long",
+            long_ascii.clone(),
+            long_ascii[long_ascii.len() - MAX_PANIC_FILE_LEN..].to_string(),
+        ),
+        (
+            "cut inside a character",
+            accented,
+            "c".repeat(MAX_PANIC_FILE_LEN - 1),
+        ),
+    ];
+    for (what, path, kept) in rows {
+        let location = PanicLocation::new(&path, 12, 5);
+        check!(location.file.as_str() == kept, "{what}");
+        check!((location.line, location.column) == (12, 5), "{what}");
+    }
+}
+
+#[test]
+fn a_panic_location_comes_from_the_panic() {
+    let here = Location::caller();
+    let location = PanicLocation::from(here);
+    check!(location.file.as_str() == here.file());
+    check!(location.line == here.line());
+    check!(location.column == here.column());
+}
+
+#[test]
+fn link_health_carries_the_counts_saturating() {
+    let received = RouteStats {
+        frames: 7,
+        decode_errors: 2,
+        dropped: 1,
+    };
+    let link = LinkHealth::new(received, 40, 3);
+    check!(
+        link == LinkHealth {
+            frames_in: 7,
+            decode_errors: 2,
+            dropped_in: 1,
+            frames_out: 40,
+            send_errors: 3,
+        }
+    );
+    let huge = RouteStats {
+        frames: usize::MAX,
+        decode_errors: usize::MAX,
+        dropped: usize::MAX,
+    };
+    let link = LinkHealth::new(huge, u32::MAX, u32::MAX);
+    check!(link.frames_in == u32::MAX);
+    check!(link.decode_errors == u32::MAX);
+    check!(link.dropped_in == u32::MAX);
+}
+
+/// A request crosses the link to the host, and the host's reply comes back on the publisher's
+/// next tick, as `FcLink` wires them.
+#[test]
+fn a_request_reaches_the_host_and_its_reply_the_companion() {
+    let loopback = Loopback::<16>::new();
+    let (mut companion, fc_end) = loopback.split();
+    let (rx, tx) = fc_end.into_halves();
+    let mut link = FcLink::<16, 8>::new();
+    let (mut poller, mut publisher) = link.wire(rx, tx);
+    let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
+    let mut buf = [0u8; MAX_FRAME_LEN];
+
+    let requests = [
+        DiagnosticsRequest::Health,
+        DiagnosticsRequest::Reboot {
+            to_bootloader: true,
+        },
+    ];
+    for request in requests {
+        companion
+            .send_message(&Uplink::Diagnostics(request), &mut buf)
+            .expect("sent");
+    }
+    poller.poll(&mut stabilizer).expect("polled");
+    check!(poller.diagnostics_request() == Some(requests[0]));
+    check!(poller.diagnostics_request() == Some(requests[1]));
+    check!(poller.diagnostics_request() == None);
+    check!(poller.received().frames == 2);
+
+    let health = DiagnosticsReply::Health(largest_report());
+    let refused = DiagnosticsReply::Reboot(RebootReply::RefusedArmed);
+    check!(poller.reply_diagnostics(health.clone()));
+    check!(poller.reply_diagnostics(refused.clone()));
+
+    let (command, state) = (Default::default(), VehicleState::default());
+    let setpoint = lapwing::Setpoint::Attitude(Default::default());
+    let (control, actuators) = (Default::default(), Default::default());
+    let record = lapwing::TelemetryRecord {
+        tick: 0,
+        time: Duration::ZERO,
+        dt: Duration::from_millis(4),
+        elapsed: Duration::from_millis(4),
+        armed: false,
+        command: &command,
+        setpoint: &setpoint,
+        state: &state,
+        control: &control,
+        actuators: &actuators,
+        saturation: Default::default(),
+        failsafe: None,
+        flight_mode: Default::default(),
+        wind: None,
+        landed: None,
+    };
+    publisher.publish(&record);
+    let replies: Vec<_> = core::iter::from_fn(|| {
+        companion
+            .recv_message::<Downlink>(&mut buf)
+            .expect("received")
+    })
+    .filter_map(|msg| match msg {
+        Downlink::Diagnostics(reply) => Some(reply),
+        _ => None,
+    })
+    .collect();
+    check!(replies == [health, refused]);
+}
+
+#[test]
+fn replies_past_a_full_queue_are_dropped() {
+    let loopback = Loopback::<16>::new();
+    let (_companion, fc_end) = loopback.split();
+    let (rx, tx) = fc_end.into_halves();
+    let mut link = FcLink::<16, 8>::new();
+    let (mut poller, _publisher) = link.wire(rx, tx);
+    let reply = DiagnosticsReply::CrashReport(None);
+    // The queue holds one fewer than its size of 4.
+    let queued: Vec<_> = (0..4)
+        .map(|_| poller.reply_diagnostics(reply.clone()))
+        .collect();
+    check!(queued == [true, true, true, false]);
+}
+
+#[test]
+fn received_sums_every_poll_and_skips_a_failed_one() {
+    let loopback = Loopback::<16>::new();
+    let (mut companion, fc_end) = loopback.split();
+    let (rx, tx) = fc_end.into_halves();
+    let mut link = FcLink::<16, 8>::new();
+    let (mut poller, _publisher) = link.wire(rx, tx);
+    let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
+    let mut buf = [0u8; MAX_FRAME_LEN];
+
+    for _ in 0..2 {
+        companion
+            .send_message(&Uplink::Diagnostics(DiagnosticsRequest::Health), &mut buf)
+            .expect("sent");
+        poller.poll(&mut stabilizer).expect("polled");
+    }
+    check!(poller.received().frames == 2);
+
+    let mut link = FcLink::<16, 8>::new();
+    let (mut poller, _publisher) = link.wire(FailingLink, FailingLink);
+    check!(poller.poll(&mut stabilizer).is_err());
+    check!(poller.received() == RouteStats::default());
+}
+
+#[test]
+fn firmware_version_from_keeps_what_fits() {
+    // (case, text, kept)
+    let cases = [
+        ("unknown", "unknown", "unknown"),
+        ("empty", "", ""),
+        ("clean", "0123456789", "0123456789"),
+        ("exactly full", "0123456789abcdef", "0123456789abcdef"),
+        ("dirty", "0123456789-dirty.0a1b2c3d", "0123456789-dirty"),
+        (
+            "cut inside a character",
+            "0123456789abcdeé",
+            "0123456789abcde",
+        ),
+    ];
+    for (case, text, kept) in cases {
+        check!(firmware_version_from(text).as_str() == kept, "{case}");
+    }
+}

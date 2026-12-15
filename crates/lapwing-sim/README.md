@@ -1,0 +1,314 @@
+# lapwing-sim
+
+A deterministic rigid-body multirotor, airplane, tailsitter, and quadplane simulator for closed-loop
+tests of the Lapwing pipeline in `cargo test` and CI. Unpublished, `no_std`, fixed-size math only.
+
+The goal is plausible, repeatable dynamics, not fidelity:
+[RealFlight](../lapwing-sitl-realflight) covers realism. The rationale is in
+[`docs/architecture/simulators.md`](../../docs/architecture/simulators.md#in-repo-simulator).
+
+## Usage
+
+`SimCopter`, `SimPlane`, `SimTailsitter`, and `SimQuadPlane` are `StateSource` + `Actuator`, so a `FlightLoop` flies them like
+any backend. `airframes::quad_x()` pairs a model with the mixer and configs that fly it:
+
+```rust
+use std::time::Duration;
+use lapwing::guidance::copter::CopterGuidance;
+use lapwing::stabilizers::copter::CopterStabilizer;
+use lapwing::testing::{ConstantCommander, RecordingTelemetry};
+use lapwing::FlightLoop;
+use lapwing_sim::{SimCopter, Wind, airframes};
+
+let airframe = airframes::quad_x();
+let vehicle = SimCopter::new(airframe.model, &airframe.mixer)?.with_wind(Wind::default());
+let mut flight_loop = FlightLoop::new(
+    ConstantCommander::default(),
+    vehicle,
+    CopterGuidance::new(airframe.guidance),
+    CopterStabilizer::new(airframe.stabilizer),
+    airframe.mixer,
+    RecordingTelemetry::<64>::new(),
+);
+flight_loop.prime();
+flight_loop.step(Duration::from_millis(4));
+```
+
+`airframes::plane()` does the same for `SimPlane` with `PlaneGuidance` and `PlaneStabilizer`,
+plus a `Start` in level flight (`SimPlane::with_start`); it doesn't take off from the ground.
+`airframes::tailsitter()` pairs `SimTailsitter` with `TailsitterGuidance` and
+`TailsitterStabilizer`; it starts resting on its tail and takes off nose up.
+`airframes::explora()` is the same layout sized as the RealFlight eXplora, for tuning its
+plane side before RealFlight.
+`airframes::quadplane()` pairs `SimQuadPlane` with `QuadPlaneGuidance`, `QuadPlaneStabilizer`,
+and `TableMixer::quadplane()`; it starts on its gear and takes off on its lift rotors, or in
+cruise from its `start` (`SimQuadPlane::with_start`).
+
+```bash
+cargo test -p lapwing-sim   # unit tests, conformance, and the closed-loop flights below (~30 s)
+```
+
+## Closed-loop tests
+
+Each file in `tests/` flies the full pipeline on `airframes::quad_x()` unless noted (`plane_*`
+on `airframes::plane()`, `tailsitter_*` on `airframes::tailsitter()`, `quadplane_*` on
+`airframes::quadplane()`, `alia` on `airframes::alia250_hover()`); wiring and the copter and plane
+step-response specs are in `tests/common`:
+
+| Test | Asserts |
+|---|---|
+| `hover` | Altitude, position, and heading hold in calm air; on the waypoint in steady wind; return after a gust; a hold over the start completes at its altitude; QuadCopterX's yaw (`quad_x` at twice the yaw inertia, under its yaw trim) turns 30° either way within RealFlight's overshoot and settle plus a margin (#383) |
+| `step_response` | Every loop (roll/pitch/yaw rate, roll/pitch angle, heading), both ways, against ArduPilot's and PX4's autotune targets: overshoot ≤ 5%, rate bounce-back ≤ 10%, rate rise ≤ 0.14 s (yaw 0.2 s), settled, clipping within the step plan's allowance. `heavy_quad` and `racer` meet the same targets on their tuned loops (roll/pitch rate and angle) |
+| `waypoint` | A square route: each leg near its line and altitude at cruise speed; holds the last corner |
+| `land` | Climb, land on a waypoint (one leg out, or over the start), disarm, rest on the ground |
+| `failsafe` | Over the link (`FcLink` + loopback): silence hands over to `HoldCommander` within the timeout, which holds in place armed; the link takes back over after recovery |
+| `saturation` | Each limit (tilt caps, altitude thrust, moments, mixer collective, mixer near idle) sets its `Saturation` flags, and a hover sets none |
+| `autotune` | `StagePlan::copter_design_search` from low, a little high (×1.5), and far too high (×3, steps clip) rate gains tunes every stage to gains that agree within 25%; a design that rings goes back to its start; under a 0.40 yaw trim (QuadCopterX's), the yaw rate search tunes every airframe from core's defaults and from a start with I as high as P (0.6, 0.6) to gains that agree within 25%, and QuadCopterX's yaw (`quad_x` at twice the yaw inertia) from its own gains too, the mixer never clipping, its steps rising and settling within the 1 s yaw step test and meeting the spec on their pair means; from core's defaults, every airframe's roll rate loop rises within 25% of the fastest P/D pair that meets the spec (`racer` at its 75 Hz gyro low-pass) |
+| `robustness` | `StagePlan::copter_design_search` on every airframe × perturbation set (clean, 10 and 25 ms delay, gyro noise with a 90 Hz tone, CG offset, weak motor, 10 ms delay with the noise, all combined) × start (core's default gains; ×3 the airframe's rate gains): every roll and pitch loop designed, yaw rate searched, then each roll and pitch loop tuned by a search from its design, the result (yaw rate included) meets the `step_response` targets on that same plant, within a simulated-time budget. Clean and 10 ms rows pass, as do 25 ms rows but `racer`'s from the high start, whose ×3 start breaches the rate envelope in the first fit; every CG offset and weak-motor row; every noise, delay-noise, and combined row, the noise rows also on noise seeds 2–5. The noise rows fly a gyro notch at the tone, and under noise each step is judged on the mean of 4; on a plant with a trim (CG offset, weak motor), each step starts after a 30 s hover, by when the rate I holds the trim. |
+| `autotune_methods` | `#[ignore]`d sweeps behind the design search's loop shaping (`docs/architecture/autotune-design-search.md`) ([#312](https://github.com/wboayue/lapwing/issues/312)): the design search's time per stage, the fastest-rising rate P/D pair that meets the spec against the design search's ([#531](https://github.com/wboayue/lapwing/issues/531)), rate-axis identification with pole-placement and loop-shaping designs, and ArduPilot's QuikTune ramp, each held to the `step_response` spec on its plant; tables only, no asserts |
+| `identify` | `IdentifyProbe` through `CopterStabilizer` on roll and pitch, every copter airframe × clean, 10 ms, and 25 ms delay × low and ×3 start: fits a delay of 1, 3, and 6–7 ticks, and each model's motor lag (`motor_time_constant_s`) within 5% ([#516](https://github.com/wboayue/lapwing/issues/516)); with the physics 12% ahead of the ticks, the designed rate P is no higher and at most 15% lower ([#524](https://github.com/wboayue/lapwing/issues/524)) |
+| `plane_level` | The line north at 100 m and 15 m/s in calm air, a 5 m/s headwind, and a 5 m/s crosswind: altitude within ±1 m and airspeed within ±1 m/s (ArduPilot's autotest bands) for 30 s after settling, on the line |
+| `plane_step` | Roll ±30° and pitch ±10° steps in absolute attitude mode from level flight: rise within PX4's 2.2 × the attitude time constant (`FW_R_TC`, `FW_P_TC`), overshoot within the copter spec's 5%, settled in 4 s, surfaces unclipped past the copter angle steps' allowance |
+| `plane_route` | A leg climbing 200 m in 200 m, steeper than the airplane climbs: within 60 m of its waypoint (measured 52 m + margin) until within 10 m of its altitude (PX4's `NAV_FW_ALT_RAD`), then on to the route's end (#451) |
+| `plane_turn` | A loiter by guidance and a held 30° and 45° bank: sideslip within 2.5° (measured + margin); the loiter also within 5 m of its circle and ±1 m of its altitude (ArduPilot's band) |
+| `plane_stall` | A zoom at zero throttle on a held pitch-up rate, wings level and rolling, until past the stall: every state finite, body rates bounded, flying again within 2 s of the entry's end, at most 60 m lost (wings level, the held pitch-up carries the tail slide over the back), off the ground (measured + margin) |
+| `maneuver` | A `ManeuverRunner` from the line on `airframes::plane()` and the plane sides of the tailsitter and `explora()`: a 90 and 180°/s roll both ways turns a full turn before its timeout holding its height (the plane and tailsitter lose at most 4.3 and 3.4 m and climb at most 2.5 m; the eXplora at most 5.8 m and 3.5 m, held to RealFlight's 5.1–5.2 m loss at 90°/s, [#619](https://github.com/wboayue/lapwing/issues/619)); a 10 m and 25 m loop spans its radius within 5% and ends within 0.5 m of its entry height (the eXplora within 8% and 3.0 m, held to RealFlight's 5.8% and 2.2 m, [#630](https://github.com/wboayue/lapwing/issues/630)); a 1 rad/s roll and pitch doublet's first half peaks as a held step does at cruise thrust and settles by its pause's end; each recovers within 2 s and flies the line again; the eXplora's 60°/s doublets peak within 1.3× of the command; centered rate sticks hold the pitch of level flight within 0.5° over 10 s (the eXplora losing airspeed within 35% of RealFlight's 31 m/s per unit of thrust setpoint stepped down into them, [#651](https://github.com/wboayue/lapwing/issues/651), and drifting within 1.4° per m/s it loses, 3.9× RealFlight's 0.36°, [#642](https://github.com/wboayue/lapwing/issues/642)) |
+| `hover_legs` | Hover legs on `tailsitter()` and `explora()`, belly first and along the span at 1.5 and 3 m/s and through a 1.5 m/s span wind, stop on their waypoint: overshoot within 0.5 m, settled within 0.2 m in 35 s (measured + margin; main overshot 1.0–2.5 m, [#609](https://github.com/wboayue/lapwing/issues/609)) |
+| `tailsitter_hover` | Takes off from its tail and holds a nose-up hover: within the copter's calm-air bands; near the waypoint in a steady 3 m/s wind on the belly or along the span, and a 5 m/s one with 4 m/s along the span; back after a 5 m/s gust either way; turning a 3 m/s wind from the belly onto the span at 60°/s within 3 m (half RealFlight's 6 m, [#417](https://github.com/wboayue/lapwing/issues/417)); 10 and 20 m hover legs along the span, then their ends held within the calm-air bands (measured + margin) |
+| `tailsitter_transition` | Against PX4's VTOL limits (`vtol_att_control_params.yaml`), calm air: from a hover at 30 m, forward to plane flight within 15 s (`VT_TRANS_TIMEOUT`), then the line held within `plane_level`'s bands; back to a hover ahead on the line within 10 s (`VT_B_TRANS_DUR`), then held within the copter's calm-air bands; a forward transition ended by a `Copter` request, the timeout (`TransitionTimeout`), or an 8 m/s span gust past a 5° roll limit (`RollError`); `Plane` requested below `min_height_m` refused (`BelowMinAltitude`) until it climbs past. Each loses at most 20 m (`VT_QC_T_ALT_LOSS`, until 5 s after). The back transition climbs at most 10.5 m (measured 9.5 m), hands over not sinking past the sink guard's limit, and keeps thrust above zero until 5 s after the handover; ramps at thrust 0.3 and 0.5, which stall nose-high, still hand over within those limits on the sink guard ([#343](https://github.com/wboayue/lapwing/issues/343)). A fast ramp that arrives climbing keeps the hover's integrals through the handoff ([#326](https://github.com/wboayue/lapwing/issues/326)). A forward transition ended by the timeout or the roll limit hovers where the hover took over, within the calm-air bands after 35 s ([#453](https://github.com/wboayue/lapwing/issues/453)); a plane leg sinking through a 20 m `plane_min_height_m` falls back to a hover at most 5 m below it (measured 3.3 m at a 4.6 m/s sink), then holds there ([#450](https://github.com/wboayue/lapwing/issues/450)) |
+| `estimation` | The copter on `ComplementaryFilter`'s estimate instead of the true state, from synthesized sensors (`Sensed`; [#241](https://github.com/wboayue/lapwing/issues/241), [#79](https://github.com/wboayue/lapwing/issues/79)): altitude hold through half-stick pushes and a turn, within measured bands on tilt, heading, height, and drift, from noise-free sensors, noisy ones, and noisy ones with the physics 12% ahead of the ticks; a waypoint with no horizontal position to fly by is hovered level at its altitude; a link lost in a hover or a full climb, with motors 10% weak, as tuned, and 10% strong, holds the height for 30 s (measured + margin, [#715](https://github.com/wboayue/lapwing/issues/715)) |
+| `explora` | `explora()`'s hover in its nose-up view, with RealFlight's exchange delay and gyro noise: the hand tune's and RealFlight's autotuned gains' step tests end within 0.1 of RealFlight's finals and rise within a factor of 2 of its times, and `StagePlan::copter_design_search` from the hand tune runs every stage, designs within 25% of RealFlight's gains ([#539](https://github.com/wboayue/lapwing/issues/539)), and ends on gains that meet the step spec on every loop but yaw rate, which settles short as RealFlight's tuned yaw rate does ([#587](https://github.com/wboayue/lapwing/issues/587), [#619](https://github.com/wboayue/lapwing/issues/619)); hover descents 60 → 20 m hold the nose (view pitch sd ≤ 1°, RealFlight 0.4–0.9°) on the autotuned gains at 1.5 and 3 m/s and on a soft pitch tune at 1.5, and swing it within a third of RealFlight's sd on the soft tune at 2.5 and 3 m/s (6.2°, 8.4°: `docs/findings/explora-descent-swing.md`, [#647](https://github.com/wboayue/lapwing/issues/647)) |
+| `quadplane_hover` | Takes off from its gear on the lift rotors and holds a hover within the copter's calm-air bands, the pusher stopped |
+| `quadplane_transition` | Against PX4's VTOL limits, as `tailsitter_transition`, calm air: from a hover at 30 m, forward to plane flight within 15 s (measured 8.2 s), then the line held within `plane_level`'s bands; back to a hover where it stops within 10 s (measured 5.7 s), then held within the copter's calm-air bands, and so are hover points 120 m ahead of and behind it, flown to after the handover; a pusher too weak for the airspeed gate times out (`TransitionTimeout`) and hovers where it did within the calm-air bands, `Plane` still asked for toward a waypoint 100 km off ([#453](https://github.com/wboayue/lapwing/issues/453)); the link going silent mid-transition hands over to `HoldCommander`, back on the lift rotors, which holds where it engaged. Each loses at most 20 m (`VT_QC_T_ALT_LOSS`, until 5 s after). A plane leg sinking through a 20 m `plane_min_height_m` falls back to a hover (`BelowPlaneMinAltitude`) at most 5 m below it (measured 0.7 m at a 3.5 m/s sink), then holds where the hover took over ([#450](https://github.com/wboayue/lapwing/issues/450)). On `alia250()`: the back transition from 45 m/s ends on speed (5.2 m/s at most) before its 28 s timeout, the nose up to slow it, climbing at most 7 m (measured 21.2 s, 4.9 m, [#496](https://github.com/wboayue/lapwing/issues/496)); a dive through a 20 m floor at 53 m/s and 6.2 m/s of sink falls back at most 5 m below it on full lift (measured 2.4 m, [#493](https://github.com/wboayue/lapwing/issues/493)) and hands over on speed |
+| `quadplane_waypoints` | Copter legs on the lift rotors from a hover at 30 m, each within PX4's 20 m altitude loss (`VT_QC_T_ALT_LOSS`) and then held within the copter's calm-air position and altitude bands: in calm air 100 m ahead, behind, and to the side, uncapped and at ArduPilot's 5 m/s `Q_WP_SPD`; in an 11 m/s headwind a takeoff and hold, and legs upwind and downwind at 5 m/s ([#427](https://github.com/wboayue/lapwing/issues/427)) |
+| `alia` | The Alia 250, a full-size multirotor, on the autotune plan scaled to it (`tests/common/large.rs`: 0.2 rad/s rate and 5° angle steps, a 30 s settle): every stage `Tuned` from rate P 1 and 3 to the airframe's gains within 25%, and on the design search scaled to it (rate D 0) every loop `Designed`, then tuned or kept, to the same gains ([#572](https://github.com/wboayue/lapwing/issues/572)); every loop's steps (yaw rate 0.2 rad/s, heading 29°) within the step spec's overshoot, bounce-back, settling, and clipping bands (PX4's rise time aside: the motors alone lag 0.17 s); the calm-air hover bands; back after `hover`'s gust (measured + margin) |
+| `alia_plane` | `alia250()` in plane flight from 300 m at 45 m/s: level flight within ±5 m and 1.5 m/s of climb rate for 2 minutes, and a climb asked for at 40 m/s that the pitch limit can't make alone climbing at least 1 m/s on full thrust ([#454](https://github.com/wboayue/lapwing/issues/454)); PX4's attitude step spec on 20° roll and 5° pitch steps (roll's overshoot measured, [#458](https://github.com/wboayue/lapwing/issues/458)); ±30 m altitude steps and a turn entry within measured bands; entering plane flight from a forward transition within PX4's 20 m (`VT_QC_T_ALT_LOSS`), and within 30 m at 1.5× the pitch rate P and 2× the TECS damping ([#392](https://github.com/wboayue/lapwing/issues/392)) |
+| `determinism` | A windy, gusty route twice gives bit-identical states, clean and with every perturbation on (one seed); the airplane's line, the tailsitter's takeoff, transition to plane flight, and back, and the quadplane's takeoff to a hover through the same wind too |
+
+## Timing
+
+Lockstep, no wall clock. `actuate` stores the actuator commands; `state(dt)` integrates them
+over `dt` in steps of at most the model's `max_step_s` and returns the result, so tick *n* sees tick *n − 1*'s
+command, plus `Perturbations::actuator_delay_s` when set. The priming call (`dt` zero) returns
+the current state without stepping. State is exact (no estimator) apart from the gyro noise
+below, and the same inputs and seed give the same flight bit for bit.
+
+## Model
+
+Shared by every vehicle:
+
+| Part | Model |
+|---|---|
+| Rigid body | NED world, FRD body; mass, diagonal inertia, gravity; Euler's equations with the gyroscopic term; semi-implicit Euler, steps of at most `max_step_s` (1 ms for every airframe) |
+| Wind | Steady wind plus an optional "1 − cos" `Gust`, a function of simulated time only |
+| Ground | Plane at altitude 0. Contact stops sinking; resting (thrust and lift below weight) holds the body level (a tailsitter nose up on its tail), heading kept, stops rotation, and applies Coulomb friction |
+
+`SimCopter` (`MultirotorModel`):
+
+| Part | Model |
+|---|---|
+| Motors | First-order lag on each command; thrust `max_thrust_n · command^thrust_exponent` (2 when the command sets prop speed, 2/3 when it sets motor power); yaw drag torque ∝ thrust |
+| Geometry | From the mixer's rows: a roll or pitch factor of 1 acts at `moment_arm_m`, a yaw factor of ±1 gives `yaw_torque_per_thrust_m`, so torques always match what the mixer expects. Motor-only mixers (servo rows are rejected) |
+| Aerodynamics | Linear drag on the velocity through the air; linear rotational damping |
+
+`SimPlane` (`FixedWingModel`, `AeroCoefficients`):
+
+| Part | Model |
+|---|---|
+| Aerodynamics | Stability derivatives (Beard and McLain, *Small Unmanned Aircraft*, ch. 4) on the air-relative velocity: lift, drag, and the pitch moment on the air in the plane of symmetry alone (air along the span lifts and drags nothing, as Gazebo's `LiftDragPlugin`), lift linear in α, blended by a sigmoid at the stall into a flat plate's, so it falls off past it; parasitic plus induced drag, blended the same way into a flat plate's `2·sin²α`; side force from sideslip and rudder; roll, pitch (static stability on `sin α`), and yaw moments from α, β, the body rates (damping), and the surfaces; per airframe, the zero-α pitch moment leaves dynamic pressure either side of a knee airspeed, down to a floor (`explora()`'s, fitted on RealFlight's trim at 14 and 18 m/s and its centered-sticks drift below 14). Past the stall, per airframe: the pitch moment blends into a flat plate's (its normal force at a center of pressure moving from mid-chord broadside to the three-quarter chord reversed), and the surfaces lose the free stream, working in the prop wash alone (the tailsitters'). Bounded at any α, broadside and backward included |
+| Surfaces | First-order lag on each servo; the mixer's servo rows say which of the aileron, elevator, and rudder axes each moves (an axis's deflection is the servos' least-squares fit to the row factors, so elevons work too), times `max_deflection_rad` |
+| Prop | The motor rows, after `motor_delay_s` (a prop slow to spin up; 0 but on the eXplora) and through the motor lag, thrust `max_thrust_n · command²` along body `x`; no torque, no falloff with airspeed |
+
+`SimTailsitter` (`TailsitterModel`: a `FixedWingModel` plus the motors and their wash) is
+`SimPlane`'s physics with:
+
+| Part | Model |
+|---|---|
+| Motors | Each motor's thrust along body `x`; a mixer yaw factor of ±1 acts at `motor_arm_m` from the centerline (differential thrust); `max_thrust_n` per motor |
+| Prop wash | `PropWash`: actuator-disc momentum theory along the thrust axis, `surface_fraction` of it over the surfaces, so the elevons work in a hover. Nose first, the far wake's `thrust / disc area` of added dynamic pressure; sinking tail first, the static jet less the sink, `sink_loss` times momentum theory's loss (`explora()` 1.4, fitted on RealFlight's descents), so the elevons lose authority as it sinks (no vortex-ring flow: RealFlight's eXplora shows no thrust lost sinking at 3 m/s). The jet damps the wing's turn rates over the span it covers, `damping_fraction` of the wing's damping (`span_damping_share`: strip theory), the only damping in a hover. The wash pitches the wing on its own, `pitch_moment` of its pressure over the surfaces, and `stall_pitch_moment` more past the stall nose first as the free stream takes over (`explora()`: fitted on RealFlight's hover trim and back ramps) |
+| Frame | Airplane FRD body: hovering nose up is 90° of pitch, level in `View::tailsitter`; it rests on its tail |
+
+`SimQuadPlane` (`QuadPlaneModel`: a `FixedWingModel` plus `LiftRotors`; the pusher is the mixer's one `MixRow::pusher` row) is
+`SimPlane`'s physics with:
+
+| Part | Model |
+|---|---|
+| Lift rotors | `SimCopter`'s motors along body `−z`: lag, `max_thrust_n · command²`, roll, pitch, and yaw torque from the mixer's motor rows (all but the pusher) |
+| Pusher | The mixer's `MixRow::pusher` row (exactly one, else `ModelError::PusherCount`): `SimPlane`'s prop along body `x` (the `FixedWingModel`'s thrust and lag) |
+| Lift-rotor drag | In-plane H-force: linear drag on the air's velocity in the body `x`–`y` plane, `drag_n_per_mps` at full lift thrust, scaled by the thrust, so none with the rotors stopped. Booms and stopped rotors are in the wing's `c_drag_0` |
+| Frame | Airplane FRD body, which is also the hover's: it hovers level and rests level on its gear |
+
+`Perturbations` (`with_perturbations` on any vehicle, all off by default) bring the things that
+most often break a tune on hardware. Each is a range to sweep, so a method that passes on them
+isn't fitted to one clean plant:
+
+| Perturbation | Model |
+|---|---|
+| `actuator_delay_s` | Motor and servo commands applied this long after `actuate`, to the integration step; up to `MAX_ACTUATOR_DELAY_S` (50 ms) |
+| `gyro` | Gaussian white noise at `rms_radps` per axis from a seeded generator, plus an optional `Vibration` tone, on the reported body rates only. Sampled at the tick, so a tone above half the loop rate aliases |
+| `disturbance_moment_nm` | A constant FRD body moment (CG offset) |
+| `motor_thrust_scale` | Each motor's thrust as a fraction of the model's (mismatch); its yaw torque follows |
+| `time_scale` | Simulated seconds per second of each `state` call's `dt`: above 1, a host that ticks slower than the loop's rate while every tick passes the nominal `dt` (RealFlight at about 223 Hz under 250 Hz: 1.12) |
+
+Airframes span the plausible range of multirotors, so a method checked on all of them isn't
+fitted to one. Each is an X quad with the hover thrust derived from the model and roll and pitch
+gains from the sim autotune. `quad_x`, `heavy_quad`, and `racer` fly the thrust curve that
+linearizes their quadratic motors, and core's guidance defaults but for 4× core's altitude gains
+(RealFlight's QuadCopterX's, #360). `alia250_hover` flies a curve of 1.5 against its motors'
+command^(2/3), on core's altitude gains.
+
+| Airframe | Mass | Motor to motor | Thrust-to-weight | Motor lag | Source |
+|---|---|---|---|---|---|
+| `quad_x()` | 1 kg | 250 mm | 2.4 | 30 ms | Plausible 5-inch with a camera; yaw and heading hand-tuned on the step responses |
+| `heavy_quad()` | 3 kg | 350 mm | 2 | 50 ms | Mass and diagonal from ArduPilot SITL's default frame; yaw and heading `quad_x`'s |
+| `racer()` | 0.8 kg | 250 mm | 8 | 15 ms | Mass and diagonal from ArduPilot SITL's freestyle model; yaw and heading `quad_x`'s |
+| `alia250_hover()` | 2,857 kg | 5.2 m × 6.1 m | 1.34 | 170 ms | X-Plane's Alia 250 (`.acf`, `engine-sweep-xplane`); yaw and heading hand-tuned on its yaw steps; not in `all()` (below) |
+
+`heavy_quad` and `racer` take ArduPilot's ring inertia (half the mass on the motor ring); their
+thrust-to-weight and motor lag are chosen to span the range (sources in `airframes` rustdoc).
+
+`plane()` is ArduPilot SITL's default airplane (2 kg, 1.88 m span, 0.45 m² wing, its
+coefficients and ±20° surfaces) on `TableMixer::plane()`, with the Aerosonde's inertia scaled
+to it, ArduPilot SITL's default servo lag (0.14 s), and a prop of static thrust-to-weight 1.2.
+It flies core's plane stabilizer and guidance defaults at a 15 m/s trim airspeed, except
+for what the model gives: each rate loop's feedforward from its rate damping and the cruise
+thrust from its level-flight drag; pitch rate I is tuned to the plane step spec (sources in
+`airframes` rustdoc).
+
+`quadplane()` is ArduPilot SITL's quadplane (`plane()`'s wing and aerodynamics with an X quad,
+4.5 kg, lift rotors 350 mm apart across the diagonal) on `TableMixer::quadplane()`: lift rotors
+on motors 0–3 in `quad_x` order, the pusher on motor 4, the ailerons, elevator, and rudder on
+servos 0–2.
+Inertia is `plane()`'s Aerosonde scaling at 4.5 kg; the lift rotors take `heavy_quad`'s
+thrust-to-weight 2, lag, and yaw torque, the pusher `plane()`'s thrust-to-weight 1.2. It hovers
+on core's copter configs with roll and pitch gains from the sim autotune, and flies plane on
+`plane()`'s gains with the cruise thrust for its mass on the pusher. Transitions fly core's
+defaults. Copter flight hands nose-down pitch past 3° to the pusher (`ForwardThrust`, gain 1.2,
+as ArduPilot's `Q_FWD_THR_GAIN`), so the wing isn't flown at negative α.
+`alia250_hover()` is the BETA Alia 250 as X-Plane 12 flies it in copter mode, 2,857 kg, sized from
+its `.acf` and an `engine-sweep-xplane` run rather than from the real aircraft
+([#351](https://github.com/wboayue/lapwing/issues/351)): thrust going with
+command^(2/3) (X-Plane's electric throttle sets power), 0.17 s motor lag, the effective roll
+and pitch inertias the sweep's moment pulses measured, and `quad_x` with yaw reversed at
+thrust factor 0.8 and yaw ratio 1. Its roll and pitch gains come from the sim autotune on a
+plan scaled to it, its yaw and heading from its yaw steps, and its lateral loop is slowed for
+its slow tilt; `lapwing-sitl-xplane`'s `airframes::alia250()` flies these in X-Plane.
+
+`alia250()` is the whole Alia 250, a `QuadPlaneAirframe`: `alia250_hover()`'s lift rotors and
+gains, and a wing and pusher fitted to X-Plane's level flight, pulses, and full-power climb
+([#392](https://github.com/wboayue/lapwing/issues/392); the fit table is in its rustdoc).
+Its pusher takes the model's thrust law for a power-set prop: linear in command, 21 N lost per
+m/s of airspeed. It trims as X-Plane flies within 1.1° of angle of attack, 0.11 of elevator,
+and 0.07 of pusher (41–48 m/s); its roll damping comes from steady rolls under held aileron,
+its yaw damping, weathercock, and sideslip force from rudder holds, and its roll into a turn
+from the aileron X-Plane holds in a steady bank ([#458](https://github.com/wboayue/lapwing/issues/458)).
+Its plane side is tuned on this model ([#392](https://github.com/wboayue/lapwing/issues/392)):
+pitch rate I and P against the wing's strong pitch stability, rate feedforward from the model,
+roll asking no more than its ailerons give, a 15° pitch-up limit below the stall, the
+transition gate at 40 m/s where the wing holds level, and total energy control with the
+model's full-thrust climb and least-thrust sink (1.8 and 3.5 m/s at 45 m/s).
+`lapwing-sitl-xplane`'s `airframes::alia250()` flies the same plane side. Its dihedral
+and the rudder's roll are still borrowed: the rudder holds' fits of them scatter.
+
+`tailsitter()` is ArduPilot SITL's tailsitter (`plane-tailsitter`: the default airplane with
+1.5× its thrust) on two motors 25 cm either side of the centerline and
+`TableMixer::tailsitter_2p()`, with two 10-inch props washing the elevons. The hover side flies
+the eXplora's RealFlight gains; the plane side is `plane()`'s on the hover thrust curve,
+without rudder feedforward (yaw is differential thrust). Its 30° hover tilt and plane pitch
+limits sit below both handover angles, so the transition tests fly ramps past them
+([#388](https://github.com/wboayue/lapwing/issues/388)). Transitions fly core's
+defaults but for the airspeed gate, the wing's 10 m/s minimum.
+
+`explora()` is `tailsitter()` sized from the RealFlight eXplora's `.RFX`: 0.63 kg, a 1.40 m
+uncambered wing of 0.43 m², ±45° elevons, roll inertia at RealFlight's 60%, and props 0.325 m
+out each side, with winglets in place of the airplane's tail. Its thrust is RealFlight's: it
+hovers at setpoint 0.88 and flies level at 14 m/s on 0.86, and its props stop pushing at an
+airspeed that falls with their rpm (`ThrustFalloff::PitchSpeed`), so its back ramps climb as
+RealFlight's do ([#651](https://github.com/wboayue/lapwing/issues/651),
+[`docs/findings/explora-thrust.md`](https://github.com/wboayue/lapwing/blob/main/docs/findings/explora-thrust.md)).
+Its nose-down moment and roll effectiveness are calibrated to RealFlight flights (a 0.09
+nose-up moment at 14 m/s; default-gain 30°/s roll doublets at 3.2×,
+[#342](https://github.com/wboayue/lapwing/issues/342)). Its cruise is fitted to
+RealFlight's plane autotune: its pitch a flying wing's (a 3% static margin, a lift slope of
+3.0/rad, pitch damping near the Zagi's), its roll inertia and elevon effectiveness RealFlight's
+roll and pitch damping and control, so each fitted term sits near RealFlight's
+([#587](https://github.com/wboayue/lapwing/issues/587),
+[#619](https://github.com/wboayue/lapwing/issues/619)). Its hover is calibrated to
+RealFlight's autotune of it, flown with RealFlight's 6 ms exchange delay and 0.01 rad/s of gyro
+noise: 28 ms of motor spin-up, 0.4 of the wake over the elevons pitching them and 0.14 rolling
+them apart, and inertia 6–29× the scaled Aerosonde's put its rate fits, step tests, and designs
+near RealFlight's ([#539](https://github.com/wboayue/lapwing/issues/539),
+`tests/explora.rs`). Its hover and plane side fly `explora_vtol()`'s gains, RealFlight's autotunes; on them
+its 10 m loops meet RealFlight's bands
+([#630](https://github.com/wboayue/lapwing/issues/630)). Its trim moment grows
+slower than dynamic pressure either side of trim airspeed (`c_pitch_0_knee`), so its elevon
+trim falls with airspeed as RealFlight's does (V^-0.82 against V^-0.74 between 14 and 18 m/s),
+its pitch control and path turn fit RealFlight's at 18 m/s too
+([#648](https://github.com/wboayue/lapwing/issues/648)), and its centered rate sticks,
+losing speed below trim, drift as RealFlight's do
+([#666](https://github.com/wboayue/lapwing/issues/666)).
+
+## Limits
+
+The Alia leaves out X-Plane's nose-up pitch at level thrust (2.2 °/s², which X-Plane's rate
+I trims), its tail's weathervaning in sideways flight, and its wing in hover; its drag is a
+guess from its size. Banked at its 20° cap, X-Plane's Alia holds pitch 2° under the setpoint
+for seconds where the sim's tracks it, so a turning descent sinks about 0.4 m/s faster in
+X-Plane; the X-Plane Alia flies twice the sim's pitch rate I for it
+([#547](https://github.com/wboayue/lapwing/issues/547)). In calm air, X-Plane's Alia moves
+in pitch from its own plant, which the sim's model leaves out
+([xplane-alia-calm-air-pitch-motion](../../docs/findings/xplane-alia-calm-air-pitch-motion.md)).
+
+Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
+(the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from
+core's `estimation::synthetic`), terrain, visuals, real-time pacing, and multiple vehicles.
+Landing levels the body instantly rather than modeling a tip-over, and a vehicle on the ground
+reads no contact vibration, where RealFlight's is dense
+([realflight-ground-acceleration](../../docs/findings/realflight-ground-acceleration.md)): unit
+rows of the complementary filter's alignment and of the descend touchdown detector feed it
+jolts instead. Multirotor servos (tilt rotors) aren't modeled.
+
+The motors take their geometry from the mixer's own rows (each row's roll and pitch factors
+place its thrust, its yaw factor sets its reaction torque), so the sim flies a mixer table as
+written and can't catch a sign or layout wrong for the real airframe; the presets' unit tests
+check them against their diagrams ([#62](https://github.com/wboayue/lapwing/issues/62)).
+
+The airplane leaves out flaps, accuracy at high α (past the stall it is only plausible),
+prop torque and thrust falloff with airspeed, and takeoff: it starts in the air (`Start`),
+and on the ground it rests rather than rolling.
+
+The tailsitter leaves out the props' reaction torque under differential thrust (the mixer
+doesn't compensate it either), the wash's lift and drag on the wing, each prop washing only
+its own elevon, and ground effect. `tailsitter()` flies a flying wing's sideslip derivatives
+(the Zagi's, Beard and McLain, App. E) on the airplane's other coefficients; `explora()`
+keeps the airplane's side force and dihedral, which its plane side was fitted on. The
+sideslip terms stay linear in β out to the 90° a hover in a wind along the span flies, not
+checked against RealFlight there
+([#387](https://github.com/wboayue/lapwing/issues/387)). `explora()`'s back ramp stalls
+nose-high at `TRAN_VT_THR` 0.60 and 0.65 and flies 0.70 and 0.75, as the RealFlight eXplora's
+does ([#399](https://github.com/wboayue/lapwing/issues/399)), on a wash pitch moment
+fitted to RealFlight's hover trim and stalled ramps
+([explora-wash-pitch](../../docs/findings/explora-wash-pitch.md)). Below trim airspeed its trim
+moment grows as V^0.5, fitted to RealFlight's centered-sticks drift, where RealFlight's replayed
+moment grows as V¹; below 7 m/s, as V² again, where RealFlight's keeps growing as V¹
+([#666](https://github.com/wboayue/lapwing/issues/666)). Its
+static thrust goes with the motor command squared, where RealFlight's goes about linearly (a
+full-thrust takeoff at 3.0 m/s², against about 6.5 here), and a hover leg at 3 m/s costs it
+1% less thrust than still, where RealFlight's costs 3% more. Its hover descents hold
+or swing the nose as RealFlight's do on the same pitch tune, fitted on the autotuned hover and
+one soft pitch tune from 1.5 to 3 m/s of sink, not past it
+([#647](https://github.com/wboayue/lapwing/issues/647)). `explora()`'s hover
+calibration is fitted, not measured: its inertia scale is what matches RealFlight's hover
+response in pitch and yaw and its cruise roll fit, and both sides fly on it
+([#539](https://github.com/wboayue/lapwing/issues/539)). The wash's roll share is fitted
+too: the washed strip covers a third of the elevons' span for roll and pitch alike, but
+RealFlight's hover answers the elevons' roll at a third of their pitch's share. Its rolls
+climb 2.9 m at 90°/s where RealFlight's climb 0.9 m
+([#619](https://github.com/wboayue/lapwing/issues/619)).
+
+The quadplane leaves out the lift rotors' thrust change in axial and edgewise flow, their
+wash over the wing and tail, interference between rotor and wing, and the pusher's wash over
+the tail. The air from above in a climb meets the wing and tail broadside (α −90°), so its
+pitch moment noses the quadplane up as it climbs out; core's default rate gains don't hold it.
+Without forward thrust, copter flight at speed fights the wing: nose down it sinks, and tail
+first at 10 m/s it flips ([#427](https://github.com/wboayue/lapwing/issues/427)).

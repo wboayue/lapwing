@@ -1,0 +1,308 @@
+//! A minimal HTTP server for the metadata QGC downloads, the flight controller's diagnostics,
+//! and the host's own routes: see `serve` and [`Routes`].
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use log::{debug, warn};
+use lapwing_link::diagnostics::DiagnosticsRequest;
+
+use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsClient, DiagnosticsError};
+
+#[cfg(test)]
+mod tests;
+
+/// How long a client may take to send its request or read the response.
+const CLIENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest request head (request line and headers) read; a longer one is cut off.
+const MAX_REQUEST_HEAD: u64 = 8 * 1024;
+/// Longest request body read, in bytes: a QGC plan of a few thousand items; a longer one is
+/// `413`.
+pub const MAX_REQUEST_BODY: usize = 1024 * 1024;
+/// Most bytes of a refused request's unread body discarded after the reply, so the client reads
+/// the refusal rather than a reset; past it the connection closes anyway.
+const MAX_DRAINED: u64 = 8 * 1024 * 1024;
+
+/// The files a server answers with: URL path → body, all JSON.
+pub(crate) type Files = Vec<(String, Vec<u8>)>;
+
+/// The diagnostics routes: path, the method it takes, and the request it sends.
+const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 5] = [
+    ("/diagnostics/health", "GET", DiagnosticsRequest::Health),
+    ("/diagnostics/crash", "GET", DiagnosticsRequest::CrashReport),
+    (
+        "/diagnostics/raw-sensors",
+        "GET",
+        DiagnosticsRequest::RawSensors,
+    ),
+    (
+        "/diagnostics/reboot",
+        "POST",
+        DiagnosticsRequest::Reboot {
+            to_bootloader: false,
+        },
+    ),
+    (
+        "/diagnostics/dfu",
+        "POST",
+        DiagnosticsRequest::Reboot {
+            to_bootloader: true,
+        },
+    ),
+];
+
+/// A status line, such as `"200 OK"`, and a JSON body.
+pub type Response = (&'static str, Vec<u8>);
+
+/// Routes a host adds to the bridge's HTTP server
+/// ([`BridgeArgs::start`](crate::BridgeArgs::start)), answered on the server's thread, one
+/// request at a time.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_bridge::http::{Response, Routes};
+///
+/// struct Status;
+///
+/// impl Routes for Status {
+///     fn route(&self, method: &str, path: &str, _query: &str, _body: &[u8]) -> Option<Response> {
+///         (method == "GET" && path == "/status").then(|| ("200 OK", br#"{"ok":true}"#.to_vec()))
+///     }
+/// }
+///
+/// assert!(Status.route("GET", "/status", "", b"").is_some());
+/// assert!(Status.route("GET", "/other", "", b"").is_none());
+/// ```
+pub trait Routes: Send + 'static {
+    /// The response to `method` on `path`, with `query` the text after `?` (empty without one)
+    /// and `body` the request's body (empty without a `Content-Length`); `None` leaves the
+    /// request to the bridge's own routes, then `404`.
+    fn route(&self, method: &str, path: &str, query: &str, body: &[u8]) -> Option<Response>;
+}
+
+/// Serves `files` and, with `diagnostics`, the flight controller's diagnostics on `listener`
+/// from a thread of its own, one connection at a time, until the process exits. Every response
+/// is JSON and closes its connection.
+///
+/// - `GET` of a listed file is `200` with the body. QGC fetches a file once per CRC.
+/// - The diagnostics routes (`GET /diagnostics/health`, `GET /diagnostics/crash`,
+///   `POST /diagnostics/reboot`, `POST /diagnostics/dfu`) send their request over the link and
+///   wait for the reply: `200` with the reply (`DiagnosticsReply` as JSON, e.g.
+///   `{"Reboot":"Unsupported"}`); `503` with no flight controller on the link, or the bridge
+///   not taking requests; `409` with another request in flight, or one of the same kind just
+///   timed out (its late reply could answer this one); `504` when the flight
+///   controller doesn't reply in time. Serving one connection at a time keeps one request in
+///   flight from here.
+/// - `routes`, the host's, answer before any of these, with the request's body: as many bytes
+///   as its `Content-Length` says, `400` for one that isn't a number or a body cut short, `413`
+///   past [`MAX_REQUEST_BODY`], and `411` for a chunked body, which isn't read.
+/// - A request other than `GET` with an `Origin` header is `403`: a browser sends one, and a
+///   web page must not reboot the flight controller or start a mission. QGC and agents
+///   (curl, scripts) send none.
+/// - Any other path is `404`, and a listed path with another method `405`.
+///
+/// Every error's body is `{"error": "<why>"}`.
+pub(crate) fn serve(
+    listener: TcpListener,
+    files: Files,
+    diagnostics: Option<DiagnosticsClient>,
+    routes: Option<Box<dyn Routes>>,
+) -> io::Result<JoinHandle<()>> {
+    let files = Arc::new(files);
+    thread::Builder::new()
+        .name("bridge-http".into())
+        .spawn(move || {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(stream) => {
+                        let served = Served {
+                            files: &files,
+                            diagnostics: diagnostics.as_ref(),
+                            routes: routes.as_deref(),
+                        };
+                        if let Err(e) = respond(stream, &served) {
+                            debug!("HTTP request failed: {e}");
+                        }
+                    }
+                    Err(e) => warn!("HTTP server accept failed: {e}"),
+                }
+            }
+        })
+}
+
+/// What the server answers from.
+struct Served<'a> {
+    files: &'a [(String, Vec<u8>)],
+    diagnostics: Option<&'a DiagnosticsClient>,
+    routes: Option<&'a dyn Routes>,
+}
+
+/// Reads one request from `stream` and answers it from `served`.
+fn respond(stream: TcpStream, served: &Served<'_>) -> io::Result<()> {
+    stream.set_read_timeout(Some(CLIENT_TIMEOUT))?;
+    stream.set_write_timeout(Some(CLIENT_TIMEOUT))?;
+    let mut reader = BufReader::new(stream.take(MAX_REQUEST_HEAD));
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line)?;
+    // Drain the headers, up to the blank line, so the client sees its request consumed.
+    let mut header = String::new();
+    let mut head = Head::default();
+    while reader.read_line(&mut header)? > 0 && header.trim_end() != "" {
+        head.read(&header);
+        header.clear();
+    }
+
+    let mut parts = request_line.split_whitespace();
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    // A refusal before the body is read leaves it unread.
+    let ((status, body), unread) = if method != "GET" && head.origin {
+        let why = "a request from a web page (with an Origin header) isn't served";
+        (("403 Forbidden", error_body(why)), true)
+    } else if head.chunked {
+        let why = "a body needs a Content-Length; chunked bodies aren't read";
+        (("411 Length Required", error_body(why)), true)
+    } else {
+        match read_body(&mut reader, head.content_length.as_deref())? {
+            Ok(request_body) => (route(method, path, query, &request_body, served), false),
+            Err(refused) => refused,
+        }
+    };
+    debug!("HTTP {method} {path}: {status}");
+
+    let mut stream = reader.into_inner().into_inner();
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    stream.write_all(&body)?;
+    stream.flush()?;
+    if unread {
+        // Closing with the body still arriving would reset the connection and lose the reply:
+        // say it's done, then discard what the client still sends, up to a cap.
+        stream.shutdown(std::net::Shutdown::Write)?;
+        io::copy(&mut (&stream).take(MAX_DRAINED), &mut io::sink())?;
+    }
+    Ok(())
+}
+
+/// The request headers the server reads.
+#[derive(Debug, Default)]
+struct Head {
+    /// `Content-Length`'s value.
+    content_length: Option<String>,
+    /// An `Origin` header came: a browser sent the request.
+    origin: bool,
+    /// `Transfer-Encoding` names `chunked`.
+    chunked: bool,
+}
+
+impl Head {
+    /// Notes `line`, one header, if it is one of these.
+    fn read(&mut self, line: &str) {
+        let Some((name, value)) = line.split_once(':') else {
+            return;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if name.eq_ignore_ascii_case("content-length") {
+            self.content_length = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("origin") {
+            self.origin = true;
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            self.chunked = value.to_ascii_lowercase().contains("chunked");
+        }
+    }
+}
+
+/// Reads the body `content_length` (a `Content-Length` header's value) announces from
+/// `reader`, past the request head: empty without one, or the response refusing it and whether
+/// the body is left unread.
+fn read_body(
+    reader: &mut BufReader<io::Take<TcpStream>>,
+    content_length: Option<&str>,
+) -> io::Result<Result<Vec<u8>, (Response, bool)>> {
+    let Some(value) = content_length else {
+        return Ok(Ok(Vec::new()));
+    };
+    let Ok(length) = value.parse::<usize>() else {
+        let why = format!("Content-Length {value} is not a number");
+        return Ok(Err((("400 Bad Request", error_body(&why)), true)));
+    };
+    if length > MAX_REQUEST_BODY {
+        let why = format!("a body of {length} bytes is past the {MAX_REQUEST_BODY} this takes");
+        return Ok(Err((("413 Content Too Large", error_body(&why)), true)));
+    }
+    // Part of the body may already sit in the reader's buffer, read with the head; let the
+    // stream give only the rest.
+    let buffered = reader.buffer().len();
+    let rest = u64::try_from(length.saturating_sub(buffered)).unwrap_or(u64::MAX);
+    reader.get_mut().set_limit(rest);
+    let mut body = vec![0; length];
+    match reader.read_exact(&mut body) {
+        Ok(()) => Ok(Ok(body)),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+            let why = format!("the body ended before its Content-Length of {length} bytes");
+            Ok(Err((("400 Bad Request", error_body(&why)), false)))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// The status line and body for `method` on `path`, with `query` after its `?` and the
+/// request's `body`.
+fn route(method: &str, path: &str, query: &str, body: &[u8], served: &Served<'_>) -> Response {
+    if let Some(response) = served
+        .routes
+        .and_then(|routes| routes.route(method, path, query, body))
+    {
+        return response;
+    }
+    if let Some(client) = served.diagnostics
+        && let Some(&(_, takes, request)) = DIAGNOSTICS_ROUTES.iter().find(|r| r.0 == path)
+    {
+        if method != takes {
+            return method_not_allowed(takes);
+        }
+        return diagnostics_response(client.ask(request));
+    }
+    if method != "GET" {
+        return method_not_allowed("GET");
+    }
+    match served.files.iter().find(|(p, _)| p == path) {
+        Some((_, body)) => ("200 OK", body.clone()),
+        None => ("404 Not Found", error_body(&format!("no {path} here"))),
+    }
+}
+
+/// `405`, saying which method the path takes.
+pub fn method_not_allowed(takes: &str) -> Response {
+    let why = format!("this path takes {takes}");
+    ("405 Method Not Allowed", error_body(&why))
+}
+
+/// `{"error": "<why>"}`, the body of every error response.
+pub fn error_body(why: &str) -> Vec<u8> {
+    serde_json::json!({ "error": why }).to_string().into_bytes()
+}
+
+/// The status line and JSON body for a diagnostics answer.
+fn diagnostics_response(answer: DiagnosticsAnswer) -> Response {
+    let error = match answer {
+        // A reply has no map keys or other shape JSON can't hold, so it always serializes.
+        Ok(reply) => return ("200 OK", serde_json::to_vec(&reply).unwrap_or_default()),
+        Err(error) => error,
+    };
+    let status = match error {
+        DiagnosticsError::NoFlightController | DiagnosticsError::BridgeStopped => {
+            "503 Service Unavailable"
+        }
+        DiagnosticsError::Busy | DiagnosticsError::RecentTimeout => "409 Conflict",
+        DiagnosticsError::Timeout(_) => "504 Gateway Timeout",
+    };
+    (status, error_body(&error.to_string()))
+}

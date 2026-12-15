@@ -1,0 +1,493 @@
+use super::*;
+use lapwing::Mixer;
+use lapwing::Vec3;
+use lapwing::commanders::TouchdownConfig;
+use lapwing::controllers::{LateralControllerConfig, NotchConfig, YawControllerConfig};
+use lapwing::estimation::wind::WindConfig;
+use lapwing::guidance::copter::{AltitudeHoldConfig, DescendConfig, GroundConfig};
+
+#[test]
+fn quadcopter_x_maps_its_four_motors_validly() {
+    let mapping = quadcopter_x().mapping;
+
+    assert_eq!(mapping.validate(), Ok(()));
+    assert!(mapping.motors[..4].iter().all(Option::is_some));
+    assert!(mapping.motors[4..].iter().all(Option::is_none));
+    assert!(mapping.servos.iter().all(Option::is_none));
+}
+
+/// Pins the flight-checked QuadCopterX set (#62), so a retune (or a core default change it
+/// inherits) shows up in review.
+#[test]
+fn quadcopter_x_gains_are_the_flight_checked_set() {
+    let airframe = quadcopter_x();
+    let gains = |p, i, d| Gains { p, i, d };
+
+    let stabilizer = CopterStabilizerConfig {
+        body_rate: BodyRateControllerConfig {
+            roll_gains: gains(0.5, 0.2, 0.004),
+            pitch_gains: gains(0.5, 0.2, 0.004),
+            yaw_gains: gains(1.1532, 0.3460, 0.0),
+            max_integral: 0.5,
+            yaw_max_integral: 0.5,
+            yaw_trim: 0.43,
+        },
+        attitude: AttitudeControllerConfig {
+            roll_gains: gains(3.0, 0.0, 0.1),
+            pitch_gains: gains(3.0, 0.0, 0.1),
+            max_integral: 100.0,
+            max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
+            max_rate_radps: Vec2::new(3.0, 3.0),
+        },
+        yaw: YawControllerConfig {
+            gains: gains(2.5, 0.0, 0.06),
+            max_integral: 100.0,
+            max_rate_radps: 2.0,
+        },
+        full_scale_rates_radps: Vec3::new(3.0, 3.0, 3.0),
+        thrust_curve_exponent: 0.5,
+        gyro_cutoff_hz: 40.0,
+        gyro_notch: NotchConfig::default(),
+    };
+    assert_eq!(airframe.stabilizer, stabilizer, "stabilizer");
+
+    let guidance = CopterGuidanceConfig {
+        altitude: AltitudeControllerConfig {
+            gains: gains(6.0, 0.8, 8.0),
+            max_integral: 5.0,
+            hover_thrust: 0.453,
+            integration_band_m: 1.0,
+        },
+        lateral: LateralControllerConfig {
+            position_p: 0.5,
+            velocity: gains(1.26, 0.4, 0.0),
+            max_integral: 12.5,
+            max_accel_mps2: 0.0,
+            brake_mps2: 0.0,
+            braking_share: 0.7,
+        },
+        navigation_period_s: 0.02,
+        max_tilt_rad: 27.0_f32.to_radians(),
+        max_stick_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
+        stick_yaw_rate_radps: 1.0,
+        idle_throttle: 0.05,
+        max_descent_mps: 3.0,
+        descent_accel_mps2: 1.0,
+        climb_decel_mps2: 2.5,
+        altitude_leash_m: 1.0,
+        altitude_hold: AltitudeHoldConfig {
+            deadzone: 0.2,
+            max_climb_mps: 2.5,
+            max_sink_mps: 1.5,
+            accel_mps2: 2.5,
+            lock_speed_mps: 0.6,
+        },
+        ground: GroundConfig {
+            touchdown: TouchdownConfig {
+                stopped_mps: 0.1,
+                hold_s: 1.0,
+            },
+            grounded_target_share: 0.25,
+            landing_radius_m: 1.0,
+            max_horizontal_mps: 1.5,
+        },
+        // The core defaults, flown on the QuadCopterX in RealFlight (#736).
+        descend: DescendConfig {
+            speed_mps: 1.0,
+            max_accel_mps2: 2.0,
+            max_tilt_boost: 1.155,
+        },
+        land_speed_mps: 0.7,
+        waypoint_yaw_radps: 60.0_f32.to_radians(),
+        heading_rate_radps: 60.0_f32.to_radians(),
+        waypoint_yaw_min_leg_m: 3.0,
+        heading_yield_rad: 30.0_f32.to_radians(),
+        heading_yield_rate_radps: 0.1,
+        heading_yield_s: 1.0,
+        wind_heading_min_mps: 0.0,
+        wind_heading_from_wind_rad: 80.0_f32.to_radians(),
+        wind_heading_max_sd_rad: 15.0_f32.to_radians(),
+        wind_heading_deadband_rad: 10.0_f32.to_radians(),
+        airborne_height_m: 1.0,
+        feedforward_hold_band_mps: 0.3,
+        thrust: ThrustLimits {
+            min_thrust: 0.0,
+            sink_limit_mps: 0.0,
+            sink_gain: 0.0,
+            max_boost_thrust: 1.0,
+        },
+        wind: WindConfig::default(),
+    };
+    assert_eq!(airframe.guidance, guidance, "guidance");
+}
+
+/// Mean motor command that holds the QuadCopterX's settled hover in RealFlight.
+const QUADCOPTER_X_HOVER_MOTOR: f32 = 0.606;
+
+/// `hover_thrust`, through the square-root thrust curve that linearizes the QuadCopterX's
+/// quadratic props (#360) and the mixer, lands every motor on the measured hover command.
+#[test]
+fn quadcopter_x_hover_thrust_reaches_the_measured_hover_motor() {
+    let airframe = quadcopter_x();
+    let curved = airframe
+        .guidance
+        .altitude
+        .hover_thrust
+        .powf(airframe.stabilizer.thrust_curve_exponent);
+    let mut mixer = airframe.mixer;
+    let output = mixer.mix(&lapwing::ControlOutput::new(curved, Vec3::zeros()));
+    for motor in &output.motors[..4] {
+        assert!(
+            (motor - QUADCOPTER_X_HOVER_MOTOR).abs() < 0.001,
+            "motors {:?}",
+            output.motors
+        );
+    }
+}
+
+/// Steady yaw moment (normalized, nose right) QuadCopterX needs to hover in RealFlight,
+/// measured (#192): a mean motor yaw split of about 0.10 over the core `TableMixer::quad_x`'s
+/// yaw scaling of 0.25. Re-measure if that scaling changes.
+const MEASURED_HOVER_YAW_MOMENT: f32 = 0.40;
+
+/// The flown rate gains hold zero yaw rate against the model's hover yaw imbalance with 25%
+/// margin; with less integral authority, acro drifts in yaw.
+#[test]
+fn quadcopter_x_holds_zero_yaw_rate_against_the_hover_imbalance() {
+    let body_rate = quadcopter_x().stabilizer.body_rate;
+    for disturbance in [MEASURED_HOVER_YAW_MOMENT, 1.25 * MEASURED_HOVER_YAW_MOMENT] {
+        let rate = lapwing::testing::settled_yaw_rate(&body_rate, disturbance);
+        assert!(
+            rate.abs() < 1e-3,
+            "settled at {rate} rad/s against {disturbance}"
+        );
+    }
+}
+
+#[test]
+fn explora_vtol_maps_two_motors_and_two_elevons_validly() {
+    let mapping = explora_vtol().mapping;
+
+    assert_eq!(mapping.validate(), Ok(()));
+    assert_eq!(mapping.motors[..2], [Some(5), Some(4)]);
+    assert!(mapping.motors[2..].iter().all(Option::is_none));
+    assert_eq!(mapping.servos[..2], [Some(0), Some(1)]);
+    assert!(mapping.servos[2..].iter().all(Option::is_none));
+}
+
+/// RealFlight-level on its tail is nose-up hover: 90° pitch in the vehicle frame.
+#[test]
+fn explora_vtol_reads_nose_up_at_realflight_level() {
+    let (roll, pitch, _) = lapwing::euler_angles(&explora_vtol().body_rotation);
+    assert!(roll.abs() < 1e-3);
+    assert!((pitch - PI / 2.0).abs() < 1e-3, "pitch {pitch}");
+}
+
+/// The thrust the RealFlight eXplora's altitude loop needs before its tilt boost, by hover, on
+/// #399's back-ramp runs (`docs/findings/explora-thrust.md`).
+const MEASURED_HOVER_THRUSTS: [(&str, f32); 4] = [
+    ("sinking 0.7 m/s near still", 0.940),
+    ("level span leg at 3 m/s", 0.906),
+    ("descending at 3 m/s", 0.892),
+    ("belly first at the tilt cap", 0.786),
+];
+
+/// `hover_thrust` leaves every measured hover within the altitude integral's reach: the I
+/// term's most acceleration (I gain × `max_integral`) covers what each needs beyond the
+/// feedforward, `g · (needed / hover_thrust − 1)`.
+#[test]
+fn explora_vtol_hover_thrust_trims_every_measured_hover_within_the_integral() {
+    let altitude = explora_vtol().guidance.hover.altitude;
+    let reach_mps2 = altitude.gains.i * altitude.max_integral;
+    for (hover, needed) in MEASURED_HOVER_THRUSTS {
+        let trim_mps2 = lapwing::GRAVITY * (needed / altitude.hover_thrust - 1.0);
+        assert!(
+            trim_mps2.abs() <= reach_mps2,
+            "{hover}: trims {trim_mps2} m/s², reach {reach_mps2}"
+        );
+    }
+}
+
+/// Each airframe's thrust floor sits below its hover thrust, so waypoint flight can descend
+/// and a land can touch down.
+#[test]
+fn thrust_floor_stays_below_hover() {
+    for (name, guidance) in [
+        ("quadcopter_x", quadcopter_x().guidance),
+        ("explora_vtol", explora_vtol().guidance.hover),
+        ("titan_cobra", titan_cobra().guidance.hover),
+    ] {
+        assert!(
+            guidance.thrust.min_thrust < guidance.altitude.hover_thrust,
+            "{name}: {guidance:?}"
+        );
+    }
+}
+
+/// The eXplora's tailsitter configs validate, and fit together: both sides share a thrust
+/// curve so a handoff keeps the motor commands continuous, and the forward ramp can reach its
+/// completion.
+#[test]
+fn explora_vtol_transition_fits_both_sides() {
+    let airframe = explora_vtol();
+    let (guidance, stabilizer) = (airframe.guidance, airframe.stabilizer);
+    assert_eq!(guidance.validate(), Ok(()));
+    assert_eq!(stabilizer.validate(), Ok(()));
+    let transition = guidance.transition;
+    assert_eq!(
+        stabilizer.plane.thrust_curve_exponent,
+        stabilizer.hover.thrust_curve_exponent
+    );
+    assert!(transition.forward_max_tilt_rad >= transition.forward_done_rad);
+}
+
+/// The plane side is the sim eXplora's (lapwing-sim `airframes::explora`): its rate
+/// gains and time constants (RealFlight's plane autotune, #535), trim, airspeeds, limits, and
+/// cruise.
+#[test]
+fn explora_vtol_flies_the_sim_exploras_plane_side() {
+    let sim = lapwing_sim::airframes::explora();
+    let realflight = explora_vtol();
+
+    assert_eq!(realflight.stabilizer.plane, sim.stabilizer.plane);
+    assert_eq!(realflight.guidance.plane, sim.guidance.plane);
+}
+
+/// The sim eXplora hovers on the gains RealFlight's autotune gave the eXplora (#539), so its
+/// sim tests fly the hover RealFlight flies.
+#[test]
+fn explora_vtol_hovers_on_the_sim_exploras_gains() {
+    let sim = lapwing_sim::airframes::explora().stabilizer.hover;
+    let realflight = explora_vtol().stabilizer.hover;
+
+    assert_eq!(realflight, sim);
+}
+
+/// The Cobra's mapping drives each of its eight channels once: lift rotors, pusher, ailerons,
+/// and the two A-tail panels (#433), none reversed, the tail panels trimmed +0.2.
+#[test]
+fn titan_cobra_maps_each_channel_once() {
+    let mapping = titan_cobra().mapping;
+
+    assert_eq!(mapping.validate(), Ok(()));
+    assert_eq!(
+        mapping.motors,
+        [
+            Some(6),
+            Some(4),
+            Some(5),
+            Some(7),
+            Some(2),
+            None,
+            None,
+            None
+        ]
+    );
+    assert_eq!(mapping.servos[..3], [Some(0), Some(3), Some(1)]);
+    assert!(mapping.servos[3..].iter().all(Option::is_none));
+    assert!(mapping.reversed_servos.iter().all(|&r| !r));
+    assert_eq!(
+        mapping.servo_trims,
+        [0.0, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0]
+    );
+    let mut channels: Vec<usize> = mapping
+        .motors
+        .iter()
+        .chain(&mapping.servos)
+        .flatten()
+        .copied()
+        .collect();
+    channels.sort_unstable();
+    assert_eq!(channels, (0..8).collect::<Vec<_>>());
+}
+
+/// The Cobra's lift rotors mix as `quad_x` does at the Cobra's mixer config, so the copter
+/// autotune flies them on `quad_x` with that config and the Cobra's mapping; in a hover (the
+/// quadplane stabilizer's zero cruise output) the pusher is stopped and the surfaces centered.
+#[test]
+fn titan_cobra_lift_rotors_mix_as_quad_x() {
+    let lift_only = lapwing::ControlOutput::new(0.6, Vec3::new(0.2, -0.3, 0.1));
+    let hover = lapwing::ControlOutput {
+        cruise: Some(lapwing::CruiseOutput::default()),
+        ..lift_only
+    };
+    let mut mixer = titan_cobra().mixer;
+    let output = mixer.mix(&hover);
+    let lift = TableMixer::quad_x()
+        .with_config(mixer.config())
+        .expect("the Cobra's config")
+        .mix(&lift_only);
+    assert_eq!(output.motors[..4], lift.motors[..4]);
+    assert_eq!(output.motors[4], 0.0);
+    assert_eq!(output.servos[..3], [0.0; 3]);
+}
+
+/// The Cobra's quadplane configs validate.
+#[test]
+fn titan_cobra_configs_validate() {
+    let airframe = titan_cobra();
+    assert_eq!(airframe.guidance.validate(), Ok(()));
+    assert_eq!(airframe.stabilizer.validate(), Ok(()));
+}
+
+/// Steady nose-up moment (normalized) the Cobra needed to hover level in RealFlight at the
+/// default thrust factor 0.9, whose unit moment moves each motor 0.1: front motors 0.60, rear
+/// 0.52 (#433), and 0.376–0.378 over two autotunes (#438).
+const MEASURED_HOVER_PITCH_MOMENT_AT_0_9: f32 = 0.37;
+
+/// The pitch rate integrator can hold the Cobra's nose-heavy trim with 25% margin, the trim
+/// rescaled to its mixer: the same motor split is a smaller moment where a unit moves the
+/// motors further.
+#[test]
+fn titan_cobra_pitch_integrator_covers_the_hover_trim() {
+    let airframe = titan_cobra();
+    let headroom = 1.0 - airframe.mixer.config().thrust_factor;
+    let default_headroom = 1.0 - MixerConfig::default().thrust_factor;
+    let trim = MEASURED_HOVER_PITCH_MOMENT_AT_0_9 * default_headroom / headroom;
+    let body_rate = airframe.stabilizer.hover.body_rate;
+    let authority = body_rate.max_integral;
+    assert!(
+        authority >= 1.25 * trim,
+        "pitch I authority {authority}, trim {trim}"
+    );
+}
+
+/// Pins the Cobra's flown hover set (#538), so a retune (or a core default change it
+/// inherits) shows up in review.
+#[test]
+fn titan_cobra_hover_gains_are_the_flown_set() {
+    let gains = |p, i, d| Gains { p, i, d };
+    let stabilizer = CopterStabilizerConfig {
+        body_rate: BodyRateControllerConfig {
+            roll_gains: gains(0.4847, 0.0969, 0.0),
+            pitch_gains: gains(0.3970, 0.0794, 0.0),
+            yaw_gains: gains(1.8091, 0.5427, 0.0),
+            max_integral: 0.29,
+            yaw_max_integral: 0.54,
+            yaw_trim: 0.0,
+        },
+        attitude: AttitudeControllerConfig {
+            roll_gains: gains(7.1338, 0.0, 0.1),
+            pitch_gains: gains(6.5084, 0.0, 0.1),
+            max_integral: 100.0,
+            max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
+            max_rate_radps: Vec2::new(3.0, 3.0),
+        },
+        yaw: YawControllerConfig {
+            gains: gains(2.5, 0.0, 0.06),
+            max_integral: 100.0,
+            max_rate_radps: 2.0,
+        },
+        full_scale_rates_radps: Vec3::new(3.0, 3.0, 3.0),
+        thrust_curve_exponent: 2.0,
+        gyro_cutoff_hz: 40.0,
+        gyro_notch: NotchConfig::default(),
+    };
+    assert_eq!(titan_cobra().stabilizer.hover, stabilizer);
+}
+
+/// The Cobra's lift rotors hover on the motor command they flew at, 0.9 · 0.79² (#433), and a
+/// unit pitch moment moves each lift rotor 0.2, twice the default thrust factor's 0.1 (#438).
+#[test]
+fn titan_cobra_hovers_on_its_flown_command_with_twice_the_pitch_range() {
+    use lapwing::{ControlOutput, Mixer, Vec3};
+    let airframe = titan_cobra();
+    let mut mixer = airframe.mixer;
+    let collective = airframe
+        .guidance
+        .hover
+        .altitude
+        .hover_thrust
+        .powf(airframe.stabilizer.hover.thrust_curve_exponent);
+    let mut lift_rotors = |pitch| {
+        let motors = mixer
+            .mix(&ControlOutput {
+                thrust: collective,
+                moments: Vec3::new(0.0, pitch, 0.0),
+                ..Default::default()
+            })
+            .motors;
+        [motors[0], motors[1], motors[2], motors[3]]
+    };
+    let level = lift_rotors(0.0);
+    let nose_up = lift_rotors(1.0);
+    for (motor, (at_level, pitched)) in level.iter().zip(&nose_up).enumerate() {
+        assert!(
+            (at_level - 0.9 * 0.79 * 0.79).abs() < 1e-5,
+            "motor {motor}: {at_level}"
+        );
+        assert!(
+            ((pitched - at_level).abs() - 0.2).abs() < 1e-5,
+            "motor {motor}: {at_level} -> {pitched}"
+        );
+    }
+}
+
+/// The Cobra's forward lift ramp starts at its ArduPilot minimum airspeed, `ARSPD_FBW_MIN`
+/// 11, which is also its plane side's minimum.
+#[test]
+fn titan_cobra_transitions_at_its_minimum_airspeed() {
+    let airframe = titan_cobra();
+    assert_eq!(airframe.guidance.transition.min_airspeed_mps, 11.0);
+    assert_eq!(airframe.stabilizer.plane.min_airspeed_mps, 11.0);
+}
+
+/// The Cobra's pusher commands are those of its flights (#433): `TRIM_THROTTLE` 47 at cruise,
+/// 0.9 at the forward transition's cap, and forward thrust 0.216 at `tan(pitch)` 0.2, the gain
+/// that held a 100 m copter leg within 0.5 m of altitude where 0 lost 4.7 m.
+#[test]
+fn titan_cobra_pusher_commands_are_as_flown() {
+    use lapwing::{ControlOutput, CruiseOutput, Mixer, Vec3};
+    let airframe = titan_cobra();
+    let mut mixer = airframe.mixer;
+    let mut pusher = |thrust| {
+        let cruise = CruiseOutput {
+            thrust,
+            moments: Vec3::zeros(),
+        };
+        mixer
+            .mix(&ControlOutput {
+                cruise: Some(cruise),
+                ..Default::default()
+            })
+            .motors[4]
+    };
+    let guidance = airframe.guidance;
+    // (what, pusher command, as flown)
+    let cases = [
+        ("cruise", pusher(guidance.plane.cruise_thrust), 0.47),
+        (
+            "transition",
+            pusher(guidance.transition.forward_thrust),
+            0.9,
+        ),
+        ("forward thrust", pusher(0.2 * guidance.forward.gain), 0.216),
+    ];
+    for (what, command, expected) in cases {
+        assert!((command - expected).abs() < 1e-4, "{what}: {command}");
+    }
+}
+
+/// Pins the Cobra's plane rate gains and time constants, the design's medians over three
+/// RealFlight runs with no hand correction (#768), so a retune shows up in review.
+#[test]
+fn titan_cobra_plane_gains_are_the_designed_medians() {
+    let plane = titan_cobra().stabilizer.plane;
+    assert_eq!(
+        plane.rate.roll,
+        RateGains {
+            p: 0.482,
+            i: 5.01,
+            ff: 0.0570,
+        }
+    );
+    assert_eq!(
+        plane.rate.pitch,
+        RateGains {
+            p: 0.29,
+            i: 5.01,
+            ff: 0.2481,
+        }
+    );
+    assert_eq!(plane.time_constant_s, Vec2::new(0.257, 0.226));
+}

@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Look back over a stable-flight session for lessons that should change AGENTS.md, docs, skills, or memory, and propose each edit in its one home. Use when the maintainer asks to reflect, or to update AGENTS.md, context, skills, or memory from a session; never on your own.
+description: Look back over a lapwing session for lessons that should change AGENTS.md, docs, skills, or memory, and propose each edit in its one home. Use when the maintainer asks to reflect, or to update AGENTS.md, context, skills, or memory from a session; never on your own.
 ---
 
 # Reflect on a session

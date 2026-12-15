@@ -1,6 +1,6 @@
 ---
 name: airframe-autotune
-description: Tune an airframe's loops with autotune in RealFlight or X-Plane and commit the gains in stable-flight. Use for a hover or plane-side autotune issue on an airframe (baseline, design runs, median gains, confirm, laps against main, docs), and when a design run fails on a simulator but passes on the sim.
+description: Tune an airframe's loops with autotune in RealFlight or X-Plane and commit the gains in lapwing. Use for a hover or plane-side autotune issue on an airframe (baseline, design runs, median gains, confirm, laps against main, docs), and when a design run fails on a simulator but passes on the sim.
 ---
 
 # Airframe autotune
@@ -20,7 +20,7 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
   into the hold, every plane leg over a safe area (water at Oceano), and room for the hold's
   return radius. Fly the hold at least 25% above the wing's slowest airspeed.
 - The airframe's overrides (step size, overshoot, clip allowance) come from its
-  `stable-flight-sim` autotune test, each constant citing it. Tune on the sim first
+  `lapwing-sim` autotune test, each constant citing it. Tune on the sim first
   (AGENTS.md **Workflow**); the simulator confirms.
 
 ## Runs
@@ -89,7 +89,7 @@ A batch go covers the batch: baseline, three design runs, or the confirm run plu
 A failed stage ends the run: its `stage_failed` line gives the reason, and the judge's pairs
 are its `tried` lines (`jq -c 'select(.event == "tried" or .event == "stage_failed")'
 run-N.autotune.jsonl`). Each step's response is a `step` line; the log
-(`RUST_LOG=info,stable_flight_sitl::autotune=debug`) adds the probes' status between them.
+(`RUST_LOG=info,lapwing_sitl::autotune=debug`) adds the probes' status between them.
 
 1. Find what the simulator's airframe does that the sim's doesn't, from a measured quantity in
    the recorder CSV. For example, the X-Plane Alia held 0.13–0.27 opposite aileron in a 20° bank

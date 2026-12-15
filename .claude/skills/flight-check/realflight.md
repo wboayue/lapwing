@@ -6,7 +6,7 @@
 - **Minimize RealFlight** for scripted runs (restore it only to watch), alternate the builds
   being compared, and screen every run before blaming one: visible, it locks to the display's
   refresh rate on its own (sitl-realflight README
-  [**Timing**](../../../crates/stable-flight-sitl-realflight/README.md#timing)).
+  [**Timing**](../../../crates/lapwing-sitl-realflight/README.md#timing)).
 - **Wind:** reset to the setting the script assumes (the wind scripts expect 5 km/h from about
   37°; [finding](../../../docs/findings/realflight-wind.md)).
 - **Not connected:** "Failed to create bridge: connection timed out" means RealFlight isn't

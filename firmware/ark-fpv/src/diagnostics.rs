@@ -5,8 +5,8 @@
 
 use core::sync::atomic::Ordering;
 
-use stable_flight::estimation::Estimator;
-use stable_flight_link::diagnostics::{
+use lapwing::estimation::Estimator;
+use lapwing_link::diagnostics::{
     BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RawSensors,
     RebootReply, TaskHealth, TaskId, firmware_version_from,
 };
@@ -53,7 +53,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     let fused = flight.vehicle().source();
     let load = |counter: &core::sync::atomic::AtomicU32| counter.load(Ordering::Relaxed);
     // `from_array` fails the build if a list holds more rows than its `MAX_TASKS` or `MAX_BUSES`.
-    let tasks = stable_flight_link::heapless::Vec::from_array([
+    let tasks = lapwing_link::heapless::Vec::from_array([
         TaskHealth {
             task: TaskId::FlightLoop,
             runs: load(&TICKS),
@@ -78,7 +78,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
         sensor_task(TaskId::Mag, &mag::STATS, mag::RATE_HZ),
         sensor_task(TaskId::Gnss, &gnss::STATS, gnss::RATE_HZ),
     ]);
-    let buses = stable_flight_link::heapless::Vec::from_array([
+    let buses = lapwing_link::heapless::Vec::from_array([
         BusHealth {
             bus: BusId::Spi(1),
             transactions: load(&IMU_READS),
@@ -91,7 +91,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     let telemetry = flight.telemetry();
     HealthReport {
         uptime_ms: sensors::now_ms(),
-        firmware_version: firmware_version_from(env!("STABLE_FLIGHT_BUILD")),
+        firmware_version: firmware_version_from(env!("LAPWING_BUILD")),
         estimator: fused.estimator().health(),
         sensors: fused.sensor_stats().report(),
         tasks,

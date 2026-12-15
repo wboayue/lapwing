@@ -1,5 +1,5 @@
 //! The IIM-42653 on SPI1, its data-ready line (INT1) on PF2, read in the EXTI2 interrupt and
-//! averaged down to the loop rate ([spec sheet](https://github.com/wboayue/stable-flight/blob/main/docs/hardware/iim-42653.md)).
+//! averaged down to the loop rate ([spec sheet](https://github.com/wboayue/lapwing/blob/main/docs/hardware/iim-42653.md)).
 
 use embassy_stm32::Peri;
 use embassy_stm32::gpio::{Input, Level, Output, Pull, Speed};
@@ -9,10 +9,10 @@ use embassy_stm32::peripherals::{PA5, PB5, PF2, PG9, PI9, SPI1};
 use embassy_stm32::spi::{self, Spi, mode::Master};
 use embassy_stm32::time::Hertz;
 use embedded_hal_bus::spi::{ExclusiveDevice, NoDelay};
-use stable_flight::Vec3;
-use stable_flight::estimation::ImuSample;
-use stable_flight_drivers::iim42653::{Iim42653, Odr};
-use stable_flight_drivers::{AxisMap, ImuAverage, SignedAxis};
+use lapwing::Vec3;
+use lapwing::estimation::ImuSample;
+use lapwing_drivers::iim42653::{Iim42653, Odr};
+use lapwing_drivers::{AxisMap, ImuAverage, SignedAxis};
 
 use crate::sensors::RawReading;
 

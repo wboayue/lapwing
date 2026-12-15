@@ -28,28 +28,28 @@ README owns its usage.
 
 | Crate | Role | Key dependencies |
 |---|---|---|
-| `stable-flight` (core) | `no_std` flight control: pipeline traits and types (`lib.rs`), `FlightLoop`, `commanders`, `composition`, `controllers`, `estimation` (`Sensors`, `Estimator`, `complementary`, `synthetic`, `wind`), `guidance`, `home`, `stabilizers`, `mixers`, `params` (+ `params::metadata`, feature `param-metadata`), `timing`, `tuning` (autotune), `view`, `testing` (feature) | `nalgebra` (`libm`), `libm`, `thiserror`, `log`; `serde` (feature) |
-| `stable-flight-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `flight_log` (the downlink saved as frames), `stream` (frames over a byte stream: `FrameReader`, `FrameQueues`), `UdpLink` (`std`), `SerialLink` (`serial`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc`; `serialport` (`serial`) |
-| `stable-flight-mavlink` | Pure builders from core values to MAVLink payloads, plus origin, land, and ground trackers; `mission` (plan items from and to `MISSION_ITEM_INT`); `testing::MockConnection` | core, `mavlink` (`emit-extensions`: struct literals need v2 extension fields) |
-| `stable-flight-pilot` | The companion's one binary: `Hub` owns the FC link and flight log and shares it among `Service`s (the bridge's `Pump` as `gcs`, the default source), control only from the active source, which a service can claim; `mission` (the mission service, `MissionPlan` as the bridge's `Missions`, `sequencer`: items to link commands), `fc` (heartbeat tracker), `events`, `plan` (a QGC plan file to mission items), `status` (`GET /status`, `GET /events`, the `/mission` routes), `run` (CLI, SIGTERM, exit codes) | bridge, mavlink, link (`serial`), `clap`, `serde_json`, `num-traits`, `signal-hook`, `thiserror` |
-| `stable-flight-bridge` | Library, the pilot's ground-station service: native link ⇄ MAVLink v2 (FC as sysid 1/compid 1); pure `Bridge` services (among them the mission protocol, keeping the plan in a host's `Missions` and starting, pausing, and following it; `takeover`: a deliberate ground station act), `Pump` for the ground station's I/O, `BridgeArgs` (options, startup), `http` for QGC param metadata, the `/diagnostics/*` routes, and a host's `Routes` | link (`std`), core (`param-metadata`), `stable-flight-mavlink`, `mavlink`, `crc`, `serde_json`, `thiserror`, `clap` |
-| `stable-flight-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `RunSummary`, `ShutdownSignal`, `recorder`, `sidecar` (files beside a recording), `estimation` (an estimate recorded beside the truth), `diagnostics` (answers the link's diagnostics requests) | core, link, `gilrs`, `signal-hook`, `serde`, `serde_json` |
-| `stable-flight-sitl-realflight` | RealFlight backend: `RealFlightVehicle`, `ActuatorMapping`, `airframes`, `capture`, and the RealFlight examples | core, `realflight-bridge`; sitl and link as dev-dependencies |
-| `stable-flight-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
-| `stable-flight-drivers` | Unpublished `no_std` sensor drivers over `embedded-hal`: `iim42653` (IMU), `bmp3xx` (baro), `lis2mdl` (mag), `AxisMap` (mounting to body frame), `ImuAverage`, `PressureAltitude`, `MagCalibration` | core, `embedded-hal`, `embedded-hal-async`, `libm`, `thiserror` |
-| `stable-flight-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
-| `stable-flight-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`, `log_to_csv`; `recording` (recorder CSV reader), `report` (`--format` output), `flight_log` (a flight log replayed), `stats`, `mag_fit` (magnetometer calibration fit) | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
+| `lapwing` (core) | `no_std` flight control: pipeline traits and types (`lib.rs`), `FlightLoop`, `commanders`, `composition`, `controllers`, `estimation` (`Sensors`, `Estimator`, `complementary`, `synthetic`, `wind`), `guidance`, `home`, `stabilizers`, `mixers`, `params` (+ `params::metadata`, feature `param-metadata`), `timing`, `tuning` (autotune), `view`, `testing` (feature) | `nalgebra` (`libm`), `libm`, `thiserror`, `log`; `serde` (feature) |
+| `lapwing-link` | `no_std` FC ⇄ companion protocol: messages, COBS frames, router, publisher, `ParamServer`, `autotune` (requests, reports), `FcLink` (wires them), `flight_log` (the downlink saved as frames), `stream` (frames over a byte stream: `FrameReader`, `FrameQueues`), `UdpLink` (`std`), `SerialLink` (`serial`), `loopback` (`testing`) | core (`serde`), `postcard`, `heapless`, `cobs`, `crc`; `serialport` (`serial`) |
+| `lapwing-mavlink` | Pure builders from core values to MAVLink payloads, plus origin, land, and ground trackers; `mission` (plan items from and to `MISSION_ITEM_INT`); `testing::MockConnection` | core, `mavlink` (`emit-extensions`: struct literals need v2 extension fields) |
+| `lapwing-pilot` | The companion's one binary: `Hub` owns the FC link and flight log and shares it among `Service`s (the bridge's `Pump` as `gcs`, the default source), control only from the active source, which a service can claim; `mission` (the mission service, `MissionPlan` as the bridge's `Missions`, `sequencer`: items to link commands), `fc` (heartbeat tracker), `events`, `plan` (a QGC plan file to mission items), `status` (`GET /status`, `GET /events`, the `/mission` routes), `run` (CLI, SIGTERM, exit codes) | bridge, mavlink, link (`serial`), `clap`, `serde_json`, `num-traits`, `signal-hook`, `thiserror` |
+| `lapwing-bridge` | Library, the pilot's ground-station service: native link ⇄ MAVLink v2 (FC as sysid 1/compid 1); pure `Bridge` services (among them the mission protocol, keeping the plan in a host's `Missions` and starting, pausing, and following it; `takeover`: a deliberate ground station act), `Pump` for the ground station's I/O, `BridgeArgs` (options, startup), `http` for QGC param metadata, the `/diagnostics/*` routes, and a host's `Routes` | link (`std`), core (`param-metadata`), `lapwing-mavlink`, `mavlink`, `crc`, `serde_json`, `thiserror`, `clap` |
+| `lapwing-sitl` | Simulator-independent SITL: commanders (joystick, Spektrum, script), `RealTimeRunner`, `TickRate`, `RunSummary`, `ShutdownSignal`, `recorder`, `sidecar` (files beside a recording), `estimation` (an estimate recorded beside the truth), `diagnostics` (answers the link's diagnostics requests) | core, link, `gilrs`, `signal-hook`, `serde`, `serde_json` |
+| `lapwing-sitl-realflight` | RealFlight backend: `RealFlightVehicle`, `ActuatorMapping`, `airframes`, `capture`, and the RealFlight examples | core, `realflight-bridge`; sitl and link as dev-dependencies |
+| `lapwing-sitl-xplane` | X-Plane backend: `XPlaneVehicle`, `LocalOrigin`, `ActuatorMapping`, `airframes`, `sweep`, `capture`, and the X-Plane examples | core, `xplane-bridge`; sitl as a dev-dependency |
+| `lapwing-drivers` | Unpublished `no_std` sensor drivers over `embedded-hal`: `iim42653` (IMU), `bmp3xx` (baro), `lis2mdl` (mag), `AxisMap` (mounting to body frame), `ImuAverage`, `PressureAltitude`, `MagCalibration` | core, `embedded-hal`, `embedded-hal-async`, `libm`, `thiserror` |
+| `lapwing-sim` | Unpublished `no_std` deterministic simulator: copter, plane, tailsitter, and quadplane models (lockstep `StateSource` + `Actuator`), wind, perturbations, `airframes`; closed-loop tests in `tests/` (wiring in `tests/common`) | core, `libm`, `thiserror` |
+| `lapwing-tools` | Unpublished dev binaries: `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag`, `check_frames`, `watch_run`, `lap_stats`, `estimator_stats`, `log_to_csv`; `recording` (recorder CSV reader), `report` (`--format` output), `flight_log` (a flight log replayed), `stats`, `mag_fit` (magnetometer calibration fit) | core, sitl, link, sitl-realflight, sitl-xplane, `plotters`, `clap` |
 
-- Other crates use core's `nalgebra` re-export (`stable_flight::nalgebra`) and `Vec2`/`Vec3`
-  aliases. sitl re-exports only the core crate (`stable_flight_sitl::stable_flight`); import core
-  items from `stable_flight`.
+- Other crates use core's `nalgebra` re-export (`lapwing::nalgebra`) and `Vec2`/`Vec3`
+  aliases. sitl re-exports only the core crate (`lapwing_sitl::lapwing`); import core
+  items from `lapwing`.
 - **Flight controller or companion** first: work goes on the flight controller only if it
   runs at tick rate or the vehicle needs it with the companion gone; otherwise on the
   companion ([design principles](architecture.md#design-principles)).
 - Hardware-reusable logic (control math, mixing, sequencing, sensor parsing, estimation) goes in
   core or another `no_std` crate, unit-tested on the host. Anything touching an OS, clock, file,
   or network goes in sitl; anything specific to one simulator goes in its
-  `stable-flight-sitl-<simulator>` crate. Board crates only wire hardware to the pipeline.
+  `lapwing-sitl-<simulator>` crate. Board crates only wire hardware to the pipeline.
 - Outstanding work lives in GitHub issues. Labels: `needs-flight` (needs a simulator or
   transmitter check), `later` (waits for a real need), `bug`, and `pr:<name>` (issues that land
   as one PR; the label's description says what it covers). Milestones group issues by goal;
@@ -67,7 +67,7 @@ cargo fmt --all
 just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), drivers, sim; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash with no hands (asks the board into DFU, by the link or a 1200-baud touch; exits 0 back up, 1 no DFU or a write failed, 2 not back: replug) (a features argument replaces the default `link-native`)
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
-cargo mutants -p stable-flight --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
+cargo mutants -p lapwing --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
 cargo mutants -p <crate> --test-package <crate> --all-features --in-diff <(git diff origin/main...)  # a crate other than core or sim: without --test-package only core + sim tests run, and every mutant reads missed
 just pilot                                    # the companion: owns the FC link, QGC through the bridge (--link/--gcs/--origin/--http-bind/--http-url/--offboard-speed/--vehicle-type/--throttle/--mission-speed/--rtl-alt/--log/--json); GET /status, GET /events, POST /mission (a QGC .plan), POST /mission/{start,pause,continue,clear}; SIGTERM exits 0, 1 can't start
 just bridge                                   # the same as just pilot
@@ -82,10 +82,10 @@ just capture | capture-xplane | xplane-sweep   # raw state → CSV (RealFlight, 
 just plot <csv> <out> | just gen-figure-eight # plot_flight (a waypoint script; --record: a recorder CSV as time series), generate_figure_eight
 just tag <crate> <version> | just versions    # push a <crate>-v<version> tag; list tags
 just todo-check                               # TODO(#n) markers whose issue is closed (needs gh)
-cargo test -p stable-flight-sim               # closed-loop flights on the in-repo simulator (crates/stable-flight-sim/tests)
-cargo run -p stable-flight-sitl-realflight --example channel-sweep-realflight -- --motors 0,1 --servos 2,3  # drive raw channels, record a capture
-cargo run -p stable-flight-sitl-realflight --example exchange-latency-realflight                           # time RealFlight exchanges alone
-cargo run -p stable-flight-sitl-realflight --example surface-probe-realflight                             # quadplane surface directions in flight (Cobra)
+cargo test -p lapwing-sim               # closed-loop flights on the in-repo simulator (crates/lapwing-sim/tests)
+cargo run -p lapwing-sitl-realflight --example channel-sweep-realflight -- --motors 0,1 --servos 2,3  # drive raw channels, record a capture
+cargo run -p lapwing-sitl-realflight --example exchange-latency-realflight                           # time RealFlight exchanges alone
+cargo run -p lapwing-sitl-realflight --example surface-probe-realflight                             # quadplane surface directions in flight (Cobra)
 cargo run --bin check_frames -- capture.csv   # capture vs the frame contract (--pitch-deg: body rotation, 90 for the eXplora; --sim xplane for X-Plane captures)
 cargo run --release --bin watch_run -- --pid <pid> --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json  # SIGTERM a run on a plane floor, radius, timeout, or disarm; exit status and JSON say which
 cargo run --release --bin lap_stats -- run.csv...  # plane lap metrics (the clock timing them, peak sink, handoff dip, tracking RMS, bank, touchdown) as a markdown table (--format csv|json: as data)
@@ -185,8 +185,8 @@ Traits and their contracts are in core `src/lib.rs` rustdoc: read it before impl
   `max_integral` limits (each field documents its unit), and `dt` (always seconds). No
   unit-typed wrappers.
 - Vector math with `nalgebra` (`Vec2`/`Vec3`, `UnitQuaternion<f32>`); `*` on two vectors isn't
-  element-wise (use `component_mul`). Euler angles via `stable_flight::euler_angles` (NaN-safe,
-  clamped at ±90°), angle wrapping via `stable_flight::wrap_angle`.
+  element-wise (use `component_mul`). Euler angles via `lapwing::euler_angles` (NaN-safe,
+  clamped at ±90°), angle wrapping via `lapwing::wrap_angle`.
 - Firmware size: fixed-size math only (no dynamic matrices or decompositions), no
   `Display`/`Debug` formatting on target; measure with `just fw-size` rather than guess (`libm`
   trig dominates). CI's `embedded` job fails past `FLASH_BUDGET_BYTES` and under
@@ -265,10 +265,10 @@ A behavior only a simulator flight or the board has shown isn't verified.
   updates **Limits**.
 - Unit tests sit next to the code in `mod tests;` files (e.g. core `src/flight_loop/tests.rs`,
   `src/mixers/table/tests.rs`; sitl-realflight `src/vehicle/tests.rs`). Simulator-dependent
-  checks are examples, not tests; closed-loop checks that need no realism fly `stable-flight-sim`
+  checks are examples, not tests; closed-loop checks that need no realism fly `lapwing-sim`
   in its `tests/`.
 - **Closed-loop behavior** (loops, guidance, commanders, failsafe, mixer limits) is tested on
-  `stable-flight-sim`, wired through `tests/common` (`pipeline`, `hover`, `probe`, `autotune`,
+  `lapwing-sim`, wired through `tests/common` (`pipeline`, `hover`, `probe`, `autotune`,
   `fly`). New flight behavior lands with its test there. Reproduce a suspected flight bug there
   before filing it, put the measured repro in the issue, and land the fix's regression test
   there. A behavior the sim shows but the fix waits on stays `#[ignore = "... (#n)"]`.
@@ -286,7 +286,7 @@ A behavior only a simulator flight or the board has shown isn't verified.
 - Doubles: core `testing` feature (`NullVehicle`, `ConstantCommander`, `RecordingTelemetry`,
   `conformance`), recovered with `FlightLoop::into_parts()`; no per-crate `Mock*` pipeline types.
   The FC side of the link is `FcLink`, in tests and examples alike. A MAVLink connection is
-  `stable_flight_mavlink::testing::MockConnection`. Mock other traits by hand (e.g.
+  `lapwing_mavlink::testing::MockConnection`. Mock other traits by hand (e.g.
   `MockRealFlightBridge`); `mockall` isn't a dependency.
 - A change that keeps existing airframes flying as before while changing a unit or a scale
   (#448's pusher range) pins their old actuator commands in a test. A refactor meant to change
@@ -323,8 +323,8 @@ file takes the level of its row; a new file takes its module's.
 
 | Level | A fault can | Code |
 |---|---|---|
-| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`), `mixers`, `math`, `view`, `composition`, `lib.rs`; `stable-flight-drivers`; `firmware/<board>` (no host tests: flown, not measured) |
-| **Medium** | spoil a flight or a tune that High code then catches | core `tuning`, `stabilizers/*/tuning`, `params` and every `*/params.rs`, `timing`, other `commanders`; `stable-flight-link`, `stable-flight-mavlink`; pilot `hub` (which source commands) and `mission` (the targets a mission flies) |
+| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`), `mixers`, `math`, `view`, `composition`, `lib.rs`; `lapwing-drivers`; `firmware/<board>` (no host tests: flown, not measured) |
+| **Medium** | spoil a flight or a tune that High code then catches | core `tuning`, `stabilizers/*/tuning`, `params` and every `*/params.rs`, `timing`, other `commanders`; `lapwing-link`, `lapwing-mavlink`; pilot `hub` (which source commands) and `mission` (the targets a mission flies) |
 | **Low** | cost a simulator run or a ground station view | sitl and its backends, bridge, pilot (but `hub`, `mission`), tools, sim, core `testing` and `estimation/{synthetic,test_support}` |
 
 - **High:** every branch the PR adds or changes is covered, and no mutant of a changed line
@@ -338,14 +338,14 @@ file takes the level of its row; a new file takes its module's.
 ## Simulators and flight checks
 
 - Each backend crate's README owns its setup and usage. A backend meets the frame and timing
-  contracts and covers every conformance scenario with `stable_flight::conformance_tests!`;
+  contracts and covers every conformance scenario with `lapwing::conformance_tests!`;
   known gaps stay `#[ignore]`d with a reason linking an issue.
 - PRs that change flight behavior, the link, or the bridge end with a RealFlight check: the
   RealFlight suite's flights that cover the change
-  ([#819](https://github.com/wboayue/stable-flight/issues/819), planned; until then the
+  ([#819](https://github.com/wboayue/lapwing/issues/819), planned; until then the
   flight-check skill). The check confirms the sim tests; it doesn't replace them.
 - Firmware and driver PRs run the board suite on the board (`just board-check`,
-  [#820](https://github.com/wboayue/stable-flight/issues/820), planned; until then the ark-fpv
+  [#820](https://github.com/wboayue/lapwing/issues/820), planned; until then the ark-fpv
   README's LED bench check) on the PR's head before it merges, and the PR body records it; a new
   driver adds its check to it. Host checks don't show the board boots: #825 passed them all and the
   board stayed dark (#829). An agent flashes the board itself with `just fw-flash` while it runs
@@ -363,7 +363,7 @@ file takes the level of its row; a new file takes its module's.
   `main`, docs): [`.claude/skills/airframe-autotune`](.claude/skills/airframe-autotune/SKILL.md).
 - Confirm with whoever is at the simulator which model is loaded before every run; never
   assume it from the last run or a go.
-- A setting that depends on a model gap listed in the `stable-flight-sim` README's **Limits**
+- A setting that depends on a model gap listed in the `lapwing-sim` README's **Limits**
   needs a RealFlight flight; the sim passing it isn't enough.
 
 ## Commits, PRs, and releases
@@ -386,7 +386,7 @@ file takes the level of its row; a new file takes its module's.
   issues. File an issue instead when the fix significantly grows the PR's scope or needs a
   flight the PR didn't already need; an unfixed pre-existing bug gets a `bug` issue with repro
   steps.
-- `main` is protected by the repository ruleset `main` (`gh api repos/wboayue/stable-flight/rulesets`):
+- `main` is protected by the repository ruleset `main` (`gh api repos/wboayue/lapwing/rulesets`):
   PRs only, no force-push or deletion, and the `test`, `lint`, `msrv`, and `embedded` jobs of the `test`
   workflow must pass. Rewriting published history needs the ruleset off briefly, on the owner's
   explicit go only.
@@ -424,7 +424,7 @@ file takes the level of its row; a new file takes its module's.
   board's firmware README, `SECURITY.md`'s scope line, and the repo description
   (`gh repo edit --description`). Plans say "planned" and link their milestone.
 - **Changelogs:** each published crate has `CHANGELOG.md` ([Keep a
-  Changelog](https://keepachangelog.com/en/1.1.0/); `stable-flight-tools` has none). Every
+  Changelog](https://keepachangelog.com/en/1.1.0/); `lapwing-tools` has none). Every
   user-facing change adds a bullet under `[Unreleased]` (`Added`/`Changed`/`Deprecated`/
   `Removed`/`Fixed`/`Security`, each heading once: add to an existing one), breaking changes
   marked **Breaking** (an API, CLI, or wire change users must act on) or **Breaking
