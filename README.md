@@ -23,7 +23,7 @@ It flies in simulation today (RealFlight, X-Plane); real hardware is next.
 
 The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. On the companion, the bridge streams targets from QGroundControl and `link_pilot` from a script; the pilot's mission service flies a plan uploaded from QGroundControl or posted over HTTP by an agent with no ground station; replanning it from camera, lidar, and ADS-B data is planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest. Both sides are developed in Software-in-the-Loop (SITL) simulation before hardware, leveraging [Rust's advantages](https://wboayue.com/posts/flight-controller-why-rust/) in systems programming.
 
-**Status:** the [ARK FPV firmware](firmware/ark-fpv) is a stub that reads no sensors and drives no motors. The [test models](#test-models) fly from:
+**Status:** the [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer, and GNSS receiver into the estimator but drives no motors. The [test models](#test-models) fly from:
 
 | Aircraft | Simulator | Joystick | Waypoint script | QGroundControl (through the bridge) |
 |---|---|---|---|---|
