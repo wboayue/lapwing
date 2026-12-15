@@ -1,5 +1,6 @@
 //! Writing the link: telemetry and param replies, at configured rates.
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use core::time::Duration;
 
 use heapless::spsc::Consumer;
@@ -11,6 +12,7 @@ use lapwing::{
 
 use crate::autotune::AutotuneReport;
 use crate::diagnostics::DiagnosticsReply;
+use crate::hil::HilActuators;
 use crate::{Downlink, LinkTx, MAX_FRAME_LEN, Output, ParamValue, Record, SendMessage, StatusText};
 
 #[cfg(test)]
@@ -89,6 +91,8 @@ pub struct LinkPublisher<'a, T> {
     replies: Option<Consumer<'a, ParamValue>>,
     autotune: Option<Consumer<'a, AutotuneReport>>,
     diagnostics: Option<Consumer<'a, DiagnosticsReply>>,
+    /// Under hardware in the loop, the `seq` each tick's [`Downlink::Actuators`] echoes.
+    flown_seq: Option<&'a AtomicU32>,
     max_params_per_tick: usize,
     frames_sent: u32,
     send_errors: u32,
@@ -115,6 +119,7 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
             replies: None,
             autotune: None,
             diagnostics: None,
+            flown_seq: None,
             max_params_per_tick: config.max_params_per_tick,
             frames_sent: 0,
             send_errors: 0,
@@ -145,6 +150,13 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
         self
     }
 
+    /// Sends a [`Downlink::Actuators`] first thing each tick, echoing the `seq` in `flown_seq`
+    /// (see [`crate::hil`]); wired by [`HilLink::wire`](crate::hil::HilLink::wire).
+    pub(crate) fn with_actuators(mut self, flown_seq: &'a AtomicU32) -> Self {
+        self.flown_seq = Some(flown_seq);
+        self
+    }
+
     /// Frames sent since construction, saturating.
     pub fn frames_sent(&self) -> u32 {
         self.frames_sent
@@ -165,6 +177,13 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
 
 impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
     fn publish(&mut self, record: &TelemetryRecord) {
+        // First: under HIL the host's simulator waits on it.
+        if let Some(seq) = self.flown_seq {
+            self.send(&Downlink::Actuators(HilActuators {
+                seq: seq.load(Ordering::Relaxed),
+                actuators: *record.actuators,
+            }));
+        }
         self.saturation = self.saturation.merge(record.saturation);
         self.home.update(record.armed, record.state.position_m);
         if record.failsafe != self.failsafe {

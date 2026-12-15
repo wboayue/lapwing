@@ -4,6 +4,7 @@ use heapless::spsc::Producer;
 
 use crate::autotune::AutotuneRequest;
 use crate::diagnostics::DiagnosticsRequest;
+use crate::hil::HilSensors;
 use crate::{Control, LinkError, LinkRx, MAX_FRAME_LEN, ParamRequest, RecvMessage, Uplink};
 
 #[cfg(test)]
@@ -34,7 +35,8 @@ impl RouteStats {
 
 /// Drains a [`LinkRx`] and routes each [`Uplink`] to its consumer's queue: params to the
 /// [`ParamServer`](crate::params::ParamServer), [`Control`] to a link-fed commander, autotune
-/// requests to the host driving the autotune, diagnostics requests to the host answering them.
+/// requests to the host driving the autotune, diagnostics requests to the host answering them,
+/// sensor frames to a board under hardware in the loop.
 ///
 /// Reading the link is separate from any commander so params work whichever commander flies.
 /// Call [`poll`](Self::poll) between ticks, or from a receive task: the queues decouple it
@@ -73,6 +75,7 @@ pub struct UplinkRouter<'a, R> {
     control: Option<Producer<'a, Control>>,
     autotune: Option<Producer<'a, AutotuneRequest>>,
     diagnostics: Option<Producer<'a, DiagnosticsRequest>>,
+    sensors: Option<Producer<'a, HilSensors>>,
     max_frames_per_poll: usize,
 }
 
@@ -81,7 +84,7 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
     /// [`poll`](Self::poll). Each kind of message is dropped (and counted) until a builder
     /// gives it a queue: [`with_params`](Self::with_params),
     /// [`with_control`](Self::with_control), [`with_autotune`](Self::with_autotune),
-    /// [`with_diagnostics`](Self::with_diagnostics).
+    /// [`with_diagnostics`](Self::with_diagnostics), [`with_sensors`](Self::with_sensors).
     ///
     /// # Panics
     ///
@@ -95,6 +98,7 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
             control: None,
             autotune: None,
             diagnostics: None,
+            sensors: None,
             max_frames_per_poll,
         }
     }
@@ -121,6 +125,13 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
     /// Routes [`Uplink::Diagnostics`] requests to `diagnostics`, for the host answering them.
     pub fn with_diagnostics(mut self, diagnostics: Producer<'a, DiagnosticsRequest>) -> Self {
         self.diagnostics = Some(diagnostics);
+        self
+    }
+
+    /// Routes [`Uplink::Sensors`] frames to `sensors`, for a board under hardware in the loop
+    /// ([`crate::hil`]).
+    pub fn with_sensors(mut self, sensors: Producer<'a, HilSensors>) -> Self {
+        self.sensors = Some(sensors);
         self
     }
 
@@ -165,6 +176,7 @@ impl<'a, R: LinkRx> UplinkRouter<'a, R> {
             Uplink::Control(control) => offer(&mut self.control, control),
             Uplink::Autotune(request) => offer(&mut self.autotune, request),
             Uplink::Diagnostics(request) => offer(&mut self.diagnostics, request),
+            Uplink::Sensors(sensors) => offer(&mut self.sensors, sensors),
         }
     }
 }

@@ -43,6 +43,7 @@ use crate::Vec3;
 /// assert!(frame.baro.is_none());
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SensorFrame {
     /// Gyro and accelerometer, normally new every tick.
     pub imu: Option<ImuSample>,
@@ -56,6 +57,7 @@ pub struct SensorFrame {
 
 /// The gyro and accelerometer, each averaged over the tick.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ImuSample {
     /// Body rates about forward, right, and down, in rad/s, with the gyro's bias still in
     /// them: the [`Estimator`](super::Estimator) estimates and removes it.
@@ -68,6 +70,7 @@ pub struct ImuSample {
 
 /// The barometer's altitude.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BaroSample {
     /// Altitude above the driver's datum (e.g. where it booted), in m, up positive. The driver
     /// converts from pressure.
@@ -76,6 +79,7 @@ pub struct BaroSample {
 
 /// The magnetometer's field.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MagSample {
     /// The Earth's magnetic field along forward, right, and down, in µT, with the vehicle's own
     /// field calibrated out.

@@ -35,6 +35,7 @@ pub mod diagnostics;
 pub mod fc;
 pub mod flight_log;
 mod frame;
+pub mod hil;
 mod io;
 mod link;
 #[cfg(any(test, feature = "testing"))]
