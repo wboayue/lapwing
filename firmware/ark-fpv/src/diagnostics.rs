@@ -5,7 +5,6 @@
 
 use core::sync::atomic::Ordering;
 
-use rtic_monotonics::systick::prelude::*;
 use stable_flight::estimation::Estimator;
 use stable_flight_link::diagnostics::{
     BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RawSensors,
@@ -14,8 +13,9 @@ use stable_flight_link::diagnostics::{
 
 use crate::{
     CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, IMU_RESTARTS,
-    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, Mono, OVERRUNS, Poller, TICKS,
-    TICKS_LAST_SECOND, app, baro, gnss, imu, mag, sensors::TaskStats,
+    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, OVERRUNS, Poller, TICKS, TICKS_LAST_SECOND, app,
+    baro, gnss, imu, mag,
+    sensors::{self, TaskStats},
 };
 
 /// The reply to `request`.
@@ -90,7 +90,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     ]);
     let telemetry = flight.telemetry();
     HealthReport {
-        uptime_ms: Mono::now().duration_since_epoch().as_millis(),
+        uptime_ms: sensors::now_ms(),
         firmware_version: firmware_version_from(env!("STABLE_FLIGHT_BUILD")),
         estimator: fused.estimator().health(),
         sensors: fused.sensor_stats().report(),

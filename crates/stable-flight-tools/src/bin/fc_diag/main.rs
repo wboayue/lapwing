@@ -667,7 +667,8 @@ fn raw_text(raw: &RawSensors) -> String {
     )
 }
 
-/// A GNSS solution on one line: fix, satellites, position, velocity, and their accuracies (1σ).
+/// A GNSS solution on one line: fix, satellites, position, velocity, and the accuracies the
+/// receiver reports, its estimates: u-blox states no confidence level for them (#862).
 fn gnss_text(gnss: &GnssSample) -> String {
     let fix = match gnss.fix {
         GnssFix::NoFix => "no fix",
