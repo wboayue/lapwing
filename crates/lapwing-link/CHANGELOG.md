@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
 ### Changed
 
 - **Breaking:** renamed from `stable-flight-link` to `lapwing-link`.
@@ -188,7 +190,8 @@ First release.
   `loopback::FailingLink` for error paths.
 - **`no_std`** (without `std`), allocation-free; builds for `thumbv7em-none-eabihf`.
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/stable-flight-link-v0.4.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-link-v0.5.0...HEAD
+[0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-link-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-link-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-link-v0.3.0
 [0.2.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-link-v0.2.0

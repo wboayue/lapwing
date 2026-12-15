@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
 ### Changed
 
 - **Breaking:** renamed from `stable-flight` to `lapwing`.
@@ -1159,7 +1161,8 @@ First release.
 - **`no_std`**, including the `testing` feature; builds for `thumbv7em-none-eabihf`. The tick
   never panics on bad input (saturate, NaN as neutral), only on `dt <= 0`.
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/stable-flight-v0.4.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-v0.5.0...HEAD
+[0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-v0.3.0
 [0.2.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-v0.2.0

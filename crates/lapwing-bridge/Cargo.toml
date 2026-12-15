@@ -12,10 +12,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-lapwing-link = { path = "../lapwing-link", version = "0.4.0", features = ["serial"] }
-lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.4.0" }
+lapwing-link = { path = "../lapwing-link", version = "0.5.0", features = ["serial"] }
+lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.5.0" }
 # The param tables' descriptions, units, and ranges, served to QGC as component metadata.
-lapwing = { path = "../lapwing", version = "0.4.0", features = ["param-metadata"] }
+lapwing = { path = "../lapwing", version = "0.5.0", features = ["param-metadata"] }
 mavlink.workspace = true
 clap.workspace = true
 log.workspace = true
