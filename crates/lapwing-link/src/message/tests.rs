@@ -10,6 +10,7 @@ use lapwing::{
 };
 
 use super::*;
+use crate::hil::{HilActuators, HilSensors};
 use crate::{MAX_FRAME_LEN, encode_vec};
 
 fn name(s: &str) -> ParamName {
@@ -111,6 +112,48 @@ fn sample_state() -> VehicleState {
     }
 }
 
+/// Largest possible sensor frame: every sensor read, the longest varint `seq` and `Duration`s.
+fn worst_case_sensors() -> HilSensors {
+    use lapwing::estimation::{BaroSample, GnssFix, GnssSample, ImuSample, MagSample, SensorFrame};
+    HilSensors {
+        seq: u32::MAX,
+        dt: Duration::MAX,
+        frame: SensorFrame {
+            imu: Some(ImuSample {
+                gyro_radps: Vec3::new(0.1, -0.2, 0.3),
+                specific_force_mps2: Vec3::new(0.5, -0.4, -9.8),
+            }),
+            baro: Some(BaroSample { altitude_m: 12.5 }),
+            mag: Some(MagSample {
+                field_ut: Vec3::new(20.0, -1.0, 45.0),
+            }),
+            gnss: Some(GnssSample {
+                fix: GnssFix::Fix3d,
+                latitude_deg: 47.397742,
+                longitude_deg: -122.545594,
+                height_m: 488.0,
+                velocity_ned_mps: Vec3::new(1.0, -2.0, 0.5),
+                horizontal_accuracy_m: 0.9,
+                vertical_accuracy_m: 1.8,
+                speed_accuracy_mps: 0.4,
+                satellites: u8::MAX,
+                age: Duration::MAX,
+            }),
+        },
+    }
+}
+
+/// Largest possible actuator answer: the longest varint `seq`, every slot set.
+fn worst_case_actuators() -> HilActuators {
+    HilActuators {
+        seq: u32::MAX,
+        actuators: ActuatorCommand {
+            motors: [1.0; 8],
+            servos: [-1.0; 8],
+        },
+    }
+}
+
 #[test]
 fn every_uplink_variant_round_trips() {
     let cases = [
@@ -165,6 +208,8 @@ fn every_uplink_variant_round_trips() {
         Uplink::Param(ParamRequest::List),
         Uplink::Autotune(crate::autotune::AutotuneRequest::Start),
         Uplink::Autotune(crate::autotune::AutotuneRequest::Stop),
+        Uplink::Sensors(HilSensors::default()),
+        Uplink::Sensors(worst_case_sensors()),
     ];
     for msg in &cases {
         round_trip(msg);
@@ -258,6 +303,8 @@ fn every_downlink_variant_round_trips() {
             stages: 9,
             progress: crate::autotune::AutotuneProgress::Complete,
         }),
+        Downlink::Actuators(HilActuators::default()),
+        Downlink::Actuators(worst_case_actuators()),
     ];
     for msg in &cases {
         round_trip(msg);
@@ -281,15 +328,21 @@ fn largest_messages_fit_max_frame_len() {
             count: u16::MAX,
         }),
         Downlink::Status(longest_status),
+        Downlink::Actuators(worst_case_actuators()),
     ];
     for msg in &downlinks {
         check!(round_trip(msg) <= MAX_FRAME_LEN);
     }
-    let uplink = Uplink::Param(ParamRequest::Set {
-        name: longest_name,
-        value: f32::MAX,
-    });
-    check!(round_trip(&uplink) <= MAX_FRAME_LEN);
+    let uplinks = [
+        Uplink::Param(ParamRequest::Set {
+            name: longest_name,
+            value: f32::MAX,
+        }),
+        Uplink::Sensors(worst_case_sensors()),
+    ];
+    for msg in &uplinks {
+        check!(round_trip(msg) <= MAX_FRAME_LEN);
+    }
 }
 
 #[test]

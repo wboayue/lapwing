@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::autotune::{AutotuneReport, AutotuneRequest};
 use crate::diagnostics::{DiagnosticsReply, DiagnosticsRequest};
 use crate::frame::{Message, sealed::Sealed};
+use crate::hil::{HilActuators, HilSensors};
 
 #[cfg(test)]
 mod tests;
@@ -104,6 +105,9 @@ pub enum Uplink {
     /// Ask for a health or crash report, or a reboot; answered with one
     /// [`Downlink::Diagnostics`]. See [`crate::diagnostics`].
     Diagnostics(DiagnosticsRequest),
+    /// One tick's sensor readings, under hardware in the loop: the board steps on it and
+    /// answers with one [`Downlink::Actuators`]. See [`crate::hil`].
+    Sensors(HilSensors),
 }
 
 /// Flight controller → companion/host.
@@ -165,6 +169,9 @@ pub enum Downlink {
     Autotune(AutotuneReport),
     /// The answer to an [`Uplink::Diagnostics`].
     Diagnostics(DiagnosticsReply),
+    /// One tick's motor and servo commands, under hardware in the loop: the answer to an
+    /// [`Uplink::Sensors`]. See [`crate::hil`].
+    Actuators(HilActuators),
 }
 
 impl Sealed for Uplink {}

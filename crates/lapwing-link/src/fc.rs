@@ -35,6 +35,7 @@ use lapwing::params::Params;
 use crate::autotune::{AutotuneReport, AutotuneRequest};
 use crate::commander::LinkCommander;
 use crate::diagnostics::{DiagnosticsReply, DiagnosticsRequest};
+use crate::hil::HilSensors;
 use crate::params::ParamServer;
 use crate::publisher::{LinkPublisher, LinkPublisherConfig};
 use crate::router::{RouteStats, UplinkRouter};
@@ -286,7 +287,7 @@ pub struct FcPoller<'a, R> {
     received: RouteStats,
 }
 
-impl<R: LinkRx> FcPoller<'_, R> {
+impl<'a, R: LinkRx> FcPoller<'a, R> {
     /// Routes waiting uplinks, then applies param requests to `params`: the hook
     /// `RealTimeRunner::run_with` runs between ticks.
     ///
@@ -392,5 +393,12 @@ impl<R: LinkRx> FcPoller<'_, R> {
     /// publisher hasn't run for several replies), dropping it.
     pub fn reply_diagnostics(&mut self, reply: DiagnosticsReply) -> bool {
         self.diagnostics_replies.enqueue(reply).is_ok()
+    }
+
+    /// Routes [`Uplink::Sensors`](crate::Uplink::Sensors) frames to `sensors`; wired by
+    /// [`HilLink::wire`](crate::hil::HilLink::wire).
+    pub(crate) fn with_sensors(mut self, sensors: Producer<'a, HilSensors>) -> Self {
+        self.router = self.router.with_sensors(sensors);
+        self
     }
 }
