@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
 ### Changed
 
 - **Breaking:** renamed from `stable-flight-mavlink` to `lapwing-mavlink`.
@@ -96,7 +98,8 @@ First release.
 - **`testing` feature:** `testing::MockConnection`, a scripted `MavConnection` (receives in
   order, then `WouldBlock`; sends recorded, optionally failing) for tests.
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/stable-flight-mavlink-v0.4.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-mavlink-v0.5.0...HEAD
+[0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-mavlink-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-mavlink-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-mavlink-v0.3.0
 [0.2.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-mavlink-v0.2.0

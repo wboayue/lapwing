@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "approx",
  "assert2",
@@ -855,7 +855,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-bridge"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "assert2",
  "clap",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-drivers"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "approx",
  "assert2",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-link"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "assert2",
  "cobs 0.5.1",
@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-mavlink"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "approx",
  "assert2",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-pilot"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "assert2",
  "clap",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-sim"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "approx",
  "assert2",
@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-sitl"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "approx",
  "assert2",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-sitl-realflight"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "assert2",
  "clap",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-sitl-xplane"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "approx",
  "assert2",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "lapwing-tools"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "approx",
  "assert2",

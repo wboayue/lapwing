@@ -13,7 +13,7 @@ repository.workspace = true
 
 [dependencies]
 # `fusion-nav`: `estimation::EstimatorChoice` runs the board estimator too.
-lapwing = { path = "../lapwing", version = "0.4.0", features = ["fusion-nav"] }
+lapwing = { path = "../lapwing", version = "0.5.0", features = ["fusion-nav"] }
 gilrs = "0.11.0"
 log.workspace = true
 signal-hook = "0.4.1"
@@ -23,15 +23,15 @@ thiserror.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 # `diagnostics`: the link's health report, filled from the runner and the state source.
-lapwing-link = { path = "../lapwing-link", version = "0.4.0" }
+lapwing-link = { path = "../lapwing-link", version = "0.5.0" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_System_Console"] }  # For Windows-specific APIs
 
 [dev-dependencies]
-lapwing = { path = "../lapwing", version = "0.4.0", features = ["testing"] }
+lapwing = { path = "../lapwing", version = "0.5.0", features = ["testing"] }
 # `diagnostics` tests answer requests over an in-memory link.
-lapwing-link = { path = "../lapwing-link", version = "0.4.0", features = ["testing"] }
+lapwing-link = { path = "../lapwing-link", version = "0.5.0", features = ["testing"] }
 approx.workspace = true
 assert2.workspace = true
 # Examples parse their CLI args with clap.
