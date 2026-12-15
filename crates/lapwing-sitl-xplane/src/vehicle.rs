@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use log::{info, warn};
 use lapwing::{Actuator, ActuatorCommand, StateSource, VehicleState};
+use log::{info, warn};
 use thiserror::Error;
 use xplane_bridge::datarefs::{engine, overrides};
 use xplane_bridge::{Dataref, DatarefSink, DatarefSource, Latest, Writable, XPlaneError};

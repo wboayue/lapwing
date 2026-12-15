@@ -32,9 +32,7 @@ use lapwing_sitl::ShutdownSignal;
 use lapwing_sitl_xplane::capture::{write_header, write_row};
 use lapwing_sitl_xplane::sweep::{EngineSweep, LIFT_ENGINES, Phase, SweepConfig};
 use lapwing_sitl_xplane::xplane_bridge::datarefs::{engine, overrides};
-use lapwing_sitl_xplane::xplane_bridge::{
-    DatarefSink, DatarefSource, Latest, XPlaneUdpBridge,
-};
+use lapwing_sitl_xplane::xplane_bridge::{DatarefSink, DatarefSource, Latest, XPlaneUdpBridge};
 use lapwing_sitl_xplane::{
     DEFAULT_READY_TIMEOUT, StateDatarefs, XPlaneSample, vehicle_state, wait_ready,
 };

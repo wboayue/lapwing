@@ -1,10 +1,10 @@
 //! QGroundControl's plan file (`.plan`) read into a mission: see [`parse`].
 
+use lapwing_mavlink::mavlink::common::{MISSION_ITEM_INT_DATA, MavCmd, MavFrame};
+use lapwing_mavlink::mission::MissionItem;
 use num_traits::FromPrimitive;
 use serde::Deserialize;
 use serde_json::Value;
-use lapwing_mavlink::mavlink::common::{MISSION_ITEM_INT_DATA, MavCmd, MavFrame};
-use lapwing_mavlink::mission::MissionItem;
 use thiserror::Error;
 
 #[cfg(test)]

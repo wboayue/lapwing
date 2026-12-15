@@ -1,6 +1,6 @@
 use assert2::check;
-use mavlink::Message;
 use lapwing_link::lapwing::Saturation;
+use mavlink::Message;
 
 use super::*;
 use crate::test_support::{
@@ -89,10 +89,7 @@ fn sends_each_stream_at_its_rate() {
         ("GLOBAL_POSITION_INT", 20),
         ("ALTITUDE", 20),
         ("VFR_HUD", 20),
-        (
-            "NAMED_VALUE_INT",
-            20 * lapwing_mavlink::SATURATION_FLAGS,
-        ),
+        ("NAMED_VALUE_INT", 20 * lapwing_mavlink::SATURATION_FLAGS),
         ("HOME_POSITION", 2),
         ("EXTENDED_SYS_STATE", 2),
     ];

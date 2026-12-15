@@ -12,9 +12,7 @@ use std::time::{Duration, Instant};
 use assert2::{assert, check};
 use lapwing_link::flight_log::{self, LogEntry};
 use lapwing_link::lapwing::home::Home;
-use lapwing_link::lapwing::{
-    ControlInput, ControlMode, FlightModeReport, Vec2, VehicleState,
-};
+use lapwing_link::lapwing::{ControlInput, ControlMode, FlightModeReport, Vec2, VehicleState};
 use lapwing_link::udp::UdpLink;
 use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_pilot::run::{EXIT_FORCED, EXIT_START_FAILED, EXIT_STOPPED};

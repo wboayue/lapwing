@@ -6,9 +6,9 @@
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::{Duration, Instant};
 
-use log::debug;
 use lapwing_link::Uplink;
 use lapwing_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest};
+use log::debug;
 use thiserror::Error;
 
 use crate::outbox::Outbox;

@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
 use lapwing_link::Downlink;
 use lapwing_link::lapwing::home::Home;
 use lapwing_link::lapwing::{ControlMode, FlightModeReport};
+use serde::Serialize;
 
 use crate::events::Event;
 

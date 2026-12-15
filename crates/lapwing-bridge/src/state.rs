@@ -2,11 +2,11 @@
 
 use std::time::{Duration, Instant};
 
-use mavlink::common::*;
 use lapwing_link::Output;
 use lapwing_link::lapwing::home::Home;
 use lapwing_link::lapwing::{ControlMode, FlightMode, Vec2, VehicleState};
 use lapwing_mavlink::{FlatEarth, GroundTracker};
+use mavlink::common::*;
 
 use crate::interval::Interval;
 use crate::outbox::Outbox;
@@ -195,9 +195,10 @@ impl StateService {
             && let Some(earth) = &self.earth
             && let Some(home_m) = home_m
         {
-            out.to_gcs.push(MavMessage::HOME_POSITION(
-                lapwing_mavlink::home_position(earth, home_m),
-            ));
+            out.to_gcs
+                .push(MavMessage::HOME_POSITION(lapwing_mavlink::home_position(
+                    earth, home_m,
+                )));
         }
         if slow_due
             | std::mem::take(&mut session.landed_changed)

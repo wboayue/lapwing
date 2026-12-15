@@ -2,9 +2,9 @@
 
 use std::time::Instant;
 
+use lapwing_link::{ParamName, ParamRequest, ParamValue, Uplink};
 use mavlink::common::*;
 use mavlink::types::CharArray;
-use lapwing_link::{ParamName, ParamRequest, ParamValue, Uplink};
 
 use crate::encode;
 use crate::outbox::Outbox;

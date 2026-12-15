@@ -4,9 +4,9 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use lapwing_mavlink::mission::MissionItem;
 use mavlink::MavHeader;
 use mavlink::common::*;
-use lapwing_mavlink::mission::MissionItem;
 use thiserror::Error;
 
 use crate::encode;

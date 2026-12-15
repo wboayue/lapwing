@@ -74,9 +74,7 @@ use lapwing::nalgebra::UnitQuaternion;
 use lapwing::params::Params;
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use lapwing::tuning::Tunable;
-use lapwing::tuning::autotune::{
-    Autotune, AutotuneEvent, AutotuneStatus, Envelope, StagePlan,
-};
+use lapwing::tuning::autotune::{Autotune, AutotuneEvent, AutotuneStatus, Envelope, StagePlan};
 use lapwing::view::{View, tailsitter_rotation};
 use lapwing::{Configurable, FlightLoop};
 use lapwing_link::fc::FcLink;
@@ -85,17 +83,13 @@ use lapwing_sitl::autotune::results::AutotuneLog;
 use lapwing_sitl::autotune::{HostTiming, ThenLand, format_brief, is_inverted, log_event};
 use lapwing_sitl::cli::parse_param;
 use lapwing_sitl::commanders::ScriptCommander;
-use lapwing_sitl::recorder::{
-    CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns,
-};
+use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns};
 use lapwing_sitl::{RealTimeRunner, ShutdownSignal};
 use lapwing_sitl_realflight::airframes::{self, Airframe};
 use lapwing_sitl_realflight::realflight_bridge::{
     BridgeError, ControlInputs, RealFlightBridge, RealFlightRemoteBridge, SimulatorState,
 };
-use lapwing_sitl_realflight::{
-    REMOTE_IO_TIMEOUT, RealFlightConfiguration, RealFlightVehicle,
-};
+use lapwing_sitl_realflight::{REMOTE_IO_TIMEOUT, RealFlightConfiguration, RealFlightVehicle};
 
 /// Connect timeout for the RealFlight proxy; a reconnect attempt blocks its tick.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);

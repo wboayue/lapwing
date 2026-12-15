@@ -1,13 +1,13 @@
 //! What to fly, from the ground station or an offboard app: see [`SetpointService`].
 
-use log::debug;
-use mavlink::common::*;
 use lapwing_link::lapwing::nalgebra::{Quaternion, UnitQuaternion};
 use lapwing_link::lapwing::{
     AbsoluteAttitudeCommand, AltitudeHoldCommand, AttitudeCommand, Command, ControlInput, Vec2,
     WaypointCommand, euler_angles,
 };
 use lapwing_link::{Control, Uplink};
+use log::debug;
+use mavlink::common::*;
 
 use crate::outbox::Outbox;
 

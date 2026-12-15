@@ -49,18 +49,16 @@ use std::process;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
-use serde_json::{Value, json};
 use lapwing_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, HealthReport, RawSensors,
     RebootReply, TaskHealth,
 };
-use lapwing_link::serial::SerialLink;
-use lapwing_link::lapwing::estimation::{
-    GnssFix, GnssSample, SensorKind, SensorStatus,
-};
+use lapwing_link::lapwing::estimation::{GnssFix, GnssSample, SensorKind, SensorStatus};
 use lapwing_link::lapwing::nalgebra::Vector3;
+use lapwing_link::serial::SerialLink;
 use lapwing_link::{Downlink, LinkError, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_tools::mag_fit::{self, FitError, MagFit};
+use serde_json::{Value, json};
 use thiserror::Error;
 
 #[cfg(test)]

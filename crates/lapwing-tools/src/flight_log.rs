@@ -17,10 +17,10 @@
 //! assert_eq!(summary.writer.as_deref(), Some("test"));
 //! ```
 
-use serde_json::{Value, json};
 use lapwing::TelemetryPublisher;
 use lapwing_link::flight_log::{self, LogEntry};
 use lapwing_link::{DecodeError, Downlink, PROTOCOL_VERSION};
+use serde_json::{Value, json};
 
 use crate::report::json_number;
 

@@ -1,10 +1,10 @@
 //! The flight controller's autotune reports as ground-station text: see [`statustext`].
 
-use mavlink::common::{MavSeverity, STATUSTEXT_DATA};
 use lapwing_link::autotune::{AutotuneProgress, AutotuneReport};
 use lapwing_link::lapwing::controllers::Gains;
 use lapwing_link::lapwing::stabilizers::copter::TunedLoop;
 use lapwing_link::lapwing::tuning::autotune::{AutotuneAbort, Outcome, StartError};
+use mavlink::common::{MavSeverity, STATUSTEXT_DATA};
 
 use crate::encode;
 

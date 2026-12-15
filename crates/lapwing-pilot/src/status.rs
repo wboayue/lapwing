@@ -4,12 +4,12 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use serde::Serialize;
 use lapwing_bridge::http::{Response, Routes, error_body, method_not_allowed};
 use lapwing_bridge::{MissionRefused, Missions};
 use lapwing_link::lapwing::Vec3;
 use lapwing_mavlink::FlatEarth;
 use lapwing_mavlink::mission::MissionItem;
+use serde::Serialize;
 
 use crate::events::{EventLog, EventPage, MissionStatus};
 use crate::fc::FcHeartbeat;

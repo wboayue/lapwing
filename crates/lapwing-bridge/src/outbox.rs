@@ -1,7 +1,7 @@
 //! What the bridge's services queue to send: see [`Outbox`].
 
-use mavlink::common::MavMessage;
 use lapwing_link::Uplink;
+use mavlink::common::MavMessage;
 
 use crate::diagnostics::DiagnosticsAnswer;
 

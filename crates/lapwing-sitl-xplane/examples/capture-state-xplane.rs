@@ -28,9 +28,7 @@ use log::{info, warn};
 
 use lapwing_sitl::ShutdownSignal;
 use lapwing_sitl_xplane::capture::{write_header, write_row};
-use lapwing_sitl_xplane::xplane_bridge::{
-    Dataref, DatarefSource, Latest, Sub, XPlaneUdpBridge,
-};
+use lapwing_sitl_xplane::xplane_bridge::{Dataref, DatarefSource, Latest, Sub, XPlaneUdpBridge};
 use lapwing_sitl_xplane::{DEFAULT_READY_TIMEOUT, STATE_RATE, StateDatarefs, wait_ready};
 
 /// Gap between polls: well under X-Plane's frame time, so every frame is its own row.

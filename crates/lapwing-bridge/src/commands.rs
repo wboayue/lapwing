@@ -2,14 +2,14 @@
 
 use std::time::{Duration, Instant};
 
-use mavlink::MavHeader;
-use mavlink::common::*;
 use lapwing_link::autotune::{AutotuneProgress, AutotuneRequest};
 use lapwing_link::lapwing::tuning::autotune::StartError;
 use lapwing_link::lapwing::{
     ControlInput, ControlMode, FlightModeReport, FlightRegime, LandCommand, Vec2,
 };
 use lapwing_link::{Control, Uplink};
+use mavlink::MavHeader;
+use mavlink::common::*;
 
 use crate::encode;
 use crate::outbox::Outbox;

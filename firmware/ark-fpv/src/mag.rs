@@ -8,13 +8,13 @@ use embassy_stm32::i2c::{self, I2c};
 use embassy_stm32::peripherals::{BDMA_CH0, BDMA_CH1, I2C4, PF14, PF15};
 use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
-use rtic_monotonics::fugit::ExtU32;
-use rtic_monotonics::systick::prelude::*;
 use lapwing::Vec3;
 use lapwing::estimation::MagSample;
 use lapwing::nalgebra::Matrix3;
 use lapwing_drivers::lis2mdl::{self, Lis2mdl, Odr};
 use lapwing_drivers::{AxisMap, MagCalibration};
+use rtic_monotonics::fugit::ExtU32;
+use rtic_monotonics::systick::prelude::*;
 
 use crate::Mono;
 use crate::i2c_recovery::{self, FailureCount, Stopped};

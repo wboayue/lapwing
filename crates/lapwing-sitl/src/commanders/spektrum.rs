@@ -21,9 +21,7 @@
 use gilrs::{Axis, Button, Event, GamepadId, Gilrs};
 
 use crate::commanders::{CommanderError, open_gilrs, scale_signed, scale_value};
-use lapwing::{
-    AttitudeCommand, Command, Commander, ControlInput, FlightRegime, VehicleState,
-};
+use lapwing::{AttitudeCommand, Command, Commander, ControlInput, FlightRegime, VehicleState};
 
 /// Throttle button value at idle; the dongle doesn't reach 0.0.
 const THROTTLE_MIN: f32 = 0.1;

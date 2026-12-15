@@ -2,8 +2,8 @@
 //! process-wide, and a second stop signal would exit the process.
 #![cfg(unix)]
 
-use signal_hook::consts::SIGINT;
 use lapwing_sitl::ShutdownSignal;
+use signal_hook::consts::SIGINT;
 
 #[test]
 fn sigint_requests_a_graceful_stop() {

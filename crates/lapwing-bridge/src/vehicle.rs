@@ -2,9 +2,9 @@
 
 use std::borrow::Cow;
 
-use mavlink::common::{MavType, MavVtolState};
 use lapwing_link::lapwing::view::tailsitter_rotation;
 use lapwing_link::lapwing::{FlightMode, VehicleState};
+use mavlink::common::{MavType, MavVtolState};
 
 #[cfg(test)]
 mod tests;

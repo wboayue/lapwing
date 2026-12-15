@@ -53,10 +53,9 @@ fn a_hovering_tailsitter_shows_a_steady_attitude_and_heading() {
                 "{case}: pitch {}",
                 shown.pitch_rad.to_degrees()
             );
-            let heading_error_deg = lapwing_link::lapwing::wrap_angle(
-                shown.heading_rad - heading_deg.to_radians(),
-            )
-            .to_degrees();
+            let heading_error_deg =
+                lapwing_link::lapwing::wrap_angle(shown.heading_rad - heading_deg.to_radians())
+                    .to_degrees();
             check!(heading_error_deg.abs() < 1e-2, "{case}: heading");
         }
     }

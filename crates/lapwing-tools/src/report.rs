@@ -32,8 +32,8 @@
 
 use std::path::Path;
 
-use serde_json::Value;
 use lapwing_sitl::sidecar;
+use serde_json::Value;
 
 #[cfg(test)]
 mod tests;

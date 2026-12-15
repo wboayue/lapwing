@@ -4,10 +4,10 @@ use std::net::TcpListener;
 use std::time::Duration;
 
 use clap::Args;
+use lapwing_mavlink::{DEFAULT_ORIGIN, FlatEarth, InvalidOrigin};
 use log::info;
 use mavlink::common::MavMessage;
 use mavlink::{MavConnection, MavlinkVersion};
-use lapwing_mavlink::{DEFAULT_ORIGIN, FlatEarth, InvalidOrigin};
 use thiserror::Error;
 
 use crate::bridge::BridgeConfig;

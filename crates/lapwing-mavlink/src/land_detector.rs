@@ -1,7 +1,7 @@
 //! Estimates whether the vehicle is on the ground or in the air: see [`LandDetector`].
 
-use mavlink::common::MavLandedState;
 use lapwing::ControlMode;
+use mavlink::common::MavLandedState;
 
 // Both thresholds are repeated in the `LandDetector` rustdoc and this crate's README; update
 // them together.

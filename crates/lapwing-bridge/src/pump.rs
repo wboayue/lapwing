@@ -5,11 +5,11 @@ use std::io::ErrorKind;
 use std::sync::mpsc::{Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
+use lapwing_link::{Downlink, Uplink};
 use log::{debug, warn};
 use mavlink::common::MavMessage;
 use mavlink::error::MessageReadError;
 use mavlink::{MavConnection, MavHeader};
-use lapwing_link::{Downlink, Uplink};
 
 use crate::bridge::{Bridge, BridgeConfig};
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsCall};

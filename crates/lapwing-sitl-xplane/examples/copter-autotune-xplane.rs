@@ -58,9 +58,7 @@ use lapwing::mixers::TableMixer;
 use lapwing::params::Params;
 use lapwing::stabilizers::copter::{CopterStabilizer, TunedLoop};
 use lapwing::tuning::Tunable;
-use lapwing::tuning::autotune::{
-    Autotune, AutotuneEvent, AutotuneStatus, Envelope, StagePlan,
-};
+use lapwing::tuning::autotune::{Autotune, AutotuneEvent, AutotuneStatus, Envelope, StagePlan};
 use lapwing::{Configurable, FlightLoop};
 use lapwing_link::fc::FcLink;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
@@ -68,9 +66,7 @@ use lapwing_sitl::autotune::results::AutotuneLog;
 use lapwing_sitl::autotune::{HostTiming, ThenLand, format_brief, is_inverted, log_event};
 use lapwing_sitl::cli::parse_param;
 use lapwing_sitl::commanders::ScriptCommander;
-use lapwing_sitl::recorder::{
-    CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns,
-};
+use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns};
 use lapwing_sitl::{RealTimeRunner, ShutdownSignal};
 use lapwing_sitl_xplane::xplane_bridge::{DatarefSource, XPlaneUdpBridge};
 use lapwing_sitl_xplane::{XPlaneConfiguration, XPlaneVehicle, airframes};

@@ -1,10 +1,10 @@
 use std::io;
 
 use assert2::check;
-use mavlink::Message;
-use mavlink::error::ParserError;
 use lapwing_link::{Control, ParamRequest};
 use lapwing_mavlink::testing::MockConnection;
+use mavlink::Message;
+use mavlink::error::ParserError;
 
 use super::*;
 use crate::test_support::{GCS, heartbeat, param, request_list};
@@ -189,8 +189,7 @@ fn forwards_the_ground_stations_joystick_as_commands() {
         })
         .collect();
     // The default throttle is a climb rate: z 600 is a fifth of the way up from center.
-    let [lapwing_link::lapwing::ControlInput::AltitudeHold(sticks)] = commands[..]
-    else {
+    let [lapwing_link::lapwing::ControlInput::AltitudeHold(sticks)] = commands[..] else {
         panic!("expected one altitude hold, got {commands:?}");
     };
     check!(sticks.roll == 0.5);
@@ -253,8 +252,8 @@ fn drops_a_diagnostics_answer_nobody_waits_for() {
 
 #[test]
 fn takes_a_mission_upload_and_reads_it_back() {
-    use mavlink::common::*;
     use lapwing_mavlink::mission::MissionItem;
+    use mavlink::common::*;
 
     let gcs = MockConnection::default();
     // A plan of the host's, holding a land start before the upload replaces it.

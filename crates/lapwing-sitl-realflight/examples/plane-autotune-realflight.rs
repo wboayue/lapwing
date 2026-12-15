@@ -84,9 +84,7 @@ use lapwing_sitl::recorder::{
 use lapwing_sitl::{RealTimeRunner, ShutdownSignal};
 use lapwing_sitl_realflight::airframes::{self, Airframe};
 use lapwing_sitl_realflight::realflight_bridge::{RealFlightBridge, RealFlightRemoteBridge};
-use lapwing_sitl_realflight::{
-    REMOTE_IO_TIMEOUT, RealFlightConfiguration, RealFlightVehicle,
-};
+use lapwing_sitl_realflight::{REMOTE_IO_TIMEOUT, RealFlightConfiguration, RealFlightVehicle};
 
 /// Connect timeout for the RealFlight proxy; a reconnect attempt blocks its tick.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);

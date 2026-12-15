@@ -1,12 +1,12 @@
 use std::time::{Duration, Instant};
 
+use lapwing::Vec3;
+use lapwing::nalgebra::{Quaternion, UnitQuaternion};
 use log::{debug, info, warn};
 use realflight_bridge::{
     BridgeError, ControlInputs, Quaternion as RealFlightQuaternion, RealFlightBridge,
     SimulatorState,
 };
-use lapwing::Vec3;
-use lapwing::nalgebra::{Quaternion, UnitQuaternion};
 
 use lapwing::{Actuator, ActuatorCommand, GRAVITY, StateSource, VehicleState};
 

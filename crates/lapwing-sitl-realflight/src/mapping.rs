@@ -1,7 +1,7 @@
 //! [`ActuatorMapping`]: which RealFlight channel each [`ActuatorCommand`] slot drives.
 
-use realflight_bridge::ControlInputs;
 use lapwing::ActuatorCommand;
+use realflight_bridge::ControlInputs;
 use thiserror::Error;
 
 #[cfg(test)]

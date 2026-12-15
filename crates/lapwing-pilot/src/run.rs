@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use clap::Parser;
-use log::{error, info, warn};
-use signal_hook::consts::{SIGINT, SIGTERM};
 use lapwing_bridge::{BridgeArgs, Missions, StartError};
 use lapwing_link::flight_log::{LogHeader, LogWriter};
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR};
+use log::{error, info, warn};
+use signal_hook::consts::{SIGINT, SIGTERM};
 use thiserror::Error;
 
 use crate::events::{Event, MissionStatus};

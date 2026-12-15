@@ -2,12 +2,12 @@
 
 use core::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use lapwing::{
     ActuatorCommand, Command, ControlMode, ControlOutput, FailsafeState, FlightModeReport,
     FlightRegime, Saturation, Setpoint, TelemetryRecord, VehicleState, WindEstimate, home::Home,
     params,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::autotune::{AutotuneReport, AutotuneRequest};
 use crate::diagnostics::{DiagnosticsReply, DiagnosticsRequest};

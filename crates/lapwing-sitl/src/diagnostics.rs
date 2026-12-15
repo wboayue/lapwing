@@ -10,7 +10,6 @@
 
 use std::time::Duration;
 
-use log::{debug, info};
 use lapwing::commanders::ArmBlockers;
 use lapwing::estimation::{EstimatorHealth, SensorReport};
 use lapwing_link::LinkRx;
@@ -19,6 +18,7 @@ use lapwing_link::diagnostics::{
     RebootReply, TaskHealth, TaskId, firmware_version_from,
 };
 use lapwing_link::fc::FcPoller;
+use log::{debug, info};
 
 use crate::runner::RunStats;
 

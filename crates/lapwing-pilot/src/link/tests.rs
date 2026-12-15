@@ -1,9 +1,7 @@
 use std::time::{Duration, Instant};
 
 use assert2::{assert, check};
-use lapwing_link::{
-    Control, Downlink, MAX_FRAME_LEN, Message, RecvMessage, SendMessage, Uplink,
-};
+use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, Message, RecvMessage, SendMessage, Uplink};
 
 use super::*;
 
@@ -214,9 +212,5 @@ fn serial_address_opens_a_serial_link() {
 
 #[test]
 fn opening_a_missing_serial_port_fails() {
-    check!(
-        serial("/dev/lapwing-no-such-port", 921_600)
-            .open()
-            .is_err()
-    );
+    check!(serial("/dev/lapwing-no-such-port", 921_600).open().is_err());
 }

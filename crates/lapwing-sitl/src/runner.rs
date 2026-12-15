@@ -3,10 +3,8 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use lapwing::{Commander, FlightLoop, Guidance, Mixer, Stabilizer, TelemetryPublisher, Vehicle};
 use log::{debug, info};
-use lapwing::{
-    Commander, FlightLoop, Guidance, Mixer, Stabilizer, TelemetryPublisher, Vehicle,
-};
 use thiserror::Error;
 
 use crate::ShutdownSignal;

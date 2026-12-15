@@ -1,7 +1,7 @@
 //! Builder for the control loop's saturation flags as named values.
 
-use mavlink::common::NAMED_VALUE_INT_DATA;
 use lapwing::Saturation;
+use mavlink::common::NAMED_VALUE_INT_DATA;
 
 #[cfg(test)]
 mod tests;
