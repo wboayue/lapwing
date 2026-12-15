@@ -165,7 +165,7 @@ impl Drop for SerialRx {
 
 impl Drop for SerialTx {
     fn drop(&mut self) {
-        self.closing.store(true, Ordering::Relaxed);
+        self.closing.store(true, Ordering::Release);
         self.frames = None;
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
@@ -314,7 +314,7 @@ fn write_frames(
         if let Some(reopened) = ports.try_iter().last() {
             port = reopened;
         }
-        if port.write_all(&frame).is_err() && closing.load(Ordering::Relaxed) {
+        if port.write_all(&frame).is_err() && closing.load(Ordering::Acquire) {
             return;
         }
     }
