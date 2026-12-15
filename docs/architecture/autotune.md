@@ -71,9 +71,10 @@ feedback and a search from the start gains were rejected (see the [design search
   (`RunStats::skipped_ticks`) aren't freezes: at about 223 Hz it falls 100 ms behind every few
   seconds with no tick late by much. While the host runs slow for a stretch
   (`Autotune::set_host_slow`, e.g. sitl's `RunStats::host_slow`), the running probe stops at
-  once and counts as stalled, and settling waits without timing out: every tick gets the
-  nominal `dt`, so at half rate a step held for its ticks tilts twice as far, and RealFlight's
-  slow stretches outlast the settle timeout (#438). A design stage's fit and hold keep running
+  once and counts as stalled, and settling waits without timing out: on the nominal `dt` a step
+  held for its ticks at half rate tilts twice as far (on the simulator's clock, its `dt`s catch
+  up only over the next second), and RealFlight's slow stretches outlast the settle timeout
+  (#438). A design stage's fit and hold keep running
   through a slow stretch: RealFlight's slow stretches at 222–225 Hz left 1.1–3.3 s between them, too short
   for a settle and a 3 s fit, and a fit with the physics 12% ahead of the ticks designs rate P
   5–13% lower on the sim, which the search climbs from (#524). While the vehicle's state is

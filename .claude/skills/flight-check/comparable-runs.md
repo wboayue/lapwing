@@ -31,8 +31,13 @@
   The recorder's `elapsed_s` is each tick's measured time since the previous one (4 ms at
   250 Hz): rows well over it place a stall to the tick.
 - A release build skips less but doesn't stop it; RealFlight's own pacing is the larger cause
-  ([realflight.md](realflight.md)). The runner drops time lost to a stall over 100 ms, so heavy
-  `skipped_ticks` in the summary slows the clocks the same way.
+  ([realflight.md](realflight.md)).
+- The RealFlight and X-Plane examples run on the simulator's clock (`run_on_sim_clock`): each
+  tick's `dt` follows it over the last second, through slow stretches and resyncs, so the
+  summary's `loop_s` should match the recording's `sim_time_s` span (its last row less its
+  first) within a percent. A run where it doesn't had pauses, jumps, or stalls: read its log.
+  A slow tick is still longer (the loop's delay grows), and a stall's gap still skews an
+  estimator (below), so the screens above still apply.
 - For a run that records an estimator beside the truth, count the `wall_s` rows per wall-clock
   second over the airborne rows too (`estimator_stats`' worst second): seconds near 200 ticks
   or below, in a turn, skewed the estimate and can leave its learned gyro bias wrong, though
@@ -49,8 +54,7 @@
 ## Explaining a trace
 
 Before suspecting a bug, replay the recorder CSV through the real component (state rebuilt
-from the view angles, each tick's `dt_s`: nominal on RealFlight, scaled to X-Plane's clock
-on X-Plane) and compare its output with the recorded
+from the view angles, each tick's `dt_s`, scaled to the simulator's clock) and compare its output with the recorded
 setpoint; the hover guidance reproduces it exactly (#405). Plot a run with
 `just plot --record <csv> <out.png>` (time series and a ground track; `--from`/`--to` in
 seconds).

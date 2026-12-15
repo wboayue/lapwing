@@ -158,7 +158,9 @@ rate path's gyro filters. Details:
 ## Real-Time Loop Management
 
 `RealTimeRunner` paces ticks at a fixed rate, catches up when up to 100 ms behind, and resyncs
-after a longer stall, which slows `dt`-based clocks. Details:
+after a longer stall, which slows `dt`-based clocks. On a simulator with its own clock
+(RealFlight, X-Plane), each tick's `dt` follows that clock instead, measured over the last
+second. Details:
 [`flight-loop.md#real-time-loop-management`](docs/architecture/flight-loop.md#real-time-loop-management);
 on a board, [`#board-runtime`](docs/architecture/flight-loop.md#board-runtime).
 

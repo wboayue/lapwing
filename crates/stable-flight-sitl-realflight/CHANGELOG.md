@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `RealFlightVehicle::sim_time_s` and `RealFlightVehicle::sim_time` (#874): RealFlight's
+  physics time of the last report, for the runner to follow (`None` while the state is stale
+  or the aircraft frozen), and a `SimTime` handle reading it outside the flight loop.
 - `copter-companion-realflight` answers the link's diagnostics requests (#804): a health report,
   no crash report, a reboot unsupported (`fc_diag` through the bridge). GNSS is a sensor it is
   built with: its synthesized receiver's row counts toward the verdict (#809).
@@ -47,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** the RealFlight examples run under
+  `RealTimeRunner::run_on_sim_clock` with `RealFlightVehicle::sim_time_s`, so each tick's `dt`
+  covers RealFlight's physics time, which follows the wall's at any exchange rate: on a host
+  ticking at 190 Hz, 32% more than the 4 ms period. A fusion-nav flight on such a host
+  undercounted every turn and rejected its GNSS (#874). Recordings end each row in
+  `sim_time_s`.
 - **Breaking (behavior):** `airframes::quadcopter_x` flies a yaw trim of 0.43 (`yaw_trim`,
   #712), the yaw moment its hovers hold, so the first liftoff after arming doesn't swing the
   heading while the yaw I term builds it (6.6–7° on main).
