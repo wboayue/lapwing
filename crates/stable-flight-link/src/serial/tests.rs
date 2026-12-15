@@ -193,20 +193,49 @@ fn receive_into_a_short_buffer_drops_the_frame() {
 }
 
 #[test]
-fn dropping_the_link_closes_the_port() {
-    let (_main, path) = pty();
-    let (rx, tx) = open(&path).into_halves();
+fn dropping_the_link_closes_the_port_before_it_returns() {
+    let (mut main, path) = pty();
+    let (mut rx, tx) = open(&path).into_halves();
+    // A frame through first: the reader is then waiting in a read, not yet started.
+    let frame = status("ready");
+    main.write_all(&frame).expect("main end writes");
+    assert!(receive(&mut rx, 1) == vec![frame]);
 
     drop((rx, tx));
 
-    // The port is opened exclusively, so it opens again once both threads closed it.
-    let start = Instant::now();
-    let mut reopened = None;
-    while reopened.is_none() && start.elapsed() < DEADLINE {
-        reopened = SerialLink::open(&path, BAUD).ok();
-        thread::sleep(Duration::from_millis(10));
+    // The port is opened exclusively, so it opens at once only if both threads closed it (#860).
+    check!(SerialLink::open(&path, BAUD).is_ok());
+}
+
+#[test]
+fn dropping_the_sender_writes_the_frames_already_queued() {
+    let (mut main, path) = pty();
+    let (_rx, mut tx) = open(&path).into_halves();
+    let frames: Vec<Vec<u8>> = (0..3).map(|i| status(&format!("queued {i}"))).collect();
+    for frame in &frames {
+        tx.send(frame).expect("frame queues");
     }
-    check!(reopened.is_some());
+
+    drop(tx);
+
+    let expected = frames.concat();
+    check!(read_main(&mut main, expected.len()) == expected);
+}
+
+#[test]
+fn dropping_the_sender_with_nobody_reading_stops_at_the_first_failed_write() {
+    // Nobody reads the main end: the terminal's buffer fills, then the writer's queue.
+    let (_main, path) = pty();
+    let (_rx, mut tx) = open(&path).into_halves();
+    let frame = vec![1u8; MAX_FRAME_LEN - 1];
+    let start = Instant::now();
+    while tx.send(&frame).is_ok() && start.elapsed() < DEADLINE {}
+
+    let dropping = Instant::now();
+    drop(tx);
+
+    // A full queue written out would wait a timeout for each frame: 128 × 0.1 s.
+    check!(dropping.elapsed() < Duration::from_secs(2));
 }
 
 #[test]
