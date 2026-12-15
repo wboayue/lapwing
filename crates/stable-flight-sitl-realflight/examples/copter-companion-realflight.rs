@@ -89,7 +89,7 @@ use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::autotune::{HostTiming, log_event};
 use stable_flight_sitl::diagnostics::{self, HostHealth};
 use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
-use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta};
+use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -297,7 +297,10 @@ fn main() {
     let commander =
         AutotuneHold::new(guarded, AutotuneHoldConfig::default()).expect("valid hold config");
 
-    let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sensed().vehicle().sim_time();
+    let columns = SimTimeColumns::new(vehicle.columns(CopterColumns), move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
     let telemetry = (link, recorder);
     let mut flight_loop =
@@ -326,111 +329,120 @@ fn main() {
     let mut estimate_lost = (false, false);
     let mut held_disarmed = false;
     let mut armed_s = 0.0_f32;
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
-        if flight_loop.armed() {
-            armed_s += LOOP_DT_S;
-        }
-        if let Some(after_s) = args.drop_baro_after_s
-            && armed_s >= after_s
-            && !baro_dropped.get()
-        {
-            baro_dropped.set(true);
-            warn!("barometer dropped {after_s} s after arming: the estimate has no height");
-        }
-        let health = flight_loop.vehicle().sensed().health();
-        flight_loop.commander_mut().inner_mut().set_health(health);
-        if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
-            estimator_ready = true;
-            info!("estimator ready: tilt trusted");
-        }
-        let estimator_failsafe = flight_loop.commander_mut().inner_mut();
-        let holds_disarmed = estimator_failsafe.holds_disarmed();
-        if holds_disarmed {
-            // Drop the link's latched arm request, so the ground station's next one counts.
-            estimator_failsafe.inner_mut().primary_mut().sync_arm(false);
-        }
-        if holds_disarmed && !held_disarmed {
-            info!("held disarmed (arm refused on an untrusted estimate, or landed): arm again");
-        }
-        held_disarmed = holds_disarmed;
-        let guard = flight_loop.commander().inner();
-        let reaction = (guard.is_landing(), guard.is_descending());
-        if reaction != estimate_lost {
-            estimate_lost = reaction;
-            match reaction {
-                (true, _) => warn!("position lost on a waypoint: landing"),
-                (_, true) => warn!("descending without a height, on the climb rate"),
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
+        |flight_loop, stats| {
+            if flight_loop.armed() {
+                armed_s += LOOP_DT_S;
+            }
+            if let Some(after_s) = args.drop_baro_after_s
+                && armed_s >= after_s
+                && !baro_dropped.get()
+            {
+                baro_dropped.set(true);
+                warn!("barometer dropped {after_s} s after arming: the estimate has no height");
+            }
+            let health = flight_loop.vehicle().sensed().health();
+            flight_loop.commander_mut().inner_mut().set_health(health);
+            if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
+                estimator_ready = true;
+                info!("estimator ready: tilt trusted");
+            }
+            let estimator_failsafe = flight_loop.commander_mut().inner_mut();
+            let holds_disarmed = estimator_failsafe.holds_disarmed();
+            if holds_disarmed {
+                // Drop the link's latched arm request, so the ground station's next one counts.
+                estimator_failsafe.inner_mut().primary_mut().sync_arm(false);
+            }
+            if holds_disarmed && !held_disarmed {
+                info!("held disarmed (arm refused on an untrusted estimate, or landed): arm again");
+            }
+            held_disarmed = holds_disarmed;
+            let guard = flight_loop.commander().inner();
+            let reaction = (guard.is_landing(), guard.is_descending());
+            if reaction != estimate_lost {
+                estimate_lost = reaction;
+                match reaction {
+                    (true, _) => warn!("position lost on a waypoint: landing"),
+                    (_, true) => warn!("descending without a height, on the climb rate"),
+                    _ => {}
+                }
+            }
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
+            }
+
+            // Diagnostics: a health report only when asked.
+            let received = poller.received();
+            let served = diagnostics::serve(&mut poller, || {
+                let sensed = flight_loop.vehicle().sensed();
+                let publisher = &flight_loop.telemetry().0;
+                HostHealth {
+                    stats: *stats,
+                    period: runner.period(),
+                    sensors: sensed.sensor_stats().report(),
+                    estimator: sensed.health(),
+                    arm_blockers: flight_loop.commander().inner().arm_blockers(),
+                    link: LinkHealth::new(
+                        received,
+                        publisher.frames_sent(),
+                        publisher.send_errors(),
+                    ),
+                }
+                .report()
+            });
+            if served.dropped > 0 {
+                warn!("diagnostics: reply queue full, dropped {}", served.dropped);
+            }
+
+            // The autotune: the host's timing in, the link's requests, the pilot's override, then
+            // a step of the run, each reported down the link.
+            timing.update(stats, &mut tune);
+            tune.set_state_stale(flight_loop.vehicle().sensed().vehicle().state_is_stale());
+            let served = autotune::serve(&mut poller, &mut tune, flight_loop, LOOP_DT_S);
+            match served.answer {
+                Some(AutotuneProgress::Started) => info!("autotune: started from the link"),
+                Some(AutotuneProgress::Refused(e)) => warn!("autotune: can't start: {e}"),
+                Some(AutotuneProgress::Reverted) => info!("autotune: stopped; start gains back"),
                 _ => {}
             }
-        }
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
+            if let Some(event) = served.event {
+                log_event(&event, flight_loop.stabilizer().config(), SOURCE);
             }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-
-        // Diagnostics: a health report only when asked.
-        let received = poller.received();
-        let served = diagnostics::serve(&mut poller, || {
-            let sensed = flight_loop.vehicle().sensed();
-            let publisher = &flight_loop.telemetry().0;
-            HostHealth {
-                stats: *stats,
-                period: runner.period(),
-                sensors: sensed.sensor_stats().report(),
-                estimator: sensed.health(),
-                arm_blockers: flight_loop.commander().inner().arm_blockers(),
-                link: LinkHealth::new(received, publisher.frames_sent(), publisher.send_errors()),
+            if served.dropped > 0 {
+                warn!("autotune: report queue full, dropped {}", served.dropped);
             }
-            .report()
-        });
-        if served.dropped > 0 {
-            warn!("diagnostics: reply queue full, dropped {}", served.dropped);
-        }
 
-        // The autotune: the host's timing in, the link's requests, the pilot's override, then
-        // a step of the run, each reported down the link.
-        timing.update(stats, &mut tune);
-        tune.set_state_stale(flight_loop.vehicle().sensed().vehicle().state_is_stale());
-        let served = autotune::serve(&mut poller, &mut tune, flight_loop, LOOP_DT_S);
-        match served.answer {
-            Some(AutotuneProgress::Started) => info!("autotune: started from the link"),
-            Some(AutotuneProgress::Refused(e)) => warn!("autotune: can't start: {e}"),
-            Some(AutotuneProgress::Reverted) => info!("autotune: stopped; start gains back"),
-            _ => {}
-        }
-        if let Some(event) = served.event {
-            log_event(&event, flight_loop.stabilizer().config(), SOURCE);
-        }
-        if served.dropped > 0 {
-            warn!("autotune: report queue full, dropped {}", served.dropped);
-        }
-
-        // Log each handover (lifecycle events), not every tick.
-        let state = flight_loop.commander().failsafe();
-        if state != failsafe {
-            match state {
-                Some(FailsafeState::Fallback)
-                    if flight_loop
-                        .commander()
-                        .inner()
-                        .inner()
-                        .fallback()
-                        .is_landing() =>
-                {
-                    info!("link quiet: landing");
+            // Log each handover (lifecycle events), not every tick.
+            let state = flight_loop.commander().failsafe();
+            if state != failsafe {
+                match state {
+                    Some(FailsafeState::Fallback)
+                        if flight_loop
+                            .commander()
+                            .inner()
+                            .inner()
+                            .fallback()
+                            .is_landing() =>
+                    {
+                        info!("link quiet: landing");
+                    }
+                    Some(FailsafeState::Fallback) => info!("link quiet: holding position"),
+                    Some(FailsafeState::AwaitingSticks) => {
+                        info!("link back: holding until the sticks move");
+                    }
+                    Some(FailsafeState::Primary) => info!("link back: flying from the link"),
+                    _ => {}
                 }
-                Some(FailsafeState::Fallback) => info!("link quiet: holding position"),
-                Some(FailsafeState::AwaitingSticks) => {
-                    info!("link back: holding until the sticks move");
-                }
-                Some(FailsafeState::Primary) => info!("link back: flying from the link"),
-                _ => {}
+                failsafe = state;
             }
-            failsafe = state;
-        }
-    });
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
 }

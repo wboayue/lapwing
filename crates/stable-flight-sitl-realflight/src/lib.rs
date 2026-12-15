@@ -26,10 +26,12 @@ pub use realflight_bridge;
 pub mod airframes;
 pub mod capture;
 mod mapping;
+mod sim_time;
 mod true_wind;
 mod vehicle;
 
 pub use mapping::{ActuatorMapping, CHANNEL_COUNT, MappingError};
+pub use sim_time::SimTime;
 pub use true_wind::TrueWind;
 
 pub use vehicle::{

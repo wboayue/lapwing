@@ -17,11 +17,12 @@ mod tests;
 /// from the [`RunStats`] it returned, and written beside the recording as
 /// `<stem>.summary.json` ([`sidecar`]).
 ///
-/// The runner gives every tick the nominal `dt` (or, under
-/// [`run_scaled`](super::RealTimeRunner::run_scaled), the nominal `dt` scaled to the
-/// simulator's clock), so a run whose average rate falls short of nominal, that skipped ticks,
-/// or that ran slow, ran its `dt`-based clocks slow. `loop_s` against `elapsed_s` shows the
-/// scaling. Seconds and rates are rounded to 3 decimals.
+/// Under [`run_with`](super::RealTimeRunner::run_with) the runner gives every tick the
+/// nominal `dt`, so a run whose average rate falls short of nominal, that skipped ticks, or
+/// that ran slow, ran its `dt`-based clocks slow. Under
+/// [`run_on_sim_clock`](super::RealTimeRunner::run_on_sim_clock) each tick's `dt` follows the
+/// simulator's clock instead, so `loop_s` keeps the simulator's time on a slow host; `loop_s`
+/// against `elapsed_s` shows the scaling. Seconds and rates are rounded to 3 decimals.
 ///
 /// # Examples
 ///

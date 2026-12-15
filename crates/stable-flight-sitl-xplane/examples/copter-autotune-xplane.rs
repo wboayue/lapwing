@@ -270,10 +270,10 @@ fn main() -> ExitCode {
     let mut finished = false;
     let mut searched = Vec::new();
     let mut results = AutotuneLog::beside(args.record.as_deref(), "copter-autotune-xplane");
-    let stats = runner.run_scaled(
+    let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
-        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, stats| {
             // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
             // the run.

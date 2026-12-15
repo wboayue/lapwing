@@ -121,13 +121,16 @@ fn fly(
     // Ctrl-C stops the loop; dropping the vehicle re-enables RC and flushes the capture.
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        match poller.poll(flight_loop) {
+    runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop, _| match poller.poll(flight_loop) {
             Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                 debug!("link: {stats:?}");
             }
             Ok(_) => {}
             Err(e) => warn!("link receive failed: {e}"),
-        }
-    });
+        },
+    );
 }

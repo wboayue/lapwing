@@ -168,10 +168,10 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
-    let stats = runner.run_scaled(
+    let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
-        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, _| {
             if !complete && flight_loop.commander().follower().is_complete() {
                 complete = true;

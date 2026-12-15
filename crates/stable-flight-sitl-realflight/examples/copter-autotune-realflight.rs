@@ -85,7 +85,9 @@ use stable_flight_sitl::autotune::results::AutotuneLog;
 use stable_flight_sitl::autotune::{HostTiming, ThenLand, format_brief, is_inverted, log_event};
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, ParamSnapshot, RunMeta};
+use stable_flight_sitl::recorder::{
+    CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns,
+};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::airframes::{self, Airframe};
 use stable_flight_sitl_realflight::realflight_bridge::{
@@ -424,7 +426,10 @@ fn main() -> ExitCode {
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
     let (mut poller, link) = fc_link.wire(link_rx, link_tx);
-    let recorder = CsvRecorder::create(args.record.as_deref(), CopterColumns)
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(CopterColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
     let telemetry = (link, recorder);
 
@@ -471,124 +476,129 @@ fn main() -> ExitCode {
     let mut finished = false;
     let mut searched = Vec::new();
     let mut results = AutotuneLog::beside(args.record.as_deref(), "copter-autotune-realflight");
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, stats| {
-        // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
-        // the run.
-        if !is_inverted(flight_loop.state(), &flight_loop.stabilizer().probe_frame()) {
-            inverted_since = None;
-        } else if inverted_since.is_none() {
-            inverted_since = Some(stats.elapsed);
-        }
-        if let Some(since) = inverted_since
-            && stats.elapsed.saturating_sub(since) >= INVERTED_EXIT
-        {
-            error!("inverted for {} s: stopping", INVERTED_EXIT.as_secs());
-            stayed_inverted = true;
-            shutdown.trigger();
-            return;
-        }
-        timing.update(stats, &mut autotune);
-        if let (Some(drop), Some(started_at)) = (args.drop_link, started_at) {
-            cut.store(
-                drop.is_cut(stats.elapsed.saturating_sub(started_at)),
-                Ordering::Relaxed,
-            );
-        }
-        // A stale state is the aircraft flying on unseen (#309).
-        let stale = flight_loop.vehicle().state_is_stale();
-        match (stale, stale_since) {
-            (true, None) => {
-                info!("RealFlight state stale: autotune waits");
-                stale_since = Some(stats.elapsed);
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop, stats| {
+            // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
+            // the run.
+            if !is_inverted(flight_loop.state(), &flight_loop.stabilizer().probe_frame()) {
+                inverted_since = None;
+            } else if inverted_since.is_none() {
+                inverted_since = Some(stats.elapsed);
             }
-            (true, Some(since)) if stats.elapsed.saturating_sub(since) >= STALE_EXIT => {
-                error!(
-                    "RealFlight link down for {} s: stopping",
-                    STALE_EXIT.as_secs()
-                );
-                link_lost = true;
+            if let Some(since) = inverted_since
+                && stats.elapsed.saturating_sub(since) >= INVERTED_EXIT
+            {
+                error!("inverted for {} s: stopping", INVERTED_EXIT.as_secs());
+                stayed_inverted = true;
                 shutdown.trigger();
                 return;
             }
-            (false, Some(since)) => {
-                info!(
-                    "RealFlight state back after {:.2} s",
-                    stats.elapsed.saturating_sub(since).as_secs_f32()
+            timing.update(stats, &mut autotune);
+            if let (Some(drop), Some(started_at)) = (args.drop_link, started_at) {
+                cut.store(
+                    drop.is_cut(stats.elapsed.saturating_sub(started_at)),
+                    Ordering::Relaxed,
                 );
-                stale_since = None;
             }
-            _ => {}
-        }
-        autotune.set_state_stale(stale);
-        // The landing waits for a fresh state: on a stale one, the touchdown detector would
-        // read the held vertical speed as a touchdown and disarm in the air.
-        if finished && !stale && !land.is_landing() {
-            info!("landing");
-            land.land();
-        }
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
-            }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-
-        if land.is_landing() {
-            if !flight_loop.armed() {
-                info!("touched down: disarmed");
-                shutdown.trigger();
-            }
-            return;
-        }
-        if autotune.status() == AutotuneStatus::Idle
-            && flight_loop.commander().at_hover_point(flight_loop.state())
-        {
-            match autotune.start(flight_loop) {
-                Ok(()) => {
-                    info!("autotune: started");
-                    started_at = Some(stats.elapsed);
+            // A stale state is the aircraft flying on unseen (#309).
+            let stale = flight_loop.vehicle().state_is_stale();
+            match (stale, stale_since) {
+                (true, None) => {
+                    info!("RealFlight state stale: autotune waits");
+                    stale_since = Some(stats.elapsed);
                 }
-                Err(e) => warn!("autotune: can't start: {e}"),
+                (true, Some(since)) if stats.elapsed.saturating_sub(since) >= STALE_EXIT => {
+                    error!(
+                        "RealFlight link down for {} s: stopping",
+                        STALE_EXIT.as_secs()
+                    );
+                    link_lost = true;
+                    shutdown.trigger();
+                    return;
+                }
+                (false, Some(since)) => {
+                    info!(
+                        "RealFlight state back after {:.2} s",
+                        stats.elapsed.saturating_sub(since).as_secs_f32()
+                    );
+                    stale_since = None;
+                }
+                _ => {}
             }
-        }
-        ticks = ticks.wrapping_add(1);
-        if ticks.is_multiple_of(STATUS_EVERY_TICKS)
-            && let Some((target, status)) = flight_loop.probe()
-        {
-            debug!("autotune: {target:?} {status:?}");
-        }
-        let Some(event) = autotune.update(flight_loop, LOOP_DT_S) else {
-            return;
-        };
-        log_event(
-            &event,
-            flight_loop.stabilizer().config(),
-            "copter-autotune-realflight",
-        );
-        results.write(&event, flight_loop.stabilizer().config());
-        if let AutotuneEvent::StageDone {
-            target,
-            outcome,
-            steps: Some(verify),
-            baseline: Some(baseline),
-            ..
-        } = event
-        {
-            searched.push((target, outcome, baseline, verify));
-        }
-        // Every finished search's baseline vs verify, however the run ends.
-        if !autotune.is_running() {
-            for (target, outcome, baseline, verify) in &searched {
-                info!(
-                    "autotune: {target:?} {outcome:?}: {} -> {}",
-                    format_brief(baseline),
-                    format_brief(verify)
-                );
+            autotune.set_state_stale(stale);
+            // The landing waits for a fresh state: on a stale one, the touchdown detector would
+            // read the held vertical speed as a touchdown and disarm in the air.
+            if finished && !stale && !land.is_landing() {
+                info!("landing");
+                land.land();
             }
-        }
-        finished = !autotune.is_running();
-    });
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
+            }
+
+            if land.is_landing() {
+                if !flight_loop.armed() {
+                    info!("touched down: disarmed");
+                    shutdown.trigger();
+                }
+                return;
+            }
+            if autotune.status() == AutotuneStatus::Idle
+                && flight_loop.commander().at_hover_point(flight_loop.state())
+            {
+                match autotune.start(flight_loop) {
+                    Ok(()) => {
+                        info!("autotune: started");
+                        started_at = Some(stats.elapsed);
+                    }
+                    Err(e) => warn!("autotune: can't start: {e}"),
+                }
+            }
+            ticks = ticks.wrapping_add(1);
+            if ticks.is_multiple_of(STATUS_EVERY_TICKS)
+                && let Some((target, status)) = flight_loop.probe()
+            {
+                debug!("autotune: {target:?} {status:?}");
+            }
+            let Some(event) = autotune.update(flight_loop, LOOP_DT_S) else {
+                return;
+            };
+            log_event(
+                &event,
+                flight_loop.stabilizer().config(),
+                "copter-autotune-realflight",
+            );
+            results.write(&event, flight_loop.stabilizer().config());
+            if let AutotuneEvent::StageDone {
+                target,
+                outcome,
+                steps: Some(verify),
+                baseline: Some(baseline),
+                ..
+            } = event
+            {
+                searched.push((target, outcome, baseline, verify));
+            }
+            // Every finished search's baseline vs verify, however the run ends.
+            if !autotune.is_running() {
+                for (target, outcome, baseline, verify) in &searched {
+                    info!(
+                        "autotune: {target:?} {outcome:?}: {} -> {}",
+                        format_brief(baseline),
+                        format_brief(verify)
+                    );
+                }
+            }
+            finished = !autotune.is_running();
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
     // Dropping the flight loop on return hands RC back.
     if stayed_inverted || link_lost {

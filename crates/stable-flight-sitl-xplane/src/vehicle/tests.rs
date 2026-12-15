@@ -3,7 +3,6 @@ use std::io::ErrorKind;
 use std::rc::Rc;
 use std::time::Instant;
 
-use approx::assert_relative_eq;
 use assert2::{assert, check};
 use stable_flight::{Vec2, Vec3};
 use xplane_bridge::datarefs::wing;
@@ -341,50 +340,39 @@ fn resubscribes_through_a_silence_and_retakes_control() {
     check!(!vehicle.state_is_stale());
 }
 
-/// The clock ratio follows X-Plane's simulator time against the frames' arrival, and reads 1
-/// (the host's clock) once X-Plane falls silent.
+/// The simulator time for the runner is the last frame's, and `None` once X-Plane falls
+/// silent, or while it's paused: its clock stands still then.
 #[test]
-fn measures_the_simulator_clock_and_reads_one_when_silent() {
+fn gives_the_simulator_time_unless_silent_or_paused() {
     let (mut vehicle, shared) = connected(alia());
-    check!(vehicle.clock_ratio() == 1.0);
-    // 1.2 s of frames 10 ms apart, each stepping the simulator 12 ms.
     let start = Instant::now();
-    for i in 0..120 {
-        let sample = XPlaneSample {
-            sim_time_s: 100.0 + 0.012 * i as f32,
-            ..hovering()
-        };
-        shared.fake().push_frame(handles().frame(
-            &sample,
-            start + Duration::from_millis(10) * i,
-            &[],
-        ));
-        vehicle.state(DT);
-    }
-    assert_relative_eq!(vehicle.clock_ratio(), 1.2, max_relative = 1e-3);
+    let sample = XPlaneSample {
+        sim_time_s: 100.5,
+        ..hovering()
+    };
+    shared
+        .fake()
+        .push_frame(handles().frame(&sample, start, &[]));
+    vehicle.state(DT);
+    check!(vehicle.sim_time_s() == Some(100.5));
 
     // 0.6 s of silence.
     for _ in 0..150 {
         vehicle.state(DT);
     }
-    check!(vehicle.clock_ratio() == 1.0);
+    check!(vehicle.sim_time_s() == None);
 
-    // Frames return after 0.7 s with X-Plane's clock where it stopped (a stall): the window
-    // starts over: across the silence, 0.1 s of frames would read 0.36 (clamped to 0.5).
-    let resumed = start + Duration::from_millis(1190 + 700);
-    for i in 0..10 {
-        let sample = XPlaneSample {
-            sim_time_s: 100.0 + 0.012 * (119 + i) as f32,
-            ..hovering()
-        };
-        shared.fake().push_frame(handles().frame(
-            &sample,
-            resumed + Duration::from_millis(10) * i,
-            &[],
-        ));
-        vehicle.state(DT);
-    }
-    check!(vehicle.clock_ratio() == 1.0);
+    let paused = XPlaneSample {
+        sim_time_s: 101.0,
+        paused: true,
+        ..hovering()
+    };
+    shared
+        .fake()
+        .push_frame(handles().frame(&paused, start + Duration::from_millis(700), &[]));
+    vehicle.state(DT);
+    check!(vehicle.sim_time().seconds() == 101.0);
+    check!(vehicle.sim_time_s() == None);
 }
 
 /// While frames flow, a dataref that stopped arriving triggers a resubscribe, and the state

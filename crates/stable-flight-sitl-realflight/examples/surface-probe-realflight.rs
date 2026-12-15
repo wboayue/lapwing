@@ -37,7 +37,7 @@ use stable_flight::{
     TelemetryRecord, Vec3,
 };
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{CsvRecorder, QuadPlaneColumns, RunMeta};
+use stable_flight_sitl::recorder::{CsvRecorder, QuadPlaneColumns, RunMeta, SimTimeColumns};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -121,7 +121,10 @@ fn main() {
         inner: airframe.mixer,
         injection,
     };
-    let recorder = CsvRecorder::create(args.record.as_deref(), QuadPlaneColumns)
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(
@@ -147,12 +150,17 @@ fn main() {
         "climbing; pulses of {} once airspeed holds {} m/s",
         args.pulse, args.min_airspeed
     );
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        if flight_loop.commander().follower().is_complete() && !flight_loop.armed() {
-            info!("touched down: disarmed");
-            shutdown.trigger();
-        }
-    });
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop, _| {
+            if flight_loop.commander().follower().is_complete() && !flight_loop.armed() {
+                info!("touched down: disarmed");
+                shutdown.trigger();
+            }
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
     if !probe.borrow().is_done() {
         warn!("stopped before every pulse ran");

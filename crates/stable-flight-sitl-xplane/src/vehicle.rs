@@ -12,10 +12,8 @@ use crate::{
     ActuatorMapping, Anchor, LocalOrigin, MappingError, OriginEvent, StateDatarefs, Surface,
     SurfaceLink, XPlaneSample, vehicle_state, wait_ready,
 };
-use clock::ClockRatio;
 use health::{Liveness, SILENCE_S};
 
-mod clock;
 mod health;
 #[cfg(test)]
 mod tests;
@@ -100,10 +98,10 @@ impl<B> XPlaneConfiguration<B> {
 /// contract.
 ///
 /// X-Plane's simulator clock runs ahead of the host's: it steps a frame that took long to draw
-/// further than the frame took. [`clock_ratio`](Self::clock_ratio) measures by how much, for
-/// the runner to scale each tick's `dt` by, so the loop's clocks keep X-Plane's time.
-/// [`sim_time`](Self::sim_time) shares the state's simulator time, for a recorder to write
-/// beside it.
+/// further than the frame took. [`sim_time_s`](Self::sim_time_s) gives the runner X-Plane's
+/// time to follow (`stable_flight_sitl::RealTimeRunner::run_on_sim_clock`), so each tick's
+/// `dt` covers X-Plane's time. [`sim_time`](Self::sim_time) shares the state's simulator time,
+/// for a recorder to write beside it.
 ///
 /// # Liveness
 ///
@@ -168,7 +166,6 @@ pub struct XPlaneVehicle<B: DatarefSource + DatarefSink> {
     /// [`StateDatarefs::incomplete`]): only a frame can change it.
     lagging: bool,
     liveness: Liveness,
-    clock: ClockRatio,
     sim_time: SimTime,
 }
 
@@ -227,7 +224,6 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
             paused: false,
             lagging: false,
             liveness: Liveness::default(),
-            clock: ClockRatio::default(),
             sim_time: SimTime::default(),
         };
         vehicle.take_control()?;
@@ -254,28 +250,12 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
         self.liveness.is_silent() || self.lagging || self.paused
     }
 
-    /// X-Plane's simulator seconds per host second over the last second of frames, within
-    /// [0.5, 2]; 1 (the host's clock) while X-Plane is silent or paused, and for half a second
-    /// after connecting, a silence, a pause, or a reset. The runner multiplies each tick's `dt` by it
-    /// (`stable_flight_sitl::RealTimeRunner::run_scaled`).
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use stable_flight_sitl_xplane::xplane_bridge::XPlaneUdpBridge;
-    /// use stable_flight_sitl_xplane::{ActuatorMapping, XPlaneConfiguration, XPlaneVehicle};
-    ///
-    /// let bridge = XPlaneUdpBridge::connect("127.0.0.1:49000").expect("Failed to open socket");
-    /// let config = XPlaneConfiguration::new(bridge, ActuatorMapping::default());
-    /// let vehicle = XPlaneVehicle::connect(config).expect("X-Plane not ready");
-    /// // Just connected: no second of frames yet.
-    /// assert_eq!(vehicle.clock_ratio(), 1.0);
-    /// ```
-    pub fn clock_ratio(&self) -> f32 {
-        if self.liveness.is_silent() {
-            return 1.0;
-        }
-        self.clock.ratio()
+    /// X-Plane's simulator time of the state [`StateSource::state`] last returned, in s, for
+    /// the runner to follow (`stable_flight_sitl::RealTimeRunner::run_on_sim_clock`); `None`
+    /// while the state is [stale](Self::state_is_stale): X-Plane silent or paused (its clock
+    /// stands still), or a dataref lagging.
+    pub fn sim_time_s(&self) -> Option<f32> {
+        (!self.state_is_stale()).then(|| self.sim_time.seconds())
     }
 
     /// A handle reading the simulator time of the state [`StateSource::state`] last returned,
@@ -374,23 +354,17 @@ impl<B: DatarefSource + DatarefSink> XPlaneVehicle<B> {
         if let Some(frame) = frame {
             self.fresh = true;
             self.latest.apply(&frame);
-            let arrived = frame.received_at();
             self.lagging = self
                 .datarefs
                 .incomplete(&self.latest, Duration::from_secs_f32(SILENCE_S));
             if let Some(silence_s) = self.liveness.frame_arrived() {
                 info!("X-Plane streaming again after {silence_s:.1} s; taking control");
-                // X-Plane's clock may have stood still through the silence (a stall or a
-                // reload): measuring across it would read the ratio near 0.
-                self.clock.restart();
                 if let Err(e) = self.take_control() {
                     self.liveness
                         .report(format_args!("Failed to take control of X-Plane: {e}"));
                 }
             }
             if let Some(sample) = self.datarefs.sample(&self.latest) {
-                self.clock
-                    .observe(sample.sim_time_s, sample.paused, arrived);
                 self.update(&sample);
             }
         }

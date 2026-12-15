@@ -25,10 +25,12 @@ use stable_flight::mixers::TableMixer;
 use stable_flight::nalgebra::UnitQuaternion;
 use stable_flight::stabilizers::copter::CopterStabilizer;
 use stable_flight::{
-    AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, FlightRegime, FlyOn,
-    LandCommand, Sensed, Setpoint, Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
+    Actuator, ActuatorCommand, AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop,
+    FlightRegime, FlyOn, LandCommand, Sensed, Setpoint, StateSource, Vec2, Vec3, VehicleState,
+    WaypointCommand, wrap_angle,
 };
 use stable_flight_sim::{SimCopter, Wind, airframes};
+use stable_flight_sitl::runner::SimClock;
 
 use common::{Plant, TICK, seconds, ticks};
 
@@ -999,6 +1001,22 @@ fn leg_position(point: Vec2, from: Vec2, to: Vec2) -> (f32, f32) {
     (along, (point - (from + leg * along)).norm())
 }
 
+/// Latest a GNSS route may finish, in s: 80 m at 3 m/s after the 2 s alignment and 4 s climb,
+/// with 10 s of corners and hold left before the flight's 90 s end.
+const COMPLETED_BY_S: f32 = 80.0;
+/// Furthest the estimate may stray from the truth on the noisy receiver, in m: the worst
+/// measured over seeds 0–19, 4.51 m (seed 12), a third over (#129). The receiver's
+/// start-relative error alone is its error now less its error at the first fix, at most
+/// √2 × its 1.7 m σ, 2.4 m on each axis.
+const NOISY_ESTIMATE_M: f32 = 6.0;
+/// How far the truth may be from a leg's line or the route's end on the noisy receiver, in
+/// m. It is wider than the waypoint radius because guidance holds the estimate within the
+/// radius, and the estimate sits off the truth by the receiver's error now less its error at
+/// the first fix: at most √2 × its 1.7 m σ ([`DEFAULT_GNSS_HORIZONTAL_ERROR_M`]), 2.4 m on
+/// each axis. Radius plus 2σ: 6.81 m, 1.68 m over the worst of seeds 0–19 (4.05 m off a leg,
+/// seed 6; 5.13 m from the end, seed 16) (#129).
+const NOISY_TRUTH_M: f32 = WPNAV_RADIUS_M + 2.0 * SQRT_2 * DEFAULT_GNSS_HORIZONTAL_ERROR_M;
+
 /// How a route flown on [`FusionNav`] went.
 #[derive(Debug)]
 struct RouteFlown {
@@ -1016,8 +1034,50 @@ struct RouteFlown {
     healthy: bool,
 }
 
-/// A 20 m square at 5 m and 3 m/s, flown on [`FusionNav`] from `sensors`, ending in a hold.
-fn fly_square_on_gnss(sensors: SensorModelConfig) -> RouteFlown {
+/// The host a flight runs on, as the SITL runner meets it.
+#[derive(Debug, Clone, Copy)]
+struct Host {
+    /// Simulator seconds per tick's nominal `dt`: above 1, a host that ticks slower than the
+    /// loop's rate while the simulator's physics keeps its own clock (RealFlight's follows the
+    /// wall's at any exchange rate, #874).
+    physics_per_tick: f32,
+    /// Whether each tick's `dt` follows the simulator's clock as the runner's
+    /// `run_on_sim_clock` gives it ([`SimClock`]), rather than the nominal [`TICK`].
+    on_sim_clock: bool,
+}
+
+impl Host {
+    /// A host that keeps the loop's rate.
+    const KEEPING: Host = Host {
+        physics_per_tick: 1.0,
+        on_sim_clock: false,
+    };
+}
+
+/// A simulator on its own clock: each step advances the copter's physics by `step`, whatever
+/// `dt` the loop passes, as RealFlight's does.
+struct OwnClock {
+    copter: SimCopter,
+    step: Duration,
+}
+
+impl StateSource for OwnClock {
+    fn state(&mut self, dt: Duration) -> VehicleState {
+        // Priming (`Duration::ZERO`) steps nothing, as on the copter itself.
+        let step = if dt.is_zero() { dt } else { self.step };
+        self.copter.state(step)
+    }
+}
+
+impl Actuator for OwnClock {
+    fn actuate(&mut self, actuator_command: &ActuatorCommand) {
+        self.copter.actuate(actuator_command);
+    }
+}
+
+/// A 20 m square at 5 m and 3 m/s, flown on [`FusionNav`] from `sensors` on `host`, ending in
+/// a hold. Times are the simulator's.
+fn fly_square_on_gnss(sensors: SensorModelConfig, host: Host) -> RouteFlown {
     let corner = |north_m, east_m| WaypointCommand {
         position_m: Vec2::new(north_m, east_m),
         altitude_m: 5.0,
@@ -1033,14 +1093,29 @@ fn fly_square_on_gnss(sensors: SensorModelConfig) -> RouteFlown {
     let corners = route.map(|corner| corner.position_m);
     let end_m = route[3].position_m;
     let plant = Plant::clean(airframes::quad_x());
-    let mut flight_loop = sensed_loop_with(
-        &plant,
-        sensors,
+    let commander = EstimatorFailsafe::new(
         ClimbThenRoute::new(route),
-        FusionNav::default(),
-        FlyOn::Estimate,
         EstimatorFailsafeConfig::default(),
+    )
+    .expect("valid config");
+    let vehicle = OwnClock {
+        copter: plant.vehicle(),
+        step: TICK.mul_f32(host.physics_per_tick),
+    };
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        Sensed::new(
+            vehicle,
+            SensorModel::new(sensors),
+            FusionNav::default(),
+            FlyOn::Estimate,
+        ),
+        CopterGuidance::new(plant.airframe.guidance),
+        CopterStabilizer::new(plant.airframe.stabilizer),
+        plant.airframe.mixer,
+        (),
     );
+    flight_loop.prime();
     let mut flown = RouteFlown {
         true_off_track_m: 0.0,
         estimate_error_m: 0.0,
@@ -1049,11 +1124,29 @@ fn fly_square_on_gnss(sensors: SensorModelConfig) -> RouteFlown {
         truth_from_end_m: f32::NAN,
         healthy: true,
     };
-    fly(&mut flight_loop, 90.0, |flight_loop, t| {
+    let mut sim_clock = SimClock::new();
+    let mut tick = 0_u32;
+    let sim_time_s = |flight_loop: &FlightLoop<_, Sensed<OwnClock, FusionNav>, _, _, _, _>| {
+        flight_loop.vehicle().vehicle().copter.time_s()
+    };
+    while sim_time_s(&flight_loop) < 90.0 {
+        let health = flight_loop.vehicle().estimator().health();
+        flight_loop.commander_mut().set_health(health);
+        let dt = if host.on_sim_clock {
+            let loop_time_s = f64::from(tick) * TICK.as_secs_f64();
+            sim_clock.observe(Some(sim_time_s(&flight_loop) as f32), loop_time_s);
+            TICK.mul_f32(sim_clock.ratio())
+        } else {
+            TICK
+        };
+        flight_loop.step(dt);
+        tick += 1;
+        let t = sim_time_s(&flight_loop) as f32;
+
         let failsafe = flight_loop.commander();
         let commander = failsafe.inner();
         if commander.climb.elapsed_s < 4.0 {
-            return;
+            continue;
         }
         flown.healthy &= flight_loop.vehicle().estimator().health().horizontal;
         let truth = flight_loop.vehicle().truth().position_m.xy();
@@ -1072,28 +1165,12 @@ fn fly_square_on_gnss(sensors: SensorModelConfig) -> RouteFlown {
         }
         flown.estimate_from_end_m = (estimate - end_m).norm();
         flown.truth_from_end_m = (truth - end_m).norm();
-    });
+    }
     flown
 }
 
 #[test]
 fn flies_a_waypoint_route_on_gnss() {
-    /// Latest the route may finish, in s: 80 m at 3 m/s after the 2 s alignment and 4 s climb,
-    /// with 10 s of corners and hold left before the flight's 90 s end.
-    const COMPLETED_BY_S: f32 = 80.0;
-    /// Furthest the estimate may stray from the truth on the noisy receiver, in m: the worst
-    /// measured over seeds 0–19, 4.51 m (seed 12), a third over (#129). The receiver's
-    /// start-relative error alone is its error now less its error at the first fix, at most
-    /// √2 × its 1.7 m σ, 2.4 m on each axis.
-    const NOISY_ESTIMATE_M: f32 = 6.0;
-    /// How far the truth may be from a leg's line or the route's end on the noisy receiver, in
-    /// m. It is wider than the waypoint radius because guidance holds the estimate within the
-    /// radius, and the estimate sits off the truth by the receiver's error now less its error at
-    /// the first fix: at most √2 × its 1.7 m σ ([`DEFAULT_GNSS_HORIZONTAL_ERROR_M`]), 2.4 m on
-    /// each axis. Radius plus 2σ: 6.81 m, 1.68 m over the worst of seeds 0–19 (4.05 m off a leg,
-    /// seed 6; 5.13 m from the end, seed 16) (#129).
-    const NOISY_TRUTH_M: f32 = WPNAV_RADIUS_M + 2.0 * SQRT_2 * DEFAULT_GNSS_HORIZONTAL_ERROR_M;
-
     let noise_free = SensorModelConfig::noise_free();
     let noisy = |seed| SensorModelConfig {
         seed,
@@ -1105,7 +1182,7 @@ fn flies_a_waypoint_route_on_gnss() {
         // (8, 1.49 m), and the truth's off a leg (6) and from the end (16, 19).
         .chain([12, 6, 8, 16, 19].map(|seed| ("noisy", noisy(seed))));
     for (what, sensors) in rows {
-        let flown = fly_square_on_gnss(sensors);
+        let flown = fly_square_on_gnss(sensors, Host::KEEPING);
         let row = format!("{what}, seed {}: {flown:?}", sensors.seed);
         check!(flown.healthy, "{row}");
         check!(
@@ -1123,6 +1200,42 @@ fn flies_a_waypoint_route_on_gnss() {
             check!(flown.true_off_track_m < NOISY_TRUTH_M, "{row}");
             check!(flown.truth_from_end_m < NOISY_TRUTH_M, "{row}");
         }
+    }
+}
+
+/// On a host that ticks the loop 1.3 times slower than the simulator's clock runs, each tick's
+/// `dt` following that clock as the SITL runner gives it keeps [`FusionNav`]'s horizontal
+/// estimate, and the route flies as on a host that keeps time: the same bands as
+/// [`flies_a_waypoint_route_on_gnss`]. On the nominal `dt` the estimator undercounts every turn by
+/// the 23% of physics it misses and rejects the GNSS; these seeds lost the horizontal health
+/// (16 of seeds 0–39 did), and seed 13 ended 85 m from the route's end (#874).
+#[test]
+fn a_slow_host_on_the_simulator_clock_keeps_the_estimate() {
+    /// RealFlight at 192 Hz under a 250 Hz loop: the run that lost the estimate spent 6.6 s at
+    /// 1.5 (#874).
+    const SLOW: Host = Host {
+        physics_per_tick: 1.3,
+        on_sim_clock: true,
+    };
+
+    // The seeds furthest off on the nominal `dt`: the estimate's distance from the end (13),
+    // the truth's (26), the truth off a leg (21), and the estimate's error (25).
+    for seed in [13, 26, 21, 25] {
+        let sensors = SensorModelConfig {
+            seed,
+            ..Default::default()
+        };
+        let flown = fly_square_on_gnss(sensors, SLOW);
+        let row = format!("seed {seed}: {flown:?}");
+        check!(flown.healthy, "{row}");
+        check!(
+            flown.completed_s.is_some_and(|s| s < COMPLETED_BY_S),
+            "{row}"
+        );
+        check!(flown.estimate_from_end_m < WPNAV_RADIUS_M, "{row}");
+        check!(flown.estimate_error_m < NOISY_ESTIMATE_M, "{row}");
+        check!(flown.true_off_track_m < NOISY_TRUTH_M, "{row}");
+        check!(flown.truth_from_end_m < NOISY_TRUTH_M, "{row}");
     }
 }
 

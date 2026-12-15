@@ -52,7 +52,7 @@ use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::{Extreme3DCommander, SpektrumCommander};
 use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
-use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta};
+use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -183,7 +183,10 @@ fn fly(commander: impl Commander, args: &Args) {
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
     let (mut poller, link) = fc_link.wire(link_rx, link_tx);
-    let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sensed().vehicle().sim_time();
+    let columns = SimTimeColumns::new(vehicle.columns(CopterColumns), move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
     // Arms only once the state flown on is trusted.
@@ -211,20 +214,25 @@ fn fly(commander: impl Commander, args: &Args) {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut estimator_ready = false;
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        let health = flight_loop.vehicle().sensed().health();
-        flight_loop.commander_mut().set_health(health);
-        if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
-            estimator_ready = true;
-            info!("estimator ready: tilt trusted");
-        }
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
+        |flight_loop, _| {
+            let health = flight_loop.vehicle().sensed().health();
+            flight_loop.commander_mut().set_health(health);
+            if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
+                estimator_ready = true;
+                info!("estimator ready: tilt trusted");
             }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-    });
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
+            }
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
 }
