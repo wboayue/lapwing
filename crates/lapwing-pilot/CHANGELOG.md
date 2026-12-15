@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** renamed from `stable-flight-pilot` to `lapwing-pilot`.
+  The library is now `lapwing_pilot` (was `stable_flight_pilot`):
+  update the dependency and its `use` paths.
+  Earlier versions stay on crates.io as `stable-flight-pilot`.
+
 ## [0.4.0] - 2026-12-15
 
 First release.
@@ -34,5 +41,5 @@ An agent flies a mission with no ground station (#847): `POST /mission` takes a 
 and flies it (stopping if it isn't armed in 5 s), and `POST /mission/{pause,continue,clear}`;
 `GET /status` reports the vehicle's `position`, local and through `--origin`.
 
-[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-pilot-v0.4.0...HEAD
-[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-pilot-v0.4.0
+[unreleased]: https://github.com/wboayue/lapwing/compare/stable-flight-pilot-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-pilot-v0.4.0

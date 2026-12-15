@@ -64,7 +64,8 @@ flowchart LR
 
 ## Crates
 
-The repository is a Cargo workspace:
+The repository is a Cargo workspace. Lapwing was named Stable Flight through 0.4: those
+releases are on crates.io as `stable-flight` and `stable-flight-*`.
 
 | Crate | Purpose |
 |---|---|
