@@ -1,7 +1,6 @@
 use std::time::{Duration, Instant};
 
 use assert2::{assert, check};
-use mavlink::Message;
 use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use lapwing::mixers::TableMixer;
 use lapwing::params::Params;
@@ -15,6 +14,7 @@ use lapwing_link::fc::FcLink;
 use lapwing_link::loopback::{Loopback, LoopbackLink};
 use lapwing_link::publisher::LinkPublisher;
 use lapwing_link::{MAX_FRAME_LEN, Output, ParamRequest, RecvMessage, SendMessage, Uplink};
+use mavlink::Message;
 
 use super::*;
 use crate::test_support::{

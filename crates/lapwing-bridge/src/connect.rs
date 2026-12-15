@@ -3,9 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use lapwing_link::lapwing::ControlMode;
 use mavlink::common::*;
 use mavlink::{MavHeader, MessageData};
-use lapwing_link::lapwing::ControlMode;
 
 use crate::encode;
 use crate::interval::Interval;

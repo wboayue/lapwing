@@ -34,8 +34,8 @@
 //! assert!(data.base_mode.contains(MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED));
 //! ```
 
-use mavlink::common::*;
 use lapwing::ControlMode;
+use mavlink::common::*;
 
 /// The `mavlink` version the builders return types from.
 pub use mavlink;

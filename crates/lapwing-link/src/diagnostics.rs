@@ -16,10 +16,10 @@
 
 use core::panic::Location;
 
-use serde::{Deserialize, Serialize};
 use lapwing::Vec3;
 use lapwing::commanders::ArmBlockers;
 use lapwing::estimation::{EstimatorHealth, GnssSample, SensorReport};
+use serde::{Deserialize, Serialize};
 
 use crate::PROTOCOL_VERSION;
 use crate::router::RouteStats;

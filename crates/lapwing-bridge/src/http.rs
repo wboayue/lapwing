@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use log::{debug, warn};
 use lapwing_link::diagnostics::DiagnosticsRequest;
+use log::{debug, warn};
 
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsClient, DiagnosticsError};
 

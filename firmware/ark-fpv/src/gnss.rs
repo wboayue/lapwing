@@ -11,10 +11,10 @@ use embassy_stm32::peripherals::{DMA1_CH2, DMA1_CH3, PB6, PB7, USART1};
 use embassy_stm32::usart::{self, Uart};
 use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
-use rtic_monotonics::fugit::ExtU32;
-use rtic_monotonics::systick::prelude::*;
 use lapwing::estimation::GnssSample;
 use lapwing_drivers::ublox_m10::{Config, UbloxM10};
+use rtic_monotonics::fugit::ExtU32;
+use rtic_monotonics::systick::prelude::*;
 
 use crate::Mono;
 use crate::i2c_recovery::{FailureCount, Stopped};
@@ -30,8 +30,7 @@ bind_interrupts!(struct Irqs {
 const BAUD: u32 = 9_600;
 /// Solutions a second, for the diagnostics.
 #[cfg(feature = "link-native")]
-pub const RATE_HZ: u32 =
-    1_000 / lapwing_drivers::ublox_m10::DEFAULT_MEASUREMENT_INTERVAL_MS as u32;
+pub const RATE_HZ: u32 = 1_000 / lapwing_drivers::ublox_m10::DEFAULT_MEASUREMENT_INTERVAL_MS as u32;
 /// Longest wait for the receiver to acknowledge its configuration, in ms. Its NMEA at 9600 baud
 /// can hold an acknowledgement back over a second; PX4 waits 2 s (`GPSDriverUBX::configure`),
 /// and the constellation change adds a 0.5 s restart.

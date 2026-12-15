@@ -51,11 +51,9 @@ fn holds_altitude_position_and_heading_in_calm_air() {
         worst.tilt_deg = worst
             .tilt_deg
             .max(state.roll_rad.abs().max(state.pitch_rad.abs()).to_degrees());
-        worst.heading_deg = worst.heading_deg.max(
-            lapwing::wrap_angle(state.heading_rad)
-                .to_degrees()
-                .abs(),
-        );
+        worst.heading_deg = worst
+            .heading_deg
+            .max(lapwing::wrap_angle(state.heading_rad).to_degrees().abs());
     });
     check!(worst.altitude_m < CALM_ALTITUDE_M, "{worst:?}");
     check!(worst.horizontal_m < CALM_HORIZONTAL_M, "{worst:?}");

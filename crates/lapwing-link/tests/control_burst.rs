@@ -4,9 +4,7 @@
 
 use assert2::{assert, check};
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
-use lapwing::{
-    AttitudeCommand, Command, Commander, ControlInput, FlightRegime, VehicleState,
-};
+use lapwing::{AttitudeCommand, Command, Commander, ControlInput, FlightRegime, VehicleState};
 use lapwing_link::fc::{FcLink, FcLinkConfig};
 use lapwing_link::loopback::{Loopback, LoopbackLink};
 use lapwing_link::{Control, MAX_FRAME_LEN, SendMessage, Uplink};

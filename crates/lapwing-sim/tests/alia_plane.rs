@@ -10,9 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use assert2::check;
-use lapwing::guidance::vtol::{
-    LiftTransitionConfig, QuadPlaneGuidance, QuadPlaneGuidanceConfig,
-};
+use lapwing::guidance::vtol::{LiftTransitionConfig, QuadPlaneGuidance, QuadPlaneGuidanceConfig};
 use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizer;
 use lapwing::tuning::StepConfig;

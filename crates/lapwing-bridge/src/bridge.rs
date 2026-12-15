@@ -4,13 +4,13 @@
 
 use std::time::{Duration, Instant};
 
-use mavlink::MavHeader;
-use mavlink::common::*;
 use lapwing_link::diagnostics::DiagnosticsRequest;
 use lapwing_link::lapwing::home::Home;
 use lapwing_link::lapwing::{ControlMode, FlightModeReport};
 use lapwing_link::{Control, Downlink, Uplink};
 use lapwing_mavlink::FlatEarth;
+use mavlink::MavHeader;
+use mavlink::common::*;
 
 use crate::autotune;
 use crate::commands::{CommandService, FcView};

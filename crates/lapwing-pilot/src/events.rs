@@ -3,9 +3,9 @@
 
 use std::collections::VecDeque;
 
-use serde::Serialize;
 use lapwing_bridge::{MissionProgress, MissionState};
 use lapwing_link::lapwing::{ControlMode, FlightModeReport};
+use serde::Serialize;
 
 use crate::fc::FcHeartbeat;
 

@@ -2,9 +2,9 @@
 //! functions: no connection, clock, or state. Each returns a payload (`*_DATA`) for the caller
 //! to wrap, as `lapwing-mavlink`'s builders do.
 
+use lapwing_link::ParamValue;
 use mavlink::MavHeader;
 use mavlink::common::*;
-use lapwing_link::ParamValue;
 
 use crate::metadata::ComponentMetadata;
 

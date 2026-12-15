@@ -78,9 +78,7 @@ use lapwing::estimation::{
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::tuning::autotune::{Autotune, Envelope, StagePlan};
-use lapwing::{
-    Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed, VehicleState,
-};
+use lapwing::{Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed, VehicleState};
 use lapwing_link::autotune::{self, AutotuneProgress};
 use lapwing_link::diagnostics::LinkHealth;
 use lapwing_link::fc::{FcLink, FcLinkConfig};

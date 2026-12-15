@@ -18,10 +18,10 @@ use std::path::PathBuf;
 use std::process;
 
 use clap::{Parser, ValueEnum};
+use lapwing_sitl::lapwing::view::tailsitter_rotation;
 use lapwing_sitl::recorder::{
     Columns, CopterColumns, CsvRecorder, QuadPlaneColumns, TailsitterColumns,
 };
-use lapwing_sitl::lapwing::view::tailsitter_rotation;
 use lapwing_tools::flight_log::{LogSummary, replay};
 
 /// Turn a flight log into a recorder CSV.

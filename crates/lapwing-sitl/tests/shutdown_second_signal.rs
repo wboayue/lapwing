@@ -4,8 +4,8 @@
 
 use std::process::Command;
 
-use signal_hook::consts::{SIGINT, SIGTERM};
 use lapwing_sitl::ShutdownSignal;
+use signal_hook::consts::{SIGINT, SIGTERM};
 
 /// Set in the child: install the handlers and raise both signals there.
 const CHILD: &str = "SHUTDOWN_SECOND_SIGNAL_CHILD";

@@ -1,6 +1,6 @@
 use assert2::check;
-use mavlink::common::{MISSION_ITEM_INT_DATA, MavCmd, MavFrame, MavMissionResult};
 use lapwing::FlightRegime;
+use mavlink::common::{MISSION_ITEM_INT_DATA, MavCmd, MavFrame, MavMissionResult};
 
 use super::*;
 

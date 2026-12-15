@@ -5,10 +5,10 @@ use std::fmt;
 use std::net::SocketAddr;
 
 use crc::{CRC_32_ISO_HDLC, Crc};
-use serde_json::{Map, Value, json};
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::params::metadata::{ParamMeta, ParamMetadata};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
+use serde_json::{Map, Value, json};
 
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,6 @@
 use std::fmt::Display;
 use std::time::Instant;
 
-use log::debug;
 use lapwing_bridge::ErrorReport;
 use lapwing_link::flight_log::LogWriter;
 use lapwing_link::lapwing::Vec3;
@@ -11,6 +10,7 @@ use lapwing_link::{
     Downlink, LinkError, LinkRx, LinkTx, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink,
 };
 use lapwing_mavlink::FlatEarth;
+use log::debug;
 use thiserror::Error;
 
 use crate::events::Event;

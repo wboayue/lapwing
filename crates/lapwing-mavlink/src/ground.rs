@@ -1,8 +1,8 @@
 //! Home and the landed state together: see [`GroundTracker`].
 
-use mavlink::common::MavLandedState;
 use lapwing::home::Home;
 use lapwing::{ControlMode, Vec3};
+use mavlink::common::MavLandedState;
 
 use crate::LandDetector;
 

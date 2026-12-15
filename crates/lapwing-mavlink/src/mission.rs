@@ -1,8 +1,8 @@
 //! Mission items: what a ground station's plan asks the vehicle to do, read from and written to
 //! `MISSION_ITEM_INT`. See [`MissionItem`].
 
-use mavlink::common::{MISSION_ITEM_INT_DATA, MavCmd, MavFrame, MavMissionResult, MavMissionType};
 use lapwing::FlightRegime;
+use mavlink::common::{MISSION_ITEM_INT_DATA, MavCmd, MavFrame, MavMissionResult, MavMissionType};
 use thiserror::Error;
 
 #[cfg(test)]

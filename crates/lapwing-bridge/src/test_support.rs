@@ -1,14 +1,14 @@
 //! Builders shared by the bridge's unit tests.
 
 use assert2::check;
-use mavlink::MavHeader;
-use mavlink::common::*;
 use lapwing_link::lapwing::home::Home;
 use lapwing_link::lapwing::nalgebra::UnitQuaternion;
 use lapwing_link::lapwing::view::tailsitter_rotation;
 use lapwing_link::lapwing::{ControlMode, FlightModeReport, VehicleState};
 use lapwing_link::{Downlink, ParamValue};
 use lapwing_mavlink::{DEFAULT_ORIGIN, FlatEarth};
+use mavlink::MavHeader;
+use mavlink::common::*;
 
 /// A ground station's header.
 pub(crate) const GCS: MavHeader = MavHeader {

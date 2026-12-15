@@ -88,9 +88,9 @@ use usb::UsbLink;
 
 use heapless::spsc::{Producer, Queue};
 use imu::{Imu, ImuPins};
-use sensors::{BARO_QUEUE, BoardSensors, GNSS_QUEUE, GnssArrival, IMU_QUEUE, MAG_QUEUE};
 use lapwing::estimation::{BaroSample, ImuSample, MagSample};
 use lapwing_drivers::SamplePeriod;
+use sensors::{BARO_QUEUE, BoardSensors, GNSS_QUEUE, GnssArrival, IMU_QUEUE, MAG_QUEUE};
 use stub::NullActuator;
 
 #[cfg(all(feature = "bench-armed", feature = "link-native"))]

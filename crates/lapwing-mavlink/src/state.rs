@@ -1,8 +1,8 @@
 //! Builders for the vehicle-state messages: attitude, local and global position, altitude, home,
 //! VFR_HUD, and the landed and VTOL states.
 
-use mavlink::common::*;
 use lapwing::{FlightMode, Vec3, VehicleState, wrap_angle};
+use mavlink::common::*;
 
 use crate::geo::FlatEarth;
 

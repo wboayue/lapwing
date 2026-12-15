@@ -4,7 +4,6 @@
 //! from [`FcPoller::autotune_request`], flies the run from an [`AutotuneHold`], and hands each
 //! step to [`FcPoller::report_autotune`].
 
-use serde::{Deserialize, Serialize};
 use lapwing::commanders::AutotuneHold;
 use lapwing::controllers::Gains;
 use lapwing::stabilizers::copter::TunedLoop;
@@ -13,6 +12,7 @@ use lapwing::tuning::autotune::{
     StartError, held,
 };
 use lapwing::{Commander, FlightLoop};
+use serde::{Deserialize, Serialize};
 
 use crate::LinkRx;
 use crate::fc::FcPoller;

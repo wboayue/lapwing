@@ -10,9 +10,7 @@ use assert2::check;
 use lapwing::Vec3;
 use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::controllers::Gains;
-use lapwing::stabilizers::copter::{
-    CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ, TunedLoop,
-};
+use lapwing::stabilizers::copter::{CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ, TunedLoop};
 use lapwing::tuning::autotune::{AutotuneEvent, Envelope, Outcome, StagePlan};
 use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, StepSummary};
 use lapwing_sim::airframes;

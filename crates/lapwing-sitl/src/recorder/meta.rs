@@ -4,9 +4,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use lapwing::params::Params;
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
-use lapwing::params::Params;
 
 use crate::sidecar;
 

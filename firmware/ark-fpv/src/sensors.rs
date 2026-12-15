@@ -8,10 +8,8 @@ use core::time::Duration;
 use cortex_m::peripheral::DWT;
 use critical_section::Mutex;
 use heapless::spsc::Consumer;
+use lapwing::estimation::{BaroSample, GnssSample, ImuSample, MagSample, SensorFrame, Sensors};
 use rtic_monotonics::systick::prelude::*;
-use lapwing::estimation::{
-    BaroSample, GnssSample, ImuSample, MagSample, SensorFrame, Sensors,
-};
 
 use crate::Mono;
 

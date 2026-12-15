@@ -6,11 +6,11 @@ use embassy_stm32::i2c::{self, I2c};
 use embassy_stm32::peripherals::{DMA1_CH0, DMA1_CH1, I2C2, PF0, PF1};
 use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
-use rtic_monotonics::fugit::ExtU32;
-use rtic_monotonics::systick::prelude::*;
 use lapwing::estimation::BaroSample;
 use lapwing_drivers::PressureAltitude;
 use lapwing_drivers::bmp3xx::{self, Bmp3xx, Config, Odr, Oversampling};
+use rtic_monotonics::fugit::ExtU32;
+use rtic_monotonics::systick::prelude::*;
 
 use crate::Mono;
 use crate::i2c_recovery::{self, FailureCount, Stopped};

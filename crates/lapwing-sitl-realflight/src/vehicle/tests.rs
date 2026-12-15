@@ -1,6 +1,5 @@
 use super::*;
 use assert2::check;
-use realflight_bridge::{BridgeError, ControlInputs, Quaternion, RealFlightBridge, SimulatorState};
 use lapwing::FlightLoop;
 use lapwing::euler_angles;
 use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
@@ -10,6 +9,7 @@ use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use lapwing::testing::conformance::Scenario;
 use lapwing::testing::{ConstantCommander, RecordingTelemetry};
 use lapwing::{Vec2, Vec3, wrap_angle};
+use realflight_bridge::{BridgeError, ControlInputs, Quaternion, RealFlightBridge, SimulatorState};
 use std::{
     cell::{Cell, RefCell},
     sync::{

@@ -46,11 +46,9 @@ fn hover(wind: Wind, hold_s: f32) -> Deviation {
             .max((state.position_m.z - ALTITUDE_M).abs());
         worst.horizontal_m = worst.horizontal_m.max(position.norm());
         worst.drift_m = worst.drift_m.max((position - start).norm());
-        worst.heading_deg = worst.heading_deg.max(
-            lapwing::wrap_angle(state.heading_rad)
-                .to_degrees()
-                .abs(),
-        );
+        worst.heading_deg = worst
+            .heading_deg
+            .max(lapwing::wrap_angle(state.heading_rad).to_degrees().abs());
         worst.final_m = position.norm();
     });
     worst

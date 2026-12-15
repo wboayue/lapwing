@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use assert2::check;
-use mavlink::Message;
 use lapwing_mavlink::mission::{Altitude, AltitudeFrame, GlobalPoint};
+use mavlink::Message;
 
 use super::*;
 use crate::test_support::GCS;
