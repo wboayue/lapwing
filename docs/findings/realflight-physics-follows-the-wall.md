@@ -12,7 +12,7 @@ each exchange's step grew with the time between exchanges:
 | 250 Hz | 205 Hz | 0.999 | 4.9 ms | 39 ms |
 | 190 Hz | 181 Hz | 1.002 | 5.5 ms | 42 ms |
 | 150 Hz | 144 Hz | 1.000 | 6.9 ms | 37 ms |
-| 100 Hz | 100 Hz | 1.000 | 10.1 ms | 33 ms |
+| 100 Hz | 100 Hz | 1.000 | 10.05 ms | 33 ms |
 | 50 Hz | 50 Hz | 1.000 | 20.0 ms | 43 ms |
 
 The reset didn't move the clock back: one exchange stepped 100 ms, then it ran on.
