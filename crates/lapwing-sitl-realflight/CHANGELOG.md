@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** renamed from `stable-flight-sitl-realflight` to `lapwing-sitl-realflight`.
+  The library is now `lapwing_sitl_realflight` (was `stable_flight_sitl_realflight`):
+  update the dependency and its `use` paths.
+  Earlier versions stay on crates.io as `stable-flight-sitl-realflight`.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
@@ -379,8 +386,8 @@ First release.
   - `exchange-latency-realflight`: times the RealFlight round trip alone, through the proxy or
     directly (`--local`).
 
-[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-sitl-realflight-v0.4.0...HEAD
-[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-sitl-realflight-v0.4.0
-[0.3.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-sitl-realflight-v0.3.0
-[0.2.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-sitl-realflight-v0.2.0
-[0.1.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-sitl-realflight-v0.1.0
+[unreleased]: https://github.com/wboayue/lapwing/compare/stable-flight-sitl-realflight-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-realflight-v0.4.0
+[0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-realflight-v0.3.0
+[0.2.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-realflight-v0.2.0
+[0.1.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-realflight-v0.1.0

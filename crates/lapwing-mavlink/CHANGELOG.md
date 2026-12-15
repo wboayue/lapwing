@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** renamed from `stable-flight-mavlink` to `lapwing-mavlink`.
+  The library is now `lapwing_mavlink` (was `stable_flight_mavlink`):
+  update the dependency and its `use` paths.
+  Earlier versions stay on crates.io as `stable-flight-mavlink`.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
@@ -89,8 +96,8 @@ First release.
 - **`testing` feature:** `testing::MockConnection`, a scripted `MavConnection` (receives in
   order, then `WouldBlock`; sends recorded, optionally failing) for tests.
 
-[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-mavlink-v0.4.0...HEAD
-[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.4.0
-[0.3.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.3.0
-[0.2.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.2.0
-[0.1.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.1.0
+[unreleased]: https://github.com/wboayue/lapwing/compare/stable-flight-mavlink-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-mavlink-v0.4.0
+[0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-mavlink-v0.3.0
+[0.2.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-mavlink-v0.2.0
+[0.1.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-mavlink-v0.1.0
