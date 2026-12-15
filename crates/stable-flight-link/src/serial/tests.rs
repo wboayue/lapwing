@@ -226,16 +226,19 @@ fn dropping_the_sender_writes_the_frames_already_queued() {
 fn dropping_the_sender_with_nobody_reading_stops_at_the_first_failed_write() {
     // Nobody reads the main end: the terminal's buffer fills, then the writer's queue.
     let (_main, path) = pty();
-    let (_rx, mut tx) = open(&path).into_halves();
+    let (rx, mut tx) = open(&path).into_halves();
     let frame = vec![1u8; MAX_FRAME_LEN - 1];
     let start = Instant::now();
     while tx.send(&frame).is_ok() && start.elapsed() < DEADLINE {}
 
     let dropping = Instant::now();
     drop(tx);
-
     // A full queue written out would wait a timeout for each frame: 128 × 0.1 s.
     check!(dropping.elapsed() < Duration::from_secs(2));
+
+    // The writer closed its port before the drop returned, so with the reader gone it reopens.
+    drop(rx);
+    check!(SerialLink::open(&path, BAUD).is_ok());
 }
 
 #[test]
