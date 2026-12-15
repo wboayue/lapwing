@@ -9,9 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2026-12-15
 
-The project is being renamed **Lapwing**: a later release publishes these crates under the new
-name.
-
 ### Added
 
 - The MAVLink mission protocol (#350): a ground station uploads a plan of mission type

@@ -11,9 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 First release.
 
-The project is being renamed **Lapwing**: a later release publishes these crates under the new
-name.
-
 The companion computer's one program (#847). It owns the flight controller's native link
 (`--link`, UDP or serial) and hosts the MAVLink ground-station bridge on it as the `gcs` service,
 with every option the `stable-flight-bridge` binary had. One service at a time, the active

@@ -9,9 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.0] - 2026-12-15
 
-The project is being renamed **Lapwing**: a later release publishes these crates under the new
-name.
-
 ### Added
 
 - `XPlaneVehicle::sim_time` (#790): a `SimTime` handle reading the simulator time of the
