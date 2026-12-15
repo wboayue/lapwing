@@ -24,7 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LinkPublisher` counts in `send_errors`.
 - `serial::SerialLink` (`serial` feature, #216): a `Link` over a serial port (a board's USB-CDC
   port, a UART), its blocking I/O in a reader and a writer thread; a lost port is reported once
-  and reopened.
+  and reopened. Dropping a half returns once its thread has closed the port (#860): on macOS, a
+  process exiting with a USB-CDC port open in those threads could leave every later open of it
+  waiting about 100 s.
 - Diagnostics over the link (#804): `Uplink::Diagnostics(DiagnosticsRequest::{Health,
   CrashReport, Reboot { to_bootloader }})`, each answered with one
   `Downlink::Diagnostics(DiagnosticsReply)`: a `HealthReport` (uptime, versions, core's
