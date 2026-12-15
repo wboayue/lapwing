@@ -22,3 +22,5 @@ assert2.workspace = true
 stable-flight = { path = "../stable-flight", features = ["testing", "fusion-nav"] }
 # The failsafe test flies from the link, as a companion would.
 stable-flight-link = { path = "../stable-flight-link", features = ["testing"] }
+# The slow-host test gives each tick the `dt` the SITL runner would (`runner::SimClock`).
+stable-flight-sitl = { path = "../stable-flight-sitl" }

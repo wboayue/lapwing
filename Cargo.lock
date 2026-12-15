@@ -1596,6 +1596,7 @@ dependencies = [
  "libm",
  "stable-flight",
  "stable-flight-link",
+ "stable-flight-sitl",
  "thiserror",
 ]
 

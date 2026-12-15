@@ -171,10 +171,10 @@ fn main() {
 
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    let stats = runner.run_scaled(
+    let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
-        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, _| {
             if flight_loop.commander().follower().is_complete() && !flight_loop.armed() {
                 info!("touched down: disarmed");

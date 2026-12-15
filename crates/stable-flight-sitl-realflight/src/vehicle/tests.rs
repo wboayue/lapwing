@@ -30,6 +30,9 @@ struct MockRealFlightBridge {
     /// Overwrites `aircraft_position_y_m` (north) with the exchange number (1, 2, …) so a test can tell
     /// which exchange a state came from.
     stamp_exchanges: bool,
+    /// Sets `current_physics_time_s` to 100 s plus this step times the exchange number: a
+    /// simulator whose clock steps this much per exchange, whatever `dt` the loop gives.
+    physics_step_s: Option<f32>,
     /// Fails every exchange and `disable_rc` with a `Connection` error, as an out-of-sync remote
     /// bridge does.
     connection_lost: bool,
@@ -59,6 +62,7 @@ impl MockRealFlightBridge {
             state: sample_state(),
             exchanges: Cell::new(0),
             stamp_exchanges: false,
+            physics_step_s: None,
             connection_lost: false,
             disable_rc_fault: false,
             simulator_timeout: false,
@@ -119,6 +123,9 @@ impl RealFlightBridge for MockRealFlightBridge {
             let mut state = self.state.clone();
             if self.stamp_exchanges {
                 state.aircraft_position_y_m = self.exchanges.get() as f32;
+            }
+            if let Some(step_s) = self.physics_step_s {
+                state.current_physics_time_s = 100.0 + step_s * self.exchanges.get() as f32;
             }
             Ok(state)
         }
@@ -291,6 +298,89 @@ fn reports_realflight_wind_through_the_true_wind_handle() {
     let mut failing = RealFlightVehicle::new(create_test_config(true));
     failing.actuate(&ActuatorCommand::default());
     assert_eq!(failing.true_wind().get(), None);
+}
+
+/// Each report's physics time reaches the sim-time handle and `sim_time_s`; `sim_time_s` is
+/// `None` before the first report, after a failed exchange, and while RealFlight reports the
+/// aircraft frozen. The handle keeps the last report's time.
+#[test]
+fn reports_the_physics_time_unless_stale_or_frozen() {
+    let mut config = create_test_config(false);
+    config.bridge.state.current_physics_time_s = 42.5;
+    let mut vehicle = RealFlightVehicle::new(config);
+    let sim_time = vehicle.sim_time();
+    check!(sim_time.seconds().is_nan());
+    check!(vehicle.sim_time_s() == None);
+
+    vehicle.actuate(&ActuatorCommand::default());
+    check!(sim_time.seconds() == 42.5);
+    check!(vehicle.sim_time_s() == Some(42.5));
+
+    current_bridge_mut(&mut vehicle).state.is_locked = true;
+    vehicle.actuate(&ActuatorCommand::default());
+    check!(vehicle.sim_time_s() == None);
+
+    current_bridge_mut(&mut vehicle).state.is_locked = false;
+    current_bridge_mut(&mut vehicle).simulator_timeout = true;
+    vehicle.actuate(&ActuatorCommand::default());
+    check!(vehicle.sim_time_s() == None);
+    check!(sim_time.seconds() == 42.5);
+}
+
+/// Under the runner's simulator clock, a host that exchanges slower than the loop's rate
+/// (RealFlight at 223 and 190 Hz under a 250 Hz loop, its physics on the wall's clock, #874)
+/// gets `dt`s covering RealFlight's physics time, within 1% once the clock has a second of
+/// ticks. Run at 1000 Hz for speed: the same ratios of physics to loop time per tick.
+#[test]
+fn runner_dt_follows_realflight_physics_time_on_a_slow_host() {
+    use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
+
+    const TICKS: u64 = 1200;
+    const SETTLED: u64 = 1000;
+    let period_s = 0.001_f32;
+    // (exchanges per second under a 250 Hz loop)
+    for host_hz in [223.0_f32, 190.0] {
+        let step_s = period_s * 250.0 / host_hz;
+        let mut config = create_test_config(false);
+        config.bridge.physics_step_s = Some(step_s);
+        let vehicle = RealFlightVehicle::new(config);
+        let mut flight_loop = FlightLoop::new(
+            ConstantCommander::default(),
+            vehicle,
+            CopterGuidance::new(CopterGuidanceConfig::default()),
+            CopterStabilizer::new(CopterStabilizerConfig::default()),
+            TableMixer::quad_x(),
+            RecordingTelemetry::<1>::new(),
+        );
+        let shutdown = ShutdownSignal::new();
+        let trigger = shutdown.clone();
+        let mut settled = None;
+
+        let runner = RealTimeRunner::new(f64::from(period_s.recip())).expect("valid rate");
+        let stats = runner.run_on_sim_clock(
+            &mut flight_loop,
+            &shutdown,
+            |flight_loop| flight_loop.vehicle().sim_time_s(),
+            |flight_loop, stats| {
+                if stats.ticks == SETTLED {
+                    let sim_s = flight_loop.vehicle().sim_time_s().expect("a report");
+                    settled = Some((stats.loop_time, sim_s));
+                }
+                if stats.ticks + 1 == TICKS {
+                    trigger.trigger();
+                }
+            },
+        );
+
+        let (settled_loop, settled_sim_s) = settled.expect("ran past the settled tick");
+        let loop_s = (stats.loop_time - settled_loop).as_secs_f64();
+        let sim_s =
+            f64::from(flight_loop.vehicle().sim_time_s().expect("a report") - settled_sim_s);
+        check!(
+            (loop_s / sim_s - 1.0).abs() < 0.01,
+            "{host_hz} Hz: loop {loop_s} s over {sim_s} s of physics time"
+        );
+    }
 }
 
 #[test]
@@ -804,6 +894,12 @@ fn counting_reconnect(
 /// The vehicle's current bridge; panics if a lost connection dropped it.
 fn current_bridge(vehicle: &RealFlightVehicle<MockRealFlightBridge>) -> &MockRealFlightBridge {
     vehicle.bridge.as_ref().expect("has a bridge")
+}
+
+fn current_bridge_mut(
+    vehicle: &mut RealFlightVehicle<MockRealFlightBridge>,
+) -> &mut MockRealFlightBridge {
+    vehicle.bridge.as_mut().expect("has a bridge")
 }
 
 /// Makes the vehicle calls of `ticks` flight-loop ticks.

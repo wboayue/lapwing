@@ -96,7 +96,7 @@ pub trait Columns {
 ///   `sat_mixer_thrust`, `sat_mixer_moments`: the tick's merged [`Saturation`] flags, 1 for
 ///   saturated (all 0 while disarmed).
 /// - `dt_s`: the tick's `dt` ([`TelemetryRecord::dt`]): the nominal loop period, scaled to the
-///   simulator's clock under `RealTimeRunner::run_scaled`.
+///   simulator's clock under `RealTimeRunner::run_on_sim_clock`.
 ///
 /// A failed write loses diagnostics, not flight: it is ignored, never panics, and later ticks
 /// still try to write. Rows are buffered by `W` and flushed when it drops.

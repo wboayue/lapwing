@@ -49,7 +49,9 @@ use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
-use stable_flight_sitl::recorder::{CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta};
+use stable_flight_sitl::recorder::{
+    CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta, SimTimeColumns,
+};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -151,7 +153,10 @@ fn main() {
     let mut fc_link = FcLink::<32, 16>::new();
     let (mut poller, telemetry) = fc_link.wire(link_rx, link_tx);
 
-    let recorder = CsvRecorder::create(args.record.as_deref(), QuadPlaneColumns)
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(
@@ -185,30 +190,35 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        if !complete && flight_loop.commander().follower().is_complete() {
-            complete = true;
-            match args.end {
-                End::Land => {
-                    let position_m =
-                        flight_loop.state().position_m - flight_loop.commander().origin_m();
-                    info!(
-                        "touched down {:.2} m north, {:.2} m east of the start: disarmed",
-                        position_m.x, position_m.y
-                    );
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop, _| {
+            if !complete && flight_loop.commander().follower().is_complete() {
+                complete = true;
+                match args.end {
+                    End::Land => {
+                        let position_m =
+                            flight_loop.state().position_m - flight_loop.commander().origin_m();
+                        info!(
+                            "touched down {:.2} m north, {:.2} m east of the start: disarmed",
+                            position_m.x, position_m.y
+                        );
+                    }
+                    End::Hold => info!("reached the last waypoint: holding"),
+                    End::Loop => {}
                 }
-                End::Hold => info!("reached the last waypoint: holding"),
-                End::Loop => {}
             }
-        }
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
             }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-    });
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
 }
 

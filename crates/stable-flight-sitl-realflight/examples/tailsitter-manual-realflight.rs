@@ -44,7 +44,7 @@ use stable_flight::{Commander, FlightLoop, FlightModeReport, TelemetryPublisher,
 use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::{Extreme3DCommander, SpektrumCommander};
-use stable_flight_sitl::recorder::{CsvRecorder, RunMeta, TailsitterColumns};
+use stable_flight_sitl::recorder::{CsvRecorder, RunMeta, SimTimeColumns, TailsitterColumns};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -132,6 +132,9 @@ fn fly(commander: impl Commander, args: &Args) {
     let columns = TailsitterColumns {
         view: tailsitter_rotation(),
     };
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(columns, move || sim_time.seconds());
     let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
@@ -156,15 +159,18 @@ fn fly(commander: impl Commander, args: &Args) {
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        match poller.poll(flight_loop) {
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop, _| match poller.poll(flight_loop) {
             Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                 debug!("link: {stats:?}");
             }
             Ok(_) => {}
             Err(e) => warn!("link receive failed: {e}"),
-        }
-    });
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
 }
 

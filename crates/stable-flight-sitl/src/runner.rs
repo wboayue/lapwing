@@ -11,11 +11,13 @@ use thiserror::Error;
 
 use crate::ShutdownSignal;
 
+mod sim_clock;
 mod summary;
 #[cfg(test)]
 mod tests;
 mod tick_rate;
 
+pub use sim_clock::SimClock;
 pub use summary::RunSummary;
 pub use tick_rate::{InvalidTickRate, TickRate};
 
@@ -47,15 +49,16 @@ pub struct RunStats {
     /// Deadlines dropped by those resyncs rather than replayed.
     pub skipped_ticks: u64,
     /// Whether the host runs slow, by [`TickRate::standard`] at the runner's rate, as of this
-    /// tick: every tick gets the nominal `dt`, so `dt`-based clocks run slow in wall time.
-    /// Always `false` under 3 Hz, where that watch doesn't fit.
+    /// tick: under [`run_with`](RealTimeRunner::run_with) every tick gets the nominal `dt`, so
+    /// `dt`-based clocks run slow in wall time. Always `false` under 3 Hz, where that watch
+    /// doesn't fit.
     pub host_slow: bool,
     /// Slow stretches by that watch so far, the current one included.
     pub slow_stretches: u64,
     /// Time spent in those stretches so far, the current one up to this tick.
     pub slow_time: Duration,
     /// The `dt`s given so far, summed: the loop's own clock. The ticks times the period,
-    /// unless [`run_scaled`](RealTimeRunner::run_scaled) scaled them.
+    /// unless [`run_on_sim_clock`](RealTimeRunner::run_on_sim_clock) scaled them.
     pub loop_time: Duration,
     /// The longest [`FlightLoop::step_timed`] so far: the loop's own work, the simulator's
     /// round trip included, without the hook or the sleep.
@@ -76,7 +79,7 @@ impl RunStats {
 ///
 /// For simulators that run in real time on their own clock, such as RealFlight. Each period
 /// it calls [`FlightLoop::step_timed`] with the nominal period (scaled to the simulator's
-/// clock under [`run_scaled`](Self::run_scaled)) and the measured time since the previous step
+/// clock under [`run_on_sim_clock`](Self::run_on_sim_clock)) and the measured time since the previous step
 /// started, then sleeps until the next deadline.
 /// Deadlines accumulate, so jitter of up to 100 ms is caught up by running ticks back-to-back,
 /// keeping the average rate (and the sum of nominal `dt`s) on wall time. After a longer stall
@@ -193,33 +196,43 @@ impl RealTimeRunner {
         M: Mixer,
         T: TelemetryPublisher,
     {
-        self.run_scaled(flight_loop, shutdown, |_| 1.0, before_step)
+        // No simulator time: the clock holds 1, and every tick gets the period.
+        self.run_on_sim_clock(flight_loop, shutdown, |_| None, before_step)
     }
 
-    /// [`run_with`](Self::run_with), each tick's `dt` the period times `dt_scale` of the loop
-    /// before that tick: for a simulator whose clock runs apart from the host's, `dt_scale`
-    /// reads its simulator seconds per host second (X-Plane's `XPlaneVehicle::clock_ratio`),
-    /// so the loop's `dt`-based clocks keep the simulator's time. A scale that isn't positive
-    /// and finite reads 1. Pacing, the measured `elapsed`, and the slow-host watch stay on the
-    /// host's clock; [`RunStats::loop_time`] sums the `dt`s given.
+    /// [`run_with`](Self::run_with), each tick's `dt` following the simulator's clock: for a
+    /// simulator that runs its physics on its own clock (RealFlight, X-Plane), whatever pace
+    /// the loop keeps. Before each tick, `sim_time` reads the simulator's time from the loop
+    /// (the vehicle's last state), or `None` when it has none (paused, no state yet). A
+    /// [`SimClock`] measures the simulator seconds per second of the loop's own time (its
+    /// ticks times the period) over the last second, and the tick's `dt` is the period times
+    /// that ratio. So when the host ticks slower than the loop's rate, or the simulator runs
+    /// ahead of the host, the loop's `dt`-based clocks (estimator, timeouts, scripts) keep the
+    /// simulator's time. A resync doesn't restart the measure: on a host steadily too slow for
+    /// the loop's rate, the runner resyncs every few tenths of a second while the simulator
+    /// steps the same each tick; a stall's simulator time spreads over the next second's ticks.
     ///
-    /// With `flight_loop` and `shutdown` as in the [type-level example](Self), and an
-    /// `XPlaneVehicle` as the loop's vehicle:
+    /// Pacing, the measured `elapsed`, and the slow-host watch stay on the host's clock;
+    /// [`RunStats::loop_time`] sums the `dt`s given.
+    ///
+    /// With `flight_loop` and `shutdown` as in the [type-level example](Self), and a vehicle
+    /// that reports its simulator time (`RealFlightVehicle::sim_time_s`,
+    /// `XPlaneVehicle::sim_time_s`):
     ///
     /// ```ignore
     /// let runner = RealTimeRunner::new(250.0)?;
-    /// runner.run_scaled(
+    /// runner.run_on_sim_clock(
     ///     &mut flight_loop,
     ///     &shutdown,
-    ///     |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+    ///     |flight_loop| flight_loop.vehicle().sim_time_s(),
     ///     |_flight_loop, _stats| {},
     /// );
     /// ```
-    pub fn run_scaled<C, V, G, S, M, T>(
+    pub fn run_on_sim_clock<C, V, G, S, M, T>(
         &self,
         flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
         shutdown: &ShutdownSignal,
-        mut dt_scale: impl FnMut(&FlightLoop<C, V, G, S, M, T>) -> f64,
+        mut sim_time: impl FnMut(&FlightLoop<C, V, G, S, M, T>) -> Option<f32>,
         mut before_step: impl FnMut(&mut FlightLoop<C, V, G, S, M, T>, &RunStats),
     ) -> RunStats
     where
@@ -242,6 +255,7 @@ impl RealTimeRunner {
         let mut long_steps: u64 = 0;
         let max_lag = MAX_LAG.max(self.period);
         let mut tick_rate = TickRate::standard(self.period.as_secs_f64().recip()).ok();
+        let mut sim_clock = SimClock::new();
 
         info!("build {}", crate::BUILD);
         flight_loop.prime();
@@ -265,7 +279,9 @@ impl RealTimeRunner {
             let step_start = Instant::now();
             let elapsed = last_step.map_or(self.period, |last| step_start - last);
             last_step = Some(step_start);
-            let dt = scaled(self.period, dt_scale(flight_loop));
+            let nominal_time_s = ticks as f64 * self.period.as_secs_f64();
+            sim_clock.observe(sim_time(flight_loop), nominal_time_s);
+            let dt = scaled(self.period, f64::from(sim_clock.ratio()));
             flight_loop.step_timed(dt, elapsed);
             let step_time = step_start.elapsed();
             max_step = max_step.max(step_time);

@@ -169,50 +169,71 @@ fn before_step_runs_once_before_each_tick_and_can_write_params() {
     check!(flight_loop.param("STAB_RATE_RLL_P") == Some(0.01 * 5.0));
 }
 
-/// Under `run_scaled`, each tick's `dt` is the period times the scale read before it, and the
-/// run's loop time sums them; `run_with`'s loop time is the ticks times the period.
+/// Under `run_on_sim_clock`, each tick's `dt` follows the simulator's clock: on a host that
+/// ticks the loop 1.3 times slower than the simulator runs (192 Hz under 250 Hz on RealFlight,
+/// whose clock follows the wall's, #874), the `dt`s cover the simulator's time once the clock
+/// has half a second of ticks. `run_with`'s `dt`s are the period, and so are those of a tick
+/// with no simulator time.
 #[test]
-fn scales_each_ticks_dt_and_sums_the_loop_time() {
-    let (commander, vehicle, guidance, stabilizer, mixer, _) = hover_loop().into_parts();
-    let mut flight_loop = FlightLoop::new(
-        commander,
-        vehicle,
-        guidance,
-        stabilizer,
-        mixer,
-        RecordingTelemetry::<8>::new(),
-    );
+fn follows_the_simulator_clock() {
+    // At 1000 Hz, each tick 1.3 ms of simulator time from 100 s; 600 ticks, about 0.6 s.
+    const SIM_STEP_S: f64 = 0.0013;
+    let (ticks_to_run, sim_start_s) = (600_u64, 100.0_f64);
+    let mut flight_loop = hover_loop();
     let shutdown = ShutdownSignal::new();
     let trigger = shutdown.clone();
-    let scales = [1.0, 1.25, 0.5, f64::NAN, 2.0];
-    let mut reads = 0;
-    let mut hooks = 0;
+    let mut reads = 0_u64;
+    let (mut held, mut late) = (None, None);
 
     let runner = RealTimeRunner::new(1000.0).expect("valid frequency");
-    let stats = runner.run_scaled(
+    let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
         |_| {
             reads += 1;
-            scales[reads - 1]
+            Some((sim_start_s + SIM_STEP_S * (reads - 1) as f64) as f32)
         },
         |_, stats| {
-            // The `dt`s of the ticks so far: 1 + 1.25 ms before the third.
-            if hooks == 2 {
-                check!(stats.loop_time == Duration::from_micros(2250));
+            // Under half a second of ticks, the clock holds 1; past it, the window is filled.
+            if stats.ticks == 400 {
+                held = Some(stats.loop_time);
             }
-            hooks += 1;
-            if hooks == scales.len() {
+            if stats.ticks == 520 {
+                late = Some(stats.loop_time);
+            }
+            if stats.ticks + 1 == ticks_to_run {
                 trigger.trigger();
             }
         },
     );
 
-    let (.., telemetry) = flight_loop.into_parts();
-    let dt: Vec<Duration> = telemetry.iter().map(|tick| tick.dt).collect();
-    let ms = Duration::from_micros;
-    check!(dt == [ms(1000), ms(1250), ms(500), ms(1000), ms(2000)]);
-    check!(stats.loop_time == ms(5750));
+    check!(stats.ticks == ticks_to_run);
+    check!(held == Some(Duration::from_millis(400)));
+    let late = late.expect("ran past 520 ticks");
+    let late_loop_s = (stats.loop_time - late).as_secs_f64();
+    let late_sim_s = SIM_STEP_S * (ticks_to_run - 520) as f64;
+    check!(
+        (late_loop_s / late_sim_s - 1.0).abs() < 0.01,
+        "loop {late_loop_s} s over {late_sim_s} s of simulator time"
+    );
+
+    let ms = Duration::from_millis;
+    for sim_time_s in [None, Some(f32::NAN)] {
+        let mut flight_loop = hover_loop();
+        let shutdown = ShutdownSignal::new();
+        let trigger = shutdown.clone();
+        let stats = runner.run_on_sim_clock(
+            &mut flight_loop,
+            &shutdown,
+            |_| sim_time_s,
+            |_, stats| {
+                if stats.ticks == 2 {
+                    trigger.trigger();
+                }
+            },
+        );
+        check!(stats.loop_time == ms(3));
+    }
 
     let mut flight_loop = hover_loop();
     let shutdown = ShutdownSignal::new();
@@ -222,7 +243,7 @@ fn scales_each_ticks_dt_and_sums_the_loop_time() {
             trigger.trigger();
         }
     });
-    check!(stats.loop_time == ms(3000));
+    check!(stats.loop_time == ms(3));
 }
 
 /// A scale that isn't positive and finite, or whose `dt` isn't a non-zero `Duration`, gives

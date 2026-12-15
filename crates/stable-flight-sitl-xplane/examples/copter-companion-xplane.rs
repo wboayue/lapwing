@@ -100,10 +100,10 @@ fn main() {
 
     let mut failsafe = None;
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    runner.run_scaled(
+    runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
-        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, _| {
             match poller.poll(flight_loop) {
                 Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {

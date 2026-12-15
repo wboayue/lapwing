@@ -78,7 +78,8 @@ use stable_flight_sitl::autotune::{
 use stable_flight_sitl::cli::parse_param;
 use stable_flight_sitl::commanders::ScriptCommander;
 use stable_flight_sitl::recorder::{
-    Columns, CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta, TailsitterColumns,
+    Columns, CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta, SimTimeColumns,
+    TailsitterColumns,
 };
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::airframes::{self, Airframe};
@@ -355,7 +356,10 @@ where
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
     let (poller, link) = fc_link.wire(link_rx, link_tx);
-    let recorder = CsvRecorder::create(args.record.as_deref(), pipeline.columns)
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = pipeline.vehicle.sim_time();
+    let columns = SimTimeColumns::new(pipeline.columns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(
@@ -466,82 +470,87 @@ where
     let mut run = RunState::default();
     let mut faulted = false;
     let record = flight.record;
-    let stats = runner.run_with(flight_loop, &shutdown, |flight_loop, stats| {
-        let mode = flight_loop
-            .guidance()
-            .flight_mode()
-            .map_or(FlightMode::Copter, |report| report.mode);
-        // Inverted, in any phase, the vehicle never touches down to end the run.
-        if !is_inverted(
-            flight_loop.state(),
-            &inverted_frame(flight_loop.stabilizer(), mode),
-        ) {
-            run.inverted_since = None;
-        } else if run.inverted_since.is_none() {
-            run.inverted_since = Some(stats.elapsed);
-        }
-        if let Some(since) = run.inverted_since
-            && stats.elapsed.saturating_sub(since) >= INVERTED_EXIT
-        {
-            error!("inverted for {} s: stopping", INVERTED_EXIT.as_secs());
-            faulted = true;
-            shutdown.trigger();
-            return;
-        }
-        run.timing.update(stats, &mut flight.autotune);
-        // A stale state is the aircraft flying on unseen (#309).
-        let stale = flight_loop.vehicle().state_is_stale();
-        match (stale, run.stale_since) {
-            (true, None) => {
-                info!("RealFlight state stale: autotune waits");
-                run.stale_since = Some(stats.elapsed);
+    let stats = runner.run_on_sim_clock(
+        flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop, stats| {
+            let mode = flight_loop
+                .guidance()
+                .flight_mode()
+                .map_or(FlightMode::Copter, |report| report.mode);
+            // Inverted, in any phase, the vehicle never touches down to end the run.
+            if !is_inverted(
+                flight_loop.state(),
+                &inverted_frame(flight_loop.stabilizer(), mode),
+            ) {
+                run.inverted_since = None;
+            } else if run.inverted_since.is_none() {
+                run.inverted_since = Some(stats.elapsed);
             }
-            (true, Some(since)) if stats.elapsed.saturating_sub(since) >= STALE_EXIT => {
-                error!(
-                    "RealFlight link down for {} s: stopping",
-                    STALE_EXIT.as_secs()
-                );
+            if let Some(since) = run.inverted_since
+                && stats.elapsed.saturating_sub(since) >= INVERTED_EXIT
+            {
+                error!("inverted for {} s: stopping", INVERTED_EXIT.as_secs());
                 faulted = true;
                 shutdown.trigger();
                 return;
             }
-            (false, Some(since)) => {
-                info!(
-                    "RealFlight state back after {:.2} s",
-                    stats.elapsed.saturating_sub(since).as_secs_f32()
-                );
-                run.stale_since = None;
+            run.timing.update(stats, &mut flight.autotune);
+            // A stale state is the aircraft flying on unseen (#309).
+            let stale = flight_loop.vehicle().state_is_stale();
+            match (stale, run.stale_since) {
+                (true, None) => {
+                    info!("RealFlight state stale: autotune waits");
+                    run.stale_since = Some(stats.elapsed);
+                }
+                (true, Some(since)) if stats.elapsed.saturating_sub(since) >= STALE_EXIT => {
+                    error!(
+                        "RealFlight link down for {} s: stopping",
+                        STALE_EXIT.as_secs()
+                    );
+                    faulted = true;
+                    shutdown.trigger();
+                    return;
+                }
+                (false, Some(since)) => {
+                    info!(
+                        "RealFlight state back after {:.2} s",
+                        stats.elapsed.saturating_sub(since).as_secs_f32()
+                    );
+                    run.stale_since = None;
+                }
+                _ => {}
             }
-            _ => {}
-        }
-        flight.autotune.set_state_stale(stale);
-        match flight.poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
+            flight.autotune.set_state_stale(stale);
+            match flight.poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
             }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
 
-        // Home waits for a fresh state: on a stale one, the touchdown detector would read the
-        // held vertical speed as a touchdown and disarm in the air.
-        if run.finished && !stale && !flight.switch.is_finished() {
-            info!("autotune over: flying home");
-            flight.switch.finish();
-        }
-        if flight.switch.is_finished() {
-            if !flight_loop.armed() {
-                info!("touched down: disarmed");
-                shutdown.trigger();
+            // Home waits for a fresh state: on a stale one, the touchdown detector would read the
+            // held vertical speed as a touchdown and disarm in the air.
+            if run.finished && !stale && !flight.switch.is_finished() {
+                info!("autotune over: flying home");
+                flight.switch.finish();
             }
-            return;
-        }
-        if !flight.switch.is_holding() {
-            lead(flight_loop, &mut flight, &mut run, mode, stats.elapsed);
-            return;
-        }
-        tune(flight_loop, &mut flight, &mut run, stats.elapsed);
-    });
+            if flight.switch.is_finished() {
+                if !flight_loop.armed() {
+                    info!("touched down: disarmed");
+                    shutdown.trigger();
+                }
+                return;
+            }
+            if !flight.switch.is_holding() {
+                lead(flight_loop, &mut flight, &mut run, mode, stats.elapsed);
+                return;
+            }
+            tune(flight_loop, &mut flight, &mut run, stats.elapsed);
+        },
+    );
     runner.summary(&stats).write_beside(record);
     if faulted || run.failed {
         ExitCode::FAILURE

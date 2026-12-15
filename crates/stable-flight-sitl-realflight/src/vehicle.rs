@@ -11,7 +11,7 @@ use stable_flight::nalgebra::{Quaternion, UnitQuaternion};
 use stable_flight::{Actuator, ActuatorCommand, GRAVITY, StateSource, VehicleState};
 
 use crate::airframes::Airframe;
-use crate::{ActuatorMapping, MappingError, TrueWind};
+use crate::{ActuatorMapping, MappingError, SimTime, TrueWind};
 use health::LinkHealth;
 use thiserror::Error;
 
@@ -221,6 +221,10 @@ where
     health: LinkHealth,
     /// RealFlight's own wind, from the last exchange.
     true_wind: TrueWind,
+    /// RealFlight's physics time, from the last report.
+    sim_time: SimTime,
+    /// RealFlight reported the aircraft frozen (paused) in the last report.
+    locked: bool,
     /// The last exchange didn't update `state`: it failed, the connection is lost, or none has
     /// run yet.
     stale: bool,
@@ -393,6 +397,8 @@ where
             reconnect: None,
             health: LinkHealth::default(),
             true_wind: TrueWind::default(),
+            sim_time: SimTime::default(),
+            locked: false,
             stale: true,
         })
     }
@@ -401,6 +407,38 @@ where
     /// log beside a wind estimate, never fed to the flight loop.
     pub fn true_wind(&self) -> TrueWind {
         self.true_wind.clone()
+    }
+
+    /// A handle reading RealFlight's physics time of the last report, shared with the vehicle:
+    /// for a recorder (or anything else outside the flight loop that owns the vehicle) to time
+    /// a tick on the simulator's clock.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use stable_flight_sitl_realflight::realflight_bridge::RealFlightLocalBridge;
+    /// use stable_flight_sitl_realflight::{ActuatorMapping, RealFlightConfiguration, RealFlightVehicle};
+    /// use stable_flight::nalgebra::UnitQuaternion;
+    ///
+    /// let vehicle = RealFlightVehicle::new(RealFlightConfiguration {
+    ///     mapping: ActuatorMapping::default(),
+    ///     body_rotation: UnitQuaternion::identity(),
+    ///     bridge: RealFlightLocalBridge::new().expect("Failed to create bridge"),
+    /// });
+    /// let sim_time = vehicle.sim_time();
+    /// // The vehicle moves into the flight loop; the handle keeps reading it.
+    /// println!("RealFlight at {:.3} s", sim_time.seconds());
+    /// ```
+    pub fn sim_time(&self) -> SimTime {
+        self.sim_time.clone()
+    }
+
+    /// RealFlight's physics time of the last report, in s, for the runner to follow
+    /// (`stable_flight_sitl::RealTimeRunner::run_on_sim_clock`); `None` while the state is
+    /// [stale](Self::state_is_stale) (no report yet, or the last exchange failed) or RealFlight
+    /// reports the aircraft frozen (paused).
+    pub fn sim_time_s(&self) -> Option<f32> {
+        (!self.stale && !self.locked).then(|| self.sim_time.seconds())
     }
 
     /// Rebuilds the bridge with `reconnect` after a connection error, with backoff (see
@@ -471,6 +509,8 @@ where
                 self.on_ground = state.is_touching_ground;
                 self.true_wind
                     .set_from_realflight(state.wind_mps.x, state.wind_mps.y);
+                self.sim_time.set(state.current_physics_time_s);
+                self.locked = state.is_locked;
             }
             Err(e) => {
                 self.health

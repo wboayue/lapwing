@@ -56,7 +56,7 @@ use stable_flight_link::fc::FcLink;
 use stable_flight_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use stable_flight_sitl::commanders::ScriptCommander;
 use stable_flight_sitl::estimation::{EstimatorChoice, RecordedSensed};
-use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta};
+use stable_flight_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
 use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
 use stable_flight_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use stable_flight_sitl_realflight::{
@@ -281,7 +281,10 @@ fn main() {
     let mut fc_link = FcLink::<32, 16>::new();
     let (mut poller, telemetry) = fc_link.wire(link_rx, link_tx);
 
-    let recorder = CsvRecorder::create(args.record.as_deref(), vehicle.columns(CopterColumns))
+    // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
+    let sim_time = vehicle.sensed().vehicle().sim_time();
+    let columns = SimTimeColumns::new(vehicle.columns(CopterColumns), move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
     let mut flight_loop = FlightLoop::new(
@@ -306,37 +309,42 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
-    let stats = runner.run_with(&mut flight_loop, &shutdown, |flight_loop, _| {
-        if !flight_loop.commander().ready
-            && args
-                .fly_on
-                .ready(flight_loop.vehicle().sensed().estimator().health())
-        {
-            info!("estimator ready: arming");
-            flight_loop.commander_mut().ready = true;
-        }
-        if !complete && flight_loop.commander().script.follower().is_complete() {
-            complete = true;
-            match args.end {
-                End::Land => {
-                    let position_m =
-                        flight_loop.state().position_m - flight_loop.commander().script.origin_m();
-                    info!(
-                        "touched down {:.2} m north, {:.2} m east of the start: disarmed",
-                        position_m.x, position_m.y
-                    );
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
+        |flight_loop, _| {
+            if !flight_loop.commander().ready
+                && args
+                    .fly_on
+                    .ready(flight_loop.vehicle().sensed().estimator().health())
+            {
+                info!("estimator ready: arming");
+                flight_loop.commander_mut().ready = true;
+            }
+            if !complete && flight_loop.commander().script.follower().is_complete() {
+                complete = true;
+                match args.end {
+                    End::Land => {
+                        let position_m = flight_loop.state().position_m
+                            - flight_loop.commander().script.origin_m();
+                        info!(
+                            "touched down {:.2} m north, {:.2} m east of the start: disarmed",
+                            position_m.x, position_m.y
+                        );
+                    }
+                    End::Hold => info!("reached the last waypoint: holding"),
+                    End::Loop => {}
                 }
-                End::Hold => info!("reached the last waypoint: holding"),
-                End::Loop => {}
             }
-        }
-        match poller.poll(flight_loop) {
-            Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
-                debug!("link: {stats:?}");
+            match poller.poll(flight_loop) {
+                Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
+                    debug!("link: {stats:?}");
+                }
+                Ok(_) => {}
+                Err(e) => warn!("link receive failed: {e}"),
             }
-            Ok(_) => {}
-            Err(e) => warn!("link receive failed: {e}"),
-        }
-    });
+        },
+    );
     runner.summary(&stats).write_beside(args.record.as_deref());
 }

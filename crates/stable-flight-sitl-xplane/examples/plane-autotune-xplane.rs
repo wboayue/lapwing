@@ -406,10 +406,10 @@ where
     let mut run = RunState::default();
     let mut faulted = false;
     let record = flight.record;
-    let stats = runner.run_scaled(
+    let stats = runner.run_on_sim_clock(
         flight_loop,
         &shutdown,
-        |flight_loop| f64::from(flight_loop.vehicle().clock_ratio()),
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, stats| {
             let mode = flight_loop
                 .guidance()

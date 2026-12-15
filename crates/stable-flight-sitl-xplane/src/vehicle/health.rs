@@ -1,8 +1,9 @@
 //! Stream bookkeeping for [`XPlaneVehicle`](super::XPlaneVehicle): when X-Plane has gone
 //! quiet, when to resubscribe, and when to log a failure. Time is the tick's `dt`, so there is
-//! no clock here and the tests are deterministic. Under `RealTimeRunner::run_scaled` that is
-//! X-Plane's simulator time while frames flow (the 0.5 s silence fires after about 0.45 s of
-//! wall at its 1.11 ratio) and the host's once it is silent, where the ratio reads 1.
+//! no clock here and the tests are deterministic. Under `RealTimeRunner::run_on_sim_clock` that
+//! follows X-Plane's simulator time: about 1.11 times the wall's while frames flow, slowing as
+//! its clock stands still through a silence, so the 0.5 s silence fires after about 0.7 s of
+//! wall.
 
 use core::fmt;
 
