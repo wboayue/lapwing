@@ -33,6 +33,9 @@ struct MockRealFlightBridge {
     /// Sets `current_physics_time_s` to 100 s plus this step times the exchange number: a
     /// simulator whose clock steps this much per exchange, whatever `dt` the loop gives.
     physics_step_s: Option<f32>,
+    /// From this exchange number on, adds this many seconds to the physics time: a stall
+    /// RealFlight's clock ran through.
+    physics_stall: Option<(usize, f32)>,
     /// Fails every exchange and `disable_rc` with a `Connection` error, as an out-of-sync remote
     /// bridge does.
     connection_lost: bool,
@@ -63,6 +66,7 @@ impl MockRealFlightBridge {
             exchanges: Cell::new(0),
             stamp_exchanges: false,
             physics_step_s: None,
+            physics_stall: None,
             connection_lost: false,
             disable_rc_fault: false,
             simulator_timeout: false,
@@ -125,7 +129,12 @@ impl RealFlightBridge for MockRealFlightBridge {
                 state.aircraft_position_y_m = self.exchanges.get() as f32;
             }
             if let Some(step_s) = self.physics_step_s {
-                state.current_physics_time_s = 100.0 + step_s * self.exchanges.get() as f32;
+                let exchange = self.exchanges.get();
+                let stall_s = match self.physics_stall {
+                    Some((from, stall_s)) if exchange >= from => stall_s,
+                    _ => 0.0,
+                };
+                state.current_physics_time_s = 100.0 + step_s * exchange as f32 + stall_s;
             }
             Ok(state)
         }
@@ -381,6 +390,70 @@ fn runner_dt_follows_realflight_physics_time_on_a_slow_host() {
             "{host_hz} Hz: loop {loop_s} s over {sim_s} s of physics time"
         );
     }
+}
+
+/// A stall that RealFlight's clock ran through (0.3 s in one exchange, at 190 Hz under a 250 Hz
+/// loop) spreads over the next second's `dt`s rather than landing on one tick: no tick's `dt`
+/// is past the ratio's bound of 5 periods, and loop time over the stall and the second after
+/// it covers the physics time within 1%.
+#[test]
+fn runner_spreads_a_stall_over_the_next_second() {
+    use stable_flight_sitl::{RealTimeRunner, ShutdownSignal};
+    use std::time::Duration as StdDuration;
+
+    const STALL_AT: u64 = 1000;
+    const TICKS: u64 = STALL_AT + 1100;
+    let period_s = 0.001_f32;
+    let step_s = period_s * 250.0 / 190.0;
+    let mut config = create_test_config(false);
+    config.bridge.physics_step_s = Some(step_s);
+    // Priming makes exchange 1 and tick n exchange n + 1: the stall lands in the first tick
+    // after the hook reads the time before it.
+    config.bridge.physics_stall = Some((STALL_AT as usize + 2, 0.3));
+    let vehicle = RealFlightVehicle::new(config);
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::default(),
+        vehicle,
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        RecordingTelemetry::<1>::new(),
+    );
+    let shutdown = ShutdownSignal::new();
+    let trigger = shutdown.clone();
+    let (mut last_loop, mut longest_dt) = (StdDuration::ZERO, StdDuration::ZERO);
+    let mut before_stall = None;
+
+    let runner = RealTimeRunner::new(f64::from(period_s.recip())).expect("valid rate");
+    let stats = runner.run_on_sim_clock(
+        &mut flight_loop,
+        &shutdown,
+        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop, stats| {
+            longest_dt = longest_dt.max(stats.loop_time - last_loop);
+            last_loop = stats.loop_time;
+            if stats.ticks == STALL_AT {
+                let sim_s = flight_loop.vehicle().sim_time_s().expect("a report");
+                before_stall = Some((stats.loop_time, sim_s));
+            }
+            if stats.ticks + 1 == TICKS {
+                trigger.trigger();
+            }
+        },
+    );
+
+    let longest_dt_s = longest_dt.as_secs_f32();
+    check!(
+        longest_dt_s <= 5.0 * period_s * 1.001,
+        "longest dt {longest_dt_s} s"
+    );
+    let (loop_before, sim_before_s) = before_stall.expect("ran past the stall");
+    let loop_s = (stats.loop_time - loop_before).as_secs_f64();
+    let sim_s = f64::from(flight_loop.vehicle().sim_time_s().expect("a report") - sim_before_s);
+    check!(
+        (loop_s / sim_s - 1.0).abs() < 0.01,
+        "loop {loop_s} s over {sim_s} s of physics time"
+    );
 }
 
 #[test]
