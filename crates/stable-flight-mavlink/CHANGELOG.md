@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+The project is being renamed **Lapwing**: a later release publishes these crates under the new
+name.
+
 ### Added
 
 - `mission` (#350): `MissionItem`, a mission plan's step (takeoff, waypoint, land, return to
@@ -87,7 +92,8 @@ First release.
 - **`testing` feature:** `testing::MockConnection`, a scripted `MavConnection` (receives in
   order, then `WouldBlock`; sends recorded, optionally failing) for tests.
 
-[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-mavlink-v0.3.0...HEAD
+[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-mavlink-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.4.0
 [0.3.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.3.0
 [0.2.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.2.0
 [0.1.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-mavlink-v0.1.0

@@ -14,7 +14,7 @@ repository.workspace = true
 # Never the sitl harness: a backend must stay usable with any runner. sitl is a
 # dev-dependency for the examples; CI checks it never becomes a normal dependency.
 [dependencies]
-stable-flight = { path = "../stable-flight", version = "0.3.0" }
+stable-flight = { path = "../stable-flight", version = "0.4.0" }
 xplane-bridge = "0.1"
 log.workspace = true
 thiserror.workspace = true
@@ -22,15 +22,15 @@ thiserror.workspace = true
 [dev-dependencies]
 assert2.workspace = true
 approx.workspace = true
-stable-flight = { path = "../stable-flight", version = "0.3.0", features = ["testing"] }
+stable-flight = { path = "../stable-flight", version = "0.4.0", features = ["testing"] }
 # Tests only: the Alia's gains are the sim model's (path only, so publishing drops it).
 stable-flight-sim = { path = "../stable-flight-sim" }
 # Tests drive the vehicle against a scripted X-Plane.
 xplane-bridge = { version = "0.1", features = ["testing"] }
 # Examples only: runner, commanders, recorder, shutdown signal.
-stable-flight-sitl = { path = "../stable-flight-sitl", version = "0.3.0" }
+stable-flight-sitl = { path = "../stable-flight-sitl", version = "0.4.0" }
 # Examples only: params and telemetry over the native link.
-stable-flight-link = { path = "../stable-flight-link", version = "0.3.0", features = ["std"] }
+stable-flight-link = { path = "../stable-flight-link", version = "0.4.0", features = ["std"] }
 env_logger = "0.11.6"
 # Examples parse their CLI args with clap.
 clap.workspace = true

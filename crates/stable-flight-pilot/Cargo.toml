@@ -12,9 +12,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-stable-flight-bridge = { path = "../stable-flight-bridge", version = "0.3.0" }
-stable-flight-link = { path = "../stable-flight-link", version = "0.3.0", features = ["serial"] }
-stable-flight-mavlink = { path = "../stable-flight-mavlink", version = "0.3.0" }
+stable-flight-bridge = { path = "../stable-flight-bridge", version = "0.4.0" }
+stable-flight-link = { path = "../stable-flight-link", version = "0.4.0", features = ["serial"] }
+stable-flight-mavlink = { path = "../stable-flight-mavlink", version = "0.4.0" }
 clap.workspace = true
 log.workspace = true
 # MAVLink commands and frames from their numbers in a plan file; mavlink's own dependency.
@@ -28,7 +28,7 @@ thiserror.workspace = true
 [dev-dependencies]
 # The flight-controller side of the link, for end-to-end tests.
 stable-flight-link = { path = "../stable-flight-link", features = ["serial", "testing"] }
-stable-flight-mavlink = { path = "../stable-flight-mavlink", version = "0.3.0", features = ["testing"] }
+stable-flight-mavlink = { path = "../stable-flight-mavlink", version = "0.4.0", features = ["testing"] }
 assert2.workspace = true
 # The serial link test's pseudo-terminal pair.
 serialport = { version = "4.10", default-features = false }

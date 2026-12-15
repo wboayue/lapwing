@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
+The project is being renamed **Lapwing**: a later release publishes these crates under the new
+name.
+
 ### Added
 
 - `tuning::ProbeBuffer` (#828): the memory a probe records into and fits from (about 34 KB),
@@ -1150,7 +1155,8 @@ First release.
 - **`no_std`**, including the `testing` feature; builds for `thumbv7em-none-eabihf`. The tick
   never panics on bad input (saturate, NaN as neutral), only on `dt <= 0`.
 
-[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-v0.3.0...HEAD
+[unreleased]: https://github.com/wboayue/stable-flight/compare/stable-flight-v0.4.0...HEAD
+[0.4.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-v0.4.0
 [0.3.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-v0.3.0
 [0.2.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-v0.2.0
 [0.1.0]: https://github.com/wboayue/stable-flight/releases/tag/stable-flight-v0.1.0
