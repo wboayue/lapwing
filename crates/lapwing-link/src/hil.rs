@@ -1,6 +1,6 @@
 //! Hardware in the loop (HIL): the flight controller's firmware flies a simulated vehicle over
-//! the link. The host sends each tick's sensor readings ([`Uplink::Sensors`]) and gets the
-//! motor commands back ([`Downlink::Actuators`]); the board runs its own flight loop and
+//! the link. The host sends each tick's sensor readings ([`Uplink::Sensors`](crate::Uplink::Sensors)) and gets the
+//! motor commands back ([`Downlink::Actuators`](crate::Downlink::Actuators)); the board runs its own flight loop and
 //! estimator on them, so its timing, link, and estimator are tested before it flies.
 //!
 //! The two sides run in lockstep, the host's frames clocking the board: the board steps once per

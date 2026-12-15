@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SensorFrame`, `ImuSample`, `BaroSample`, and `MagSample` implement serde's `Serialize` and
+  `Deserialize` with the `serde` feature, as `GnssSample` does, so a frame can cross the link
+  (#243).
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed

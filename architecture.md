@@ -253,6 +253,12 @@ copter, plane, tailsitter, and quadplane models whose geometry comes from the mi
 bands across swept perturbations. Details:
 [`simulators.md#in-repo-simulator`](docs/architecture/simulators.md#in-repo-simulator).
 
+### Hardware in the Loop
+
+The board's firmware flies a simulated vehicle over the link: the host sends each tick's sensor
+readings, the board steps once per frame and answers with its actuator commands. Details:
+[`simulators.md#hardware-in-the-loop`](docs/architecture/simulators.md#hardware-in-the-loop).
+
 ## Verification
 
 Three tiers: automated tests on the deterministic sim prove core flight logic in CI; a
