@@ -175,11 +175,16 @@ Code comments and docs link here instead of redefining a term.
   assumed height), or 3D. An estimator fuses only 3D fixes (`GnssSample`).
 - **Accuracy (eph, epv, sAcc):** a GNSS receiver's own estimate of its error, one standard
   deviation: horizontal and vertical position, and speed. An estimator refuses a fix whose
-  accuracy is past its limits (the fix-quality gate) and floors the rest, since a receiver
-  under multipath reports a small accuracy for a fix meters off (`FusionNav`).
+  accuracy is past its limits (the fix-quality gate) and floors the rest: a receiver reports
+  its precision, a sixth of the error on the ARK SAM GPS, and under multipath a small accuracy
+  for a fix meters off (`FusionNav`).
 - **Gauss-Markov error:** an error that keeps most of itself from one reading to the next and
   wanders about its standard deviation over its correlation time, as a GNSS position's does;
   averaging readings removes little of it (`GnssModel`).
+- **Consistency (NEES):** whether an estimator's claimed uncertainty matches its actual
+  error. The normalized estimation error squared (NEES) is the error squared over the variance
+  the estimator reports; averaged over many readings it is 1 for a consistent estimator, above
+  1 for an overconfident one (`FusionNav`'s horizontal σ is tested this way).
 - **High-pass filter:** the signal less its low-pass: passes changes, drops what holds
   steady. The TECS high-passes the airspeed rate so a steady acceleration isn't a rate
   error.
