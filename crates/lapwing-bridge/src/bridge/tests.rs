@@ -303,6 +303,7 @@ fn fc_tick(armed: bool, position_m: [f32; 3]) -> lapwing_link::Record {
         flight_mode: FlightModeReport::default(),
         wind: None,
         landed: None,
+        estimator_health: None,
     }
 }
 

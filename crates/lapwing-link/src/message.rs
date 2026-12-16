@@ -4,8 +4,8 @@ use core::time::Duration;
 
 use lapwing::{
     ActuatorCommand, Command, ControlMode, ControlOutput, FailsafeState, FlightModeReport,
-    FlightRegime, Saturation, Setpoint, TelemetryRecord, VehicleState, WindEstimate, home::Home,
-    params,
+    FlightRegime, Saturation, Setpoint, TelemetryRecord, VehicleState, WindEstimate,
+    estimation::EstimatorHealth, home::Home, params,
 };
 use serde::{Deserialize, Serialize};
 
@@ -237,6 +237,7 @@ pub struct Output {
 ///     flight_mode: FlightModeReport::default(),
 ///     wind: None,
 ///     landed: None,
+///     estimator_health: None,
 /// };
 ///
 /// let record = Record::from(&telemetry);
@@ -274,6 +275,9 @@ pub struct Record {
     pub wind: Option<WindEstimate>,
     /// Whether guidance reads the vehicle on the ground ([`TelemetryRecord::landed`]).
     pub landed: Option<bool>,
+    /// Which parts of `state` the estimator trusts ([`TelemetryRecord::estimator_health`]);
+    /// `None` without an estimator.
+    pub estimator_health: Option<EstimatorHealth>,
 }
 
 impl Record {
@@ -296,6 +300,7 @@ impl Record {
             flight_mode: self.flight_mode,
             wind: self.wind,
             landed: self.landed,
+            estimator_health: self.estimator_health,
         }
     }
 }
@@ -318,6 +323,7 @@ impl From<&TelemetryRecord<'_>> for Record {
             flight_mode: record.flight_mode,
             wind: record.wind,
             landed: record.landed,
+            estimator_health: record.estimator_health,
         }
     }
 }

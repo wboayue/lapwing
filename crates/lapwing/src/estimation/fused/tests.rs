@@ -111,3 +111,31 @@ fn a_flight_loop_passes_the_priming_zero_and_every_tick_to_both_halves() {
     check!(sensors.dts == expected);
     check!(estimator.dts == expected);
 }
+
+/// Each tick's record carries the estimator's health, through `ComposedVehicle` and `Fused`.
+#[test]
+fn a_flight_loops_records_carry_the_estimators_health() {
+    use crate::testing::RecordingTelemetry;
+
+    let vehicle = ComposedVehicle::new(
+        Fused::new(CountingSensors::default(), PassThrough::default()),
+        NullVehicle::new(),
+    );
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::new(Command::default()),
+        vehicle,
+        CopterGuidance::new(Default::default()),
+        CopterStabilizer::new(Default::default()),
+        TableMixer::quad_x(),
+        RecordingTelemetry::<1>::new(),
+    );
+    flight_loop.prime();
+    flight_loop.step(Duration::from_millis(4));
+
+    let record = flight_loop.telemetry().last().expect("a record");
+    let vertical_only = EstimatorHealth {
+        vertical: true,
+        ..Default::default()
+    };
+    check!(record.estimator_health == Some(vertical_only));
+}

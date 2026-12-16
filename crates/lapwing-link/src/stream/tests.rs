@@ -327,6 +327,7 @@ fn publisher_counts_frames_a_full_queue_refuses() {
         flight_mode: Default::default(),
         wind: None,
         landed: None,
+        estimator_health: None,
     };
 
     publisher.publish(&record.telemetry());

@@ -72,10 +72,13 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             CsvRecorder::new(Some(Vec::new()), vehicle.columns(Altitude)).expect("header written");
 
         let flown = vehicle.state(Duration::ZERO);
+        // As the flight loop reads it, after the state.
+        let estimator_health = vehicle.estimator_health();
         let tick = RecordedTick {
             tick: 0,
             time: Duration::ZERO,
             landed: None,
+            estimator_health,
             dt: Duration::from_millis(4),
             elapsed: Duration::from_millis(4),
             armed: false,
@@ -142,7 +145,7 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
 }
 
 #[test]
-fn a_feed_records_the_states_it_was_given_and_nan_for_unknown_health() {
+fn a_feed_records_the_states_it_was_given_and_the_records_health() {
     let feed = EstimationFeed::new();
     let mut recorder =
         CsvRecorder::new(Some(Vec::new()), feed.columns(Altitude)).expect("header written");
@@ -160,11 +163,12 @@ fn a_feed_records_the_states_it_was_given_and_nan_for_unknown_health() {
         ),
     ];
     for (health, _) in &rows {
-        feed.set(&truth, &estimate, *health);
+        feed.set(&truth, &estimate);
         let tick = RecordedTick {
             tick: 0,
             time: Duration::ZERO,
             landed: None,
+            estimator_health: *health,
             dt: Duration::from_millis(4),
             elapsed: Duration::from_millis(4),
             armed: false,
@@ -200,6 +204,49 @@ fn a_feed_records_the_states_it_was_given_and_nan_for_unknown_health() {
             check!(row[column(flag)] == expected, "{flag}");
         }
     }
+}
+
+/// A flight log's record has the estimate alone: every truth column and the tilt error read NaN,
+/// in a row as wide as the header.
+#[test]
+fn a_feed_without_a_truth_records_nan_beside_the_estimate() {
+    let feed = EstimationFeed::new();
+    let mut recorder =
+        CsvRecorder::new(Some(Vec::new()), feed.columns(Altitude)).expect("header written");
+    let estimate = state([13.0, 5.0, 60.0], 1.0, 6.0);
+    feed.set_estimate(&estimate);
+    let tick = RecordedTick {
+        tick: 0,
+        time: Duration::ZERO,
+        dt: Duration::from_millis(4),
+        elapsed: Duration::from_millis(4),
+        armed: false,
+        command: Command::default(),
+        setpoint: Setpoint::Rate(RateSetpoint::default()),
+        state: estimate,
+        control: ControlOutput::default(),
+        actuators: ActuatorCommand::default(),
+        saturation: Saturation::default(),
+        failsafe: None,
+        flight_mode: FlightModeReport::default(),
+        wind: None,
+        landed: None,
+        estimator_health: Some(EstimatorHealth::default()),
+    };
+    recorder.publish(&tick.as_record());
+
+    let csv = String::from_utf8(recorder.into_writer().expect("a writer")).expect("UTF-8");
+    let mut lines = csv.lines().map(|line| line.split(',').collect::<Vec<_>>());
+    let (header, row) = (lines.next().expect("header"), lines.next().expect("a row"));
+    check!(header.len() == row.len());
+    for (name, value) in header.iter().zip(&row) {
+        if name.starts_with("true_") || *name == "tilt_error_deg" {
+            check!(*value == "NaN", "{name}");
+        }
+    }
+    let column = |name| header.iter().position(|h| *h == name).expect(name);
+    check!(row[column("est_altitude")] == "6.000");
+    check!(row[column("est_tilt_ok")] == "0");
 }
 
 #[test]

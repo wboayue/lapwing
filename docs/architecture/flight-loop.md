@@ -274,7 +274,12 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
 * Telemetry is published after `actuate`, with the whole tick in one `TelemetryRecord`,
   including the limits it hit: guidance, the stabilizer, and the mixer each report a `Saturation`
   for their last call (only they know what they clipped), and the loop merges them (none while
-  disarmed).
+  disarmed). It holds the estimator's health too (`StateSource::estimator_health`, `None` for a
+  source with no estimator), so a log from the board says when its estimate was trusted. A
+  default method keeps each simulator backend free of it; the cost is that a source wrapping
+  another must forward it, which `ComposedVehicle` and `Sensed` do. Rejected: each host setting
+  the health on the record itself, glue every host (examples, firmware, HIL) would repeat, as
+  the failsafe's health glue is (#882).
 
 ```mermaid
 sequenceDiagram

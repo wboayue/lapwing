@@ -9,13 +9,13 @@ mod common;
 use std::time::Duration;
 
 use assert2::check;
-use lapwing::estimation::Fused;
 use lapwing::estimation::fusion_nav::FusionNav;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
+use lapwing::estimation::{Estimator, EstimatorHealth, Fused};
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::stabilizers::copter::CopterStabilizer;
-use lapwing::testing::NullVehicle;
+use lapwing::testing::{NullVehicle, RecordingTelemetry};
 use lapwing::{
     AltitudeHoldCommand, Command, Commander, ComposedVehicle, ControlInput, FlightLoop, FlyOn,
     Sensed, Vec3, VehicleState,
@@ -76,6 +76,8 @@ impl Commander for ClimbAndPush {
 struct Flown {
     truth: Vec<String>,
     estimate: Vec<String>,
+    /// Each tick's estimator health, as the board's telemetry record carried it.
+    health: Vec<Option<EstimatorHealth>>,
 }
 
 impl Flown {
@@ -136,7 +138,7 @@ fn fly_hil(plant: &Plant, sensors: SensorModelConfig) -> Flown {
         CopterGuidance::new(plant.airframe.guidance),
         CopterStabilizer::new(plant.airframe.stabilizer),
         plant.airframe.mixer,
-        publisher,
+        (publisher, RecordingTelemetry::<1>::new()),
     );
     let mut hil_plant = HilPlant::new(plant.vehicle(), SensorModel::new(sensors));
     let mut recv = [0u8; MAX_FRAME_LEN];
@@ -158,6 +160,9 @@ fn fly_hil(plant: &Plant, sensors: SensorModelConfig) -> Flown {
             .expect("in lockstep a frame waits each tick");
         board.step(dt);
         flown.push(hil_plant.truth(), board.state());
+        let record = board.telemetry().1.last().expect("a record each tick");
+        flown.health.push(record.estimator_health);
+        check!(record.estimator_health == Some(board.vehicle().source().estimator().health()));
 
         let mut answered = 0;
         while let Some(message) = host
@@ -203,4 +208,21 @@ fn a_board_in_the_loop_flies_as_the_same_loop_in_one_process() {
         sensed.truth[tick] != hil.truth[tick] || sensed.estimate[tick] != hil.estimate[tick]
     });
     check!(first_apart == None);
+}
+
+/// The board's telemetry record carries its estimator's health each tick, through
+/// `ComposedVehicle` and `Fused`, and it changes over the flight: aligning, then trusted.
+#[test]
+fn a_boards_records_carry_its_estimators_health() {
+    let plant = Plant::clean(airframes::quad_x());
+    let hil = fly_hil(&plant, SensorModelConfig::default());
+
+    let tilt = |health: &Option<EstimatorHealth>| health.map(|health| health.tilt);
+    check!(
+        tilt(&hil.health[0]) == Some(false),
+        "aligning on the first tick"
+    );
+    check!(hil.health.iter().any(|health| tilt(health) == Some(true)));
+    let horizontal = |health: &Option<EstimatorHealth>| health.is_some_and(|h| h.horizontal);
+    check!(horizontal(hil.health.last().expect("ticks flown")));
 }

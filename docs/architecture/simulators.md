@@ -196,9 +196,8 @@ which the host applies to the simulator. Sensor-level, as PX4's `HIL_SENSOR` and
   stops, stepping it on frames of a vehicle at rest meanwhile, since the board sends its
   replies only as it steps.
 * **It records the board's estimate beside the truth.** Each record answering a frame is written
-  with that frame's truth (`EstimationFeed`), so `estimator_stats` reads a HIL run as it does a
-  SITL one; the estimator's health isn't on the link yet
-  ([#883](https://github.com/wboayue/lapwing/issues/883)), so its columns are NaN, which
-  `estimator_stats` skips. On QuadCopterX, HIL matched SITL's estimate: tilt RMS 0.88–0.96°
-  against 1.09–1.19°, horizontal 3.5 m against 3.3–3.4 m, at 243–247 Hz (#243).
+  with that frame's truth (`EstimationFeed`), and the estimator's health from the record, so
+  `estimator_stats` reads a HIL run as it does a SITL one. On QuadCopterX, HIL matched SITL's
+  estimate: tilt RMS 0.88–0.96° against 1.09–1.19°, horizontal 3.5 m against 3.3–3.4 m, at
+  243–247 Hz (#243).
 

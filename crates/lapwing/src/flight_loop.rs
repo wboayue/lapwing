@@ -276,6 +276,7 @@ where
             } else {
                 None
             },
+            estimator_health: self.vehicle.estimator_health(),
         });
     }
 }

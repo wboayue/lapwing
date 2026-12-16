@@ -1304,6 +1304,42 @@ pub trait StateSource {
     ///   control loop starts, passes `Duration::ZERO`; implementations may use it to
     ///   initialize (see `RealFlightVehicle`).
     fn state(&mut self, dt: Duration) -> VehicleState;
+
+    /// Which parts of the last [`state`](Self::state) its estimator trusts, for the tick's
+    /// [`TelemetryRecord::estimator_health`]; `None`, the default, for a source with no
+    /// estimator, such as a simulator reporting its true state.
+    ///
+    /// A source that wraps another (as [`ComposedVehicle`] does) forwards it: left at the
+    /// default, the wrapped estimator's health never reaches telemetry.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use lapwing::estimation::EstimatorHealth;
+    /// use lapwing::{StateSource, VehicleState};
+    ///
+    /// /// Trusts its tilt once it has read the IMU.
+    /// struct Imu {
+    ///     read: bool,
+    /// }
+    /// impl StateSource for Imu {
+    ///     fn state(&mut self, _dt: Duration) -> VehicleState {
+    ///         self.read = true;
+    ///         VehicleState::default()
+    ///     }
+    ///     fn estimator_health(&self) -> Option<EstimatorHealth> {
+    ///         Some(EstimatorHealth { tilt: self.read, ..Default::default() })
+    ///     }
+    /// }
+    ///
+    /// let mut imu = Imu { read: false };
+    /// imu.state(Duration::ZERO);
+    /// assert_eq!(imu.estimator_health().map(|health| health.tilt), Some(true));
+    /// ```
+    fn estimator_health(&self) -> Option<estimation::EstimatorHealth> {
+        None
+    }
 }
 
 /// Component responsible for controlling the vehicle's actuators.
@@ -1979,6 +2015,7 @@ pub trait TelemetryPublisher {
 ///     flight_mode: FlightModeReport::default(),
 ///     wind: None,
 ///     landed: None,
+///     estimator_health: None,
 /// });
 /// ```
 #[derive(Debug, Clone, Copy)]
@@ -2027,6 +2064,9 @@ pub struct TelemetryRecord<'a> {
     /// Whether guidance reads the vehicle on the ground ([`Guidance::landed`]); `None` when it
     /// reads no ground, and on a disarmed tick, where guidance doesn't run.
     pub landed: Option<bool>,
+    /// Which parts of [`state`](Self::state) the estimator trusts this tick
+    /// ([`StateSource::estimator_health`]); `None` for a vehicle with no estimator.
+    pub estimator_health: Option<estimation::EstimatorHealth>,
 }
 
 /// One tick's actuator outputs: motors and servos, as generic slots.

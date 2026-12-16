@@ -25,8 +25,8 @@
 use core::time::Duration;
 
 use crate::controllers::{BodyRateController, BodyRateControllerConfig};
-use crate::estimation::SensorFrame;
 use crate::estimation::synthetic::{DEFAULT_FIELD_NED_UT, exact_readings};
+use crate::estimation::{EstimatorHealth, SensorFrame};
 use crate::{
     Actuator, ActuatorCommand, Command, Commander, ControlOutput, FailsafeState, FlightModeReport,
     Saturation, Setpoint, StateSource, TelemetryPublisher, TelemetryRecord, Vec3, VehicleState,
@@ -162,6 +162,7 @@ pub struct RecordedTick {
     pub flight_mode: FlightModeReport,
     pub wind: Option<WindEstimate>,
     pub landed: Option<bool>,
+    pub estimator_health: Option<EstimatorHealth>,
 }
 
 impl RecordedTick {
@@ -183,6 +184,7 @@ impl RecordedTick {
             flight_mode: self.flight_mode,
             wind: self.wind,
             landed: self.landed,
+            estimator_health: self.estimator_health,
         }
     }
 }
@@ -205,6 +207,7 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
             flight_mode: record.flight_mode,
             wind: record.wind,
             landed: record.landed,
+            estimator_health: record.estimator_health,
         }
     }
 }
@@ -244,6 +247,7 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
 ///         flight_mode: Default::default(),
 ///         wind: None,
 ///         landed: None,
+///         estimator_health: None,
 ///     });
 /// }
 ///

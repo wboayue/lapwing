@@ -87,7 +87,8 @@ A companion saves the downlink as a flight log (`flight_log`): a header frame na
 and its start, then every downlink message as the link framed it. The records in it are
 `Downlink::Record`, an owned `TelemetryRecord`, at the publisher's record interval; each carries
 the loop's tick number and its time since the first tick, so a log has its own timestamps and a
-time gap past the interval shows the records lost. Time, not ticks: the publisher paces records
+time gap past the interval shows the records lost, and the estimator's health, so `log_to_csv`
+writes the `est_*_ok` columns `estimator_stats` reads. Time, not ticks: the publisher paces records
 on measured time, and a loop catching up after a stall packs more ticks into one interval (a
 RealFlight run's 39-tick gap held no lost record,
 [#751](https://github.com/wboayue/lapwing/pull/751)). A full-rate log is the board's SD

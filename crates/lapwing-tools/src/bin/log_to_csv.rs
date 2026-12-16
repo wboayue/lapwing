@@ -1,8 +1,11 @@
 //! Turns a flight log (`link_pilot --log`, the bridge's `--log`) into a recorder CSV: one row
-//! per logged record, in a sitl recorder column set, with `wall_s` the record's time since the
-//! flight's first tick. Then prints what the log held: records, the record interval, records
-//! lost (from time gaps), other messages, bad frames, and each message kind's count and mean
-//! rate over the records' span (`--json`: one JSON object, the kinds under `kinds`).
+//! per logged record, in a sitl recorder column set followed by its `EstimationColumns`, with
+//! `wall_s` the record's time since the flight's first tick. The estimation columns hold the
+//! record's state as the estimate and its estimator health (`est_*_ok`), the truth NaN, so
+//! `estimator_stats` reads the log's health. Then prints what the log held: records, the record
+//! interval, records lost (from time gaps), other messages, bad frames, and each message kind's
+//! count and mean rate over the records' span (`--json`: one JSON object, the kinds under
+//! `kinds`).
 //!
 //! A log decodes only with the protocol version that wrote it; frames of another are counted
 //! and named, and the header's writer says which build reads them. It exits 1 when the log
@@ -19,11 +22,12 @@ use std::path::PathBuf;
 use std::process;
 
 use clap::{Parser, ValueEnum};
+use lapwing_sitl::estimation::EstimationFeed;
 use lapwing_sitl::lapwing::view::tailsitter_rotation;
 use lapwing_sitl::recorder::{
     Columns, CopterColumns, CsvRecorder, QuadPlaneColumns, TailsitterColumns,
 };
-use lapwing_tools::flight_log::{LogSummary, replay};
+use lapwing_tools::flight_log::{LogSummary, LoggedEstimate, replay};
 
 /// Turn a flight log into a recorder CSV.
 #[derive(Parser)]
@@ -90,15 +94,17 @@ fn run(args: &Args) -> Result<LogSummary, Box<dyn std::error::Error>> {
     }
 }
 
-/// Replays `log` into `columns` on `out`, flushing it.
+/// Replays `log` into `columns` and the estimation columns on `out`, flushing it.
 fn convert<C: Columns, W: Write>(
     log: &mut [u8],
     out: W,
     columns: C,
 ) -> Result<LogSummary, Box<dyn std::error::Error>> {
-    let mut recorder = CsvRecorder::on_loop_time(Some(out), columns)?;
-    let summary = replay(log, &mut recorder);
-    if let Some(mut out) = recorder.into_writer() {
+    let feed = EstimationFeed::new();
+    let recorder = CsvRecorder::on_loop_time(Some(out), feed.columns(columns))?;
+    let mut sink = LoggedEstimate::new(feed, recorder);
+    let summary = replay(log, &mut sink);
+    if let Some(mut out) = sink.into_inner().into_writer() {
         out.flush()?;
     }
     Ok(summary)

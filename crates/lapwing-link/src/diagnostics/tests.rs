@@ -442,6 +442,7 @@ fn a_request_reaches_the_host_and_its_reply_the_companion() {
         flight_mode: Default::default(),
         wind: None,
         landed: None,
+        estimator_health: None,
     };
     publisher.publish(&record);
     let replies: Vec<_> = core::iter::from_fn(|| {

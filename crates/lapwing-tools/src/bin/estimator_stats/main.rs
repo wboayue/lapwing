@@ -3,7 +3,8 @@
 //! (`--format csv|json`) as data.
 //!
 //! Per CSV, over the airborne rows (armed, and more than 0.5 m above the first row's true
-//! altitude):
+//! altitude; in a recording with no truth, such as a flight log through `log_to_csv`, above the
+//! first estimated altitude, and every error reads NaN: only the health figures read):
 //!
 //! - **Airborne:** time spent airborne, in s.
 //! - **Worst second:** the fewest rows in a wall-clock second (from the first row) that holds
@@ -57,8 +58,8 @@ use lapwing_tools::stats::rms;
 #[cfg(test)]
 mod tests;
 
-/// How far above the first row's true altitude a row counts as airborne, in m: clear of the
-/// ground contact's settling.
+/// How far above the ground a row counts as airborne, in m: clear of the ground contact's
+/// settling.
 const AIRBORNE_HEIGHT_M: f32 = 0.5;
 
 /// The health flags, in table order: (column, table heading).
@@ -235,10 +236,20 @@ impl EstimatorStats {
     fn from_recording(recording: &Recording) -> Result<Self, StatsError> {
         let columns = Columns::of(recording)?;
         let rows = recording.rows();
-        let first = rows.first().ok_or(StatsError::NeverAirborne)?;
-        let floor_m = first[columns.true_altitude] + AIRBORNE_HEIGHT_M;
-        let is_airborne =
-            |row: &Vec<f32>| row[columns.armed] == 1.0 && row[columns.true_altitude] > floor_m;
+        let has_truth = rows.iter().any(|row| !row[columns.true_altitude].is_nan());
+        let height = if has_truth {
+            columns.true_altitude
+        } else {
+            columns.est_altitude
+        };
+        // The first height read: an estimate may have none on its first rows.
+        let ground_m = rows
+            .iter()
+            .map(|row| row[height])
+            .find(|altitude_m| altitude_m.is_finite())
+            .ok_or(StatsError::NeverAirborne)?;
+        let floor_m = ground_m + AIRBORNE_HEIGHT_M;
+        let is_airborne = |row: &Vec<f32>| row[columns.armed] == 1.0 && row[height] > floor_m;
         let airborne: Vec<&Vec<f32>> = rows.iter().filter(|row| is_airborne(row)).collect();
         if airborne.is_empty() {
             return Err(StatsError::NeverAirborne);
@@ -247,16 +258,26 @@ impl EstimatorStats {
             |est: usize, truth: usize| airborne.iter().map(move |row| row[est] - row[truth]);
         let heading_errors_deg = difference(columns.est_heading, columns.true_heading)
             .map(|error_rad| wrap_angle(error_rad).to_degrees());
+        // Without a truth there's no error to measure, not an error of 0.
+        let measured = |stats: ErrorStats| if has_truth { stats } else { ErrorStats::NONE };
         Ok(Self {
             airborne_s: airborne_s(rows, is_airborne),
             worst_second_ticks: worst_second_ticks(rows, is_airborne),
-            tilt_deg: ErrorStats::of(airborne.iter().map(|row| row[columns.tilt_error])),
-            heading_deg: ErrorStats::of(heading_errors_deg),
-            height_m: ErrorStats::of(difference(columns.est_altitude, columns.true_altitude)),
-            climb_mps: ErrorStats::of(difference(columns.est_climb, columns.true_climb)),
-            horizontal_m: columns.horizontal.map_or(ErrorStats::NONE, |horizontal| {
+            tilt_deg: measured(ErrorStats::of(
+                airborne.iter().map(|row| row[columns.tilt_error]),
+            )),
+            heading_deg: measured(ErrorStats::of(heading_errors_deg)),
+            height_m: measured(ErrorStats::of(difference(
+                columns.est_altitude,
+                columns.true_altitude,
+            ))),
+            climb_mps: measured(ErrorStats::of(difference(
+                columns.est_climb,
+                columns.true_climb,
+            ))),
+            horizontal_m: measured(columns.horizontal.map_or(ErrorStats::NONE, |horizontal| {
                 horizontal_error_stats(rows, &airborne, horizontal)
-            }),
+            })),
             health: columns
                 .health
                 .map(|flag| HealthStats::of(rows, &airborne, flag)),

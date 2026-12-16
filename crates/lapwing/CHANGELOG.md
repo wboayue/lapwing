@@ -15,9 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EstimatorFailsafe::update_health`, over a `FailsafeCommander`: sets the health for the coming
   tick and, while the vehicle is held disarmed, drops the link's latched arm request, the step
   each host ran inline (#882).
+- `StateSource::estimator_health` and `TelemetryRecord::estimator_health` (#883): each tick's
+  record carries which parts of the state its estimator trusts, `None` for a source with no
+  estimator. `Fused`, `ComposedVehicle` and `Sensed` report it (`Sensed`: its estimator's own
+  health, flown on the estimate or the truth); a wrapping source forwards it.
 
 ### Changed
 
+- **Breaking:** `TelemetryRecord` and `testing::RecordedTick` have a new field,
+  `estimator_health` (#883): a struct literal building one adds it.
 - **Breaking (behavior):** `FusionNav` fuses GNSS at the ARK SAM GPS's (u-blox M10) measured
   error rather than PX4's: `gnss_position_noise_m` defaults to 1.7 m (was 0.5 m; the height floor
   follows at 2.55 m), and the filter's GNSS correlation times to 50 s horizontal and 55 s height
