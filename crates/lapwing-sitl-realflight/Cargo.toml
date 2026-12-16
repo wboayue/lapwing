@@ -26,8 +26,10 @@ lapwing = { path = "../lapwing", version = "0.5.0", features = ["testing"] }
 lapwing-sim = { path = "../lapwing-sim" }
 # Examples only: runner, commanders.
 lapwing-sitl = { path = "../lapwing-sitl", version = "0.5.0" }
-# Examples only: params and telemetry over the native link.
-lapwing-link = { path = "../lapwing-link", version = "0.5.0", features = ["std"] }
+# Examples only: params and telemetry over the native link; `serial` for the HIL board.
+lapwing-link = { path = "../lapwing-link", version = "0.5.0", features = ["std", "serial"] }
+# Examples only: the HIL host's run summary.
+serde_json.workspace = true
 env_logger = "0.11.6"
 # Examples parse their CLI args with clap.
 clap.workspace = true
