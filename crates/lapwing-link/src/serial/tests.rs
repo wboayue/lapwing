@@ -128,6 +128,34 @@ fn link_is_both_halves() {
 }
 
 #[test]
+fn waiting_returns_once_a_frame_arrives_and_keeps_it_for_the_next_receive() {
+    let (mut main, path) = pty();
+    let (mut rx, _tx) = open(&path).into_halves();
+    let frame = status("woken");
+
+    // Nothing on the wire: the wait times out.
+    check!(!rx.wait(Duration::from_millis(20)));
+
+    let writer = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(50));
+        main.write_all(&frame).expect("written");
+        main
+    });
+    let start = Instant::now();
+    check!(rx.wait(DEADLINE));
+    // Woken by the frame, not the deadline.
+    check!(start.elapsed() < DEADLINE / 2);
+    // Waiting again doesn't take a second frame off the queue.
+    check!(rx.wait(Duration::ZERO));
+
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    let len = rx.try_recv(&mut buf).expect("receives");
+    check!(len.map(|len| buf[..len].to_vec()) == Some(status("woken")));
+    check!(rx.try_recv(&mut buf).expect("receives") == None);
+    drop(writer.join());
+}
+
+#[test]
 fn quiet_port_is_not_a_lost_port() {
     let (mut main, path) = pty();
     let (mut rx, _tx) = open(&path).into_halves();

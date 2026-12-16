@@ -21,7 +21,9 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::string::String;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError, TrySendError};
+use std::sync::mpsc::{
+    self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError,
+};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use std::vec::Vec;
@@ -106,6 +108,7 @@ impl SerialLink {
         Ok(Self {
             rx: SerialRx {
                 frames: received,
+                waited: None,
                 open,
                 reader: Some(reader),
             },
@@ -137,6 +140,9 @@ fn open_port(path: &str, baud: u32) -> io::Result<Box<dyn SerialPort>> {
 #[derive(Debug)]
 pub struct SerialRx {
     frames: Receiver<io::Result<Vec<u8>>>,
+    /// The frame (or error) [`SerialRx::wait`] took off the queue, which the next receive
+    /// returns first.
+    waited: Option<io::Result<Vec<u8>>>,
     /// Cleared on drop, to stop the reader thread.
     open: Arc<AtomicBool>,
     /// Joined on drop, so the port is closed when the drop returns.
@@ -152,6 +158,31 @@ pub struct SerialTx {
     closing: Arc<AtomicBool>,
     /// Joined on drop, so the port is closed when the drop returns.
     writer: Option<JoinHandle<()>>,
+}
+
+impl SerialRx {
+    /// Blocks until a frame (or a lost port's error) is ready to receive, or `timeout` passes;
+    /// `true` if one is. A program that idles here, rather than polling [`try_recv`] in a busy
+    /// loop, leaves its core free and still wakes as soon as the reader queues a frame. Returns
+    /// at once, `true`, while a frame is already waiting.
+    ///
+    /// [`try_recv`]: LinkRx::try_recv
+    pub fn wait(&mut self, timeout: Duration) -> bool {
+        if self.waited.is_some() {
+            return true;
+        }
+        match self.frames.recv_timeout(timeout) {
+            Ok(frame) => {
+                self.waited = Some(frame);
+                true
+            }
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => {
+                self.waited = Some(Err(stopped("reader")));
+                true
+            }
+        }
+    }
 }
 
 impl Drop for SerialRx {
@@ -180,7 +211,11 @@ impl LinkRx for SerialRx {
     /// or if `buf` can't hold the frame ([`InvalidInput`](ErrorKind::InvalidInput), the frame
     /// dropped).
     fn try_recv(&mut self, buf: &mut [u8]) -> Result<Option<usize>, Self::Error> {
-        let frame = match self.frames.try_recv() {
+        let next = match self.waited.take() {
+            Some(frame) => Ok(frame),
+            None => self.frames.try_recv(),
+        };
+        let frame = match next {
             Ok(frame) => frame?,
             Err(TryRecvError::Empty) => return Ok(None),
             Err(TryRecvError::Disconnected) => return Err(stopped("reader")),
