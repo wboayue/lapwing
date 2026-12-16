@@ -108,11 +108,29 @@ pub const DEFAULT_GNSS_MAX_SPEED_ACCURACY_MPS: f32 = 0.5;
 /// ArduPilot EKF3's satellite check (`NavEKF3_core::calcGpsGoodToAlign`).
 pub const DEFAULT_GNSS_MIN_SATELLITES: u8 = 6;
 
-/// Default [`FusionNavConfig::gnss_position_noise_m`]: PX4's `EKF2_GPS_P_NOISE`.
-pub const DEFAULT_GNSS_POSITION_NOISE_M: f32 = 0.5;
+/// Default [`FusionNavConfig::gnss_position_noise_m`]: the horizontal spread of an ARK SAM GPS
+/// (u-blox M10) held still under open sky, 1.56 m north and 1.87 m east, while it reported
+/// 0.27 m (`docs/hardware/ark-sam-gps.md`). A receiver reports its precision, not its accuracy,
+/// so the floor is what the position is fused at. PX4's `EKF2_GPS_P_NOISE` and ArduPilot's
+/// `EK3_POSNE_M_NSE` are 0.5 m: fused there, with this module's correlation times, the
+/// filter's σ covers its error about as well as at 1.7 m with fusion-nav's (NEES 4.4).
+pub const DEFAULT_GNSS_POSITION_NOISE_M: f32 = 1.7;
 
 /// Default [`FusionNavConfig::gnss_velocity_noise_mps`]: PX4's `EKF2_GPS_V_NOISE`.
 pub const DEFAULT_GNSS_VELOCITY_NOISE_MPS: f32 = 0.3;
+
+/// Default `correlation.gnss_position` of [`FusionNavConfig::filter`], in s: how long the ARK
+/// SAM GPS's horizontal error persists, 50 s east and 54 s north (`docs/hardware/ark-sam-gps.md`).
+/// fusion-nav discounts each solution for the error it shares with the last; at its corpus
+/// default (8.5 s) a 5 Hz receiver counts six times too many solutions as independent, and the
+/// filter claims to have averaged away an error that doesn't average. Higher: each solution
+/// moves the position less, and the σ reported covers a slower wander.
+pub const DEFAULT_GNSS_POSITION_CORRELATION_S: f32 = 50.0;
+
+/// Default `correlation.gnss_height` of [`FusionNavConfig::filter`], in s: the ARK SAM GPS's
+/// height error, measured 59 s from about 20 independent stretches, so rounded down
+/// (`docs/hardware/ark-sam-gps.md`); fusion-nav's corpus default is 37 s.
+pub const DEFAULT_GNSS_HEIGHT_CORRELATION_S: f32 = 55.0;
 
 /// The floor on a GNSS height's and vertical velocity's σ, as a multiple of the horizontal
 /// one's: a receiver's vertical error typically runs 1.5 times its horizontal, the ratio PX4
@@ -141,7 +159,9 @@ pub struct FusionNavConfig {
     /// The filter's own configuration: IMU noise, gates, timeouts, the accuracy each validity
     /// flag asks for, and the position hold that keeps the tilt bounded without GNSS. Must pass
     /// [`Config::validate`]. Defaults to [`Config::default`] with its tilt accuracy at
-    /// [`DEFAULT_TILT_ACCURACY_RAD`]. [`FusionNav::new`] replaces its heading uncertainty at the
+    /// [`DEFAULT_TILT_ACCURACY_RAD`] and its GNSS correlation times at
+    /// [`DEFAULT_GNSS_POSITION_CORRELATION_S`] and [`DEFAULT_GNSS_HEIGHT_CORRELATION_S`].
+    /// [`FusionNav::new`] replaces its heading uncertainty at the
     /// start (`init.sigma_yaw`) with [`heading_noise_rad`](Self::heading_noise_rad).
     pub filter: Config,
     /// Standard deviation of a barometer altitude, in m. Higher: the height leans on the
@@ -221,10 +241,11 @@ pub struct FusionNavConfig {
     /// refused. Defaults to [`DEFAULT_GNSS_MIN_SATELLITES`].
     pub gnss_min_satellites: u8,
     /// Least σ, in m, a GNSS horizontal position is fused at, however accurate the receiver
-    /// says it is; 1.5 times it for the height. A receiver under multipath reports a small
-    /// accuracy for a fix meters off. Lower: the position follows the receiver more closely,
-    /// and its errors with it. Must be positive and finite. Defaults to
-    /// [`DEFAULT_GNSS_POSITION_NOISE_M`].
+    /// says it is; 1.5 times it for the height. A receiver reports its precision, a fraction of
+    /// its error, and under multipath a small accuracy for a fix meters off. Lower: the
+    /// position follows the receiver more closely, and the filter's σ understates its error;
+    /// an RTK receiver, whose reported accuracy is its error, wants it lowered. Must be positive
+    /// and finite. Defaults to [`DEFAULT_GNSS_POSITION_NOISE_M`].
     pub gnss_position_noise_m: f32,
     /// Least σ, in m/s, a GNSS horizontal velocity is fused at; 1.5 times it for the vertical.
     /// Must be positive and finite. Defaults to [`DEFAULT_GNSS_VELOCITY_NOISE_MPS`].
@@ -261,10 +282,14 @@ impl Default for FusionNavConfig {
     }
 }
 
-/// fusion-nav's defaults, with the tilt accuracy a copter without GNSS keeps.
+/// fusion-nav's defaults, with the tilt accuracy a copter without GNSS keeps and the GNSS
+/// correlation times the ARK SAM GPS measured.
 fn default_filter_config() -> Config {
     let mut config = Config::default();
     config.accuracy.tilt = Radians::from_radians(DEFAULT_TILT_ACCURACY_RAD);
+    config.correlation.gnss_position =
+        Some(Seconds::from_secs(DEFAULT_GNSS_POSITION_CORRELATION_S));
+    config.correlation.gnss_height = Some(Seconds::from_secs(DEFAULT_GNSS_HEIGHT_CORRELATION_S));
     config
 }
 
