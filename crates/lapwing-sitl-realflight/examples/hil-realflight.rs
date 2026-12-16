@@ -37,7 +37,6 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
@@ -47,7 +46,7 @@ use serde_json::json;
 
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::testing::NullVehicle;
-use lapwing::{TelemetryPublisher, Vehicle, VehicleState};
+use lapwing::{StateSource, TelemetryPublisher, Vehicle, VehicleState};
 use lapwing_link::hil::{HilPacer, HilPlant, Pace};
 use lapwing_link::serial::SerialLink;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
@@ -62,6 +61,8 @@ use lapwing_sitl_realflight::{
     REMOTE_IO_TIMEOUT, RealFlightConfiguration, RealFlightVehicle, airframes,
 };
 
+/// Longest an idle pass waits for the board before checking the companion and the pacer again.
+const IDLE_WAIT: Duration = Duration::from_millis(1);
 /// Connect timeout for the RealFlight proxy; a reconnect attempt blocks its tick.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 /// The board's tick: frames go no faster than this.
@@ -127,11 +128,14 @@ fn main() {
     let host = args.host.clone();
     let connect =
         move || RealFlightRemoteBridge::with_timeouts(&host, CONNECT_TIMEOUT, REMOTE_IO_TIMEOUT);
-    let vehicle = RealFlightVehicle::new(RealFlightConfiguration::from_airframe(
+    let mut vehicle = RealFlightVehicle::new(RealFlightConfiguration::from_airframe(
         &airframe,
         connect().expect("Failed to create bridge"),
     ))
     .with_reconnect(connect);
+    // Primed as `FlightLoop::prime` primes a vehicle: one exchange, so the first frame carries a
+    // state RealFlight reported, not the unread one (its position NaN).
+    vehicle.state(Duration::ZERO);
     fly(&args, HilPlant::new(vehicle, sensors()), |vehicle| {
         vehicle.sim_time_s()
     });
@@ -280,11 +284,10 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
             busy = true;
         }
 
-        // Yield, never sleep: on macOS a 200 us sleep wakes late often enough to drop the
-        // board to 195 Hz with a 20 ms p99 round trip; yielding held 250 Hz with a 3.3 ms
-        // p99 over three 20 s bench runs, for one busy core (#243).
+        // Idle until the board sends something, up to `IDLE_WAIT`: woken by its answer at once,
+        // without a busy core taken from the simulator beside it.
         if !busy {
-            thread::yield_now();
+            board_rx.wait(IDLE_WAIT);
         }
     }
 
