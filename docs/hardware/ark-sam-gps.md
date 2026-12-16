@@ -65,7 +65,10 @@ The receiver reports its precision, not its accuracy: about a sixth of the horiz
 an eighth of the vertical. The synthetic receiver's defaults
 (`lapwing::estimation::synthetic::GnssModelConfig`) take the spreads, correlation times,
 satellites, and the reported accuracies from this table; its velocity error stays PX4's 0.4 m/s,
-since a board held still says little of the velocity error in flight.
+since a board held still says little of the velocity error in flight. `FusionNav` fuses each
+solution at the horizontal spread (`DEFAULT_GNSS_POSITION_NOISE_M`, 1.7 m) and these correlation
+times (`DEFAULT_GNSS_POSITION_CORRELATION_S`, `DEFAULT_GNSS_HEIGHT_CORRELATION_S`), not at the
+accuracy the receiver reports (#862).
 
 Indoors, the same receiver spread 1.8–2.3 m with about 5 m of drift in 10 minutes
 while reporting 0.23 m.

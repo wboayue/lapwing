@@ -269,6 +269,10 @@ reads no contact vibration, where RealFlight's is dense
 rows of the complementary filter's alignment and of the descend touchdown detector feed it
 jolts instead. Multirotor servos (tilt rotors) aren't modeled.
 
+Core's synthetic barometer is white noise about the true altitude, with no drift, so a flight
+on `FusionNav` holds its height on the barometer and the GNSS height's weight (its floor and
+correlation time) goes untested ([#884](https://github.com/wboayue/lapwing/issues/884)).
+
 The motors take their geometry from the mixer's own rows (each row's roll and pitch factors
 place its thrust, its yaw factor sets its reaction torque), so the sim flies a mixer table as
 written and can't catch a sign or layout wrong for the real airframe; the presets' unit tests

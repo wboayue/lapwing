@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Deserialize` with the `serde` feature, as `GnssSample` does, so a frame can cross the link
   (#243).
 
+### Changed
+
+- **Breaking (behavior):** `FusionNav` fuses GNSS at the ARK SAM GPS's (u-blox M10) measured
+  error rather than PX4's: `gnss_position_noise_m` defaults to 1.7 m (was 0.5 m; the height floor
+  follows at 2.55 m), and the filter's GNSS correlation times to 50 s horizontal and 55 s height
+  (`DEFAULT_GNSS_POSITION_CORRELATION_S`, `DEFAULT_GNSS_HEIGHT_CORRELATION_S`; fusion-nav's are
+  8.5 s and 37 s). The receiver reports a sixth of its error, so the filter claimed a σ half its
+  error and its gate rejected good solutions; its horizontal σ now covers its error. Each
+  solution moves the position less: on the synthetic receiver, RMS horizontal error grows from
+  1.7 m to 2.3 m. A receiver whose reported accuracy is its error (RTK) wants the floor lowered
+  (#862).
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed
