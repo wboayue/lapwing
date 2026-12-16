@@ -27,7 +27,7 @@ Targets reach the flight controller from the companion. The bridge streams them 
 
 ## Status
 
-The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer, and GNSS receiver into the estimator but drives no motors. The [test models](#test-models) fly from:
+The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer, and GNSS receiver into the estimator but drives no motors. Through [hardware in the loop](docs/architecture/simulators.md#hardware-in-the-loop) it has flown QuadCopterX in RealFlight, its own estimator on simulated readings. The [test models](#test-models) fly from:
 
 | Aircraft | Simulator | Joystick | Waypoint script | QGroundControl (through the bridge) |
 |---|---|---|---|---|

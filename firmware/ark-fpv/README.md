@@ -58,6 +58,7 @@ fail to build.
 | `link-native` | on | The companion link over USB (below): a link-fed `FailsafeCommander`, telemetry, and params |
 | `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
 | `bench-bus-stall` | off | Stalls the baro and mag buses once, 10 s after they start, for the bus recovery check (bench check 6) |
+| `hil` | off | Hardware in the loop (below): flies on a host's sensor frames, never its own sensors. Turns on `link-native`. Never fly it |
 
 The link adds 48.5 KB of flash (180.2 KB to 228.7 KB, text + data) and 20.2 KB of RAM (static
 data, the frame queues and the USB task's buffers): `just fw-size`.
@@ -97,6 +98,30 @@ sample to the step's end, in µs), overruns, and SPI1's reads and errors; the cr
 board and `just fc-diag dfu` restarts it into the ROM DFU bootloader, both refused while armed. The
 pilot on a Raspberry Pi: the [pilot
 README](../../crates/lapwing-pilot/README.md#on-a-raspberry-pi).
+
+## Hardware in the loop
+
+`hil` flies the board's firmware against RealFlight, the board's own estimator included
+([`lapwing-link`'s `hil`](../../crates/lapwing-link/README.md#hardware-in-the-loop),
+[design](../../docs/architecture/simulators.md#hardware-in-the-loop)). Flash it, then run the
+host, which owns the board's USB port and stands in for it on the link; the pilot (or
+`link_pilot`) connects to the host as to a SITL example:
+
+```bash
+just fw-flash hil
+just fly-hil --board /dev/cu.usbmodem2101 --record hil.csv   # then: just pilot + QGC, or just link-pilot
+just fly-hil --board /dev/cu.usbmodem2101 --bench            # no RealFlight: a vehicle at rest, for the round trip
+just fw-flash                                                # back to the default build after
+```
+
+Under `hil`, each IMU sample polls the link, and the loop steps once per host frame, on the
+frame's `dt`: the host's frames clock it, at up to 250 Hz. The board's sensor drivers still run,
+so its CPU and bus load stay as in flight, but their readings go unused; its `FusionNav` is told
+the simulated barometer's noise. It sends a full record every tick, beside each tick's answer.
+Between hosts it doesn't step, so it sends nothing (no heartbeat, no diagnostics replies) and
+keeps its estimate: the host restarts the board at start and disarms it when it stops. The
+build is 244.7 KB of flash (text + data) and 32.8 KB of RAM: `cargo size --release
+--no-default-features --features hil` here.
 
 ## Flash
 
@@ -184,7 +209,7 @@ The board's own hard and soft iron are fitted on the companion and compiled into
 | LED | Meaning |
 |---|---|
 | Green | Toggles every second: firmware alive |
-| Blue | Last second: the loop ran 250 ticks ± 2% (the IMU's clock against the MCU's), none dropped for an overrun, no IMU read failed, no IMU restart |
+| Blue | Last second: the loop ran 250 ticks ± 2% (the IMU's clock against the MCU's), none dropped for an overrun, no IMU read failed, no IMU restart. Under `hil`: the loop stepped on a host's frames, no IMU read failed, no IMU restart |
 | Red (green toggling) | Last second: the loop rate was off, a tick overran, an IMU read failed, or the IMU was restarted after 10 ms with no data ready |
 | Red alone, green stopped | Panic: interrupts off, firmware halted. Also an IMU that didn't answer at boot |
 

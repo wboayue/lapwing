@@ -14,7 +14,13 @@
 //! RealFlight that keeps up runs the board at its real rate, a slower one runs it slower. A
 //! frame whose answer doesn't come within 100 ms (lost, or the board restarting) is followed by
 //! a new one, never sent again. Each frame's `dt` follows RealFlight's physics clock, as the
-//! SITL examples' ticks do (`SimClock`).
+//! SITL examples' ticks do (`SimClock`). Idle, it waits on the board's queue rather than spinning
+//! a core beside RealFlight.
+//!
+//! It restarts the board before the first frame, so each run's estimator starts fresh, and
+//! disarms it on Ctrl-C: a `hil` board steps only on frames, so between hosts it keeps its
+//! estimate and arm state, and sends nothing. Both step the board on frames of a vehicle at rest,
+//! so it answers.
 //!
 //! `--record <csv>` writes a row per answered tick: the board's `Downlink::Record` (sitl's
 //! `CopterColumns`) beside the true state of the frame it answered (`EstimationColumns` through
@@ -32,7 +38,7 @@
 //! `--bench` flies a vehicle at rest instead of RealFlight: the link and the board's timing
 //! alone, such as the round trip, with no simulator running.
 //!
-//! Ctrl-C stops it (RealFlight gets its RC back). Reflash the default firmware after
+//! Ctrl-C stops it (the board disarmed, RealFlight given its RC back). Reflash the default firmware after
 //! (`just fw-flash`): a `hil` board never flies its own sensors.
 
 use std::cell::Cell;

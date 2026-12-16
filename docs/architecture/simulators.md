@@ -180,4 +180,24 @@ which the host applies to the simulator. Sensor-level, as PX4's `HIL_SENSOR` and
   before the rest of the tick's telemetry, so no actuator type or queue is added to the board.
 * **Same messages in every build.** Both ends must agree on the enums, so a board built without
   HIL still decodes `Uplink::Sensors`; its router has no queue for it and drops it.
+* **The host (`hil-realflight`) owns the board's port and relays the companion.** It stands where
+  a SITL example stands on the link, so the pilot, QGC, and `link_pilot` fly it unchanged; it
+  keeps the sensor frames to itself. It sends a frame on each answer but no sooner than 4 ms
+  after the last (`HilPacer`), so the board runs at its real rate when RealFlight keeps up, and
+  a new frame after 100 ms without one. Its `dt` comes from RealFlight's physics clock
+  (`SimClock`), as SITL's does. It idles blocked on the board's queue (`SerialRx::wait`), not
+  in a busy loop: a host spinning a core beside RealFlight's VM slowed RealFlight every ~9 s,
+  and the estimate's tilt error grew to 20° in those stretches (#243).
+* **Each run starts on a restarted board.** A `hil` board steps only on frames, so between
+  hosts it keeps its estimate, and stays armed if a run ended armed: a run flown on an
+  estimate left from the run before diverged and crashed (#243). The host restarts the board
+  before its first frame (disarming it first: an armed board refuses) and disarms it when it
+  stops, stepping it on frames of a vehicle at rest meanwhile, since the board sends its
+  replies only as it steps.
+* **It records the board's estimate beside the truth.** Each record answering a frame is written
+  with that frame's truth (`EstimationFeed`), so `estimator_stats` reads a HIL run as it does a
+  SITL one; the estimator's health isn't on the link yet
+  ([#883](https://github.com/wboayue/lapwing/issues/883)), so its columns are NaN, which
+  `estimator_stats` skips. On QuadCopterX, HIL matched SITL's estimate: tilt RMS 0.88–0.96°
+  against 1.09–1.19°, horizontal 3.5 m against 3.3–3.4 m, at 243–247 Hz (#243).
 

@@ -154,6 +154,12 @@ cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- --
 # The same, autotuned from the link: link_pilot starts the copter design search after its hover
 # and lands when it ends (or QGC through the bridge's MAVLink Actions, its README)
 cargo run --bin link_pilot -- --autotune
+# Hardware in the loop: QuadCopterX flown by the ARK FPV's own firmware (built with `hil`) on
+# frames of the synthesized readings, the board on USB; the companion connects here as to the
+# example above. The board is restarted first and disarmed on stop; --record writes the board's
+# records beside the truth (health NaN: not on the link yet), summary.json the round trips.
+# --bench flies a vehicle at rest, no RealFlight. Or: just fly-hil
+cargo run --release -p lapwing-sitl-realflight --example hil-realflight -- --board /dev/cu.usbmodem2101 --record hil.csv
 
 # The eXplora flown from the native link, transitions included: with the bridge as a tailsitter,
 # QGC shows its VTOL state and its transition button flies it to plane and back
