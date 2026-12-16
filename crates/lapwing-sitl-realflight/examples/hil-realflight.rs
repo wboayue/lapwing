@@ -55,7 +55,9 @@ use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::testing::NullVehicle;
 use lapwing::{StateSource, TelemetryPublisher, Vehicle, VehicleState};
 use lapwing_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest, RebootReply};
-use lapwing_link::hil::{HilPacer, HilPlant, Pace};
+use lapwing_link::hil::{
+    HilPacer, HilPlant, HilRoute, Pace, route_from_board, route_from_companion,
+};
 use lapwing_link::serial::{SerialLink, SerialRx, SerialTx};
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
@@ -211,9 +213,9 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
                 }
             };
             busy = true;
-            match message {
+            match &message {
                 Downlink::Actuators(answer) => {
-                    if plant.actuate(&answer) {
+                    if plant.actuate(answer) {
                         pacer.answered();
                         counts.answered += 1;
                         counts
@@ -226,27 +228,24 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
                         answered_truth = None;
                     }
                 }
+                // A record follows its tick's answer; with no answer before it (lost, or
+                // stale), there's no truth to set beside it.
                 Downlink::Record(record) => {
-                    // A record follows its tick's answer; with no answer before it (lost, or
-                    // stale), there's no truth to set beside it.
                     if let Some((truth, sim_time_s)) = answered_truth.take() {
                         feed.set(&truth, &record.state, None);
                         row_sim_time_s.set(sim_time_s);
                         recorder.publish(&record.telemetry());
                         counts.records += 1;
                     }
-                    relay(
-                        &mut pilot_tx,
-                        &Downlink::Record(record),
-                        &mut out,
-                        &mut counts,
-                    );
-                    counts.relayed_down += 1;
                 }
-                other => {
-                    relay(&mut pilot_tx, &other, &mut out, &mut counts);
-                    counts.relayed_down += 1;
-                }
+                _ => {}
+            }
+            if matches!(
+                route_from_board(&message),
+                HilRoute::Record | HilRoute::Relay
+            ) {
+                relay(&mut pilot_tx, &message, &mut out, &mut counts);
+                counts.relayed_down += 1;
             }
         }
 
@@ -261,7 +260,7 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
                 }
             };
             busy = true;
-            if let Uplink::Sensors(_) = message {
+            if route_from_companion(&message) == HilRoute::Drop {
                 counts.stray_sensors += 1;
                 continue;
             }

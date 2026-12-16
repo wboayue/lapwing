@@ -6,9 +6,13 @@ use lapwing::testing::NullVehicle;
 use lapwing::{TelemetryPublisher, Vec3};
 
 use super::*;
+use crate::autotune::AutotuneRequest;
+use crate::diagnostics::{DiagnosticsReply, DiagnosticsRequest, RebootReply};
 use crate::fc::{FcLink, FcLinkConfig};
 use crate::loopback::{Loopback, LoopbackLink};
-use crate::{Downlink, MAX_FRAME_LEN, Record, RecvMessage, SendMessage, Uplink};
+use crate::{
+    Control, Downlink, MAX_FRAME_LEN, ParamRequest, Record, RecvMessage, SendMessage, Uplink,
+};
 
 const TICK: Duration = Duration::from_millis(4);
 const DEPTH: usize = 64;
@@ -376,4 +380,53 @@ fn a_send_a_little_late_keeps_the_grid() {
     check!(pacer.poll(ms(6)) == Pace::Send);
     pacer.answered();
     check!(pacer.poll(ms(8)) == Pace::Send);
+}
+
+#[test]
+fn a_host_applies_answers_records_records_and_relays_the_rest_of_the_board() {
+    let rows = [
+        (
+            Downlink::Actuators(HilActuators {
+                seq: 1,
+                actuators: ActuatorCommand::default(),
+            }),
+            HilRoute::Answer,
+        ),
+        (
+            Downlink::Record(record(ActuatorCommand::default())),
+            HilRoute::Record,
+        ),
+        (Downlink::State(VehicleState::default()), HilRoute::Relay),
+        (
+            Downlink::Status("hello".try_into().expect("fits")),
+            HilRoute::Relay,
+        ),
+        (
+            Downlink::Diagnostics(DiagnosticsReply::Reboot(RebootReply::Accepted)),
+            HilRoute::Relay,
+        ),
+    ];
+    for (message, route) in rows {
+        check!(route_from_board(&message) == route, "{message:?}");
+    }
+}
+
+#[test]
+fn a_host_relays_the_companion_but_drops_its_sensor_frames() {
+    let rows = [
+        (Uplink::Sensors(frame(1)), HilRoute::Drop),
+        (Uplink::Control(Control::Arm(true)), HilRoute::Relay),
+        (Uplink::Control(Control::Heartbeat), HilRoute::Relay),
+        (Uplink::Param(ParamRequest::List), HilRoute::Relay),
+        (Uplink::Autotune(AutotuneRequest::Start), HilRoute::Relay),
+        (
+            Uplink::Diagnostics(DiagnosticsRequest::Reboot {
+                to_bootloader: false,
+            }),
+            HilRoute::Relay,
+        ),
+    ];
+    for (message, route) in rows {
+        check!(route_from_companion(&message) == route, "{message:?}");
+    }
 }

@@ -387,3 +387,63 @@ impl HilPacer {
         self.resends
     }
 }
+
+/// What a HIL host does with a message: the host stands where the board would on the
+/// companion's link, relaying it, while keeping the sensor frames and answers between itself
+/// and the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HilRoute {
+    /// The board's answer to a frame: applied to the simulator ([`HilPlant::actuate`]), never
+    /// relayed (the companion flies nothing from it).
+    Answer,
+    /// The board's tick record: recorded beside the truth of the frame it answered, and
+    /// relayed to the companion.
+    Record,
+    /// Relayed to the other side unchanged.
+    Relay,
+    /// Dropped: sensor frames come only from the host, so a companion's is never relayed.
+    Drop,
+}
+
+/// Routes a message from the board ([`HilRoute`]).
+///
+/// ```
+/// use lapwing_link::Downlink;
+/// use lapwing_link::hil::{HilRoute, route_from_board};
+///
+/// let state = Downlink::State(Default::default());
+/// assert_eq!(route_from_board(&state), HilRoute::Relay);
+/// ```
+pub fn route_from_board(message: &crate::Downlink) -> HilRoute {
+    use crate::Downlink;
+    match message {
+        Downlink::Actuators(_) => HilRoute::Answer,
+        Downlink::Record(_) => HilRoute::Record,
+        Downlink::Heartbeat { .. }
+        | Downlink::State(_)
+        | Downlink::Output(_)
+        | Downlink::Param(_)
+        | Downlink::Status(_)
+        | Downlink::Autotune(_)
+        | Downlink::Diagnostics(_) => HilRoute::Relay,
+    }
+}
+
+/// Routes a message from the companion ([`HilRoute`]).
+///
+/// ```
+/// use lapwing_link::{Control, Uplink};
+/// use lapwing_link::hil::{HilRoute, route_from_companion};
+///
+/// let arm = Uplink::Control(Control::Arm(true));
+/// assert_eq!(route_from_companion(&arm), HilRoute::Relay);
+/// ```
+pub fn route_from_companion(message: &crate::Uplink) -> HilRoute {
+    use crate::Uplink;
+    match message {
+        Uplink::Sensors(_) => HilRoute::Drop,
+        Uplink::Control(_) | Uplink::Param(_) | Uplink::Autotune(_) | Uplink::Diagnostics(_) => {
+            HilRoute::Relay
+        }
+    }
+}
