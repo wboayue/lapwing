@@ -1208,7 +1208,7 @@ fn flies_a_waypoint_route_on_gnss() {
 /// estimate, and the route flies as on a host that keeps time: the same bands as
 /// [`flies_a_waypoint_route_on_gnss`]. On the nominal `dt` the estimator undercounts every turn by
 /// the 23% of physics it misses and rejects the GNSS; these seeds lost the horizontal health
-/// (16 of seeds 0–39 did), and seed 13 ended 85 m from the route's end (#874).
+/// (21 of seeds 0–39 did), and seed 13 ended 93 m from the route's end (#874).
 #[test]
 fn a_slow_host_on_the_simulator_clock_keeps_the_estimate() {
     /// RealFlight at 192 Hz under a 250 Hz loop: the run that lost the estimate spent 6.6 s at
