@@ -10,8 +10,8 @@
 //! default) a companion flies it over the USB port ([`usb`]): a `FailsafeCommander` flies the
 //! link's commands while they're fresh and holds otherwise, inside an `EstimatorFailsafe` that
 //! refuses an arm the estimate can't support and lands or descends on a lost position or
-//! height; telemetry goes out over the link, and params are served between ticks. Without it, the stub `HoldCommander` flies alone with no
-//! telemetry. RTIC schedules the tasks; `embassy-stm32`
+//! height; telemetry goes out over the link, and params are served between ticks. Without
+//! it, the stub `HoldCommander` flies alone with no telemetry. RTIC schedules the tasks; `embassy-stm32`
 //! drives the hardware, without the Embassy executor
 //! ([board runtime](https://github.com/wboayue/lapwing/blob/main/docs/architecture/flight-loop.md#board-runtime)).
 //! Board setup (clocks, LEDs) comes from
@@ -487,9 +487,10 @@ mod app {
     /// One flight-loop tick on the IMU's newest sample. `dt` is the IMU's real tick period,
     /// measured between the reads that complete each tick's sample; `elapsed` is the time since
     /// the previous tick started, so telemetry streams keep their rates through an overrun.
-    /// Before the step the link is read (`link-native`): its commands reach this tick, param
-    /// writes apply between ticks, and diagnostics requests are answered; then the estimator
-    /// failsafe gets the estimate's health ([`guard_estimate`]).
+    /// Before the step (`link-native`) the estimator failsafe gets the estimate's health
+    /// ([`guard_estimate`]), then the link is read: its commands reach this tick, param writes
+    /// apply between ticks, and diagnostics requests are answered with this tick's arm blockers.
+    /// In that order a refused arm's drop can't swallow a request arriving this tick.
     #[task(priority = 2, local = [
         flight,
         poller,
@@ -513,8 +514,8 @@ mod app {
         };
         // The estimate stays within 5% of 4 ms, so the cast can't saturate.
         let dt = Duration::from_nanos((period_s * 1e9) as u64);
-        poll_link(cx.local.poller, cx.local.flight);
         guard_estimate(cx.local.flight);
+        poll_link(cx.local.poller, cx.local.flight);
         cx.local.flight.step_timed(dt, elapsed);
         TICKS.fetch_add(1, Ordering::Relaxed);
         let tick_cycles =
@@ -660,7 +661,8 @@ fn poll_link(_poller: &mut Poller, _flight: &mut Flight) {}
 /// Hands the estimator failsafe what the estimate can be trusted for, as of the coming tick.
 /// While it holds the vehicle disarmed (an arm refused on an untrusted estimate, or a
 /// touchdown), the link commander's latched arm request is dropped, so the companion's next
-/// request counts, as the SITL examples do.
+/// request counts, as the SITL examples do. Runs before the link is polled, so a request
+/// arriving this tick is latched after the drop, not wiped by it.
 #[cfg(feature = "link-native")]
 fn guard_estimate(flight: &mut Flight) {
     let health = flight.vehicle().source().estimator().health();
