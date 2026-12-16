@@ -182,9 +182,10 @@ which the host applies to the simulator. Sensor-level, as PX4's `HIL_SENSOR` and
   HIL still decodes `Uplink::Sensors`; its router has no queue for it and drops it.
 * **The host (`hil-realflight`) owns the board's port and relays the companion.** It stands where
   a SITL example stands on the link, so the pilot, QGC, and `link_pilot` fly it unchanged; it
-  keeps the sensor frames to itself. It sends a frame on each answer but no sooner than 4 ms
-  after the last (`HilPacer`), so the board runs at its real rate when RealFlight keeps up, and
-  a new frame after 100 ms without one. Its `dt` comes from RealFlight's physics clock
+  keeps the sensor frames to itself. It sends a frame on each answer but on a 4 ms grid
+  (`HilPacer`), so the board runs at its real rate when RealFlight keeps up, and a new frame
+  after 100 ms without one; a board that answers none in 2 s isn't running the `hil` build, and
+  the host stops. Its `dt` comes from RealFlight's physics clock
   (`SimClock`), as SITL's does. It idles blocked on the board's queue (`SerialRx::wait`), not
   in a busy loop: a host spinning a core beside RealFlight's VM slowed RealFlight every ~9 s,
   and the estimate's tilt error grew to 20° in those stretches (#243).

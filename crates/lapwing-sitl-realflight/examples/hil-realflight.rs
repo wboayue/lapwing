@@ -10,7 +10,7 @@
 //! unchanged. A companion's stray `Uplink::Sensors` is dropped.
 //!
 //! The board steps once per frame, on the frame's `dt`. The host sends the next frame once the
-//! board has answered the last, no faster than 250 Hz, the board's own rate (`HilPacer`): a
+//! board has answered the last, on a 250 Hz grid, the board's own rate (`HilPacer`): a
 //! RealFlight that keeps up runs the board at its real rate, a slower one runs it slower. A
 //! frame whose answer doesn't come within 100 ms (lost, or the board restarting) is followed by
 //! a new one, never sent again. Each frame's `dt` follows RealFlight's physics clock, as the
@@ -60,7 +60,7 @@ use lapwing_link::hil::{
 };
 use lapwing_link::serial::{SerialLink, SerialRx, SerialTx};
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
-use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
+use lapwing_link::{Control, Downlink, LinkError, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_sitl::ShutdownSignal;
 use lapwing_sitl::estimation::EstimationFeed;
 use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
@@ -71,6 +71,8 @@ use lapwing_sitl_realflight::{
     REMOTE_IO_TIMEOUT, RealFlightConfiguration, RealFlightVehicle, airframes,
 };
 
+/// Longest the board may take to answer its first frame before the host gives up on it.
+const FIRST_ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Longest an idle pass waits for the board before checking the companion and the pacer again.
 const IDLE_WAIT: Duration = Duration::from_millis(1);
 /// Connect timeout for the RealFlight proxy; a reconnect attempt blocks its tick.
@@ -273,6 +275,12 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
         if pace != Pace::Wait {
             if pace == Pace::Resend {
                 debug!("no answer in {ANSWER_TIMEOUT:?}: a new frame");
+                // A board that never answers isn't running the `hil` build.
+                assert!(
+                    counts.answered > 0 || start.elapsed() < FIRST_ANSWER_TIMEOUT,
+                    "no answer from the board in {FIRST_ANSWER_TIMEOUT:?}: is it running the \
+                     `hil` build (just fw-flash hil)?"
+                );
             }
             // The loop's own time: a tick per frame sent before this one.
             let loop_time_s = f64::from(pacer.sent() - 1) * PERIOD.as_secs_f64();
@@ -442,7 +450,13 @@ fn exchange_at_rest(
         let message = match rx.recv_message::<Downlink>(&mut buf) {
             Ok(Some(message)) => Some(message),
             Ok(None) => continue,
-            Err(_) => None,
+            // Only the port going away; a frame cut short (the port opened mid-frame) is lost
+            // alone, and isn't a restart.
+            Err(LinkError::Transport(_)) => None,
+            Err(error) => {
+                debug!("board link: {error:?}");
+                continue;
+            }
         };
         if let Some(Downlink::Actuators(answer)) = &message {
             rest.actuate(answer);
