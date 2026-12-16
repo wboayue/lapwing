@@ -1243,3 +1243,10 @@ fn a_new_touchdown_config_restarts_touchdown_detection() {
         check!(command.arm != disarmed, "{case}");
     }
 }
+
+/// `testing::ConstantCommander`, as a link, is always fresh: a failsafe over it flies it.
+#[test]
+fn a_constant_commander_link_is_always_fresh() {
+    let link = crate::testing::ConstantCommander::new(Command::default());
+    check!(link.since_update_s() == Some(0.0));
+}
