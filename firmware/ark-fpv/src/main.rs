@@ -11,8 +11,11 @@
 //! link's commands while they're fresh and holds otherwise, inside an `EstimatorFailsafe` that
 //! refuses an arm the estimate can't support and lands or descends on a lost position or
 //! height; telemetry goes out over the link, and params are served between ticks. Without
-//! it, the stub `HoldCommander` flies alone with no telemetry. RTIC schedules the tasks; `embassy-stm32`
-//! drives the hardware, without the Embassy executor
+//! it, the stub `HoldCommander` flies alone with no telemetry. With `hil` the board flies a
+//! simulated vehicle instead: a host sends each tick's sensor readings over the link and the
+//! board answers with its motor commands, stepping once per frame on the frame's `dt` (each IMU
+//! sample polls the link for one; [`lapwing_link::hil`]). RTIC schedules the tasks;
+//! `embassy-stm32` drives the hardware, without the Embassy executor
 //! ([board runtime](https://github.com/wboayue/lapwing/blob/main/docs/architecture/flight-loop.md#board-runtime)).
 //! Board setup (clocks, LEDs) comes from
 //! [ark-fpv-discovery](https://github.com/wboayue/ark-fpv-discovery); the memory map
@@ -20,7 +23,7 @@
 //!
 //! | Task            | Trigger                       | Prio | Role                                            |
 //! |-----------------|-------------------------------|------|-------------------------------------------------|
-//! | `imu_ready`     | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample     |
+//! | `imu_ready`     | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample (`hil`: every sample) |
 //! | `flight_step`   | spawned by `imu_ready`        | 2    | one `FlightLoop` tick                           |
 //! | `baro_task`     | every 20 ms                   | 1    | baro over I2C2, DMA1; restart a stuck bus       |
 //! | `mag_task`      | every 20 ms                   | 1    | mag over I2C4, BDMA; restart a stuck bus        |
@@ -81,10 +84,16 @@ use lapwing::commanders::{
 };
 #[cfg(feature = "link-native")]
 use lapwing::estimation::Estimator;
+#[cfg(feature = "hil")]
+use lapwing::estimation::fusion_nav::FusionNavConfig;
+#[cfg(feature = "hil")]
+use lapwing::estimation::synthetic::DEFAULT_BARO_NOISE_M;
 #[cfg(feature = "link-native")]
 use lapwing_link::commander::LinkCommander;
 #[cfg(feature = "link-native")]
 use lapwing_link::fc::{FcLink, FcLinkConfig, FcPoller};
+#[cfg(feature = "hil")]
+use lapwing_link::hil::{HilLink, LinkSensors};
 #[cfg(feature = "link-native")]
 use lapwing_link::publisher::{LinkPublisher, LinkPublisherConfig};
 #[cfg(feature = "link-native")]
@@ -160,6 +169,8 @@ static IMU_STALLED: AtomicBool = AtomicBool::new(false);
 static IMU_READS: AtomicU32 = AtomicU32::new(0);
 static IMU_ERRORS: AtomicU32 = AtomicU32::new(0);
 /// DWT cycle count when the IMU read that completed the current tick's sample began.
+// Under `hil` the host's frames, not IMU samples, start the ticks.
+#[cfg_attr(feature = "hil", allow(dead_code))]
 static TICK_SAMPLE_CYCLES: AtomicU32 = AtomicU32::new(0);
 /// The longest from that read to the end of its tick, in DWT cycles: the IMU read, the spawn,
 /// and the `FlightLoop` step (#322).
@@ -188,9 +199,22 @@ type Poller = FcPoller<'static, QueueRx<'static>>;
 #[cfg(not(feature = "link-native"))]
 type Poller = ();
 
+/// Where the estimator's readings come from: the board's sensors, or under `hil` the host's
+/// frames over the link.
+#[cfg(not(feature = "hil"))]
+type Source = BoardSensors;
+#[cfg(feature = "hil")]
+type Source = LinkSensors<'static>;
+
+/// What `hil` adds to the link's wiring: the frames' reader. Nothing otherwise.
+#[cfg(feature = "hil")]
+type HilSource = LinkSensors<'static>;
+#[cfg(not(feature = "hil"))]
+type HilSource = ();
+
 type Flight = FlightLoop<
     Commander,
-    ComposedVehicle<Fused<BoardSensors, FusionNav>, NullActuator>,
+    ComposedVehicle<Fused<Source, FusionNav>, NullActuator>,
     CopterGuidance,
     CopterStabilizer,
     TableMixer<4>,
@@ -208,6 +232,8 @@ type BoardLink = FcLink<32, 16>;
 struct LinkStorage {
     fc_link: BoardLink,
     queues: usb::LinkQueues,
+    #[cfg(feature = "hil")]
+    hil: HilLink,
 }
 #[cfg(not(feature = "link-native"))]
 struct LinkStorage;
@@ -218,6 +244,8 @@ impl LinkStorage {
         return Self {
             fc_link: FcLink::new(),
             queues: usb::LinkQueues::new(),
+            #[cfg(feature = "hil")]
+            hil: HilLink::new(),
         };
         #[cfg(not(feature = "link-native"))]
         return Self;
@@ -235,8 +263,11 @@ impl UsbLink {
 }
 
 /// How often a `Downlink::Record` goes out: 10 Hz, the target for #155.
-#[cfg(feature = "link-native")]
+#[cfg(all(feature = "link-native", not(feature = "hil")))]
 const RECORD_INTERVAL: Duration = Duration::from_millis(100);
+/// Under `hil`, every step: the host records each tick's estimate beside the truth it answered.
+#[cfg(feature = "hil")]
+const RECORD_INTERVAL: Duration = Duration::ZERO;
 
 #[rtic::app(device = embassy_stm32::pac, peripherals = false, dispatchers = [FDCAN1_IT0, FDCAN2_IT0])]
 mod app {
@@ -314,8 +345,13 @@ mod app {
         ];
 
         #[cfg(feature = "link-native")]
-        let (commander, telemetry, poller, usb_link) = {
-            let LinkStorage { fc_link, queues } = cx.local.link_storage;
+        let (commander, telemetry, poller, usb_link, hil_source) = {
+            let LinkStorage {
+                fc_link,
+                queues,
+                #[cfg(feature = "hil")]
+                hil,
+            } = cx.local.link_storage;
             pac::Interrupt::OTG_FS.set_priority(DRIVER_IRQ_PRIORITY);
             let (rx, tx, stream_in, stream_out) = queues.split();
             let config = FcLinkConfig {
@@ -326,6 +362,10 @@ mod app {
                 ..FcLinkConfig::default()
             };
             let (poller, publisher, link_commander) = fc_link.wire_linked(rx, tx, config);
+            #[cfg(feature = "hil")]
+            let (poller, publisher, hil_source) = hil.wire(poller, publisher);
+            #[cfg(not(feature = "hil"))]
+            let hil_source = ();
             let failsafe = FailsafeCommander::new(
                 link_commander,
                 HoldCommander::default(),
@@ -346,12 +386,12 @@ mod app {
                 output: stream_out,
             };
             usb_link::spawn().ok();
-            (commander, publisher, poller, usb_link)
+            (commander, publisher, poller, usb_link, hil_source)
         };
         #[cfg(not(feature = "link-native"))]
-        let (commander, telemetry, poller, usb_link) = {
+        let (commander, telemetry, poller, usb_link, hil_source) = {
             let LinkStorage = cx.local.link_storage;
-            (stub::HoldCommander, (), (), UsbLink)
+            (stub::HoldCommander, (), (), UsbLink, ())
         };
 
         let imu_pins = ImuPins {
@@ -404,17 +444,15 @@ mod app {
             samples: gnss_samples,
         };
 
+        let board_sensors =
+            BoardSensors::new(imu_consumer, baro_consumer, mag_consumer, gnss_consumer);
+        let source = source(board_sensors, hil_source);
+
         // Written to its static slot: `init` holds only the `Flight` it builds, not the copies
         // RTIC's by-value `Local` would add.
         let flight = cx.local.flight_slot.write(FlightLoop::new(
             commander,
-            ComposedVehicle::new(
-                Fused::new(
-                    BoardSensors::new(imu_consumer, baro_consumer, mag_consumer, gnss_consumer),
-                    FusionNav::default(),
-                ),
-                NullActuator,
-            ),
+            ComposedVehicle::new(Fused::new(source, estimator()), NullActuator),
             CopterGuidance::new(CopterGuidanceConfig::default()),
             CopterStabilizer::new(CopterStabilizerConfig::default()),
             TableMixer::quad_x(),
@@ -453,6 +491,10 @@ mod app {
     /// their mean for [`BoardSensors`] and spawns a tick. A tick still running then is an
     /// overrun: the new one is dropped, and its sample waits for the next. Pended by
     /// `imu_watchdog` with [`IMU_STALLED`] set, it restarts the IMU instead.
+    ///
+    /// Under `hil` the host's frames pace the loop: every read spawns `flight_step`, which steps
+    /// only if a frame waits, so a frame waits at most one IMU period. A spawn while the last one
+    /// runs isn't an overrun (the frame keeps in its queue), and the IMU's samples go unread.
     #[task(binds = EXTI2, priority = 3, local = [imu, imu_samples])]
     fn imu_ready(cx: imu_ready::Context) {
         if IMU_STALLED.swap(false, Ordering::Relaxed) {
@@ -463,6 +505,8 @@ mod app {
         }
         let read_start = DWT::cycle_count();
         let sample = cx.local.imu.on_data_ready();
+        #[cfg(feature = "hil")]
+        let _ = flight_step::spawn();
         MAX_IMU_CYCLES.fetch_max(
             DWT::cycle_count().wrapping_sub(read_start),
             Ordering::Relaxed,
@@ -477,6 +521,7 @@ mod app {
         };
         // A full queue means ticks aren't running; the next one takes the newest anyway.
         let _ = cx.local.imu_samples.enqueue(sample);
+        #[cfg(not(feature = "hil"))]
         if flight_step::spawn().is_ok() {
             TICK_SAMPLE_CYCLES.store(read_start, Ordering::Relaxed);
         } else {
@@ -491,6 +536,9 @@ mod app {
     /// ([`guard_estimate`]), then the link is read: its commands reach this tick, param writes
     /// apply between ticks, and diagnostics requests are answered with this tick's arm blockers.
     /// In that order a refused arm's drop can't swallow a request arriving this tick.
+    ///
+    /// Under `hil` it steps only when the host's frame waits, on the frame's `dt`; the longest
+    /// tick runs from this task's start (the poll and the step).
     #[task(priority = 2, local = [
         flight,
         poller,
@@ -500,32 +548,45 @@ mod app {
     ])]
     async fn flight_step(cx: flight_step::Context) {
         let start = DWT::cycle_count();
+        guard_estimate(cx.local.flight);
+        poll_link(cx.local.poller, cx.local.flight);
+        #[cfg(feature = "hil")]
+        let Some(dt) = cx.local.flight.vehicle().source().sensors().pending_dt() else {
+            return;
+        };
+        #[cfg(not(feature = "hil"))]
+        let dt = {
+            let sample = TICK_SAMPLE_CYCLES.load(Ordering::Relaxed);
+            let period_s = match cx.local.last_sample.replace(sample) {
+                Some(last) => {
+                    let interval_s = sample.wrapping_sub(last) as f32 / SYS_CLOCK_HZ as f32;
+                    cx.local.tick_period.update(interval_s)
+                }
+                None => cx.local.tick_period.period_s(),
+            };
+            // The estimate stays within 5% of 4 ms, so the cast can't saturate.
+            Duration::from_nanos((period_s * 1e9) as u64)
+        };
         let elapsed = match cx.local.last_start.replace(start) {
             Some(last) => cycles_to_duration(start.wrapping_sub(last)),
             None => TICK,
         };
-        let sample = TICK_SAMPLE_CYCLES.load(Ordering::Relaxed);
-        let period_s = match cx.local.last_sample.replace(sample) {
-            Some(last) => {
-                let interval_s = sample.wrapping_sub(last) as f32 / SYS_CLOCK_HZ as f32;
-                cx.local.tick_period.update(interval_s)
-            }
-            None => cx.local.tick_period.period_s(),
-        };
-        // The estimate stays within 5% of 4 ms, so the cast can't saturate.
-        let dt = Duration::from_nanos((period_s * 1e9) as u64);
-        guard_estimate(cx.local.flight);
-        poll_link(cx.local.poller, cx.local.flight);
         cx.local.flight.step_timed(dt, elapsed);
         TICKS.fetch_add(1, Ordering::Relaxed);
-        let tick_cycles =
-            DWT::cycle_count().wrapping_sub(TICK_SAMPLE_CYCLES.load(Ordering::Relaxed));
-        MAX_TICK_CYCLES.fetch_max(tick_cycles, Ordering::Relaxed);
+        #[cfg(not(feature = "hil"))]
+        let tick_start = TICK_SAMPLE_CYCLES.load(Ordering::Relaxed);
+        #[cfg(feature = "hil")]
+        let tick_start = start;
+        MAX_TICK_CYCLES.fetch_max(
+            DWT::cycle_count().wrapping_sub(tick_start),
+            Ordering::Relaxed,
+        );
     }
 
     /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
     /// times without an overrun, an IMU error, or an IMU restart in the last second, red if
-    /// not.
+    /// not. Under `hil` the host sets the rate, so blue needs only a step in the last second
+    /// (red with no host sending).
     #[task(priority = 1, local = [leds])]
     async fn heartbeat(cx: heartbeat::Context) {
         let leds = cx.local.leds;
@@ -549,7 +610,7 @@ mod app {
             gnss::STATS.mark_second();
             // Read once: a fault landing between a compare and a store would never show.
             let faults = faults();
-            let on_rate = ON_RATE_TICKS.contains(&tick_rate) && faults == last_faults;
+            let on_rate = stepping(tick_rate) && faults == last_faults;
             last_ticks = ticks;
             last_reads = reads;
             last_faults = faults;
@@ -623,6 +684,42 @@ mod app {
         .await;
         reboot::mark_due();
     }
+}
+
+/// Whether a second's `ticks` count as the loop running: [`ON_RATE_TICKS`], or under `hil`
+/// any, since the host's frames set the rate.
+fn stepping(ticks: u32) -> bool {
+    if cfg!(feature = "hil") {
+        ticks > 0
+    } else {
+        ON_RATE_TICKS.contains(&ticks)
+    }
+}
+
+/// The estimator's readings: the board's sensors, or under `hil` the host's frames, the board's
+/// sensors then left unread.
+#[cfg(not(feature = "hil"))]
+fn source(board: BoardSensors, _hil: HilSource) -> Source {
+    board
+}
+#[cfg(feature = "hil")]
+fn source(_board: BoardSensors, hil: HilSource) -> Source {
+    hil
+}
+
+/// The estimator the board flies. Under `hil` it's told the simulated barometer's noise, as the
+/// SITL examples tell theirs, so a HIL run and a SITL run fly the same estimator: the real
+/// barometer's default reads the simulated one's noise as 40 times its size (#92).
+#[cfg(not(feature = "hil"))]
+fn estimator() -> FusionNav {
+    FusionNav::default()
+}
+#[cfg(feature = "hil")]
+fn estimator() -> FusionNav {
+    FusionNav::new(FusionNavConfig {
+        baro_noise_m: DEFAULT_BARO_NOISE_M,
+        ..FusionNavConfig::default()
+    })
 }
 
 /// Overruns, IMU errors, and IMU restarts since boot: any new one turns the heartbeat red.
