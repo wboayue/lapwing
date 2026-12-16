@@ -69,8 +69,11 @@ pub struct KindCount {
     /// Messages of this kind that decoded.
     pub count: usize,
     /// The mean rate, in Hz: `count` over the records' [`span_s`](LogSummary::span_s), the only
-    /// clock a log holds (frames carry no time; records do). `None` when the span is zero:
-    /// fewer than two records.
+    /// clock a log holds (frames carry no time; records do). `None` when the span isn't
+    /// positive: fewer than two records, or a log whose record times restarted (the flight
+    /// controller rebooted mid-log). Messages logged before the first record or after the last
+    /// count without lengthening the span, so the rate reads high on a log that is mostly
+    /// before or after its records, and a reboot mid-log shortens the span.
     pub rate_hz: Option<f32>,
 }
 

@@ -1,15 +1,19 @@
 use std::time::Duration;
 
 use assert2::check;
+use lapwing::VehicleState;
 use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use lapwing::testing::{ConstantCommander, NullVehicle};
 use lapwing::{Command, ControlInput, FlightLoop, TelemetryRecord};
+use lapwing_link::autotune::{AutotuneProgress, AutotuneReport};
+use lapwing_link::diagnostics::DiagnosticsReply;
 use lapwing_link::flight_log::{LogHeader, LogWriter};
+use lapwing_link::hil::HilActuators;
 use lapwing_link::loopback::Loopback;
 use lapwing_link::publisher::{LinkPublisher, LinkPublisherConfig};
-use lapwing_link::{MAX_FRAME_LEN, RecvMessage, StatusText};
+use lapwing_link::{MAX_FRAME_LEN, Output, ParamName, ParamValue, RecvMessage, StatusText};
 use lapwing_sitl::recorder::{CopterColumns, CsvRecorder};
 
 use super::*;
@@ -82,6 +86,41 @@ fn sums_up_what_the_log_holds() {
     check!((summary.records, summary.messages, summary.bad_frames) == (0, 1, 2));
     check!(summary.other_version == Some(PROTOCOL_VERSION + 1));
     check!(summary.json()["other_version"] == PROTOCOL_VERSION + 1);
+}
+
+/// Each downlink kind gets its variant's name: one row per variant the other tests don't log.
+#[test]
+fn names_each_downlink_kind() {
+    let param = ParamValue {
+        name: ParamName::try_from("ATC_RAT_RLL_P").expect("fits"),
+        value: 0.1,
+        index: 0,
+        count: 1,
+    };
+    let autotune = AutotuneReport {
+        stage: 1,
+        stages: 1,
+        progress: AutotuneProgress::Started,
+    };
+    // (message, its kind)
+    let cases = [
+        (Downlink::State(VehicleState::default()), "State"),
+        (Downlink::Output(Output::default()), "Output"),
+        (Downlink::Param(param), "Param"),
+        (
+            Downlink::Status(StatusText::try_from("armed").expect("fits")),
+            "Status",
+        ),
+        (Downlink::Autotune(autotune), "Autotune"),
+        (
+            Downlink::Diagnostics(DiagnosticsReply::CrashReport(None)),
+            "Diagnostics",
+        ),
+        (Downlink::Actuators(HilActuators::default()), "Actuators"),
+    ];
+    for (message, kind) in cases {
+        check!(kind_name(&message) == kind);
+    }
 }
 
 /// Each message kind is counted, and its rate is read over the records' span: a loop logged
