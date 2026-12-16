@@ -77,7 +77,6 @@ use lapwing::{
 #[cfg(feature = "link-native")]
 use lapwing::commanders::{
     EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
-    LinkedCommander,
 };
 #[cfg(feature = "link-native")]
 use lapwing::estimation::Estimator;
@@ -658,19 +657,14 @@ fn poll_link(poller: &mut Poller, flight: &mut Flight) {
 #[cfg(not(feature = "link-native"))]
 fn poll_link(_poller: &mut Poller, _flight: &mut Flight) {}
 
-/// Hands the estimator failsafe what the estimate can be trusted for, as of the coming tick.
-/// While it holds the vehicle disarmed (an arm refused on an untrusted estimate, or a
-/// touchdown), the link commander's latched arm request is dropped, so the companion's next
-/// request counts, as the SITL examples do. Runs before the link is polled, so a request
-/// arriving this tick is latched after the drop, not wiped by it.
+/// Hands the estimator failsafe what the estimate can be trusted for, as of the coming tick,
+/// dropping the link commander's latched arm request while it holds the vehicle disarmed
+/// ([`EstimatorFailsafe::update_health`](lapwing::commanders::EstimatorFailsafe::update_health)).
+/// Runs before the link is polled, as that method requires.
 #[cfg(feature = "link-native")]
 fn guard_estimate(flight: &mut Flight) {
     let health = flight.vehicle().source().estimator().health();
-    let guard = flight.commander_mut();
-    guard.set_health(health);
-    if guard.holds_disarmed() {
-        guard.inner_mut().primary_mut().sync_arm(false);
-    }
+    flight.commander_mut().update_health(health);
 }
 
 #[cfg(not(feature = "link-native"))]

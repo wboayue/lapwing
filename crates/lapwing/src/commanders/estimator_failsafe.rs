@@ -6,8 +6,8 @@
 //! and losing the height descends it on its climb rate, as PX4's `Descend` does.
 
 use crate::commanders::{
-    ArmBlocker, ArmBlockers, DescendTouchdown, DescendTouchdownConfig, TouchdownConfig,
-    TouchdownDetector,
+    ArmBlocker, ArmBlockers, DescendTouchdown, DescendTouchdownConfig, FailsafeCommander, Fallback,
+    LinkedCommander, TouchdownConfig, TouchdownDetector,
 };
 use crate::controllers::{InvalidConfig, check_limit};
 use crate::estimation::EstimatorHealth;
@@ -123,7 +123,8 @@ impl EstimatorFailsafeConfig {
 ///
 /// An inner commander that latches its arm request (a link's) only drops it on the next disarm
 /// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
-/// disarmed, so the next arm request counts.
+/// disarmed, so the next arm request counts. Over a [`FailsafeCommander`],
+/// [`update_health`](EstimatorFailsafe::update_health) does both steps of each tick.
 ///
 /// The inner commander runs every tick, flying or not, and its
 /// [`failsafe`](Commander::failsafe) state passes through: that reports the link, and
@@ -408,6 +409,68 @@ impl<C: Commander> EstimatorFailsafe<C> {
             arm: false,
             ..command
         }
+    }
+}
+
+impl<P: LinkedCommander, F: Fallback> EstimatorFailsafe<FailsafeCommander<P, F>> {
+    /// Sets what the estimate can be trusted for, as of the coming tick
+    /// ([`set_health`](Self::set_health)), and, while the vehicle is
+    /// [held disarmed](Self::holds_disarmed), drops the primary commander's latched arm request
+    /// ([`LinkedCommander::sync_arm`]): the hold then ends on this tick, and the primary's next
+    /// arm request is a fresh one. Returns whether the vehicle is held disarmed.
+    ///
+    /// Call it once per tick, before the primary's source is polled (the link's frames routed
+    /// to it), so an arm request arriving this tick is latched after the drop, not wiped by it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::commanders::{
+    ///     EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig,
+    ///     HoldCommander, LinkedCommander,
+    /// };
+    /// use lapwing::estimation::EstimatorHealth;
+    /// use lapwing::{Command, Commander, ControlInput, VehicleState};
+    ///
+    /// /// A link that latches its last arm request.
+    /// struct Link(bool);
+    /// impl Commander for Link {
+    ///     fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+    ///         Command::new(self.0, ControlInput::default())
+    ///     }
+    /// }
+    /// impl LinkedCommander for Link {
+    ///     fn since_update_s(&self) -> Option<f32> { Some(0.0) }
+    ///     fn sync_arm(&mut self, armed: bool) { self.0 = armed; }
+    ///     fn sync_regime(&mut self, _regime: lapwing::FlightRegime) {}
+    /// }
+    ///
+    /// let link = FailsafeCommander::new(Link(false), HoldCommander::default(), FailsafeConfig::default())?;
+    /// let mut commander = EstimatorFailsafe::new(link, EstimatorFailsafeConfig::default())?;
+    /// let state = VehicleState::default();
+    /// let aligning = EstimatorHealth::default();
+    /// let mut tick = |commander: &mut EstimatorFailsafe<_>| {
+    ///     let held = commander.update_health(aligning); // before polling the link
+    ///     (held, commander.next_command(0.1, &state).arm)
+    /// };
+    /// for _ in 0..20 {
+    ///     tick(&mut commander); // the link failsafe hands the fresh link control
+    /// }
+    ///
+    /// commander.inner_mut().primary_mut().0 = true; // the companion asks to arm
+    /// assert_eq!(tick(&mut commander), (false, false), "refused: the estimate is aligning");
+    /// assert_eq!(tick(&mut commander), (true, false), "held: the request dropped");
+    /// assert!(!commander.inner().primary().0);
+    /// assert!(!commander.holds_disarmed(), "the hold ended: the next request counts");
+    /// # Ok::<(), lapwing::controllers::InvalidConfig>(())
+    /// ```
+    pub fn update_health(&mut self, health: EstimatorHealth) -> bool {
+        self.set_health(health);
+        let held = self.holds_disarmed();
+        if held {
+            self.inner.primary_mut().sync_arm(false);
+        }
+        held
     }
 }
 
