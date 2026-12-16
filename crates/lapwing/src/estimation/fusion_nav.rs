@@ -111,9 +111,12 @@ pub const DEFAULT_GNSS_MIN_SATELLITES: u8 = 6;
 /// Default [`FusionNavConfig::gnss_position_noise_m`]: the horizontal spread of an ARK SAM GPS
 /// (u-blox M10) held still under open sky, 1.56 m north and 1.87 m east, while it reported
 /// 0.27 m (`docs/hardware/ark-sam-gps.md`). A receiver reports its precision, not its accuracy,
-/// so the floor is what the position is fused at. PX4's `EKF2_GPS_P_NOISE` and ArduPilot's
-/// `EK3_POSNE_M_NSE` are 0.5 m: fused there, with this module's correlation times, the
-/// filter's σ covers its error about as well as at 1.7 m with fusion-nav's (NEES 4.4).
+/// so the floor is what the position is fused at. With the correlation times
+/// [`DEFAULT_GNSS_POSITION_CORRELATION_S`] and [`DEFAULT_GNSS_HEIGHT_CORRELATION_S`], the
+/// filter's horizontal σ covers its error on a receiver modeled on this one: over 20
+/// figure-eights of 600 s, the mean squared error per axis over its variance is 1.01. At PX4's
+/// `EKF2_GPS_P_NOISE` and ArduPilot's `EK3_POSNE_M_NSE` (0.5 m) and fusion-nav's correlation
+/// times it is 4.4: the σ is half the error, and the gate rejects good solutions (#862).
 pub const DEFAULT_GNSS_POSITION_NOISE_M: f32 = 1.7;
 
 /// Default [`FusionNavConfig::gnss_velocity_noise_mps`]: PX4's `EKF2_GPS_V_NOISE`.
