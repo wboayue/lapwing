@@ -70,8 +70,6 @@ const PERIOD: Duration = Duration::from_millis(4);
 /// slowest measured exchange (17 ms p99, #438) and a USB hiccup, short of the board's link
 /// failsafe (1 s).
 const ANSWER_TIMEOUT: Duration = Duration::from_millis(100);
-/// How long the loop sleeps when nothing arrived and nothing was due: a fifth of a tick.
-const IDLE_SLEEP: Duration = Duration::from_micros(200);
 
 /// The ARK FPV's `hil` firmware flying a QuadCopterX in RealFlight.
 #[derive(Parser)]
@@ -282,8 +280,11 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
             busy = true;
         }
 
+        // Yield, never sleep: on macOS a 200 us sleep wakes late often enough to drop the
+        // board to 195 Hz with a 20 ms p99 round trip; yielding held 250 Hz with a 3.3 ms
+        // p99 over three 20 s bench runs, for one busy core (#243).
         if !busy {
-            thread::sleep(IDLE_SLEEP);
+            thread::yield_now();
         }
     }
 
