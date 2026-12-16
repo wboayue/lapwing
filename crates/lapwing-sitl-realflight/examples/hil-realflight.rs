@@ -24,10 +24,10 @@
 //!
 //! `--record <csv>` writes a row per answered tick: the board's `Downlink::Record` (sitl's
 //! `CopterColumns`) beside the true state of the frame it answered (`EstimationColumns` through
-//! an `EstimationFeed`). The board's estimator health isn't in its record, so the `est_*_ok`
-//! columns read NaN (#883). Beside it, `<stem>.summary.json` gives the frames sent and
-//! answered, stale answers, resends, the answered rate, and the round trip (send to answer)
-//! percentiles, in ms; the log prints the same at exit.
+//! an `EstimationFeed`; `est_*_ok` from the record's estimator health). Beside it,
+//! `<stem>.summary.json` gives the frames sent and answered, stale answers, resends, the
+//! answered rate, and the round trip (send to answer) percentiles, in ms; the log prints the
+//! same at exit.
 //!
 //! ```text
 //! just fw-flash hil
@@ -234,7 +234,7 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
                 // stale), there's no truth to set beside it.
                 Downlink::Record(record) => {
                     if let Some((truth, sim_time_s)) = answered_truth.take() {
-                        feed.set(&truth, &record.state, None);
+                        feed.set(&truth, &record.state);
                         row_sim_time_s.set(sim_time_s);
                         recorder.publish(&record.telemetry());
                         counts.records += 1;

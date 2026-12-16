@@ -10,7 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `estimation::EstimationFeed` (#243): records an estimate beside the truth from outside the
-  vehicle (a HIL host), the health NaN when it's unknown.
+  vehicle (a HIL host).
+
+### Changed
+
+- **Breaking (behavior):** `EstimationColumns` writes `est_*_ok` from the record's
+  `TelemetryRecord::estimator_health` (#883): NaN for a vehicle with no estimator, and a HIL
+  recording now holds the board's health.
 
 ## [0.5.0] - 2026-12-15
 

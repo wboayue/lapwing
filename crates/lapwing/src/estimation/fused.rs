@@ -61,7 +61,8 @@ pub struct EstimatorHealth {
 ///
 /// The shape on hardware, beside an actuator in a [`ComposedVehicle`](crate::ComposedVehicle).
 /// From a running [`FlightLoop`](crate::FlightLoop) the estimator's health is
-/// `flight_loop.vehicle().source().estimator().health()`.
+/// `flight_loop.vehicle().source().estimator().health()`; each tick's
+/// [`TelemetryRecord`](crate::TelemetryRecord) carries it too.
 ///
 /// # Examples
 ///
@@ -153,5 +154,9 @@ impl<S: Sensors, E: Estimator> StateSource for Fused<S, E> {
         let frame = self.sensors.sample(dt);
         self.stats.update(dt, &frame);
         self.estimator.estimate(dt, &frame)
+    }
+
+    fn estimator_health(&self) -> Option<EstimatorHealth> {
+        Some(self.estimator.health())
     }
 }

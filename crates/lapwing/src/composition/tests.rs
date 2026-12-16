@@ -25,6 +25,33 @@ impl StateSource for CountingSource {
 
 fn assert_is_vehicle<V: Vehicle>(_: &V) {}
 
+/// What the test estimators trust: tilt and height, not heading or position.
+const TILT_AND_HEIGHT: EstimatorHealth = EstimatorHealth {
+    tilt: true,
+    heading: false,
+    vertical: true,
+    horizontal: false,
+};
+
+/// A state source with an estimator trusting [`TILT_AND_HEIGHT`].
+struct Estimated;
+impl StateSource for Estimated {
+    fn state(&mut self, _dt: Duration) -> VehicleState {
+        VehicleState::default()
+    }
+    fn estimator_health(&self) -> Option<EstimatorHealth> {
+        Some(TILT_AND_HEIGHT)
+    }
+}
+
+#[test]
+fn composed_vehicle_reports_its_sources_estimator_health() {
+    let without = ComposedVehicle::new(CountingSource::default(), NullVehicle::new());
+    check!(without.estimator_health() == None);
+    let with = ComposedVehicle::new(Estimated, NullVehicle::new());
+    check!(with.estimator_health() == Some(TILT_AND_HEIGHT));
+}
+
 #[test]
 fn composed_vehicle_routes_state_reads_and_actuation_to_their_halves() {
     let mut vehicle = ComposedVehicle::new(CountingSource::default(), NullVehicle::new());
@@ -47,7 +74,8 @@ fn composed_vehicle_routes_state_reads_and_actuation_to_their_halves() {
     check!(actuator.last_actuation().map(|c| c.motors[0]) == Some(0.75));
 }
 
-/// Reports the frame's altitude plus 100 m, and keeps each call's `dt`.
+/// Reports the frame's altitude plus 100 m, trusting [`TILT_AND_HEIGHT`], and keeps each call's
+/// `dt`.
 #[derive(Default)]
 struct HundredTooHigh {
     dts: Vec<Duration>,
@@ -61,7 +89,33 @@ impl Estimator for HundredTooHigh {
         }
     }
     fn health(&self) -> EstimatorHealth {
-        EstimatorHealth::default()
+        TILT_AND_HEIGHT
+    }
+}
+
+/// Telemetry gets the estimator's own health on either state, while [`Sensed::health`] trusts
+/// the truth fully.
+#[test]
+fn sensed_reports_its_estimators_health_flown_on_either_state() {
+    let all = EstimatorHealth {
+        tilt: true,
+        heading: true,
+        vertical: true,
+        horizontal: true,
+    };
+    for (fly_on, flown) in [(FlyOn::Truth, all), (FlyOn::Estimate, TILT_AND_HEIGHT)] {
+        let sensors = SensorModel::new(SensorModelConfig::noise_free());
+        let vehicle = Sensed::new(
+            NullVehicle::new(),
+            sensors,
+            HundredTooHigh::default(),
+            fly_on,
+        );
+        check!(
+            vehicle.estimator_health() == Some(TILT_AND_HEIGHT),
+            "{fly_on:?}"
+        );
+        check!(vehicle.health() == flown, "{fly_on:?}");
     }
 }
 
@@ -160,6 +214,7 @@ fn tuple_publisher_fans_out_to_every_sink() {
             flight_mode: Default::default(),
             wind: None,
             landed: None,
+            estimator_health: None,
         });
     }
 

@@ -1,6 +1,7 @@
 //! Reads a flight log (`lapwing_link::flight_log`) back: replays its records into a
 //! [`TelemetryPublisher`] (a CSV recorder, for `log_to_csv`) and sums up what the log holds,
 //! with each message kind's count and rate.
+//! [`LoggedEstimate`] adds the estimator's columns to that recorder.
 //!
 //! # Examples
 //!
@@ -20,9 +21,10 @@
 //! assert_eq!(summary.kinds[0].rate_hz, None, "no records: no clock");
 //! ```
 
-use lapwing::TelemetryPublisher;
+use lapwing::{TelemetryPublisher, TelemetryRecord};
 use lapwing_link::flight_log::{self, LogEntry};
 use lapwing_link::{DecodeError, Downlink, PROTOCOL_VERSION};
+use lapwing_sitl::estimation::EstimationFeed;
 use serde_json::{Map, Value, json};
 
 use crate::report::json_number;
@@ -138,6 +140,51 @@ impl LogSummary {
             "span_s": json_number(self.span_s),
             "kinds": kinds,
         })
+    }
+}
+
+/// Feeds each record's state to an [`EstimationFeed`] as the estimate, with no truth beside it,
+/// then passes the record on: a flight log holds only the state flown, the estimate on a board.
+/// So `estimator_stats` reads a log's estimator health, with its errors NaN.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sitl::estimation::EstimationFeed;
+/// use lapwing_sitl::recorder::{CopterColumns, CsvRecorder};
+/// use lapwing_tools::flight_log::{LoggedEstimate, replay};
+///
+/// let feed = EstimationFeed::new();
+/// let recorder = CsvRecorder::on_loop_time(Some(Vec::new()), feed.columns(CopterColumns))
+///     .expect("header written");
+/// let mut sink = LoggedEstimate::new(feed, recorder);
+/// # let mut log = Vec::new();
+/// replay(&mut log, &mut sink);
+/// let recorder = sink.into_inner();
+/// # assert!(recorder.into_writer().is_some());
+/// ```
+#[derive(Debug)]
+pub struct LoggedEstimate<P> {
+    feed: EstimationFeed,
+    sink: P,
+}
+
+impl<P> LoggedEstimate<P> {
+    /// Sets `feed` from each record before `sink` gets it; `sink` writes `feed`'s columns.
+    pub fn new(feed: EstimationFeed, sink: P) -> Self {
+        LoggedEstimate { feed, sink }
+    }
+
+    /// The sink, e.g. to flush its writer.
+    pub fn into_inner(self) -> P {
+        self.sink
+    }
+}
+
+impl<P: TelemetryPublisher> TelemetryPublisher for LoggedEstimate<P> {
+    fn publish(&mut self, record: &TelemetryRecord) {
+        self.feed.set_estimate(record.state);
+        self.sink.publish(record);
     }
 }
 

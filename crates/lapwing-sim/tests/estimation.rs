@@ -1331,3 +1331,54 @@ fn a_fix_lost_mid_leg_is_flagged_and_the_failsafe_lands() {
         }
     }
 }
+
+/// A flight loop's records carry what its vehicle says of its estimator: nothing for a
+/// simulator reporting its true state, and on `Sensed` the estimator's own health, flown on the
+/// estimate or on the truth beside it (whose state is fully trusted, while the estimator
+/// aligns).
+#[test]
+fn records_carry_the_estimators_health() {
+    use lapwing::testing::{ConstantCommander, RecordingTelemetry};
+
+    let plant = Plant::clean(airframes::quad_x());
+    let mut truth_loop = FlightLoop::new(
+        ConstantCommander::default(),
+        plant.vehicle(),
+        CopterGuidance::new(plant.airframe.guidance),
+        CopterStabilizer::new(plant.airframe.stabilizer),
+        plant.airframe.mixer,
+        RecordingTelemetry::<1>::new(),
+    );
+    truth_loop.prime();
+    truth_loop.step(TICK);
+    let record = truth_loop.telemetry().last().expect("a record");
+    check!(record.estimator_health == None);
+
+    for fly_on in [FlyOn::Estimate, FlyOn::Truth] {
+        let mut flight_loop = FlightLoop::new(
+            ConstantCommander::default(),
+            Sensed::new(
+                plant.vehicle(),
+                SensorModel::new(SensorModelConfig::default()),
+                ComplementaryFilter::default(),
+                fly_on,
+            ),
+            CopterGuidance::new(plant.airframe.guidance),
+            CopterStabilizer::new(plant.airframe.stabilizer),
+            plant.airframe.mixer,
+            RecordingTelemetry::<1>::new(),
+        );
+        flight_loop.prime();
+        let mut tilt_trusted = Vec::new();
+        for _ in 0..ticks(DEFAULT_ALIGN_S + 1.0) {
+            flight_loop.step(TICK);
+            let record = flight_loop.telemetry().last().expect("a record");
+            let health = flight_loop.vehicle().estimator().health();
+            check!(record.estimator_health == Some(health), "{fly_on:?}");
+            tilt_trusted.push(health.tilt);
+        }
+        // Aligning, then aligned: the records follow a health that changes.
+        check!(tilt_trusted.first() == Some(&false), "{fly_on:?}");
+        check!(tilt_trusted.last() == Some(&true), "{fly_on:?}");
+    }
+}

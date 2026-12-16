@@ -34,6 +34,7 @@ fn tick(dt: Duration, arm: bool) -> Record {
         flight_mode: FlightModeReport::default(),
         wind: None,
         landed: None,
+        estimator_health: None,
     }
 }
 

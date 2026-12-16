@@ -63,6 +63,7 @@ fn record(actuators: ActuatorCommand) -> Record {
         flight_mode: Default::default(),
         wind: None,
         landed: None,
+        estimator_health: None,
     }
 }
 

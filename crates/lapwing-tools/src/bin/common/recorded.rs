@@ -39,6 +39,7 @@ pub fn tick(mode: FlightMode, position_m: Vec3) -> RecordedTick {
         },
         wind: None,
         landed: None,
+        estimator_health: None,
     }
 }
 

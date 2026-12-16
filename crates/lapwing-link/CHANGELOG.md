@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** `PROTOCOL_VERSION` 22 (#243): `Uplink::Sensors` and `Downlink::Actuators` are
   new variants. Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 23 (#883): `Record` carries the estimator's health
+  (`estimator_health`, from `TelemetryRecord::estimator_health`), so a flight log or a HIL host
+  reads when the estimate was trusted. Both ends must be rebuilt.
 
 ## [0.5.0] - 2026-12-15
 

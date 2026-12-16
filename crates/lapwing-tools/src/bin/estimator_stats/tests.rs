@@ -346,7 +346,7 @@ fn reports_each_health_flags_share_and_switches() {
     );
 }
 
-/// A flag not recorded (NaN, as a hardware-in-the-loop host writes the board's health) counts
+/// A flag not recorded (NaN, as a recording of a vehicle with no estimator writes) counts
 /// neither toward the share nor as a switch: all NaN reads NaN, a few NaN rows are skipped.
 #[test]
 fn skips_health_flags_not_recorded() {
@@ -371,6 +371,146 @@ fn skips_health_flags_not_recorded() {
     check!(stats.health[0].switches == 0);
     assert_relative_eq!(stats.health[1].airborne_share, 2.0 / 3.0);
     check!(stats.health[1].switches == 1);
+}
+
+/// A recording with no truth (a flight log through `log_to_csv`) reads airborne from the
+/// estimated altitude, its ground the first one estimated: the health figures read, the errors
+/// NaN.
+#[test]
+fn reads_airborne_from_the_estimate_without_a_truth() {
+    let no_truth = |tick: Tick| Tick {
+        true_heading_rad: f32::NAN,
+        true_altitude_m: f32::NAN,
+        true_climb_mps: f32::NAN,
+        tilt_error_deg: f32::NAN,
+        true_position_m: [f32::NAN; 2],
+        ..tick
+    };
+    let unestimated = Tick {
+        est_altitude_m: f32::NAN,
+        ..no_truth(GROUND)
+    };
+    let armed_on_ground = Tick {
+        armed: true,
+        ..no_truth(GROUND)
+    };
+    let mut ticks = vec![unestimated, no_truth(GROUND), armed_on_ground];
+    ticks.extend(repeat(no_truth(FLYING), 3));
+
+    let stats = stats(&ticks);
+    // Three rows airborne, two intervals: the armed row on the ground isn't one.
+    assert_relative_eq!(stats.airborne_s, 2.0 * TICK_S);
+    check!(stats.health[0].airborne_share == 1.0);
+    check!(stats.health[3].airborne_share == 0.0);
+    for error in [
+        stats.tilt_deg,
+        stats.heading_deg,
+        stats.height_m,
+        stats.climb_mps,
+        stats.horizontal_m,
+    ] {
+        check!(error.rms.is_nan() && error.worst.is_nan(), "{error:?}");
+    }
+}
+
+/// A board's flight log, as a companion saves its downlink, through `log_to_csv`'s columns
+/// (`LoggedEstimate`): the health the board's records carried reads back as each flag's share.
+#[test]
+fn reads_a_boards_flight_log_through_log_to_csv() {
+    use lapwing::estimation::EstimatorHealth;
+    use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+    use lapwing::mixers::TableMixer;
+    use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
+    use lapwing::testing::{ConstantCommander, NullVehicle};
+    use lapwing::{
+        Actuator, ActuatorCommand, Command, ControlInput, FlightLoop, StateSource, VehicleState,
+    };
+    use lapwing_link::flight_log::{LogHeader, LogWriter};
+    use lapwing_link::loopback::Loopback;
+    use lapwing_link::publisher::{LinkPublisher, LinkPublisherConfig};
+    use lapwing_link::{Downlink, MAX_FRAME_LEN, RecvMessage};
+    use lapwing_sitl::estimation::EstimationFeed;
+    use lapwing_sitl::recorder::{CopterColumns, CsvRecorder};
+    use lapwing_tools::flight_log::{LoggedEstimate, replay};
+    use std::time::Duration;
+
+    /// Climbs 0.1 m a tick on its estimate, trusting tilt and height, and its position from
+    /// the tenth read.
+    #[derive(Default)]
+    struct Climbing {
+        reads: u32,
+        actuators: NullVehicle,
+    }
+    impl StateSource for Climbing {
+        fn state(&mut self, _dt: Duration) -> VehicleState {
+            self.reads += 1;
+            VehicleState {
+                position_m: [0.0, 0.0, 0.1 * self.reads as f32].into(),
+                ..Default::default()
+            }
+        }
+        fn estimator_health(&self) -> Option<EstimatorHealth> {
+            Some(EstimatorHealth {
+                tilt: true,
+                heading: false,
+                vertical: true,
+                horizontal: self.reads >= 10,
+            })
+        }
+    }
+    impl Actuator for Climbing {
+        fn actuate(&mut self, command: &ActuatorCommand) {
+            self.actuators.actuate(command);
+        }
+    }
+
+    const DT: Duration = Duration::from_millis(4);
+    let loopback = Loopback::<64>::new();
+    let (fc, mut companion) = loopback.split();
+    let link = LinkPublisher::new(
+        fc,
+        LinkPublisherConfig {
+            record_interval: Some(DT),
+            ..LinkPublisherConfig::default()
+        },
+    );
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::new(Command::new(true, ControlInput::default())),
+        Climbing::default(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        link,
+    );
+    let mut log = LogWriter::new(Vec::new(), &LogHeader::new("test", 0)).expect("header");
+    flight_loop.prime();
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    for _ in 0..40 {
+        flight_loop.step(DT);
+        while let Some(message) = companion
+            .recv_message::<Downlink>(&mut buf)
+            .expect("a valid frame")
+        {
+            log.write(&message).expect("written");
+        }
+    }
+
+    let feed = EstimationFeed::new();
+    let recorder = CsvRecorder::on_loop_time(Some(Vec::new()), feed.columns(CopterColumns))
+        .expect("header written");
+    let mut sink = LoggedEstimate::new(feed, recorder);
+    let summary = replay(&mut log.into_inner(), &mut sink);
+    let csv = sink.into_inner().into_writer().expect("a writer");
+    let recording = Recording::parse(&String::from_utf8(csv).expect("UTF-8")).expect("a recording");
+    let stats = EstimatorStats::from_recording(&recording).expect("figures");
+
+    check!(summary.records > 30);
+    check!(stats.health[0].airborne_share == 1.0);
+    check!(stats.health[1].airborne_share == 0.0);
+    let horizontal = stats.health[3];
+    check!(horizontal.airborne_share > 0.5 && horizontal.airborne_share < 1.0);
+    check!(horizontal.switches == 1);
+    check!(stats.tilt_deg.rms.is_nan());
 }
 
 /// The fewest rows in a whole second that holds an airborne row; the cut-short last second and

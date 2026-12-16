@@ -1,11 +1,13 @@
 //! Recording an estimator against the truth, in a simulator that reports the true state.
 //!
-//! [`RecordedSensed`] wraps a [`Sensed`] vehicle and shares each tick's true state, estimate, and
-//! estimator health with [`EstimationColumns`], which adds them to a recorder's columns
-//! ([`crate::recorder`]). A [`TelemetryRecord`] holds only the state flown on.
+//! [`RecordedSensed`] wraps a [`Sensed`] vehicle and shares each tick's true state and estimate
+//! with [`EstimationColumns`], which adds them to a recorder's columns ([`crate::recorder`]),
+//! with the estimator's health from the record. A [`TelemetryRecord`] holds only the state
+//! flown on.
 //!
 //! [`EstimationFeed`] fills the same columns from outside a vehicle: a host that gets the
-//! estimate elsewhere, such as a board flying over a hardware-in-the-loop link.
+//! estimate elsewhere, such as a board flying over a hardware-in-the-loop link, or a flight log
+//! replayed with no truth beside it.
 //!
 //! [`EstimatorChoice`] is either core estimator, so one pipeline type runs the one a command
 //! line picks.
@@ -86,11 +88,14 @@ impl<V: StateSource, E: Estimator> StateSource for RecordedSensed<V, E> {
     fn state(&mut self, dt: Duration) -> VehicleState {
         let state = self.sensed.state(dt);
         *self.latest.lock() = Tick {
-            truth: self.sensed.truth().clone(),
+            truth: Some(self.sensed.truth().clone()),
             estimate: self.sensed.estimate().clone(),
-            health: Some(self.sensed.estimator().health()),
         };
         state
+    }
+
+    fn estimator_health(&self) -> Option<EstimatorHealth> {
+        self.sensed.estimator_health()
     }
 }
 
@@ -165,15 +170,15 @@ impl Estimator for EstimatorChoice {
 /// One tick's true state and estimate.
 #[derive(Debug, Default)]
 struct Tick {
-    truth: VehicleState,
+    /// `None` where the host has no truth ([`EstimationFeed::set_estimate`]).
+    truth: Option<VehicleState>,
     estimate: VehicleState,
-    /// `None` where the host doesn't know it ([`EstimationFeed`]).
-    health: Option<EstimatorHealth>,
 }
 
 /// Feeds [`EstimationColumns`] each tick's true state and estimate from outside a vehicle: a
 /// hardware-in-the-loop host gets the estimate from the board's telemetry and the truth from its
-/// simulator, then publishes the board's record to the columns.
+/// simulator, then publishes the board's record to the columns. A flight log's replay has the
+/// estimate alone ([`set_estimate`](Self::set_estimate)).
 ///
 /// # Examples
 ///
@@ -184,8 +189,8 @@ struct Tick {
 ///
 /// let feed = EstimationFeed::new();
 /// let recorder = CsvRecorder::create(None::<&str>, feed.columns(CopterColumns));
-/// // Before each record is published: its truth and estimate, the health unknown.
-/// feed.set(&VehicleState::default(), &VehicleState::default(), None);
+/// // Before each record is published: its truth and estimate.
+/// feed.set(&VehicleState::default(), &VehicleState::default());
 /// # assert!(recorder.is_ok());
 /// ```
 #[derive(Debug, Clone, Default)]
@@ -194,7 +199,7 @@ pub struct EstimationFeed {
 }
 
 impl EstimationFeed {
-    /// A feed with nothing set: the columns read the default states.
+    /// A feed with nothing set: the columns read the default estimate, and no truth.
     pub fn new() -> Self {
         Self::default()
     }
@@ -207,18 +212,34 @@ impl EstimationFeed {
         }
     }
 
-    /// The tick about to be recorded: its true state, the estimate, and the estimator's health,
-    /// `None` to record NaN.
-    pub fn set(
-        &self,
-        truth: &VehicleState,
-        estimate: &VehicleState,
-        health: Option<EstimatorHealth>,
-    ) {
+    /// The tick about to be recorded: its true state and the estimate.
+    pub fn set(&self, truth: &VehicleState, estimate: &VehicleState) {
         *self.latest.lock() = Tick {
-            truth: truth.clone(),
+            truth: Some(truth.clone()),
             estimate: estimate.clone(),
-            health,
+        };
+    }
+
+    /// The tick about to be recorded, with no truth to compare it to: the `true_*` columns
+    /// and `tilt_error_deg` read NaN.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::VehicleState;
+    /// use lapwing_sitl::estimation::EstimationFeed;
+    /// use lapwing_sitl::recorder::{CopterColumns, CsvRecorder};
+    ///
+    /// let feed = EstimationFeed::new();
+    /// let recorder = CsvRecorder::create(None::<&str>, feed.columns(CopterColumns));
+    /// // A logged record's state, before it is published.
+    /// feed.set_estimate(&VehicleState::default());
+    /// # assert!(recorder.is_ok());
+    /// ```
+    pub fn set_estimate(&self, estimate: &VehicleState) {
+        *self.latest.lock() = Tick {
+            truth: None,
+            estimate: estimate.clone(),
         };
     }
 }
@@ -244,11 +265,12 @@ impl Latest {
 /// position and velocity (`north_m`, `east_m`, `vel_north_mps`, `vel_east_mps`). An estimate's
 /// horizontal position is relative to where its estimator placed its origin (`FusionNav`: under
 /// its estimate at the first GNSS fix), not the simulator's, and reads NaN where it has none
-/// (the reference filter, or a lost fix). `tilt_error_deg` is the
+/// (the reference filter, or a lost fix). The `true_*` columns read NaN without a truth
+/// ([`EstimationFeed::set_estimate`]). `tilt_error_deg` is the
 /// angle between the two states' down axes; unlike a difference of Euler angles it holds at any
 /// attitude. `est_tilt_ok`, `est_heading_ok`, `est_vertical_ok`, and `est_horizontal_ok` are the
-/// estimator's health, 1 for trusted, NaN where the host doesn't know it ([`EstimationFeed`]
-/// without one). `descend_cut` is 1 while the command flown is a descend
+/// record's [`estimator_health`](TelemetryRecord::estimator_health), 1 for trusted, NaN for a
+/// record without one. `descend_cut` is 1 while the command flown is a descend
 /// cutting the thrust ([`DescendCommand::cut_thrust`](lapwing::DescendCommand::cut_thrust)),
 /// for reading its touchdown. What the estimator hasn't measured reads NaN.
 #[derive(Debug, Clone)]
@@ -267,17 +289,23 @@ impl<C: Columns> Columns for EstimationColumns<C> {
     fn write_row(&mut self, out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
         self.columns.write_row(out, record)?;
         let tick = self.latest.lock();
-        let (truth, estimate) = (&tick.truth, &tick.estimate);
-        write_state(out, truth)?;
-        write_horizontal(out, truth)?;
+        let (truth, estimate) = (tick.truth.as_ref(), &tick.estimate);
+        match truth {
+            Some(truth) => {
+                write_state(out, truth)?;
+                write_horizontal(out, truth)?;
+            }
+            None => write!(out, "{}", ",NaN".repeat(TRUE_COLUMNS))?,
+        }
         write_state(out, estimate)?;
         write_horizontal(out, estimate)?;
         let descend_cut = matches!(
             record.command.input,
             ControlInput::Descend(command) if command.cut_thrust
         );
-        write!(out, ",{:.3}", tilt_error_deg(truth, estimate))?;
-        match tick.health {
+        let tilt_error_deg = truth.map_or(f32::NAN, |truth| tilt_error_deg(truth, estimate));
+        write!(out, ",{tilt_error_deg:.3}")?;
+        match record.estimator_health {
             Some(health) => write!(
                 out,
                 ",{},{},{},{}",
@@ -291,6 +319,9 @@ impl<C: Columns> Columns for EstimationColumns<C> {
         write!(out, ",{}", u8::from(descend_cut))
     }
 }
+
+/// How many `true_*` columns [`write_state`] and [`write_horizontal`] write together.
+const TRUE_COLUMNS: usize = 13;
 
 /// The fields `true_*` and `est_*` share, each after a comma.
 fn write_state(out: &mut impl Write, state: &VehicleState) -> io::Result<()> {

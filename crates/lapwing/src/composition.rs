@@ -27,7 +27,7 @@
 //! // A ground-station sink, a log sink, and `()` where a slot needs no sink.
 //! let mut sinks = (Counter::default(), (Counter::default(), ()));
 //! # let (command, setpoint, state, control, actuators) = (Command::default(), Setpoint::Attitude(Default::default()), VehicleState::default(), ControlOutput::default(), ActuatorCommand::default());
-//! # let record = TelemetryRecord { tick: 0, time: Duration::ZERO, dt: Duration::from_millis(4), elapsed: Duration::from_millis(4), armed: false, command: &command, setpoint: &setpoint, state: &state, control: &control, actuators: &actuators, saturation: Saturation::default(), failsafe: None, flight_mode: Default::default(), wind: None, landed: None };
+//! # let record = TelemetryRecord { tick: 0, time: Duration::ZERO, dt: Duration::from_millis(4), elapsed: Duration::from_millis(4), armed: false, command: &command, setpoint: &setpoint, state: &state, control: &control, actuators: &actuators, saturation: Saturation::default(), failsafe: None, flight_mode: Default::default(), wind: None, landed: None, estimator_health: None };
 //! sinks.publish(&record);
 //! assert_eq!((sinks.0.0, sinks.1.0.0), (1, 1));
 //! ```
@@ -115,6 +115,10 @@ impl<S, A> ComposedVehicle<S, A> {
 impl<S: StateSource, A> StateSource for ComposedVehicle<S, A> {
     fn state(&mut self, dt: Duration) -> VehicleState {
         self.source.state(dt)
+    }
+
+    fn estimator_health(&self) -> Option<EstimatorHealth> {
+        self.source.estimator_health()
     }
 }
 
@@ -273,6 +277,13 @@ impl<V: StateSource, E: Estimator> StateSource for Sensed<V, E> {
             FlyOn::Truth => self.truth.clone(),
             FlyOn::Estimate => self.estimate.clone(),
         }
+    }
+
+    /// The estimator's own [`health`](Estimator::health), on either [`FlyOn`]: flown on the
+    /// truth, it says how the estimate running beside it would fare. What the flown state can
+    /// be trusted for is [`Sensed::health`].
+    fn estimator_health(&self) -> Option<EstimatorHealth> {
+        Some(self.estimator.health())
     }
 }
 

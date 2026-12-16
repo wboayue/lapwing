@@ -205,6 +205,7 @@ fn logs_the_records_the_loop_published_at_the_record_interval() {
             flight_mode: FlightModeReport::default(),
             wind: None,
             landed: None,
+            estimator_health: None,
         };
         publisher.publish(&telemetry);
         published.push(Record::from(&telemetry));

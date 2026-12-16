@@ -25,7 +25,7 @@ fn round_trip<M: Message + Clone + PartialEq + core::fmt::Debug>(msg: &M) -> usi
 }
 
 /// Largest possible `Record`: a waypoint command with every option set, and the longest
-/// varint `Duration`.
+/// varint `Duration`. Its flags are mixed, so a field dropped or swapped in the round trip shows.
 fn worst_case_record() -> Record {
     let mut saturation = Saturation::default();
     saturation.tilt = true;
@@ -84,6 +84,12 @@ fn worst_case_record() -> Record {
             covariance_m2ps2: Matrix2::new(0.5, 0.1, 0.1, 0.6),
         }),
         landed: Some(false),
+        estimator_health: Some(EstimatorHealth {
+            tilt: true,
+            heading: false,
+            vertical: true,
+            horizontal: true,
+        }),
     }
 }
 
