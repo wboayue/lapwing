@@ -1,5 +1,6 @@
 //! Reads a flight log (`lapwing_link::flight_log`) back: replays its records into a
-//! [`TelemetryPublisher`] (a CSV recorder, for `log_to_csv`) and sums up what the log holds.
+//! [`TelemetryPublisher`] (a CSV recorder, for `log_to_csv`) and sums up what the log holds,
+//! with each message kind's count and rate.
 //!
 //! # Examples
 //!
@@ -15,12 +16,14 @@
 //! let summary = replay(&mut bytes, &mut ());
 //! assert_eq!((summary.records, summary.messages), (0, 1));
 //! assert_eq!(summary.writer.as_deref(), Some("test"));
+//! assert_eq!((summary.kinds[0].kind, summary.kinds[0].count), ("Status", 1));
+//! assert_eq!(summary.kinds[0].rate_hz, None, "no records: no clock");
 //! ```
 
 use lapwing::TelemetryPublisher;
 use lapwing_link::flight_log::{self, LogEntry};
 use lapwing_link::{DecodeError, Downlink, PROTOCOL_VERSION};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::report::json_number;
 
@@ -53,6 +56,22 @@ pub struct LogSummary {
     pub lost_records: u32,
     /// From the first record's time to the last's, in s.
     pub span_s: f32,
+    /// Each downlink message kind the log held, records among them, in the order each first
+    /// appeared.
+    pub kinds: Vec<KindCount>,
+}
+
+/// How many messages of one [`Downlink`] kind a flight log held.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KindCount {
+    /// The kind: the [`Downlink`] variant's name (`State`, `Heartbeat`, `Record`).
+    pub kind: &'static str,
+    /// Messages of this kind that decoded.
+    pub count: usize,
+    /// The mean rate, in Hz: `count` over the records' [`span_s`](LogSummary::span_s), the only
+    /// clock a log holds (frames carry no time; records do). `None` when the span is zero:
+    /// fewer than two records.
+    pub rate_hz: Option<f32>,
 }
 
 impl LogSummary {
@@ -71,6 +90,17 @@ impl LogSummary {
             self.bad_frames,
             self.writer.as_deref().unwrap_or("an unknown writer"),
         );
+        if !self.kinds.is_empty() {
+            let kinds: Vec<String> = self
+                .kinds
+                .iter()
+                .map(|kind| match kind.rate_hz {
+                    Some(rate_hz) => format!("{} {} ({rate_hz:.1} Hz)", kind.kind, kind.count),
+                    None => format!("{} {}", kind.kind, kind.count),
+                })
+                .collect();
+            sentence.push_str(&format!("; per kind: {}", kinds.join(", ")));
+        }
         if let Some(version) = self.other_version {
             sentence.push_str(&format!(
                 "; frames of protocol version {version} skipped (this build reads {PROTOCOL_VERSION})"
@@ -79,8 +109,20 @@ impl LogSummary {
         sentence
     }
 
-    /// One JSON object, for a program: the fields by name, times rounded to ms.
+    /// One JSON object, for a program: the fields by name, times rounded to ms; `kinds` maps
+    /// each kind to its `count` and `rate_hz`.
     pub fn json(&self) -> Value {
+        let kinds: Map<String, Value> = self
+            .kinds
+            .iter()
+            .map(|kind| {
+                let counted = json!({
+                    "count": kind.count,
+                    "rate_hz": kind.rate_hz.map(json_number),
+                });
+                (kind.kind.to_owned(), counted)
+            })
+            .collect();
         json!({
             "writer": self.writer,
             "started_unix_ms": self.started_unix_ms,
@@ -91,6 +133,7 @@ impl LogSummary {
             "record_interval_s": self.record_interval_s.map(json_number),
             "lost_records": self.lost_records,
             "span_s": json_number(self.span_s),
+            "kinds": kinds,
         })
     }
 }
@@ -99,7 +142,11 @@ impl LogSummary {
 pub fn replay(log: &mut [u8], sink: &mut impl TelemetryPublisher) -> LogSummary {
     let mut summary = LogSummary::default();
     let mut times = Vec::new();
+    let mut counts: Vec<(&'static str, usize)> = Vec::new();
     for entry in flight_log::frames(log) {
+        if let Ok(LogEntry::Downlink(message)) = &entry {
+            count(&mut counts, kind_name(message));
+        }
         match entry {
             Ok(LogEntry::Header(header)) => {
                 summary.writer = Some(header.writer.as_str().to_owned());
@@ -122,11 +169,45 @@ pub fn replay(log: &mut [u8], sink: &mut impl TelemetryPublisher) -> LogSummary 
     if let (Some(first), Some(last)) = (times.first(), times.last()) {
         summary.span_s = (last - first) as f32;
     }
+    let span_s = summary.span_s;
+    summary.kinds = counts
+        .into_iter()
+        .map(|(kind, count)| KindCount {
+            kind,
+            count,
+            rate_hz: (span_s > 0.0).then(|| count as f32 / span_s),
+        })
+        .collect();
     let gaps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();
     let interval_s = median(&gaps);
     summary.record_interval_s = interval_s.map(|interval_s| interval_s as f32);
     summary.lost_records = interval_s.map_or(0, |interval_s| lost_records(&gaps, interval_s));
     summary
+}
+
+/// Adds one message of `kind` to `counts`, a new entry for a kind not seen yet.
+fn count(counts: &mut Vec<(&'static str, usize)>, kind: &'static str) {
+    match counts.iter_mut().find(|(seen, _)| *seen == kind) {
+        Some((_, count)) => *count += 1,
+        None => counts.push((kind, 1)),
+    }
+}
+
+/// The name of `message`'s [`Downlink`] variant; `Other` for a variant added since this
+/// match (the enum is `non_exhaustive`).
+fn kind_name(message: &Downlink) -> &'static str {
+    match message {
+        Downlink::Heartbeat { .. } => "Heartbeat",
+        Downlink::State(_) => "State",
+        Downlink::Output(_) => "Output",
+        Downlink::Record(_) => "Record",
+        Downlink::Param(_) => "Param",
+        Downlink::Status(_) => "Status",
+        Downlink::Autotune(_) => "Autotune",
+        Downlink::Diagnostics(_) => "Diagnostics",
+        Downlink::Actuators(_) => "Actuators",
+        _ => "Other",
+    }
 }
 
 /// The middle of `values` (the lower middle of an even count); `None` when empty.
