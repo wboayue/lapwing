@@ -302,3 +302,78 @@ fn a_resend_is_a_new_frame_and_the_late_answer_to_the_old_one_is_ignored() {
     }));
     check!(plant.vehicle().actuations() == 1);
 }
+
+const ANSWER_TIMEOUT: Duration = Duration::from_millis(100);
+
+fn ms(ms: u64) -> Duration {
+    Duration::from_millis(ms)
+}
+
+#[test]
+fn the_pacer_sends_on_each_answer_but_no_faster_than_the_period() {
+    let mut pacer = HilPacer::new(TICK, ANSWER_TIMEOUT);
+    check!(pacer.poll(ms(0)) == Pace::Send);
+    pacer.answered();
+    // Answered at once: the next frame still waits out the period.
+    check!(pacer.poll(ms(3)) == Pace::Wait);
+    check!(pacer.poll(ms(4)) == Pace::Send);
+    pacer.answered();
+    check!(pacer.poll(ms(8)) == Pace::Send);
+    check!(pacer.sent() == 3);
+    check!(pacer.resends() == 0);
+}
+
+#[test]
+fn the_pacer_waits_for_the_answer_however_long_the_period() {
+    let mut pacer = HilPacer::new(TICK, ANSWER_TIMEOUT);
+    check!(pacer.poll(ms(0)) == Pace::Send);
+    for now in [4, 10, 99] {
+        check!(pacer.poll(ms(now)) == Pace::Wait, "{now} ms");
+    }
+}
+
+#[test]
+fn a_late_host_sends_on_the_answer_without_bursting_to_catch_up() {
+    let mut pacer = HilPacer::new(TICK, ANSWER_TIMEOUT);
+    check!(pacer.poll(ms(0)) == Pace::Send);
+    // A slow simulator: the answer comes 20 ms later.
+    pacer.answered();
+    check!(pacer.poll(ms(20)) == Pace::Send);
+    pacer.answered();
+    // Due one period after that send, not at the four periods it fell behind.
+    check!(pacer.poll(ms(21)) == Pace::Wait);
+    check!(pacer.poll(ms(24)) == Pace::Send);
+}
+
+#[test]
+fn the_pacer_resends_a_new_frame_after_the_answer_timeout() {
+    let mut pacer = HilPacer::new(TICK, ANSWER_TIMEOUT);
+    check!(pacer.poll(ms(0)) == Pace::Send);
+    check!(pacer.poll(ms(99)) == Pace::Wait);
+    check!(pacer.poll(ms(100)) == Pace::Resend);
+    // The resent frame waits its own timeout.
+    check!(pacer.poll(ms(150)) == Pace::Wait);
+    check!(pacer.poll(ms(200)) == Pace::Resend);
+    pacer.answered();
+    check!(pacer.poll(ms(204)) == Pace::Send);
+    check!(pacer.sent() == 4);
+    check!(pacer.resends() == 2);
+}
+
+#[test]
+fn the_pacer_takes_a_clock_that_steps_back_as_no_time_passed() {
+    let mut pacer = HilPacer::new(TICK, ANSWER_TIMEOUT);
+    check!(pacer.poll(ms(50)) == Pace::Send);
+    check!(pacer.poll(ms(10)) == Pace::Wait);
+}
+
+#[test]
+fn a_send_a_little_late_keeps_the_grid() {
+    let mut pacer = HilPacer::new(TICK, ANSWER_TIMEOUT);
+    check!(pacer.poll(ms(0)) == Pace::Send);
+    pacer.answered();
+    // Due at 4 ms, sent at 6: the next is still due at 8, not 10.
+    check!(pacer.poll(ms(6)) == Pace::Send);
+    pacer.answered();
+    check!(pacer.poll(ms(8)) == Pace::Send);
+}

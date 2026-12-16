@@ -275,3 +275,115 @@ impl<V: Vehicle> HilPlant<V> {
         &self.truth
     }
 }
+
+/// When a HIL host sends its next frame: as soon as the board answered the last one, but no
+/// sooner than one `period` after the last send (the board's real loop rate, kept when the
+/// simulator keeps up); and when no answer came within `answer_timeout`, a new frame anyway
+/// (read anew: [`HilPlant`] never resends one).
+///
+/// Times are the host's own clock since it started. Sends keep a grid of `period`s; a host more
+/// than a period behind it (a slow simulator) sends on each answer and restarts the grid from
+/// that send, rather than bursting to catch up.
+///
+/// # Examples
+///
+/// ```
+/// use core::time::Duration;
+/// use lapwing_link::hil::{HilPacer, Pace};
+///
+/// let ms = Duration::from_millis;
+/// let mut pacer = HilPacer::new(ms(4), ms(100));
+/// assert_eq!(pacer.poll(ms(0)), Pace::Send); // the first frame
+/// assert_eq!(pacer.poll(ms(1)), Pace::Wait); // its answer hasn't come
+/// pacer.answered();
+/// assert_eq!(pacer.poll(ms(2)), Pace::Wait); // answered, but 4 ms haven't passed
+/// assert_eq!(pacer.poll(ms(4)), Pace::Send);
+/// assert_eq!(pacer.poll(ms(104)), Pace::Resend); // no answer in 100 ms
+/// ```
+#[derive(Debug, Clone)]
+pub struct HilPacer {
+    period: Duration,
+    answer_timeout: Duration,
+    /// The earliest the next frame may go.
+    next_due: Duration,
+    /// When the last frame went, and whether its answer is still awaited; `None` before the
+    /// first.
+    last_sent: Option<Duration>,
+    awaiting: bool,
+    sent: u32,
+    resends: u32,
+}
+
+/// What a HIL host does now: [`HilPacer::poll`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    /// Nothing yet: the answer hasn't come, or the period hasn't passed.
+    Wait,
+    /// Read and send the next frame.
+    Send,
+    /// No answer within the timeout: read and send a new frame anyway.
+    Resend,
+}
+
+impl HilPacer {
+    /// Sends at most once per `period`, and again after `answer_timeout` without an answer.
+    pub fn new(period: Duration, answer_timeout: Duration) -> Self {
+        Self {
+            period,
+            answer_timeout,
+            next_due: Duration::ZERO,
+            last_sent: None,
+            awaiting: false,
+            sent: 0,
+            resends: 0,
+        }
+    }
+
+    /// Whether to send a frame at `now`; [`Pace::Send`] and [`Pace::Resend`] count it sent.
+    pub fn poll(&mut self, now: Duration) -> Pace {
+        let pace = match self.last_sent {
+            None => Pace::Send,
+            Some(sent) if self.awaiting => {
+                if now.saturating_sub(sent) >= self.answer_timeout {
+                    Pace::Resend
+                } else {
+                    Pace::Wait
+                }
+            }
+            Some(_) if now >= self.next_due => Pace::Send,
+            Some(_) => Pace::Wait,
+        };
+        if pace != Pace::Wait {
+            // On pace, the cadence holds (a send a little late still leaves the next due on
+            // the grid); more than a period behind, the grid restarts from this send.
+            let on_grid = self.next_due.saturating_add(self.period);
+            self.next_due = if now > on_grid {
+                now.saturating_add(self.period)
+            } else {
+                on_grid
+            };
+            self.last_sent = Some(now);
+            self.awaiting = true;
+            self.sent = self.sent.saturating_add(1);
+            if pace == Pace::Resend {
+                self.resends = self.resends.saturating_add(1);
+            }
+        }
+        pace
+    }
+
+    /// The board answered the last frame sent ([`HilPlant::actuate`] returned `true`).
+    pub fn answered(&mut self) {
+        self.awaiting = false;
+    }
+
+    /// Frames sent, resends included.
+    pub fn sent(&self) -> u32 {
+        self.sent
+    }
+
+    /// Frames sent because the last one's answer didn't come in time.
+    pub fn resends(&self) -> u32 {
+        self.resends
+    }
+}
