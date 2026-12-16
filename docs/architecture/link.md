@@ -210,7 +210,7 @@ controller, not the companion, decides what happens. `FailsafeCommander<P, F>` (
 ```mermaid
 stateDiagram-v2
     [*] --> Fallback: first tick
-    Primary --> Fallback: stale for timeout_s
+    Primary --> Fallback: stale for timeout_s (rate_stream_timeout_s on body rates)
     Fallback --> Primary: fresh for recover_after_s, fallback releases; waypoint or disarmed
     Fallback --> AwaitingSticks: same, but armed on sticks
     AwaitingSticks --> Primary: an axis moves takeover_stick_delta
@@ -226,7 +226,24 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   waypoint, but only commands while it flies sticks, so a joystick stream that stops falls back
   even though the link still heartbeats.
 * **Falls back** when the primary has gone `timeout_s` without a message, or was never heard: it
-  starts in the fallback. The `Fallback` is engaged once per switch with the current state and
+  starts in the fallback.
+* **Body-rate streams fall back sooner**, after `rate_stream_timeout_s` (0.2 s): an
+  `AbsoluteRate` stream that stops keeps turning the vehicle at its last rates until the
+  fallback flies, where a stopped attitude stream holds an attitude and a waypoint a position.
+  On the sim's quad, a 720°/s roll stream cut mid-roll turns 704° before a 1 s timeout hands
+  over, 132° before 0.2 s (`lapwing-sim` `tests/failsafe.rs`, #779). PX4 and ArduPilot both fly
+  the last rates until one timeout for every offboard input (PX4's `COM_OF_LOSS_T`, 1 s,
+  checked in `OffboardChecks::checkAndReport`; ArduPilot Copter's `GUID_TIMEOUT`, 3 s, in
+  `ModeGuided::angle_control_run`, which then levels). Rejected: zeroing the rates in the gap
+  (it stops the vehicle wherever it is, inverted included, and hover thrust then drives it
+  down: 49 m lost on the sim against 11 m) and leveling with the last thrust in the gap (no
+  altitude loop: 26 m). Rate sticks keep `timeout_s`: they are capped at the stabilizer's
+  full-scale rates, and a ground station's joystick stream is slower and less regular than an
+  offboard app's.
+* **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
+  `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`). `FailsafeCommander` serves them through
+  `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists them after
+  its guidance's and stabilizer's. The `Fallback` is engaged once per switch with the current state and
   the last command flown; `HoldCommander` latches that position and arm state, or, if that
   command was an armed land, finishes the land at the same position (as PX4 does). It latches the
   altitude apart from the horizontal position, so a vehicle without one holds its height and

@@ -143,6 +143,18 @@ impl Commander for ConstantCommander {
     }
 }
 
+/// A link that is always fresh: a [`FailsafeCommander`](crate::commanders::FailsafeCommander)
+/// over it flies its command once recovered. It ignores arm and regime syncs.
+impl crate::commanders::LinkedCommander for ConstantCommander {
+    fn since_update_s(&self) -> Option<f32> {
+        Some(0.0)
+    }
+
+    fn sync_arm(&mut self, _armed: bool) {}
+
+    fn sync_regime(&mut self, _regime: crate::FlightRegime) {}
+}
+
 /// An owned copy of one [`TelemetryRecord`]; fields mean what they do there.
 #[derive(Debug, Clone)]
 #[allow(missing_docs)]

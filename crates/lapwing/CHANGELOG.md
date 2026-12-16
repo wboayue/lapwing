@@ -19,9 +19,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record carries which parts of the state its estimator trusts, `None` for a source with no
   estimator. `Fused`, `ComposedVehicle` and `Sensed` report it (`Sensed`: its estimator's own
   health, flown on the estimate or the truth); a wrapping source forwards it.
+- `FailsafeConfig::rate_stream_timeout_s` (`DEFAULT_RATE_STREAM_TIMEOUT_S`, 0.2 s) and
+  `DEFAULT_FAILSAFE_TIMEOUT_S` (#779).
+- Link failsafe params (#779): `FailsafeCommander` is `Configurable` and serves its config as
+  `FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`, `FS_STICK_DELTA`, `FS_TD_SPD`, and
+  `FS_TD_HOLD`, with `ParamMetadata` (`param-metadata`). `Commander::params` and
+  `Commander::params_mut` (default: none) expose a commander's params; `EstimatorFailsafe` and
+  `AutotuneHold` forward them, and `FlightLoop` serves them after its guidance's and
+  stabilizer's.
+- `testing::ConstantCommander` is a `LinkedCommander`, always fresh (#779).
 
 ### Changed
 
+- **Breaking (behavior):** a `FailsafeCommander` whose primary flies absolute body rates
+  (`ControlInput::AbsoluteRate`) falls back after `rate_stream_timeout_s` (0.2 s) without a
+  command, not `timeout_s` (1 s), so a stopped rate stream turns the vehicle 132° on the sim
+  rather than 704° (#779). A rate stream slower than 5 Hz now drops into the fallback.
+- **Breaking:** `FailsafeConfig` has a new field, `rate_stream_timeout_s` (#779): a struct
+  literal building one adds it.
 - **Breaking:** `TelemetryRecord` and `testing::RecordedTick` have a new field,
   `estimator_health` (#883): a struct literal building one adds it.
 - **Breaking (behavior):** `FusionNav` fuses GNSS at the ARK SAM GPS's (u-blox M10) measured

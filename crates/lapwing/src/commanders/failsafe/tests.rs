@@ -91,9 +91,10 @@ impl Fallback for Recorder {
     }
 }
 
-/// A 0.5 s timeout and 0.3 s recovery.
+/// A 0.5 s timeout (0.2 s for a rate stream) and 0.3 s recovery.
 const CONFIG: FailsafeConfig = FailsafeConfig {
     timeout_s: 0.5,
+    rate_stream_timeout_s: 0.2,
     recover_after_s: 0.3,
     takeover_stick_delta: 0.1,
     touchdown: TouchdownConfig {
@@ -327,6 +328,55 @@ fn rejects_invalid_config() {
                 ..FailsafeConfig::default()
             },
             false,
+        ),
+        (
+            FailsafeConfig {
+                timeout_s: f32::INFINITY,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                rate_stream_timeout_s: 0.0,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                rate_stream_timeout_s: -1.0,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                rate_stream_timeout_s: f32::NAN,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                rate_stream_timeout_s: f32::INFINITY,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                rate_stream_timeout_s: f32::MIN_POSITIVE,
+                ..FailsafeConfig::default()
+            },
+            true,
+        ),
+        (
+            FailsafeConfig {
+                rate_stream_timeout_s: 2.0,
+                ..FailsafeConfig::default()
+            },
+            true,
         ),
         (
             FailsafeConfig {
@@ -1016,5 +1066,180 @@ fn the_hold_finishes_a_land_the_link_dropped() {
             link.synced.get() == Some(false),
             "{scenario}: the primary synced"
         );
+    }
+}
+
+fn absolute_rate() -> ControlInput {
+    ControlInput::AbsoluteRate(crate::AbsoluteRateCommand {
+        roll_radps: 12.0,
+        thrust: 0.5,
+        ..Default::default()
+    })
+}
+
+/// A failsafe per `config` whose link armed the vehicle and flies `input`, fresh.
+fn flying(
+    config: FailsafeConfig,
+    input: ControlInput,
+) -> (FailsafeCommander<Link, Recorder>, Rc<LinkScript>) {
+    let (mut commander, link, _) = failsafe_with(config);
+    for _ in 0..5 {
+        step(&mut commander, &link, Some(0.0), Some(true), Some(input));
+    }
+    assert!(commander.failsafe() == Some(FailsafeState::Primary));
+    (commander, link)
+}
+
+/// A body-rate stream keeps turning the vehicle until the fallback flies, so it goes stale at
+/// `rate_stream_timeout_s` (0.2 s); every other input keeps `timeout_s` (0.5 s).
+#[test]
+fn a_body_rate_stream_goes_stale_sooner_than_other_inputs() {
+    use FailsafeState::{Fallback as F, Primary as P};
+    let rate_sticks = ControlInput::Rate(RateCommand {
+        throttle: 0.5,
+        roll_rate: 1.0,
+        ..Default::default()
+    });
+    let absolute_attitude = ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
+        thrust: 0.5,
+        ..Default::default()
+    });
+    // (case, input, seconds since the last message, who flies)
+    let cases = [
+        ("body rates, fresh", absolute_rate(), 0.15, P),
+        (
+            "body rates, past the rate timeout",
+            absolute_rate(),
+            0.25,
+            F,
+        ),
+        ("body rates, past the timeout", absolute_rate(), 0.55, F),
+        (
+            "absolute attitude, past the rate timeout",
+            absolute_attitude,
+            0.25,
+            P,
+        ),
+        (
+            "absolute attitude, past the timeout",
+            absolute_attitude,
+            0.55,
+            F,
+        ),
+        ("rate sticks, past the rate timeout", rate_sticks, 0.25, P),
+        ("rate sticks, past the timeout", rate_sticks, 0.55, F),
+        ("waypoint, past the rate timeout", hover_at(5.0), 0.25, P),
+        ("land, past the rate timeout", land(), 0.25, P),
+    ];
+    for (case, input, since_s, state) in cases {
+        let (mut commander, link) = flying(CONFIG, input);
+        let command = step(&mut commander, &link, Some(since_s), None, None);
+        check!(commander.failsafe() == Some(state), "{case}");
+        check!(command.arm, "{case}: armed either way");
+    }
+}
+
+/// A rate-stream timeout above `timeout_s` acts as `timeout_s`: a rate stream never outlasts
+/// the other inputs.
+#[test]
+fn the_rate_stream_timeout_never_outlasts_the_timeout() {
+    use FailsafeState::{Fallback as F, Primary as P};
+    let config = FailsafeConfig {
+        rate_stream_timeout_s: 0.8,
+        ..CONFIG
+    };
+    // (seconds since the last message, who flies)
+    for (since_s, state) in [(0.45, P), (0.55, F)] {
+        let (mut commander, link) = flying(config, absolute_rate());
+        step(&mut commander, &link, Some(since_s), None, None);
+        check!(commander.failsafe() == Some(state), "{since_s} s");
+    }
+}
+
+/// `set_config` takes a valid config from the next tick and keeps the current one on an
+/// invalid one.
+#[test]
+fn set_config_applies_from_the_next_tick_and_rejects_an_invalid_one() {
+    let (mut commander, link) = flying(CONFIG, absolute_rate());
+    let invalid = FailsafeConfig {
+        rate_stream_timeout_s: 0.0,
+        ..CONFIG
+    };
+    assert!(commander.set_config(invalid).is_err());
+    check!(*commander.config() == CONFIG);
+
+    let longer = FailsafeConfig {
+        rate_stream_timeout_s: 0.3,
+        ..CONFIG
+    };
+    assert!(commander.set_config(longer).is_ok());
+    check!(*commander.config() == longer);
+    step(&mut commander, &link, Some(0.25), None, None);
+    check!(commander.failsafe() == Some(FailsafeState::Primary));
+}
+
+/// The config is served as `FS_` params, in its own units, validated on write.
+#[test]
+fn serves_its_config_as_params() {
+    let (mut commander, _, _) = failsafe();
+    // (name, value read from CONFIG)
+    let reads = [
+        ("FS_TIMEOUT", 0.5),
+        ("FS_RATE_TIMEOUT", 0.2),
+        ("FS_RECOVER", 0.3),
+        ("FS_STICK_DELTA", 0.1),
+        ("FS_TD_SPD", DEFAULT_STOPPED_MPS),
+        ("FS_TD_HOLD", DEFAULT_TOUCHDOWN_HOLD_S),
+    ];
+    let params = commander.params().expect("has params");
+    check!(params.param_count() == reads.len());
+    for (name, value) in reads {
+        check!(params.param(name) == Some(value), "{name}");
+    }
+
+    let params = commander.params_mut().expect("has params");
+    check!(params.set_param("FS_RATE_TIMEOUT", 0.3).is_ok());
+    check!(params.set_param("FS_RATE_TIMEOUT", 0.0).is_err());
+    check!(params.set_param("FS_TD_SPD", 0.5).is_err());
+    check!(commander.config().rate_stream_timeout_s == 0.3);
+    check!(commander.config().touchdown.stopped_mps == DEFAULT_STOPPED_MPS);
+}
+
+/// A touchdown config written mid-land restarts touchdown detection: the land must descend
+/// again before it reads as down. Any other change keeps it.
+#[test]
+fn a_new_touchdown_config_restarts_touchdown_detection() {
+    // (case, config written after the descent, disarmed after the hold)
+    let cases = [
+        (
+            "timeout changed",
+            FailsafeConfig {
+                timeout_s: 0.6,
+                ..CONFIG
+            },
+            true,
+        ),
+        (
+            "touchdown changed",
+            FailsafeConfig {
+                touchdown: TouchdownConfig {
+                    hold_s: 0.45,
+                    ..CONFIG.touchdown
+                },
+                ..CONFIG
+            },
+            false,
+        ),
+    ];
+    for (case, config, disarmed) in cases {
+        let (mut commander, link) = flying(CONFIG, land());
+        link.since_s.set(Some(0.0));
+        commander.next_command(DT, &sinking(-0.7));
+        assert!(commander.set_config(config).is_ok());
+        let mut command = Command::default();
+        for _ in 0..12 {
+            command = commander.next_command(DT, &sinking(0.0));
+        }
+        check!(command.arm != disarmed, "{case}");
     }
 }
