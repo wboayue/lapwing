@@ -24,7 +24,9 @@
 //!   does. NaN without an estimated position (the reference filter, or a recording without the
 //!   columns).
 //! - **Health:** each `est_*_ok` flag's share of the airborne rows, and in brackets how many
-//!   times it switched over the whole run.
+//!   times it switched over the whole run. A flag that reads NaN (not recorded: a
+//!   hardware-in-the-loop host doesn't know the board's health) is left out of both, so a
+//!   column that's all NaN reads NaN with no switches.
 //!
 //! An error cell that reads NaN (an estimate not yet made) is skipped.
 //!
@@ -204,6 +206,31 @@ struct HealthStats {
     switches: usize,
 }
 
+impl HealthStats {
+    /// Column `flag`'s figures, its NaN rows (not recorded) skipped: share NaN without any
+    /// airborne row recorded.
+    fn of(rows: &[Vec<f32>], airborne: &[&Vec<f32>], flag: usize) -> Self {
+        let recorded = |row: &Vec<f32>| !row[flag].is_nan();
+        let airborne_recorded = airborne.iter().filter(|row| recorded(row)).count();
+        let trusted = airborne.iter().filter(|row| row[flag] == 1.0).count();
+        let airborne_share = if airborne_recorded == 0 {
+            f32::NAN
+        } else {
+            trusted as f32 / airborne_recorded as f32
+        };
+        let values: Vec<f32> = rows
+            .iter()
+            .filter(|row| recorded(row))
+            .map(|row| row[flag])
+            .collect();
+        let switches = values.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        Self {
+            airborne_share,
+            switches,
+        }
+    }
+}
+
 impl EstimatorStats {
     fn from_recording(recording: &Recording) -> Result<Self, StatsError> {
         let columns = Columns::of(recording)?;
@@ -230,14 +257,9 @@ impl EstimatorStats {
             horizontal_m: columns.horizontal.map_or(ErrorStats::NONE, |horizontal| {
                 horizontal_error_stats(rows, &airborne, horizontal)
             }),
-            health: columns.health.map(|flag| HealthStats {
-                airborne_share: airborne.iter().filter(|row| row[flag] == 1.0).count() as f32
-                    / airborne.len() as f32,
-                switches: rows
-                    .windows(2)
-                    .filter(|pair| pair[0][flag] != pair[1][flag])
-                    .count(),
-            }),
+            health: columns
+                .health
+                .map(|flag| HealthStats::of(rows, &airborne, flag)),
         })
     }
 }

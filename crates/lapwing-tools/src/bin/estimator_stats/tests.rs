@@ -346,6 +346,33 @@ fn reports_each_health_flags_share_and_switches() {
     );
 }
 
+/// A flag not recorded (NaN, as a hardware-in-the-loop host writes the board's health) counts
+/// neither toward the share nor as a switch: all NaN reads NaN, a few NaN rows are skipped.
+#[test]
+fn skips_health_flags_not_recorded() {
+    // Tilt: NaN throughout. Heading: trusted, NaN, trusted, untrusted: two of its three
+    // recorded rows trusted, and one switch.
+    let flags = [["NaN", "1"], ["NaN", "NaN"], ["NaN", "1"], ["NaN", "0"]];
+    let rows: String = flags
+        .iter()
+        .enumerate()
+        .map(|(i, [tilt, heading])| {
+            format!(
+                "\n{},1,0,10,0,0,10,0,0,{tilt},{heading},1,0,0,0,NaN,NaN",
+                i as f32 * TICK_S
+            )
+        })
+        .collect();
+    // Starting on the ground, which sets the airborne floor.
+    let ground = "\n-0.1,0,0,0,0,0,0,0,0,NaN,NaN,1,0,0,0,NaN,NaN";
+    let recording = Recording::parse(&format!("{HEADER}{ground}{rows}")).expect("a recording");
+    let stats = EstimatorStats::from_recording(&recording).expect("figures");
+    check!(stats.health[0].airborne_share.is_nan());
+    check!(stats.health[0].switches == 0);
+    assert_relative_eq!(stats.health[1].airborne_share, 2.0 / 3.0);
+    check!(stats.health[1].switches == 1);
+}
+
 /// The fewest rows in a whole second that holds an airborne row; the cut-short last second and
 /// seconds spent on the ground don't count.
 #[test]
