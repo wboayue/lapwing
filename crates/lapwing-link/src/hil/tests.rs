@@ -124,10 +124,12 @@ fn frames_past_the_queue_are_dropped_and_counted() {
     }
     let stats = poller.poll(&mut params()).expect("loopback receives");
     check!(stats.dropped == 1);
+    // Bounded: a `sample` that never drains would otherwise collect forever.
     let flown: Vec<_> = core::iter::from_fn(|| {
         sensors.pending_dt()?;
         Some(sensors.sample(TICK))
     })
+    .take(SENSOR_QUEUE)
     .collect();
     check!(flown == (1..=held).map(|seq| frame(seq).frame).collect::<Vec<_>>());
 }
