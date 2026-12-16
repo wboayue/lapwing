@@ -4,6 +4,9 @@
 //! estimator health with [`EstimationColumns`], which adds them to a recorder's columns
 //! ([`crate::recorder`]). A [`TelemetryRecord`] holds only the state flown on.
 //!
+//! [`EstimationFeed`] fills the same columns from outside a vehicle: a host that gets the
+//! estimate elsewhere, such as a board flying over a hardware-in-the-loop link.
+//!
 //! [`EstimatorChoice`] is either core estimator, so one pipeline type runs the one a command
 //! line picks.
 //!
@@ -85,7 +88,7 @@ impl<V: StateSource, E: Estimator> StateSource for RecordedSensed<V, E> {
         *self.latest.lock() = Tick {
             truth: self.sensed.truth().clone(),
             estimate: self.sensed.estimate().clone(),
-            health: self.sensed.estimator().health(),
+            health: Some(self.sensed.estimator().health()),
         };
         state
     }
@@ -164,7 +167,60 @@ impl Estimator for EstimatorChoice {
 struct Tick {
     truth: VehicleState,
     estimate: VehicleState,
-    health: EstimatorHealth,
+    /// `None` where the host doesn't know it ([`EstimationFeed`]).
+    health: Option<EstimatorHealth>,
+}
+
+/// Feeds [`EstimationColumns`] each tick's true state and estimate from outside a vehicle: a
+/// hardware-in-the-loop host gets the estimate from the board's telemetry and the truth from its
+/// simulator, then publishes the board's record to the columns.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing::VehicleState;
+/// use lapwing_sitl::estimation::EstimationFeed;
+/// use lapwing_sitl::recorder::{CopterColumns, CsvRecorder};
+///
+/// let feed = EstimationFeed::new();
+/// let recorder = CsvRecorder::create(None::<&str>, feed.columns(CopterColumns));
+/// // Before each record is published: its truth and estimate, the health unknown.
+/// feed.set(&VehicleState::default(), &VehicleState::default(), None);
+/// # assert!(recorder.is_ok());
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct EstimationFeed {
+    latest: Latest,
+}
+
+impl EstimationFeed {
+    /// A feed with nothing set: the columns read the default states.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `columns`, followed by the [`EstimationColumns`] this feeds.
+    pub fn columns<C: Columns>(&self, columns: C) -> EstimationColumns<C> {
+        EstimationColumns {
+            columns,
+            latest: self.latest.clone(),
+        }
+    }
+
+    /// The tick about to be recorded: its true state, the estimate, and the estimator's health,
+    /// `None` to record NaN.
+    pub fn set(
+        &self,
+        truth: &VehicleState,
+        estimate: &VehicleState,
+        health: Option<EstimatorHealth>,
+    ) {
+        *self.latest.lock() = Tick {
+            truth: truth.clone(),
+            estimate: estimate.clone(),
+            health,
+        };
+    }
 }
 
 /// The last tick, shared between the vehicle and its columns. Both run on the flight loop's
@@ -191,7 +247,8 @@ impl Latest {
 /// (the reference filter, or a lost fix). `tilt_error_deg` is the
 /// angle between the two states' down axes; unlike a difference of Euler angles it holds at any
 /// attitude. `est_tilt_ok`, `est_heading_ok`, `est_vertical_ok`, and `est_horizontal_ok` are the
-/// estimator's health, 1 for trusted. `descend_cut` is 1 while the command flown is a descend
+/// estimator's health, 1 for trusted, NaN where the host doesn't know it ([`EstimationFeed`]
+/// without one). `descend_cut` is 1 while the command flown is a descend
 /// cutting the thrust ([`DescendCommand::cut_thrust`](lapwing::DescendCommand::cut_thrust)),
 /// for reading its touchdown. What the estimator hasn't measured reads NaN.
 #[derive(Debug, Clone)]
@@ -215,21 +272,23 @@ impl<C: Columns> Columns for EstimationColumns<C> {
         write_horizontal(out, truth)?;
         write_state(out, estimate)?;
         write_horizontal(out, estimate)?;
-        let health = tick.health;
         let descend_cut = matches!(
             record.command.input,
             ControlInput::Descend(command) if command.cut_thrust
         );
-        write!(
-            out,
-            ",{:.3},{},{},{},{},{}",
-            tilt_error_deg(truth, estimate),
-            u8::from(health.tilt),
-            u8::from(health.heading),
-            u8::from(health.vertical),
-            u8::from(health.horizontal),
-            u8::from(descend_cut),
-        )
+        write!(out, ",{:.3}", tilt_error_deg(truth, estimate))?;
+        match tick.health {
+            Some(health) => write!(
+                out,
+                ",{},{},{},{}",
+                u8::from(health.tilt),
+                u8::from(health.heading),
+                u8::from(health.vertical),
+                u8::from(health.horizontal),
+            )?,
+            None => write!(out, ",NaN,NaN,NaN,NaN")?,
+        }
+        write!(out, ",{}", u8::from(descend_cut))
     }
 }
 

@@ -142,6 +142,67 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
 }
 
 #[test]
+fn a_feed_records_the_states_it_was_given_and_nan_for_unknown_health() {
+    let feed = EstimationFeed::new();
+    let mut recorder =
+        CsvRecorder::new(Some(Vec::new()), feed.columns(Altitude)).expect("header written");
+    let truth = state([10.0, 5.0, 40.0], 7.0, 5.0);
+    let estimate = state([13.0, 5.0, 60.0], 1.0, 6.0);
+    let rows = [
+        (None, ["NaN", "NaN", "NaN", "NaN"]),
+        (
+            Some(EstimatorHealth {
+                tilt: true,
+                horizontal: true,
+                ..Default::default()
+            }),
+            ["1", "0", "0", "1"],
+        ),
+    ];
+    for (health, _) in &rows {
+        feed.set(&truth, &estimate, *health);
+        let tick = RecordedTick {
+            tick: 0,
+            time: Duration::ZERO,
+            landed: None,
+            dt: Duration::from_millis(4),
+            elapsed: Duration::from_millis(4),
+            armed: false,
+            command: Command::default(),
+            setpoint: Setpoint::Rate(RateSetpoint::default()),
+            state: estimate.clone(),
+            control: ControlOutput::default(),
+            actuators: ActuatorCommand::default(),
+            saturation: Saturation::default(),
+            failsafe: None,
+            flight_mode: FlightModeReport::default(),
+            wind: None,
+        };
+        recorder.publish(&tick.as_record());
+    }
+
+    let csv = String::from_utf8(recorder.into_writer().expect("a writer")).expect("UTF-8");
+    let mut lines = csv.lines().map(|line| line.split(',').collect::<Vec<_>>());
+    let header = lines.next().expect("header");
+    let column = |name| header.iter().position(|h| *h == name).expect(name);
+    for (row, (_, health)) in lines.zip(rows) {
+        check!(header.len() == row.len());
+        check!(row[column("true_altitude")] == "5.000");
+        check!(row[column("est_altitude")] == "6.000");
+        check!(row[column("tilt_error_deg")] == "2.989");
+        let flags = [
+            "est_tilt_ok",
+            "est_heading_ok",
+            "est_vertical_ok",
+            "est_horizontal_ok",
+        ];
+        for (flag, expected) in flags.into_iter().zip(health) {
+            check!(row[column(flag)] == expected, "{flag}");
+        }
+    }
+}
+
+#[test]
 fn tilt_error_ignores_the_heading() {
     let error_deg = tilt_error_deg(
         &state([20.0, 0.0, 0.0], 0.0, 0.0),
