@@ -257,3 +257,48 @@ fn the_plant_numbers_frames_through_wraparound() {
         ..Default::default()
     }));
 }
+
+#[test]
+fn a_frame_dt_is_held_to_a_step_the_loop_can_take() {
+    let rows = [
+        ("zero, a prime frame", Duration::ZERO, MIN_STEP_DT),
+        ("under the floor", Duration::from_micros(500), MIN_STEP_DT),
+        ("the floor", MIN_STEP_DT, MIN_STEP_DT),
+        ("a tick", TICK, TICK),
+        ("the ceiling", MAX_STEP_DT, MAX_STEP_DT),
+        ("a second", Duration::from_secs(1), MAX_STEP_DT),
+        ("the longest a Duration holds", Duration::MAX, MAX_STEP_DT),
+    ];
+    for (name, dt, stepped) in rows {
+        let mut hil = HilLink::new();
+        let (mut to_sensors, frames) = hil.frames.split();
+        let sensors = LinkSensors {
+            frames,
+            flown_seq: &hil.flown_seq,
+        };
+        check!(to_sensors.enqueue(HilSensors { dt, ..frame(1) }).is_ok());
+        check!(sensors.pending_dt() == Some(stepped), "{name}");
+    }
+}
+
+#[test]
+fn a_resend_is_a_new_frame_and_the_late_answer_to_the_old_one_is_ignored() {
+    let mut plant = HilPlant::new(NullVehicle::new(), SensorModel::default());
+    let mut answer = HilActuators::default();
+    answer.actuators.motors[0] = 0.4;
+
+    let sent = plant.read(TICK);
+    // No answer in time: the host reads again rather than sending `sent` again.
+    let resent = plant.read(TICK);
+    check!(resent.seq == sent.seq + 1);
+    check!(!plant.actuate(&HilActuators {
+        seq: sent.seq,
+        ..answer
+    }));
+    check!(plant.vehicle().actuations() == 0);
+    check!(plant.actuate(&HilActuators {
+        seq: resent.seq,
+        ..answer
+    }));
+    check!(plant.vehicle().actuations() == 1);
+}

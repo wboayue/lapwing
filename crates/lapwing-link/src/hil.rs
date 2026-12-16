@@ -152,7 +152,18 @@ impl Default for HilLink {
     }
 }
 
-/// The board's [`Sensors`] under HIL: the host's frames, one per tick, oldest first.
+/// Shortest step the board takes on a frame: a zero step panics guidance and the stabilizer on
+/// an armed tick, so a frame with less (a host's prime frame, a broken host) is flown on this.
+/// Under any loop rate HIL runs at.
+pub const MIN_STEP_DT: Duration = Duration::from_millis(1);
+
+/// Longest step the board takes on a frame: a step this long already winds every integrator by
+/// 25 ticks' worth; more is a broken host. The SITL runner resyncs past the same 100 ms.
+pub const MAX_STEP_DT: Duration = Duration::from_millis(100);
+
+/// The board's [`Sensors`] under HIL: the host's frames, one per tick, oldest first. Each frame
+/// waiting is flown once, as sent: a host resends after a lost answer by reading a new frame
+/// ([`HilPlant::read`]), never by sending a frame again, which would fly it twice.
 pub struct LinkSensors<'a> {
     frames: Consumer<'a, HilSensors>,
     flown_seq: &'a AtomicU32,
@@ -160,9 +171,12 @@ pub struct LinkSensors<'a> {
 
 impl LinkSensors<'_> {
     /// The `dt` of the next frame, if one is waiting: the board steps on it, and doesn't step
-    /// without one.
+    /// without one. Held within [`MIN_STEP_DT`] and [`MAX_STEP_DT`], so no frame's `dt` can
+    /// stop the loop or wind it up.
     pub fn pending_dt(&self) -> Option<Duration> {
-        self.frames.peek().map(|sensors| sensors.dt)
+        self.frames
+            .peek()
+            .map(|sensors| sensors.dt.clamp(MIN_STEP_DT, MAX_STEP_DT))
     }
 }
 
@@ -183,6 +197,11 @@ impl Sensors for LinkSensors<'_> {
 /// The host's side of HIL: a simulated [`Vehicle`] read through a [`SensorModel`], in the same
 /// order as [`Sensed`](lapwing::Sensed): the board's answer is actuated, then the vehicle is
 /// read `dt` later into the next frame.
+///
+/// A host that hears no answer (a frame or its answer lost, the board restarting) sends a new
+/// [`read`](Self::read), never the same frame again: the new frame has the next `seq`, so the
+/// board flies each frame once, and a late answer to the old frame no longer matches and is
+/// ignored.
 ///
 /// # Examples
 ///
@@ -236,7 +255,7 @@ impl<V: Vehicle> HilPlant<V> {
     }
 
     /// Applies the board's answer if it answers the last frame read; `false`, applying nothing,
-    /// if it answers an older one (late, after the host resent).
+    /// if it answers an older one (late, after the host read a new frame).
     pub fn actuate(&mut self, answer: &HilActuators) -> bool {
         if answer.seq != self.seq {
             return false;

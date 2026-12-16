@@ -172,7 +172,10 @@ which the host applies to the simulator. Sensor-level, as PX4's `HIL_SENSOR` and
   RealFlight answers at about 205 Hz at best and 60–120 Hz in its display-paced dips
   ([finding](../findings/realflight-physics-follows-the-wall.md), #438), so a 250 Hz board would
   tick without readings a fifth of the time or more, and the estimator would show faults HIL
-  made. The tick's cost on the chip is measured either way.
+  made. The tick's cost on the chip is measured either way. A host that hears no answer reads
+  and sends a new frame, never the same one again, so the board flies each frame once and the
+  late answer to the old one is ignored. The board holds a frame's `dt` within 1–100 ms
+  (`MIN_STEP_DT`, `MAX_STEP_DT`): a zero step would panic an armed loop (the input policy).
 * **The answer rides the publisher.** `LinkPublisher` sends the tick's `record.actuators` first,
   before the rest of the tick's telemetry, so no actuator type or queue is added to the board.
 * **Same messages in every build.** Both ends must agree on the enums, so a board built without
