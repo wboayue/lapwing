@@ -11,6 +11,7 @@ use crate::commanders::{
 };
 use crate::controllers::{InvalidConfig, check_limit};
 use crate::estimation::EstimatorHealth;
+use crate::params::Params;
 use crate::{
     Command, Commander, ControlInput, DescendCommand, FailsafeState, LandCommand, Vec2,
     VehicleState,
@@ -485,6 +486,14 @@ impl<C: Commander> Commander for EstimatorFailsafe<C> {
 
     fn failsafe(&self) -> Option<FailsafeState> {
         self.inner.failsafe()
+    }
+
+    fn params(&self) -> Option<&dyn Params> {
+        self.inner.params()
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        self.inner.params_mut()
     }
 }
 

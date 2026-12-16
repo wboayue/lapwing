@@ -5,10 +5,11 @@
 //! [`Configurable::set_config`], which validates it (an invalid value is rejected and the
 //! config unchanged) and applies the integrator policy. Any [`Configurable`] whose config
 //! implements [`ParamTable`] gets [`Params`]; [`FlightLoop`](crate::FlightLoop) combines its
-//! guidance's and stabilizer's.
+//! guidance's and stabilizer's, then its commander's
+//! ([`Commander::params`](crate::Commander::params)).
 //!
 //! Names are uppercase ASCII of at most [`MAX_NAME_LEN`] bytes (MAVLink's `param_id`),
-//! prefixed by component (`STAB_`, `GUID_`, `PSTAB_`, `PGUID_`, `TRAN_`) and loop. Vector components end in `_X`/`_Y`/`_Z`
+//! prefixed by component (`STAB_`, `GUID_`, `PSTAB_`, `PGUID_`, `TRAN_`, `FS_`) and loop. Vector components end in `_X`/`_Y`/`_Z`
 //! (roll/pitch/yaw for angles and rates). Angles and angular rates are in degrees and deg/s,
 //! as ground stations show them, and convert to the config's radians at this boundary;
 //! everything else is in the config field's own unit.
@@ -166,6 +167,20 @@
 //! | `TRAN_FW_PIT_MAX` | `forward_pitch_max_rad` |
 //! | `TRAN_HANDOFF` | `handoff_s` |
 //! | `TRAN_ROLL_MAX` | `roll_limit_rad` |
+//!
+//! # Link failsafe ([`FailsafeConfig`](crate::commanders::FailsafeConfig))
+//!
+//! Served by a [`FailsafeCommander`](crate::commanders::FailsafeCommander) flying a
+//! [`FlightLoop`](crate::FlightLoop), after the stabilizer's.
+//!
+//! | Name | Field |
+//! |---|---|
+//! | `FS_TIMEOUT` | `timeout_s` (s) |
+//! | `FS_RATE_TIMEOUT` | `rate_stream_timeout_s` (s) |
+//! | `FS_RECOVER` | `recover_after_s` (s) |
+//! | `FS_STICK_DELTA` | `takeover_stick_delta` |
+//! | `FS_TD_SPD` | `touchdown.stopped_mps` (m/s) |
+//! | `FS_TD_HOLD` | `touchdown.hold_s` (s) |
 //!
 //! # Examples
 //!

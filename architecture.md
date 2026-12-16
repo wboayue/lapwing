@@ -229,8 +229,9 @@ Details: [`link.md`](docs/architecture/link.md); the pilot:
 
 ## Link Failsafe
 
-`FailsafeCommander` flies a fallback (a hold) when the link goes stale and hands back only after
-it has been fresh for a while; the fallback never arms the vehicle, and after a hold a stick
+`FailsafeCommander` flies a fallback (a hold) when the link goes stale, sooner for a body-rate
+stream, which keeps turning the vehicle until then, and hands back only after it has been fresh
+for a while; the fallback never arms the vehicle, and after a hold a stick
 takes over only once it moves. Details:
 [`link.md#link-failsafe`](docs/architecture/link.md#link-failsafe).
 

@@ -6,14 +6,17 @@
 //! timeout, a [`Fallback`] such as [`HoldCommander`] flies until the link has been back long
 //! enough.
 
+use crate::Configurable;
 use crate::commanders::{TouchdownConfig, TouchdownDetector};
 use crate::controllers::{InvalidConfig, check_limit, check_positive};
 use crate::math::all_finite;
+use crate::params::Params;
 use crate::{
     Command, Commander, ControlInput, ControlMode, FailsafeState, FlightRegime, LandCommand, Vec2,
     VehicleState, WaypointCommand,
 };
 
+mod params;
 #[cfg(test)]
 mod tests;
 
@@ -55,12 +58,28 @@ pub trait Fallback: Commander {
     }
 }
 
+/// [`FailsafeConfig::timeout_s`]'s default, in s: PX4's `COM_OF_LOSS_T`.
+pub const DEFAULT_FAILSAFE_TIMEOUT_S: f32 = 1.0;
+
+/// [`FailsafeConfig::rate_stream_timeout_s`]'s default, in s. A 720°/s roll stream cut on the
+/// sim's quad turns 147° before the hold takes over, against 721° on the 1 s timeout (#779);
+/// it tolerates a stream as slow as 5 Hz.
+pub const DEFAULT_RATE_STREAM_TIMEOUT_S: f32 = 0.2;
+
 /// When a [`FailsafeCommander`] falls back, and when it returns.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FailsafeConfig {
     /// The primary is stale once this many seconds pass without a message. Must be positive
-    /// and finite.
+    /// and finite. Defaults to [`DEFAULT_FAILSAFE_TIMEOUT_S`].
     pub timeout_s: f32,
+    /// In place of [`timeout_s`](Self::timeout_s) while the primary flies absolute body rates
+    /// ([`ControlInput::AbsoluteRate`]): a rate stream that stops keeps turning the vehicle at
+    /// its last rates until the fallback flies, so it goes stale sooner than inputs that hold
+    /// an attitude or a position. Lower: less rotation when a stream stops; too low, and a
+    /// slow or jittery stream drops into the fallback (a stream slower than one message per
+    /// this many seconds always does). Above `timeout_s` it acts as `timeout_s`. Must be
+    /// positive and finite. Defaults to [`DEFAULT_RATE_STREAM_TIMEOUT_S`].
+    pub rate_stream_timeout_s: f32,
     /// The primary takes over again only after it has been fresh this long without a break,
     /// so a flapping link doesn't toggle control. Must be non-negative and finite.
     pub recover_after_s: f32,
@@ -73,11 +92,12 @@ pub struct FailsafeConfig {
 }
 
 impl Default for FailsafeConfig {
-    /// Fall back after 1 s without a message; return after 1 s of messages, sticks once one axis
-    /// has moved 0.1; touchdown per [`TouchdownConfig::default`].
+    /// Fall back after 1 s without a message, 0.2 s for a rate stream; return after 1 s of
+    /// messages, sticks once one axis has moved 0.1; touchdown per [`TouchdownConfig::default`].
     fn default() -> Self {
         Self {
-            timeout_s: 1.0,
+            timeout_s: DEFAULT_FAILSAFE_TIMEOUT_S,
+            rate_stream_timeout_s: DEFAULT_RATE_STREAM_TIMEOUT_S,
             recover_after_s: 1.0,
             takeover_stick_delta: 0.1,
             touchdown: TouchdownConfig::default(),
@@ -94,6 +114,7 @@ impl FailsafeConfig {
     /// [`InvalidConfig`] naming the first field out of range.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_positive("timeout_s", self.timeout_s)?;
+        check_positive("rate_stream_timeout_s", self.rate_stream_timeout_s)?;
         check_limit("recover_after_s", self.recover_after_s)?;
         check_positive("takeover_stick_delta", self.takeover_stick_delta)?;
         self.touchdown
@@ -106,8 +127,9 @@ impl FailsafeConfig {
 ///
 /// - **Starts in the fallback**: until the primary is heard, nothing it says is trusted.
 /// - **Falls back** as soon as the primary has gone [`timeout_s`](FailsafeConfig::timeout_s)
-///   without a message, [engaging](Fallback::engage) the fallback with the current state and
-///   arm state.
+///   without a message ([`rate_stream_timeout_s`](FailsafeConfig::rate_stream_timeout_s) while
+///   it flies absolute body rates), [engaging](Fallback::engage) the fallback with the current
+///   state and arm state.
 /// - **Returns** once the primary has been fresh for
 ///   [`recover_after_s`](FailsafeConfig::recover_after_s) without a break and the fallback
 ///   [can release](Fallback::can_release). To an **armed** vehicle, sticks (an attitude or rate
@@ -134,6 +156,10 @@ impl FailsafeConfig {
 ///
 /// The primary runs every tick, flying or not, so it keeps draining its link and timing its
 /// freshness. [`failsafe`](Commander::failsafe) reports which commander flew.
+///
+/// Its config is [`Configurable`] between ticks and exposed as `FS_` params
+/// ([`Commander::params`]), so a [`FlightLoop`](crate::FlightLoop) serves them beside its
+/// guidance's and stabilizer's.
 ///
 /// # Examples
 ///
@@ -261,6 +287,18 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
         }
     }
 
+    /// How long the primary, flying `input`, may go without a message: no longer than
+    /// [`timeout_s`](FailsafeConfig::timeout_s), and shorter for absolute body rates, which keep
+    /// turning the vehicle until the fallback flies.
+    fn timeout_s(&self, input: &ControlInput) -> f32 {
+        match input {
+            ControlInput::AbsoluteRate(_) => {
+                self.config.rate_stream_timeout_s.min(self.config.timeout_s)
+            }
+            _ => self.config.timeout_s,
+        }
+    }
+
     /// Decides who flies this tick, given whether the primary is `fresh` and what it flies.
     /// Returns whether the primary took over this tick.
     fn update_state(
@@ -297,10 +335,11 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
 impl<P: LinkedCommander, F: Fallback> Commander for FailsafeCommander<P, F> {
     fn next_command(&mut self, dt: f32, current_state: &VehicleState) -> Command {
         let primary = self.primary.next_command(dt, current_state);
+        let timeout_s = self.timeout_s(&primary.input);
         let fresh = self
             .primary
             .since_update_s()
-            .is_some_and(|s| s <= self.config.timeout_s);
+            .is_some_and(|s| s <= timeout_s);
 
         let handed_over = self.update_state(fresh, dt, &primary.input, current_state);
 
@@ -328,6 +367,33 @@ impl<P: LinkedCommander, F: Fallback> Commander for FailsafeCommander<P, F> {
 
     fn failsafe(&self) -> Option<FailsafeState> {
         self.state
+    }
+
+    fn params(&self) -> Option<&dyn Params> {
+        Some(self)
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        Some(self)
+    }
+}
+
+impl<P, F> Configurable for FailsafeCommander<P, F> {
+    type Config = FailsafeConfig;
+
+    fn config(&self) -> &FailsafeConfig {
+        &self.config
+    }
+
+    /// Replaces the config if valid. A changed [`touchdown`](FailsafeConfig::touchdown) restarts
+    /// touchdown detection, so a land in progress must descend again before it reads as down.
+    fn set_config(&mut self, config: FailsafeConfig) -> Result<(), InvalidConfig> {
+        config.validate()?;
+        if config.touchdown != self.config.touchdown {
+            self.touchdown = TouchdownDetector::new(config.touchdown)?;
+        }
+        self.config = config;
+        Ok(())
     }
 }
 

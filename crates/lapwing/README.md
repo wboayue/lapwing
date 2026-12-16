@@ -31,7 +31,7 @@ let mut commander = WaypointFollower::new(PATH)?
     .with_route_end(RouteEnd::Hold);
 ```
 
-`commanders::FailsafeCommander` flies a link-fed primary (a `LinkedCommander`, which reports how long ago it last heard the link) and switches to a `Fallback` when the link goes stale, such as `HoldCommander`, which holds the position where it took over, or finishes a land the link dropped. It starts in the fallback and returns only after the link has been back for a while; a disarm is always honored, the fallback never arms, an arm requested during the fallback is dropped at the handover, sticks take back an armed vehicle only once they move, and a land disarms on touchdown, whichever commander flies it. Rules: [`docs/architecture/link.md`](https://github.com/wboayue/lapwing/blob/main/docs/architecture/link.md#link-failsafe).
+`commanders::FailsafeCommander` flies a link-fed primary (a `LinkedCommander`, which reports how long ago it last heard the link) and switches to a `Fallback` when the link goes stale (sooner for a body-rate stream, which keeps turning the vehicle until then), such as `HoldCommander`, which holds the position where it took over, or finishes a land the link dropped. It starts in the fallback and returns only after the link has been back for a while; a disarm is always honored, the fallback never arms, an arm requested during the fallback is dropped at the handover, sticks take back an armed vehicle only once they move, and a land disarms on touchdown, whichever commander flies it. Rules: [`docs/architecture/link.md`](https://github.com/wboayue/lapwing/blob/main/docs/architecture/link.md#link-failsafe).
 
 ```rust
 let mut commander = FailsafeCommander::new(link_commander, HoldCommander::default(), FailsafeConfig::default())?;

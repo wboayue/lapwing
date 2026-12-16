@@ -635,31 +635,55 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
 
 impl<C, V, G, S, M, T> Params for FlightLoop<C, V, G, S, M, T>
 where
+    C: Commander,
     G: Params,
     S: Params,
 {
     fn param_count(&self) -> usize {
-        self.guidance.param_count() + self.stabilizer.param_count()
+        let commander = self.commander.params().map_or(0, |p| p.param_count());
+        self.guidance.param_count() + self.stabilizer.param_count() + commander
     }
 
     fn param_name(&self, index: usize) -> Option<&'static str> {
-        match locate(&[&self.guidance, &self.stabilizer], index)? {
+        match self.locate_param(index)? {
             (0, i) => self.guidance.param_name(i),
-            (_, i) => self.stabilizer.param_name(i),
+            (1, i) => self.stabilizer.param_name(i),
+            (_, i) => self.commander.params()?.param_name(i),
         }
     }
 
     fn param_at(&self, index: usize) -> Option<f32> {
-        match locate(&[&self.guidance, &self.stabilizer], index)? {
+        match self.locate_param(index)? {
             (0, i) => self.guidance.param_at(i),
-            (_, i) => self.stabilizer.param_at(i),
+            (1, i) => self.stabilizer.param_at(i),
+            (_, i) => self.commander.params()?.param_at(i),
         }
     }
 
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {
-        match locate(&[&self.guidance, &self.stabilizer], index).ok_or(ParamError::Unknown)? {
+        match self.locate_param(index).ok_or(ParamError::Unknown)? {
             (0, i) => self.guidance.set_param_at(i, value),
-            (_, i) => self.stabilizer.set_param_at(i, value),
+            (1, i) => self.stabilizer.set_param_at(i, value),
+            (_, i) => {
+                let params = self.commander.params_mut().ok_or(ParamError::Unknown)?;
+                params.set_param_at(i, value)
+            }
+        }
+    }
+}
+
+impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T>
+where
+    C: Commander,
+    G: Params,
+    S: Params,
+{
+    /// Where a combined param index falls: guidance (0), stabilizer (1), then the commander's
+    /// params (2), if it has any.
+    fn locate_param(&self, index: usize) -> Option<(usize, usize)> {
+        match self.commander.params() {
+            Some(commander) => locate(&[&self.guidance, &self.stabilizer, commander], index),
+            None => locate(&[&self.guidance, &self.stabilizer], index),
         }
     }
 }

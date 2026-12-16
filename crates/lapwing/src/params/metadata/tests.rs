@@ -1,6 +1,8 @@
 use assert2::check;
 
 use super::*;
+use crate::Command;
+use crate::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
 use crate::guidance::vtol::{
@@ -10,6 +12,7 @@ use crate::guidance::vtol::{
 use crate::params::Params;
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use crate::stabilizers::plane::{PlaneStabilizer, PlaneStabilizerConfig};
+use crate::testing::ConstantCommander;
 
 /// Names in `T::METADATA`, then in `T::PARAMS`.
 fn names<T: ParamMetadata>() -> (Vec<&'static str>, Vec<&'static str>) {
@@ -23,7 +26,7 @@ fn names<T: ParamMetadata>() -> (Vec<&'static str>, Vec<&'static str>) {
 fn describes_every_param_in_table_order() {
     // (table, (metadata names, param names), metadata). Every `ParamMetadata` impl gets a row
     // here and in `ranges_match_what_validation_accepts`.
-    let cases: [(&str, _, &[ParamMeta]); 8] = [
+    let cases: [(&str, _, &[ParamMeta]); 9] = [
         (
             "stabilizer",
             names::<CopterStabilizerConfig>(),
@@ -63,6 +66,11 @@ fn describes_every_param_in_table_order() {
             "off-nose speed",
             names::<OffNoseSpeedConfig>(),
             OffNoseSpeedConfig::METADATA,
+        ),
+        (
+            "failsafe",
+            names::<FailsafeConfig>(),
+            FailsafeConfig::METADATA,
         ),
     ];
     for (table, (described, params), metadata) in cases {
@@ -142,5 +150,13 @@ fn ranges_match_what_validation_accepts() {
     });
     check_ranges(OffNoseSpeedConfig::METADATA, || {
         OffNoseSpeed::new(OffNoseSpeedConfig::default())
+    });
+    check_ranges(FailsafeConfig::METADATA, || {
+        FailsafeCommander::new(
+            ConstantCommander::new(Command::default()),
+            HoldCommander::default(),
+            FailsafeConfig::default(),
+        )
+        .expect("valid")
     });
 }

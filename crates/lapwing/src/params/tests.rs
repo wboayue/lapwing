@@ -4,7 +4,10 @@ use approx::assert_relative_eq;
 use assert2::check;
 
 use super::*;
-use crate::commanders::TouchdownConfig;
+use crate::commanders::{
+    AutotuneHold, AutotuneHoldConfig, EstimatorFailsafe, EstimatorFailsafeConfig,
+    FailsafeCommander, FailsafeConfig, HoldCommander, TouchdownConfig,
+};
 use crate::controllers::{
     AltitudeControllerConfig, AttitudeControllerConfig, BodyRateControllerConfig, Gains,
     LateralControllerConfig, NotchConfig, YawControllerConfig,
@@ -231,9 +234,28 @@ fn quadplane_tables_cover_every_config_field() {
     check!(names::<OffNoseSpeedConfig>().len() == 4);
 }
 
+/// Fails to compile when the failsafe config gains a field, so its param table gets updated
+/// with it.
+#[test]
+fn failsafe_table_covers_every_config_field() {
+    let FailsafeConfig {
+        timeout_s: _,
+        rate_stream_timeout_s: _,
+        recover_after_s: _,
+        takeover_stick_delta: _,
+        touchdown: TouchdownConfig {
+            stopped_mps: _,
+            hold_s: _,
+        },
+    } = FailsafeConfig::default();
+    // one param per scalar in the destructuring above
+    check!(names::<FailsafeConfig>().len() == 6);
+}
+
 #[test]
 fn names_fit_mavlink_and_are_unique() {
-    let all = all_names();
+    let mut all = all_names();
+    all.extend(names::<FailsafeConfig>());
     for name in &all {
         check!(name.len() <= MAX_NAME_LEN, "{name}");
         check!(
@@ -246,6 +268,9 @@ fn names_fit_mavlink_and_are_unique() {
     check!(unique.len() == all.len());
     for name in names::<CopterStabilizerConfig>() {
         check!(name.starts_with("STAB_"), "{name}");
+    }
+    for name in names::<FailsafeConfig>() {
+        check!(name.starts_with("FS_"), "{name}");
     }
     for name in names::<CopterGuidanceConfig>() {
         check!(name.starts_with("GUID_"), "{name}");
@@ -461,4 +486,66 @@ fn flight_loop_indexes_guidance_then_stabilizer() {
     flight_loop.set_param_at(guidance_count, 0.3).unwrap();
     check!(flight_loop.stabilizer().config().body_rate.roll_gains.p == 0.3);
     check!(flight_loop.set_param_at(all_names().len(), 1.0) == Err(ParamError::Unknown));
+}
+
+/// The failsafe chain a companion build wires: an autotune hold over the estimator failsafe
+/// over the link failsafe.
+type FailsafeChain =
+    AutotuneHold<EstimatorFailsafe<FailsafeCommander<ConstantCommander, HoldCommander>>>;
+
+/// A flight loop flown by [`FailsafeChain`].
+fn failsafe_flight_loop()
+-> FlightLoop<FailsafeChain, NullVehicle, CopterGuidance, CopterStabilizer, TableMixer<4>, ()> {
+    let failsafe = FailsafeCommander::new(
+        ConstantCommander::new(Command::default()),
+        HoldCommander::default(),
+        FailsafeConfig::default(),
+    )
+    .expect("valid");
+    let guarded =
+        EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default()).expect("valid");
+    let commander = AutotuneHold::new(guarded, AutotuneHoldConfig::default()).expect("valid");
+    FlightLoop::new(
+        commander,
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        (),
+    )
+}
+
+/// The commander's params follow the stabilizer's, through any commanders wrapping the one
+/// that has them; a commander without params adds none.
+#[test]
+fn flight_loop_serves_the_commanders_params_last() {
+    let mut flight_loop = failsafe_flight_loop();
+    let own = all_names().len();
+    let failsafe = names::<FailsafeConfig>();
+    check!(flight_loop.param_count() == own + failsafe.len());
+    check!(flight_loop.param_name(own) == Some("FS_TIMEOUT"));
+    check!(flight_loop.param_name(own + failsafe.len()) == None);
+    check!(flight_loop.param_at(own + failsafe.len()) == None);
+    check!(flight_loop.set_param_at(own + failsafe.len(), 1.0) == Err(ParamError::Unknown));
+
+    flight_loop.set_param("FS_RATE_TIMEOUT", 0.3).unwrap();
+    check!(flight_loop.param("FS_RATE_TIMEOUT") == Some(0.3));
+    check!(flight_loop.set_param("FS_RATE_TIMEOUT", -1.0).is_err());
+    check!(flight_loop.param("FS_RATE_TIMEOUT") == Some(0.3));
+    // Guidance and stabilizer params still route to their components.
+    flight_loop.set_param("STAB_YAW_P", 3.5).unwrap();
+    check!(flight_loop.stabilizer().config().yaw.gains.p == 3.5);
+}
+
+/// Each failsafe default sits inside its range: 90% of it writes and reads back.
+#[test]
+fn failsafe_defaults_sit_inside_their_ranges() {
+    let mut flight_loop = failsafe_flight_loop();
+    for name in names::<FailsafeConfig>() {
+        let value = flight_loop.param(name).unwrap() * 0.9;
+        flight_loop
+            .set_param(name, value)
+            .unwrap_or_else(|e| panic!("{name} = {value}: {e}"));
+        assert_relative_eq!(flight_loop.param(name).unwrap(), value, max_relative = 1e-6);
+    }
 }

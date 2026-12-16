@@ -5,6 +5,7 @@ use std::fmt;
 use std::net::SocketAddr;
 
 use crc::{CRC_32_ISO_HDLC, Crc};
+use lapwing::commanders::FailsafeConfig;
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::params::metadata::{ParamMeta, ParamMetadata};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
@@ -23,12 +24,13 @@ const COMP_METADATA_TYPE_PARAMETER: u32 = 1;
 /// Longest URI `COMPONENT_METADATA` carries (its `uri` field).
 pub(crate) const MAX_URI_LEN: usize = 100;
 
-/// Every param a copter flight controller serves: its stabilizer's, then its guidance's. A
-/// second airframe will pick its components' tables here.
+/// Every param a copter flight controller serves: its stabilizer's, its guidance's, then its
+/// link failsafe's (`FS_`). A second airframe will pick its components' tables here.
 pub(crate) fn copter_params() -> impl Iterator<Item = &'static ParamMeta> {
     CopterStabilizerConfig::METADATA
         .iter()
         .chain(CopterGuidanceConfig::METADATA)
+        .chain(FailsafeConfig::METADATA)
 }
 
 /// One file to serve: where, what, and its CRC.

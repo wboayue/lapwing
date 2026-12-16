@@ -2,6 +2,7 @@
 //! [`AutotuneHold`].
 
 use crate::controllers::{InvalidConfig, check, check_positive};
+use crate::params::Params;
 use crate::{Command, Commander, ControlInput, FailsafeState, VehicleState};
 
 use super::{DEFAULT_HOLD_SPEED_MPS, Fallback, HoldCommander};
@@ -193,5 +194,13 @@ impl<C: Commander> Commander for AutotuneHold<C> {
 
     fn failsafe(&self) -> Option<FailsafeState> {
         self.inner.failsafe()
+    }
+
+    fn params(&self) -> Option<&dyn Params> {
+        self.inner.params()
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        self.inner.params_mut()
     }
 }

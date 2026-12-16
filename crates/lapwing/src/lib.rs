@@ -153,6 +153,20 @@ pub trait Commander {
     fn failsafe(&self) -> Option<FailsafeState> {
         None
     }
+
+    /// The commander's tunable params, for one that has them
+    /// ([`FailsafeCommander`](crate::commanders::FailsafeCommander)'s `FS_` params).
+    /// [`FlightLoop`] serves them after its guidance's and stabilizer's. The default has none,
+    /// so a commander that wraps another must forward this, and
+    /// [`params_mut`](Self::params_mut), to serve the inner one's.
+    fn params(&self) -> Option<&dyn params::Params> {
+        None
+    }
+
+    /// [`params`](Self::params), to write.
+    fn params_mut(&mut self) -> Option<&mut dyn params::Params> {
+        None
+    }
 }
 
 /// Which commander a [`FailsafeCommander`](crate::commanders::FailsafeCommander) let fly: its

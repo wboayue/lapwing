@@ -72,9 +72,12 @@ fields in a `ParamTable` (`STAB_RATE_RLL_P` → `body_rate.roll_gains.p`). Any `
 table gets `Params`, whose `set_param` writes a copy of the config and commits it through
 `set_config`, so validation and the integrator policy above apply to a param write too, and an
 invalid value leaves the config unchanged. `FlightLoop` combines its guidance's and
-stabilizer's params.
+stabilizer's params, then its commander's if it has any (`Commander::params`: the link
+failsafe's `FS_` params, served through any commander wrapping it). A hook on the commander,
+not a `Params` bound on `FlightLoop`'s commander, keeps every commander without params (a
+joystick, a script) usable as it is.
 
-* **Names** fit MAVLink's 16-byte `param_id`: uppercase, component prefix (`STAB_`, `GUID_`),
+* **Names** fit MAVLink's 16-byte `param_id`: uppercase, component prefix (`STAB_`, `GUID_`, `FS_`),
   then loop (`RATE_`, `ATT_`, `YAW_`, `ALT_`, `LAT_`). Vector components end in `_X`/`_Y`/`_Z`,
   which can't be confused with a `_P` gain. The full list with units is in the `params`
   rustdoc.
