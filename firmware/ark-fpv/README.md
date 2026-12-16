@@ -22,7 +22,7 @@ wait for the tick); the motors are placeholders
 
 | Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/lapwing/milestone/3)) |
 |---|---|---|
-| Commander | `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
+| Commander | `EstimatorFailsafe` around a `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise, armed only on an estimate that supports it, landing on a lost position and descending on a lost height. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
 | State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/lapwing/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz. Without `link-native`, `()` | |
@@ -139,7 +139,7 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    Baro and Mag near 50 Hz, `Spi(1)`, `I2c(2)`, and `I2c(4)` with no errors (with a GPS
    attached, Gnss near 5 Hz and `Uart(1)` with no errors), and the firmware
    version is the commit under test (its first 10 hex digits, `-dirty` when built with
-   uncommitted changes).
+   uncommitted changes). Once the estimate has aligned, at rest, it reads `arm blockers: none`.
 3. IMU: board flat and still, roll and pitch read within 2° of level (a `--log` flight log
    through `log_to_csv`); raising the USB (right) edge reads negative roll.
 4. Barometer: `just fc-diag raw` reads the height above boot within 0.5 m at rest, and about
@@ -158,6 +158,9 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    power, `just fc-diag raw` reads a 3D fix with 8 or more satellites and a horizontal accuracy
    under 3 m, and `just fc-diag health` shows `gnss` at 5 Hz. Held still, the position wanders
    a few meters, well past the accuracy it reports ([measured](../../docs/hardware/ark-sam-gps.md#measured)).
+8. Arming, from QGC through the pilot, right after a reboot (`just fc-diag reboot`): while
+   `just fc-diag health` lists arm blockers (`EstimatorTilt` until about 2 s after boot), an arm
+   is refused and the board stays disarmed; once they clear, an arm arms. Disarm after.
 
 ### Magnetometer calibration
 
