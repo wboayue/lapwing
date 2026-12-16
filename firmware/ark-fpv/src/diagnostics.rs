@@ -93,6 +93,7 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
         uptime_ms: sensors::now_ms(),
         firmware_version: firmware_version_from(env!("LAPWING_BUILD")),
         estimator: fused.estimator().health(),
+        arm_blockers: flight.commander().arm_blockers(),
         sensors: fused.sensor_stats().report(),
         tasks,
         buses,
