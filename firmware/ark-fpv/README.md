@@ -158,9 +158,12 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    power, `just fc-diag raw` reads a 3D fix with 8 or more satellites and a horizontal accuracy
    under 3 m, and `just fc-diag health` shows `gnss` at 5 Hz. Held still, the position wanders
    a few meters, well past the accuracy it reports ([measured](../../docs/hardware/ark-sam-gps.md#measured)).
-8. Arming, from QGC through the pilot, right after a reboot (`just fc-diag reboot`): while
-   `just fc-diag health` lists arm blockers (`EstimatorTilt` until about 2 s after boot), an arm
-   is refused and the board stays disarmed; once they clear, an arm arms. Disarm after.
+8. Arming, from QGC through the pilot: turn the board through every axis, about half a turn a
+   second, for 15 s, then set it down still. While `just fc-diag health` lists
+   `EstimatorHeading` (about 10 s after it's set down), an arm is refused and the board stays
+   disarmed; once the blockers clear, an arm arms. Disarm after. A reboot doesn't open this
+   window: the tilt blocker clears about 2 s after boot, before the pilot's link to the
+   rebooted board is back (about 4 s).
 
 ### Magnetometer calibration
 
