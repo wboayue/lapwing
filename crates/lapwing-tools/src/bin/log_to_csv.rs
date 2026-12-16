@@ -1,7 +1,8 @@
 //! Turns a flight log (`link_pilot --log`, the bridge's `--log`) into a recorder CSV: one row
 //! per logged record, in a sitl recorder column set, with `wall_s` the record's time since the
 //! flight's first tick. Then prints what the log held: records, the record interval, records
-//! lost (from time gaps), other messages, and bad frames (`--json`: one JSON object).
+//! lost (from time gaps), other messages, bad frames, and each message kind's count and mean
+//! rate over the records' span (`--json`: one JSON object, the kinds under `kinds`).
 //!
 //! A log decodes only with the protocol version that wrote it; frames of another are counted
 //! and named, and the header's writer says which build reads them. It exits 1 when the log

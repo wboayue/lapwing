@@ -90,7 +90,7 @@ cargo run --bin check_frames -- capture.csv   # capture vs the frame contract (-
 cargo run --release --bin watch_run -- --pid <pid> --csv run.csv --floor-m 100 --radius-m 9000 --timeout-s 1800 --json  # SIGTERM a run on a plane floor, radius, timeout, or disarm; exit status and JSON say which
 cargo run --release --bin lap_stats -- run.csv...  # plane lap metrics (the clock timing them, peak sink, handoff dip, tracking RMS, bank, touchdown) as a markdown table (--format csv|json: as data)
 cargo run --release --bin estimator_stats -- run.csv...  # estimator error (tilt, heading, height, climb, horizontal), health, and worst airborne second as a markdown table (--format csv|json: as data)
-cargo run --release --bin log_to_csv -- flight.log flight.csv  # a flight log (link_pilot or bridge --log) to a recorder CSV, with a summary (--json: as data)
+cargo run --release --bin log_to_csv -- flight.log flight.csv  # a flight log (link_pilot or bridge --log) to a recorder CSV, with a summary and each message kind's rate (--json: as data)
 cargo run --example extreme_3d_commander      # joystick smoke test (spektrum_commander: Spektrum mapping)
 cargo run --example joystick_events           # every gilrs event as CSV, gamepad codes (--raw: without gilrs's filters)
 ```

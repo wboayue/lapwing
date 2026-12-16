@@ -48,7 +48,7 @@ cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no pilot runnin
 | [`watch_run`](src/bin/watch_run/main.rs) | Tails an example's recorder CSV and SIGTERMs it on a plane-flight floor, a radius from the start, or a timeout; a landing always ends the run |
 | [`lap_stats`](src/bin/lap_stats/main.rs) | Plane lap metrics per recording: plane time, peak sink, handoff dip, roll and pitch tracking RMS, peak bank, touchdown distance, and which clock timed them |
 | [`estimator_stats`](src/bin/estimator_stats/main.rs) | An estimator's error against the truth per recording: tilt, heading, height, climb, horizontal, each flag's health, and the worst airborne second's tick count |
-| [`log_to_csv`](src/bin/log_to_csv.rs) | Turns a flight log (`link_pilot --log`, the pilot's `--log`) into a recorder CSV and reports records, interval, losses, and bad frames |
+| [`log_to_csv`](src/bin/log_to_csv.rs) | Turns a flight log (`link_pilot --log`, the pilot's `--log`) into a recorder CSV and reports records, interval, losses, bad frames, and each message kind's count and rate |
 | [`check_frames`](src/bin/check_frames.rs) | Checks a simulator capture against the `VehicleState` frame contract: body rates, gravity at rest, velocity, vertical drift |
 
 `lap_stats` and `estimator_stats` print a markdown table to paste on an issue or PR, or data

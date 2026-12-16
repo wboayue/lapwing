@@ -84,6 +84,101 @@ fn sums_up_what_the_log_holds() {
     check!(summary.json()["other_version"] == PROTOCOL_VERSION + 1);
 }
 
+/// Each message kind is counted, and its rate is read over the records' span: a loop logged
+/// at the link's stream intervals shows each stream at its rate (#835).
+#[test]
+fn counts_each_message_kind_at_its_rate() {
+    const DT: Duration = Duration::from_millis(4);
+    // 10 s of flight: N messages over the records' span of N - 1 intervals reads at most
+    // 1% fast on the 10 Hz records, the slowest stream timed on both ends.
+    const TICKS: usize = 2500;
+    // The rate band: the 1% above, plus up to one message more or fewer at either end.
+    const RATE_TOLERANCE: f32 = 0.03;
+    let config = LinkPublisherConfig {
+        record_interval: Some(Duration::from_millis(100)),
+        ..LinkPublisherConfig::default()
+    };
+    let loopback = Loopback::<64>::new();
+    let (fc, mut companion) = loopback.split();
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::new(Command::new(true, ControlInput::default())),
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        LinkPublisher::new(fc, config),
+    );
+    let mut log = LogWriter::new(Vec::new(), &LogHeader::new("test", 0)).expect("header");
+    log.write(&Downlink::Status(
+        StatusText::try_from("armed").expect("fits"),
+    ))
+    .expect("written");
+    flight_loop.prime();
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    for _ in 0..TICKS {
+        flight_loop.step(DT);
+        while let Some(message) = companion
+            .recv_message::<Downlink>(&mut buf)
+            .expect("a valid frame")
+        {
+            log.write(&message).expect("written");
+        }
+    }
+
+    let summary = replay(&mut log.into_inner(), &mut ());
+
+    let kind = |name: &str| {
+        summary
+            .kinds
+            .iter()
+            .find(|kind| kind.kind == name)
+            .unwrap_or_else(|| panic!("{name} counted"))
+    };
+    check!(kind("Status").count == 1);
+    check!(kind("Record").count == summary.records);
+    // (kind, its interval)
+    let streams = [
+        ("Heartbeat", config.heartbeat_interval),
+        ("State", config.state_interval),
+        ("Output", config.state_interval),
+        ("Record", Duration::from_millis(100)),
+    ];
+    for (name, interval) in streams {
+        let expected_hz = 1.0 / interval.as_secs_f32();
+        let rate_hz = kind(name).rate_hz.expect("records give a span");
+        check!(
+            (rate_hz / expected_hz - 1.0).abs() < RATE_TOLERANCE,
+            "{name}: {rate_hz} Hz, expected {expected_hz}"
+        );
+    }
+    let json = summary.json();
+    check!(json["kinds"]["Status"]["count"] == 1);
+    check!(json["kinds"]["State"]["rate_hz"].as_f64().is_some());
+    check!(summary.sentence().contains("State "));
+}
+
+/// A log without two records has no clock: its kinds are counted without a rate.
+#[test]
+fn counts_kinds_without_a_rate_when_no_records_give_a_span() {
+    let status = Downlink::Status(StatusText::try_from("armed").expect("fits"));
+    let mut log = LogWriter::new(Vec::new(), &LogHeader::new("test", 0)).expect("header");
+    log.write(&status).expect("written");
+    log.write(&status).expect("written");
+
+    let summary = replay(&mut log.into_inner(), &mut ());
+
+    check!(
+        summary.kinds
+            == [KindCount {
+                kind: "Status",
+                count: 2,
+                rate_hz: None
+            }]
+    );
+    check!(summary.json()["kinds"]["Status"]["rate_hz"].is_null());
+    check!(summary.sentence().ends_with("; per kind: Status 2"));
+}
+
 /// A loop's records, sent at the record interval over the link and saved by a companion's log
 /// writer, replay into the same CSV rows a recorder on the loop wrote for those ticks, the
 /// time column aside (loop time against the host clock).
