@@ -66,7 +66,7 @@ use log::{debug, info, warn};
 
 use lapwing::commanders::{
     AutotuneHold, AutotuneHoldConfig, EstimatorFailsafe, EstimatorFailsafeConfig,
-    FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
+    FailsafeCommander, FailsafeConfig, HoldCommander,
 };
 use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::synthetic::{
@@ -343,16 +343,14 @@ fn main() {
                 warn!("barometer dropped {after_s} s after arming: the estimate has no height");
             }
             let health = flight_loop.vehicle().sensed().health();
-            flight_loop.commander_mut().inner_mut().set_health(health);
+            // Before the link is polled below, as `update_health` requires.
+            let holds_disarmed = flight_loop
+                .commander_mut()
+                .inner_mut()
+                .update_health(health);
             if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
                 estimator_ready = true;
                 info!("estimator ready: tilt trusted");
-            }
-            let estimator_failsafe = flight_loop.commander_mut().inner_mut();
-            let holds_disarmed = estimator_failsafe.holds_disarmed();
-            if holds_disarmed {
-                // Drop the link's latched arm request, so the ground station's next one counts.
-                estimator_failsafe.inner_mut().primary_mut().sync_arm(false);
             }
             if holds_disarmed && !held_disarmed {
                 info!("held disarmed (arm refused on an untrusted estimate, or landed): arm again");

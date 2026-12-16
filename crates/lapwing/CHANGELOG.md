@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SensorFrame`, `ImuSample`, `BaroSample`, and `MagSample` implement serde's `Serialize` and
   `Deserialize` with the `serde` feature, as `GnssSample` does, so a frame can cross the link
   (#243).
+- `EstimatorFailsafe::update_health`, over a `FailsafeCommander`: sets the health for the coming
+  tick and, while the vehicle is held disarmed, drops the link's latched arm request, the step
+  each host ran inline (#882).
 
 ### Changed
 

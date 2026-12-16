@@ -4,7 +4,10 @@ use std::rc::Rc;
 use assert2::{assert, check};
 
 use super::*;
-use crate::{AltitudeHoldCommand, AttitudeCommand, ControlMode, Vec3, WaypointCommand};
+use crate::commanders::{FailsafeConfig, HoldCommander};
+use crate::{
+    AltitudeHoldCommand, AttitudeCommand, ControlMode, FlightRegime, Vec3, WaypointCommand,
+};
 
 const DT: f32 = 0.1;
 
@@ -267,6 +270,109 @@ fn an_arm_request_before_the_estimate_is_trusted_is_refused_until_asked_again() 
     // Untrusted again: still armed, descending rather than disarming.
     check!(run(&mut failsafe, EstimatorHealth::default(), &hovering(), 20).arm);
     check!(failsafe.is_descending());
+}
+
+/// A link that latches its last arm request until a disarm or a sync, always fresh.
+struct LatchingLink {
+    arm: bool,
+}
+
+impl Commander for LatchingLink {
+    fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+        Command::new(self.arm, waypoint())
+    }
+}
+
+impl LinkedCommander for LatchingLink {
+    fn since_update_s(&self) -> Option<f32> {
+        Some(0.0)
+    }
+
+    fn sync_arm(&mut self, armed: bool) {
+        self.arm = armed;
+    }
+
+    fn sync_regime(&mut self, _regime: FlightRegime) {}
+}
+
+type LinkFailsafe = EstimatorFailsafe<FailsafeCommander<LatchingLink, HoldCommander>>;
+
+/// Ticks for the link failsafe to hand a fresh link control, clear of rounding.
+const TAKEOVER_TICKS: usize = 20;
+
+/// A failsafe over a disarmed link that flies, the estimate trusted; the test then sets the
+/// link's arm request.
+fn failsafe_over_a_link() -> LinkFailsafe {
+    let link = FailsafeCommander::new(
+        LatchingLink { arm: false },
+        HoldCommander::default(),
+        FailsafeConfig::default(),
+    )
+    .expect("valid config");
+    let mut failsafe =
+        EstimatorFailsafe::new(link, EstimatorFailsafeConfig::default()).expect("valid config");
+    run_link(&mut failsafe, TRUSTED, TAKEOVER_TICKS);
+    assert!(failsafe.inner().failsafe() == Some(FailsafeState::Primary));
+    failsafe.inner_mut().primary_mut().arm = true;
+    failsafe
+}
+
+/// Runs `ticks` ticks on `health` as a host does, `update_health` first, returning the last
+/// command and whether the last tick began held disarmed.
+fn run_link(failsafe: &mut LinkFailsafe, health: EstimatorHealth, ticks: usize) -> (Command, bool) {
+    let mut last = (Command::default(), false);
+    for _ in 0..ticks {
+        let held = failsafe.update_health(health);
+        last = (failsafe.next_command(DT, &hovering()), held);
+    }
+    last
+}
+
+#[test]
+fn update_health_drops_the_latched_arm_request_only_while_held_disarmed() {
+    // (case, health, held, the link's request after the tick's update_health)
+    let cases = [
+        (
+            "untrusted: refused, held, dropped",
+            EstimatorHealth::default(),
+            true,
+            false,
+        ),
+        ("trusted: armed, kept", TRUSTED, false, true),
+    ];
+    for (case, health, held, latched) in cases {
+        let mut failsafe = failsafe_over_a_link();
+        let (command, _) = run_link(&mut failsafe, health, 1);
+        check!(command.arm == !held, "{case}");
+        check!(failsafe.update_health(health) == held, "{case}");
+        check!(failsafe.inner().primary().arm == latched, "{case}");
+    }
+}
+
+#[test]
+fn update_health_sets_the_health_for_the_coming_tick() {
+    let mut failsafe = failsafe_over_a_link();
+    failsafe.update_health(TRUSTED);
+    check!(failsafe.arm_blockers().is_empty());
+    failsafe.update_health(EstimatorHealth::default());
+    check!(!failsafe.arm_blockers().is_empty());
+}
+
+/// The drop ends the hold on the tick it's made, so the link's next request arms on a trusted
+/// estimate, without the companion first sending a disarm.
+#[test]
+fn a_link_arm_request_after_a_refusal_arms_once_the_estimate_is_trusted() {
+    let mut failsafe = failsafe_over_a_link();
+    check!(!run_link(&mut failsafe, EstimatorHealth::default(), 1).0.arm);
+    let (command, held) = run_link(&mut failsafe, TRUSTED, 1);
+    check!(held, "began held: the request dropped");
+    check!(!command.arm);
+    check!(!failsafe.holds_disarmed(), "the hold ended on that tick");
+
+    failsafe.inner_mut().primary_mut().arm = true;
+    let (command, held) = run_link(&mut failsafe, TRUSTED, 1);
+    check!(!held);
+    check!(command.arm);
 }
 
 #[test]
