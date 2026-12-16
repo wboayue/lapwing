@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   commands back; `HilLink::wire` adds them to an `FcLink`'s poller and publisher and returns
   `LinkSensors`, the board's `Sensors`; `HilPlant` is the host's simulator side.
 - `UplinkRouter::with_sensors`: routes `Uplink::Sensors` to a queue.
+- `hil::HilPacer` (#243): when a HIL host sends its next frame, on each answer but no faster
+  than the board's period, and a new frame after an answer timeout.
+- `SerialRx::wait` (#243): blocks until a frame is queued or a timeout passes, for a host that
+  idles without a busy loop.
 
 ### Changed
 

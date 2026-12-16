@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `estimation::EstimationFeed` (#243): records an estimate beside the truth from outside the
+  vehicle (a HIL host), the health NaN when it's unknown.
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed

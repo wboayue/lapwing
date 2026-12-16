@@ -11,6 +11,12 @@ For flights through the companion link (QGC, `link_pilot`, offboard MAVLink).
   throttle and `SAT_*` displays: the bridge README's `VFR_HUD` and `NAMED_VALUE_INT` rows.
   QGC → bridge traffic: `nettop -p <bridge pid> -J bytes_in` (heartbeat only ≈ 21 B/s, joystick
   ≈ 600 B/s).
+- **Hardware in the loop:** `just fw-flash hil`, then `just fly-hil --board <port> --record
+  <scratch>/hil-N.csv` + `just link-pilot` (or `just pilot` + QGC), launched and watched like a
+  SITL run (`watch_run --pid` on the host). Check the log says "board restarted", and read the
+  round trips in `hil-N.summary.json`; compare against `fly-companion --estimator fusion-nav`
+  on the same script with `estimator_stats`. The board is one agent's at a time: reflash the
+  default build after, and say so.
 - **Flight logs:** start the companion example with `--record-interval-ms 100` (records at
   10 Hz) and `link_pilot` or the bridge with `--log <scratch>/run-N.log`, then
   `./target/release/log_to_csv <scratch>/run-N.log <scratch>/run-N-log.csv --json`. The summary
