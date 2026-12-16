@@ -1215,7 +1215,7 @@ fn gnss_innovation_variances(sample: GnssSample) -> (f32, [f32; 3]) {
 fn floors_and_scales_the_vertical_noise_as_px4_does() {
     // Two fixes the same but for one reported accuracy: the innovation variances part by the
     // difference of their noises' squares. Vertical is floored at 1.5 times the horizontal
-    // floor (0.75 m, 0.45 m/s), and the vertical velocity's σ is 1.5 times the speed accuracy.
+    // floor (2.55 m, 0.45 m/s), and the vertical velocity's σ is 1.5 times the speed accuracy.
     let floored = GnssSample {
         horizontal_accuracy_m: 0.0,
         vertical_accuracy_m: 0.0,
@@ -1225,12 +1225,12 @@ fn floors_and_scales_the_vertical_noise_as_px4_does() {
     let (height_floored, velocity_floored) = gnss_innovation_variances(floored);
 
     let (height, _) = gnss_innovation_variances(GnssSample {
-        vertical_accuracy_m: 2.0,
+        vertical_accuracy_m: 4.0,
         ..floored
     });
     assert_relative_eq!(
         height - height_floored,
-        2.0 * 2.0 - 0.75 * 0.75,
+        4.0 * 4.0 - 2.55 * 2.55,
         max_relative = 1e-3
     );
 
@@ -1328,6 +1328,87 @@ fn tracks_a_figure_eight_on_gnss() {
             "{what}: {velocity_mps} m/s"
         );
     }
+}
+
+/// How far a figure-eight's horizontal estimate, from [`FIGURE_EIGHT_SETTLED_S`] for `seconds`
+/// on each of `seeds`, sits from the truth against the filter's own σ: the mean of each axis's
+/// squared error over its variance (the normalized estimation error squared, NEES, per
+/// axis), and the share of axis readings within 2σ. The error is from the true position on the
+/// Earth, where a geodetic waypoint is: the estimate's origin is the first fix, whose error the
+/// filter can't observe, so its error from the start carries that fix's too.
+fn horizontal_consistency(seeds: core::ops::Range<u64>, seconds: f32) -> (f32, f32) {
+    let truth_origin = {
+        let origin = GnssModelConfig::default().origin;
+        ::fusion_nav::prelude::Geodetic::from_degrees(
+            origin.latitude_deg,
+            origin.longitude_deg,
+            f64::from(origin.height_m),
+        )
+    };
+    let mut readings = 0_u32;
+    let mut nees_sum = 0.0_f64;
+    let mut within_2_sigma = 0_u32;
+    for seed in seeds {
+        let sensors = SensorModelConfig {
+            seed,
+            ..Default::default()
+        };
+        fly_figure_eight_on(
+            sensors,
+            FIGURE_EIGHT_SETTLED_S + seconds,
+            |t_s, filter, state, truth| {
+                if t_s < FIGURE_EIGHT_SETTLED_S {
+                    return;
+                }
+                let eskf = filter.filter();
+                let origin = eskf.origin().expect("an origin once fixes are fused");
+                // Where the truth's frame sits in the estimate's: north, east.
+                let [north_m, east_m, _] = origin.to_ned(truth_origin).to_array();
+                let errors_m = [
+                    state.position_m.x - (truth.position_m.x + north_m),
+                    state.position_m.y - (truth.position_m.y + east_m),
+                ];
+                let covariance = eskf.covariance();
+                let variances_m2 = [
+                    covariance.variance(::fusion_nav::prelude::ErrorState::PositionNorth),
+                    covariance.variance(::fusion_nav::prelude::ErrorState::PositionEast),
+                ];
+                for (error_m, variance_m2) in errors_m.into_iter().zip(variances_m2) {
+                    readings += 1;
+                    nees_sum += f64::from(error_m * error_m / variance_m2);
+                    within_2_sigma += u32::from(error_m.abs() < 2.0 * variance_m2.sqrt());
+                }
+            },
+        );
+    }
+    let readings_f = f64::from(readings);
+    (
+        (nees_sum / readings_f) as f32,
+        (f64::from(within_2_sigma) / readings_f) as f32,
+    )
+}
+
+#[test]
+fn horizontal_sigma_covers_the_error_on_the_noisy_receiver() {
+    // The test of a filter's consistency: averaged over independent readings, NEES per axis
+    // is 1, within the two-sided 95% χ² band of their count (Bar-Shalom, Li and Kirubarajan,
+    // *Estimation with Applications to Tracking and Navigation*, 2001, §5.4.2). The error
+    // persists about 50 s, so a run gives one independent reading per axis each 2τ = 100 s
+    // (an AR(1) series' effective sample size): 10 runs of 300 s, 2 axes, about 60.
+    // χ²(60) at 2.5% and 97.5% is 40.5 and 83.3.
+    const NEES_LOW: f32 = 40.5 / 60.0;
+    const NEES_HIGH: f32 = 83.3 / 60.0;
+    /// A Gaussian's share within 2σ is 95.4%; a band as wide as NEES's (an σ off by its
+    /// square root, 0.82 to 1.18 of the truth) gives 92% to 98%.
+    const WITHIN_2_SIGMA_LOW: f32 = 0.92;
+    const WITHIN_2_SIGMA_HIGH: f32 = 0.98;
+
+    let (nees, within_2_sigma) = horizontal_consistency(0..10, 300.0);
+    check!((NEES_LOW..=NEES_HIGH).contains(&nees), "NEES {nees}");
+    check!(
+        (WITHIN_2_SIGMA_LOW..=WITHIN_2_SIGMA_HIGH).contains(&within_2_sigma),
+        "within 2σ {within_2_sigma}"
+    );
 }
 
 /// When [`figure_eight_through`]'s fault starts and ends, in s.
