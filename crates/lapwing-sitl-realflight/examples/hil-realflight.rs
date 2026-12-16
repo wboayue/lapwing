@@ -37,6 +37,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
@@ -47,10 +48,11 @@ use serde_json::json;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::testing::NullVehicle;
 use lapwing::{StateSource, TelemetryPublisher, Vehicle, VehicleState};
+use lapwing_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest, RebootReply};
 use lapwing_link::hil::{HilPacer, HilPlant, Pace};
-use lapwing_link::serial::SerialLink;
+use lapwing_link::serial::{SerialLink, SerialRx, SerialTx};
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
-use lapwing_link::{Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
+use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_sitl::ShutdownSignal;
 use lapwing_sitl::estimation::EstimationFeed;
 use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
@@ -151,9 +153,7 @@ fn sensors() -> SensorModel {
 /// companion's messages relayed. `sim_time_s` reads the simulator's physics clock, `None`
 /// without one.
 fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) -> Option<f32>) {
-    let (mut board_rx, mut board_tx) = SerialLink::open(&args.board, args.baud)
-        .expect("failed to open the board's port")
-        .into_halves();
+    let (mut board_rx, mut board_tx) = open_restarted(&args.board, args.baud);
     let (mut pilot_rx, mut pilot_tx) = UdpLink::bind(&args.link_bind, &args.link_peer)
         .expect("failed to open the companion's link socket")
         .into_halves();
@@ -291,12 +291,179 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
         }
     }
 
+    if !disarm(&mut board_rx, &mut board_tx) {
+        warn!("the board didn't disarm within {DISARM_TIMEOUT:?}: the next host restarts it");
+    }
     let summary = summary(&counts, &pacer, start.elapsed());
     info!("HIL summary: {summary}");
     if let Err(error) = sidecar::write_json(args.record.as_deref(), "summary.json", &summary) {
         warn!("summary not written: {error}");
     }
 }
+
+/// Opens the board's port after restarting the board, so each run's estimator starts fresh, as a
+/// SITL run's does: a `hil` board keeps its estimate between hosts, and one left from a run that
+/// ended in a crash flies the next run on it. An armed board is disarmed first (it refuses to
+/// restart armed). The port is closed across the restart and opened anew. Panics if the board
+/// isn't back within [`RESTART_TIMEOUT`].
+fn open_restarted(path: &str, baud: u32) -> (SerialRx, SerialTx) {
+    let start = Instant::now();
+    let (mut rx, mut tx) = open_board(path, baud);
+    let restarting = exchange_at_rest(
+        &mut rx,
+        &mut tx,
+        start,
+        RESTART_TIMEOUT,
+        RESTART,
+        |message| {
+            match message {
+                // The port going away is the restart.
+                None
+                | Some(Downlink::Diagnostics(DiagnosticsReply::Reboot(RebootReply::Accepted))) => {
+                    Ask::Done
+                }
+                Some(Downlink::Diagnostics(DiagnosticsReply::Reboot(RebootReply::Unsupported))) => {
+                    panic!("the board can't restart itself")
+                }
+                // Refused (armed: the disarm goes with each ask), or another message.
+                _ => Ask::Again(RESTART),
+            }
+        },
+    );
+    assert!(
+        restarting,
+        "the board didn't restart within {RESTART_TIMEOUT:?}"
+    );
+    drop((rx, tx));
+    loop {
+        assert!(
+            start.elapsed() < RESTART_TIMEOUT,
+            "the board didn't come back within {RESTART_TIMEOUT:?}"
+        );
+        thread::sleep(RESTART_ASK_INTERVAL);
+        let Ok(link) = SerialLink::open(path, baud) else {
+            continue;
+        };
+        let (mut rx, mut tx) = link.into_halves();
+        let mut lost = false;
+        let back = exchange_at_rest(
+            &mut rx,
+            &mut tx,
+            start,
+            RESTART_TIMEOUT,
+            HEALTH,
+            |message| match message {
+                Some(Downlink::Diagnostics(DiagnosticsReply::Health(_))) => Ask::Done,
+                None => {
+                    lost = true;
+                    Ask::Done
+                }
+                _ => Ask::Again(HEALTH),
+            },
+        );
+        if back && !lost {
+            info!("board restarted in {:.1} s", start.elapsed().as_secs_f32());
+            return (rx, tx);
+        }
+    }
+}
+
+/// Disarms the board before the host lets it go: a `hil` board steps only on frames, so one
+/// left armed stays armed (and refuses a restart) until the next host. `true` once a record
+/// shows it disarmed, within [`DISARM_TIMEOUT`].
+fn disarm(rx: &mut SerialRx, tx: &mut SerialTx) -> bool {
+    exchange_at_rest(
+        rx,
+        tx,
+        Instant::now(),
+        DISARM_TIMEOUT,
+        DISARM,
+        |message| match message {
+            Some(Downlink::Record(record)) if !record.armed => Ask::Done,
+            _ => Ask::Again(DISARM),
+        },
+    )
+}
+
+/// A restart's asks: disarm (a board refuses to restart armed), then restart.
+const RESTART: &[Uplink] = &[
+    Uplink::Control(Control::Arm(false)),
+    Uplink::Diagnostics(DiagnosticsRequest::Reboot {
+        to_bootloader: false,
+    }),
+];
+/// Whether the board is back from a restart.
+const HEALTH: &[Uplink] = &[Uplink::Diagnostics(DiagnosticsRequest::Health)];
+/// A disarm.
+const DISARM: &[Uplink] = &[Uplink::Control(Control::Arm(false))];
+
+/// What [`exchange_at_rest`] does after a message from the board.
+enum Ask {
+    /// Stop: the exchange is over.
+    Done,
+    /// Send these (once every [`RESTART_ASK_INTERVAL`]) and go on.
+    Again(&'static [Uplink]),
+}
+
+/// Steps the board on frames of a vehicle at rest every [`PERIOD`] (a `hil` board sends its
+/// replies and records only as it steps), sending `asks` and handing `next` each message from
+/// the board (`None` for a lost port) until it says [`Ask::Done`]; `true` then, `false` once
+/// `timeout` from `start` passes.
+fn exchange_at_rest(
+    rx: &mut SerialRx,
+    tx: &mut SerialTx,
+    start: Instant,
+    timeout: Duration,
+    mut asks: &'static [Uplink],
+    mut next: impl FnMut(Option<&Downlink>) -> Ask,
+) -> bool {
+    let mut rest = HilPlant::new(NullVehicle::new(), sensors());
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    let mut out = [0u8; MAX_FRAME_LEN];
+    let mut asked_at: Option<Instant> = None;
+    let mut stepped_at: Option<Instant> = None;
+    while start.elapsed() < timeout {
+        if asked_at.is_none_or(|at| at.elapsed() >= RESTART_ASK_INTERVAL) {
+            for ask in asks {
+                let _ = tx.send_message(ask, &mut out);
+            }
+            asked_at = Some(Instant::now());
+        }
+        if stepped_at.is_none_or(|at| at.elapsed() >= PERIOD) {
+            let _ = tx.send_message(&Uplink::Sensors(rest.read(PERIOD)), &mut out);
+            stepped_at = Some(Instant::now());
+        }
+        rx.wait(IDLE_WAIT);
+        let message = match rx.recv_message::<Downlink>(&mut buf) {
+            Ok(Some(message)) => Some(message),
+            Ok(None) => continue,
+            Err(_) => None,
+        };
+        if let Some(Downlink::Actuators(answer)) = &message {
+            rest.actuate(answer);
+        }
+        match next(message.as_ref()) {
+            Ask::Done => return true,
+            Ask::Again(next_asks) => asks = next_asks,
+        }
+    }
+    false
+}
+
+/// Opens the board's port.
+fn open_board(path: &str, baud: u32) -> (SerialRx, SerialTx) {
+    SerialLink::open(path, baud)
+        .expect("failed to open the board's port")
+        .into_halves()
+}
+
+/// Longest a restart of the board may take: disarming, the reply, the restart, and USB coming
+/// back.
+const RESTART_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest the board may take to disarm when the host stops.
+const DISARM_TIMEOUT: Duration = Duration::from_secs(1);
+/// How often a restart's request is sent again until it's answered.
+const RESTART_ASK_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Encodes and sends `message`, counting a failure: a full queue or a lost port drops it.
 fn relay<T: SendMessage, M: lapwing_link::Message>(
