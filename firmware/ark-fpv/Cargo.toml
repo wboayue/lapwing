@@ -27,6 +27,11 @@ link-native = ["dep:embassy-usb", "dep:embassy-futures", "dep:lapwing-link"]
 # Arms `HoldCommander` so every tick runs guidance, the stabilizer, and the mixer: for bench
 # timing checks (blue LED) only. Never combine with real ESC output (#135).
 bench-armed = []
+# Hardware in the loop: the board flies on the sensor frames a host sends over the link
+# (`lapwing_link::hil`) and answers each with its motor commands, a step per frame on the
+# frame's `dt`. Its own sensor drivers keep running (load and diagnostics as in flight) but go
+# unread. For `hil-realflight` only: never fly it (#243).
+hil = ["link-native"]
 # Stalls the barometer's and magnetometer's buses once, 10 s after they start, by masking their
 # I2C event interrupts: no transfer completes until the bus restarts. For the bench check of bus
 # recovery (#841) only.
