@@ -1293,21 +1293,21 @@ fn figure_eight_errors(sensors: SensorModelConfig) -> (f32, f32, bool) {
 #[test]
 fn tracks_a_figure_eight_on_gnss() {
     /// Noise-free, what is left is the filter's own error, the receiver's lag included: measured
-    /// 0.3 mm and 0.9 mm/s; a fix fused at its arrival rather than its measurement is up to
+    /// 0.5 mm and 1.0 mm/s; a fix fused at its arrival rather than its measurement is up to
     /// 0.9 m off at the lap's speed.
     const NOISE_FREE_M: f32 = 0.01;
     const NOISE_FREE_MPS: f32 = 0.01;
-    /// On the default receiver: the worst over seeds 0–19, a third over (#809): 5.53 m (seed
-    /// 16) and 1.17 m/s (seed 6). The position is relative to the start, which the first fix
-    /// placed, so it carries the receiver's error now less its error then: 1.3 m σ on each axis.
-    const NOISY_M: f32 = 7.4;
-    const NOISY_MPS: f32 = 1.56;
+    /// On the default receiver: the worst over seeds 0–19, a third over (#862): 6.46 m (seed
+    /// 15) and 1.26 m/s (seed 7). The position is relative to the start, which the first fix
+    /// placed, so it carries the receiver's error now less its error then.
+    const NOISY_M: f32 = 8.6;
+    const NOISY_MPS: f32 = 1.68;
 
     let noisy = |seed| SensorModelConfig {
         seed,
         ..Default::default()
     };
-    // The worst seeds for position (16, 7) and for velocity (6).
+    // The worst seeds for position (15, 3) and for velocity (7).
     let rows = [
         (
             "noise-free",
@@ -1315,9 +1315,9 @@ fn tracks_a_figure_eight_on_gnss() {
             NOISE_FREE_M,
             NOISE_FREE_MPS,
         ),
-        ("seed 16", noisy(16), NOISY_M, NOISY_MPS),
+        ("seed 15", noisy(15), NOISY_M, NOISY_MPS),
+        ("seed 3", noisy(3), NOISY_M, NOISY_MPS),
         ("seed 7", noisy(7), NOISY_M, NOISY_MPS),
-        ("seed 6", noisy(6), NOISY_M, NOISY_MPS),
     ];
     for (what, sensors, position_band_m, velocity_band_mps) in rows {
         let (position_m, velocity_mps, healthy) = figure_eight_errors(sensors);
@@ -1398,10 +1398,10 @@ fn horizontal_sigma_covers_the_error_on_the_noisy_receiver() {
     // χ²(60) at 2.5% and 97.5% is 40.5 and 83.3.
     const NEES_LOW: f32 = 40.5 / 60.0;
     const NEES_HIGH: f32 = 83.3 / 60.0;
-    /// A Gaussian's share within 2σ is 95.4%; a band as wide as NEES's (an σ off by its
-    /// square root, 0.82 to 1.18 of the truth) gives 92% to 98%.
-    const WITHIN_2_SIGMA_LOW: f32 = 0.92;
-    const WITHIN_2_SIGMA_HIGH: f32 = 0.98;
+    /// A Gaussian's share within 2σ is 95.4%. A σ off by the NEES band's square root, 0.85 to
+    /// 1.22 of the error's, puts 91.0% to 98.5% within 2σ.
+    const WITHIN_2_SIGMA_LOW: f32 = 0.91;
+    const WITHIN_2_SIGMA_HIGH: f32 = 0.985;
 
     let (nees, within_2_sigma) = horizontal_consistency(0..10, 300.0);
     check!((NEES_LOW..=NEES_HIGH).contains(&nees), "NEES {nees}");
@@ -1462,7 +1462,7 @@ fn figure_eight_through(
 fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
     /// Latest the health may go after the last good fix, in s: fusion-nav's dead-reckoning
     /// timeout (PX4's `EKF2_NOAID_TOUT`), past which nothing may call the position measured;
-    /// measured 1.74 s, as the velocity's uncertainty passes its bar first on a figure-eight.
+    /// measured 1.55 s, as the velocity's uncertainty passes its bar first on a figure-eight.
     const LOST_WITHIN_S: f32 = 5.0;
     /// Latest it may come back after the first good fix, in s: the fix's lag and a tick.
     const BACK_WITHIN_S: f32 = 0.2;
