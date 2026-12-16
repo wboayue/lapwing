@@ -383,6 +383,18 @@ fn a_send_a_little_late_keeps_the_grid() {
 }
 
 #[test]
+fn a_send_a_period_late_restarts_the_grid_rather_than_sending_twice_at_once() {
+    let mut pacer = HilPacer::new(TICK, ANSWER_TIMEOUT);
+    check!(pacer.poll(ms(0)) == Pace::Send);
+    pacer.answered();
+    // Due at 4 ms, sent at 8: on the old grid the next would be due at 8 too.
+    check!(pacer.poll(ms(8)) == Pace::Send);
+    pacer.answered();
+    check!(pacer.poll(ms(8)) == Pace::Wait);
+    check!(pacer.poll(ms(12)) == Pace::Send);
+}
+
+#[test]
 fn a_host_applies_answers_records_records_and_relays_the_rest_of_the_board() {
     let rows = [
         (

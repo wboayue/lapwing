@@ -276,14 +276,15 @@ impl<V: Vehicle> HilPlant<V> {
     }
 }
 
-/// When a HIL host sends its next frame: as soon as the board answered the last one, but no
-/// sooner than one `period` after the last send (the board's real loop rate, kept when the
-/// simulator keeps up); and when no answer came within `answer_timeout`, a new frame anyway
-/// (read anew: [`HilPlant`] never resends one).
+/// When a HIL host sends its next frame: as soon as the board answered the last one, but on a
+/// grid of `period`s, so frames average no more than one a period (the board's real loop rate,
+/// kept when the simulator keeps up); and when no answer came within `answer_timeout`, a new
+/// frame anyway (read anew: [`HilPlant`] never resends one).
 ///
-/// Times are the host's own clock since it started. Sends keep a grid of `period`s; a host more
-/// than a period behind it (a slow simulator) sends on each answer and restarts the grid from
-/// that send, rather than bursting to catch up.
+/// Times are the host's own clock since it started. A send a little late keeps the grid, so the
+/// next can follow it sooner than a period, but never at the same instant; a host a period or
+/// more behind (a slow simulator) restarts the grid from that send, rather than bursting to
+/// catch up.
 ///
 /// # Examples
 ///
@@ -355,9 +356,10 @@ impl HilPacer {
         };
         if pace != Pace::Wait {
             // On pace, the cadence holds (a send a little late still leaves the next due on
-            // the grid); more than a period behind, the grid restarts from this send.
+            // the grid); a period or more behind, the grid restarts from this send, so no two
+            // sends go at once.
             let on_grid = self.next_due.saturating_add(self.period);
-            self.next_due = if now > on_grid {
+            self.next_due = if now >= on_grid {
                 now.saturating_add(self.period)
             } else {
                 on_grid
