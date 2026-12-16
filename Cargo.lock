@@ -973,6 +973,7 @@ dependencies = [
  "lapwing-sitl",
  "log",
  "realflight-bridge",
+ "serde_json",
  "thiserror",
 ]
 
