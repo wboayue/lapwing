@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
 use assert2::{assert, check};
@@ -21,11 +22,18 @@ const BAUD: u32 = if cfg!(target_os = "macos") {
     921_600
 };
 
+/// Held while a pair is made: on macOS, `TTYPort::pair` names the other end with libc's
+/// `ptsname`, whose buffer is shared, so two tests pairing at once can fail to open one (16 of 90
+/// runs failed, 0 of 180 with this held, #886).
+static PAIRING: Mutex<()> = Mutex::new(());
+
 /// A pseudo-terminal pair: the main end, and the path of the other end for the link to open.
 /// The pair's own descriptor on that end closes here; the end stays up while the main end is
 /// open.
 fn pty() -> (TTYPort, String) {
+    let pairing = PAIRING.lock().unwrap_or_else(PoisonError::into_inner);
     let (mut main, other) = TTYPort::pair().expect("pseudo-terminal pair");
+    drop(pairing);
     main.set_timeout(Duration::from_millis(50))
         .expect("timeout set");
     let path = other.name().expect("named end");
