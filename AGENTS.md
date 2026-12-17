@@ -503,6 +503,8 @@ on it, and builds the firmware (no test runs it).
   and supplies the evidence behind every number in it. The verifier doesn't replace its own checks.
   A builder spawned as an agent, alone or beside others, follows
   [`.claude/skills/build-issue`](.claude/skills/build-issue/SKILL.md).
+- **Models:** planning (the plan and its review) runs on Fable; implementation (code, tests,
+  docs, the PR) runs on Opus. A builder spawned to implement a plan gets `model: opus`.
 - **Verifier:** a fresh agent with none of the builder's context. It reports and the builder
   fixes: it pushes nothing, edits only throwaway code in its own worktree, and launches no
   simulator flights.
