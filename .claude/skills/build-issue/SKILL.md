@@ -10,11 +10,17 @@ follow it. This adds what holds when the maintainer's agent spawns you to build 
 beside other agents on the same machine; its paths and commit identity are the maintainer's.
 Whoever spawned you is "main": it runs simulator flights, spawns the verifier, and merges.
 
+**Models** (AGENTS.md, **Builder and verifier**): the plan and its review run on Fable, the build
+on Opus. Main spawns you with `model: opus`, and hands you the plan when it has one.
+
 ## Steps
 
-1. `gh issue view <n>` and the code it names. Plan, review the plan against the Workflow lenses,
-   and keep both in a scratch dir. A flight-behavior fix measures its candidates with a throwaway
-   `#[ignore]` sweep first. Being told to build the issue is the go past the plan.
+1. `gh issue view <n>` and the code it names. Without a plan from main, spawn a planner with
+   `model: fable` (not a fork: a fork keeps your model), briefed with the issue and this step:
+   it plans, reviews the plan against the Workflow lenses, and returns both. Keep them in a
+   scratch dir. A flight-behavior fix measures its candidates with a throwaway `#[ignore]` sweep
+   first; the planner puts the table in the plan. Being told to build the issue is the go past
+   the plan.
 2. **Worktree:** `git worktree add /Users/wboayue/projects/worktrees/lapwing/<n>-<slug>
    -b <n>-<slug> origin/main`, with `CARGO_TARGET_DIR=<worktree>/target`. Never work in the
    main checkout.
