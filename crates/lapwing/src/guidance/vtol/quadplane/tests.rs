@@ -657,6 +657,7 @@ fn plane_guidance_starts_fresh_entering_plane() {
         altitude_m: HIGH_M + 10.0,
         cruise_speed_mps: FAST_MPS + 3.0,
         heading_rad: None,
+        next_position_m: None,
     });
     let mut guidance = primed();
     // Slow first: the plane guidance flies the transition with no airspeed.

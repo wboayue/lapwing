@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Target horizon (#658): `WaypointCommand::next_position_m`, the target after this one, and
+  `guidance::horizon` (`outgoing_leg`, `passed_waypoint`: a corner's finish line along its
+  bisector). `PlaneGuidanceConfig::max_turn_distance_m` (`PGUID_TURN_MAX`,
+  `DEFAULT_MAX_TURN_DISTANCE_M`, 90 m) caps the turn distance.
+
 - `SensorFrame`, `ImuSample`, `BaroSample`, and `MagSample` implement serde's `Serialize` and
   `Deserialize` with the `serde` feature, as `GnssSample` does, so a frame can cross the link
   (#243).
@@ -30,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `testing::ConstantCommander` is a `LinkedCommander`, always fresh (#779).
 
 ### Changed
+
+- **Breaking:** `WaypointCommand` has a new public field, `next_position_m`: struct literals
+  add it (`None` keeps the old meaning) (#658).
+- **Breaking (behavior):** plane guidance turns onto the next leg within the turn distance of
+  a waypoint with a leg velocity and a next target (ArduPlane's `AP_L1_Control::turn_distance`),
+  and loiters around a waypoint it has passed with a leg velocity and no next target, instead
+  of flying the line on. `WaypointFollower` sends each waypoint's next and advances once past
+  the corner's bisector, so plane routes it flies cut corners (#658).
 
 - **Breaking (behavior):** a `FailsafeCommander` whose primary flies absolute body rates
   (`ControlInput::AbsoluteRate`) falls back after `rate_stream_timeout_s` (0.2 s) without a

@@ -41,6 +41,7 @@ fn worst_case_record() -> Record {
             altitude_m: 5.0,
             cruise_speed_mps: 6.0,
             heading_rad: Some(7.0),
+            next_position_m: Some(Vec2::new(8.0, 9.0)),
         }))
         .with_regime(FlightRegime::Plane),
         setpoint: Setpoint::Blend(BlendSetpoint {
@@ -203,6 +204,17 @@ fn every_uplink_variant_round_trips() {
             }),
         ))),
         Uplink::Control(Control::Command(worst_case_record().command)),
+        // The target horizon's last target: no next one.
+        Uplink::Control(Control::Command(Command::armed(ControlInput::Waypoint(
+            WaypointCommand {
+                position_m: Vec2::new(100.0, 0.0),
+                velocity_mps: Some(Vec2::new(15.0, 0.0)),
+                altitude_m: 30.0,
+                cruise_speed_mps: 15.0,
+                heading_rad: None,
+                next_position_m: None,
+            },
+        )))),
         Uplink::Control(Control::Arm(true)),
         Uplink::Control(Control::Arm(false)),
         Uplink::Control(Control::Regime(FlightRegime::Plane)),

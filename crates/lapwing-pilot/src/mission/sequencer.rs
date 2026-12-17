@@ -455,6 +455,7 @@ impl Sequencer {
             altitude_m: up_m,
             cruise_speed_mps: self.cruise_speed_mps,
             heading_rad: None,
+            next_position_m: None,
         }
     }
 

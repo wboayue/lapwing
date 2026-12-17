@@ -161,3 +161,48 @@ fn pi_loop_clamps_and_holds_its_integral_when_pinned() {
     check!(pi.step(0.1, f32::NAN, 0.1, 0.5, 10.0, (-1.0, 1.0), 0.3) == 0.3);
     check!(pi.integral == before);
 }
+
+/// ArduPilot's turn distance: the L1 distance, capped, times the turn over a quarter turn.
+/// (case, ground speed m/s, cap m, outgoing direction, expected m)
+#[test]
+fn turn_distance_scales_l1_by_the_turn() {
+    let l1_15_m = DAMPING * PERIOD_S * 15.0 / core::f32::consts::PI; // 43 m
+    let half = core::f32::consts::FRAC_1_SQRT_2;
+    let north = Vec2::new(1.0, 0.0);
+    let cases = [
+        ("right angle", 15.0, 90.0, Vec2::new(0.0, 1.0), l1_15_m),
+        (
+            "right angle, left",
+            15.0,
+            90.0,
+            Vec2::new(0.0, -1.0),
+            l1_15_m,
+        ),
+        ("45°", 15.0, 90.0, Vec2::new(half, half), l1_15_m / 2.0),
+        (
+            "135°: no more than a quarter turn's",
+            15.0,
+            90.0,
+            Vec2::new(-half, half),
+            l1_15_m,
+        ),
+        ("straight on", 15.0, 90.0, north, 0.0),
+        ("capped", 15.0, 30.0, Vec2::new(0.0, 1.0), 30.0),
+        ("capped at 0", 15.0, 0.0, Vec2::new(0.0, 1.0), 0.0),
+        ("stopped", 0.0, 90.0, Vec2::new(0.0, 1.0), 0.0),
+        (
+            "infinite speed: the cap",
+            f32::INFINITY,
+            90.0,
+            Vec2::new(0.0, 1.0),
+            90.0,
+        ),
+        ("NaN speed", f32::NAN, 90.0, Vec2::new(0.0, 1.0), 0.0),
+        ("negative speed", -15.0, 90.0, Vec2::new(0.0, 1.0), 0.0),
+        ("NaN direction", 15.0, 90.0, Vec2::new(f32::NAN, 0.0), 0.0),
+    ];
+    for (case, speed_mps, cap_m, outgoing, expected_m) in cases {
+        let got = turn_distance_m(speed_mps, PERIOD_S, DAMPING, cap_m, north, outgoing);
+        check!((got - expected_m).abs() < 1e-3, "{case}: {got}");
+    }
+}

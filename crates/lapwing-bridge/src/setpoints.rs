@@ -183,6 +183,7 @@ impl SetpointService {
                 altitude_m: -data.z,
                 cruise_speed_mps: self.offboard_speed_mps,
                 heading_rad,
+                next_position_m: None,
             }),
             out,
         );

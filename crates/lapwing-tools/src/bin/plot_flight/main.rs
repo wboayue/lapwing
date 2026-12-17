@@ -356,6 +356,7 @@ mod tests {
             altitude_m: altitude,
             cruise_speed_mps: cruise_speed,
             heading_rad: None,
+            next_position_m: None,
         }
     }
 

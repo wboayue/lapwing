@@ -717,6 +717,7 @@ fn parse_route(path: &str, contents: &str) -> Result<Vec<Leg>, ScriptError> {
             altitude_m: parse(fields[2], "altitude")?,
             cruise_speed_mps: parse(fields[3], "cruise_speed")?,
             heading_rad,
+            next_position_m: None,
         };
         waypoints.push(Leg {
             waypoint,

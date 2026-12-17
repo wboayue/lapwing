@@ -172,6 +172,7 @@ fn plane_guidance_table_covers_every_config_field() {
         l1_period_s: _,
         l1_damping: _,
         loiter_radius_m: _,
+        max_turn_distance_m: _,
         altitude_p: _,
         altitude_i: _,
         altitude_max_integral: _,
@@ -199,7 +200,7 @@ fn plane_guidance_table_covers_every_config_field() {
         climb_thrust_per_rad: _,
     } = PlaneGuidanceConfig::default();
     // one param per scalar or vector component in the destructuring above
-    check!(names::<PlaneGuidanceConfig>().len() == 33);
+    check!(names::<PlaneGuidanceConfig>().len() == 34);
 }
 
 /// Fails to compile when the lift transition or off-nose config gains a field, so its param

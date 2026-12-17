@@ -202,6 +202,7 @@ fn waypoint_flight_steers_climbs_and_holds_speed() {
         altitude_m: altitude,
         cruise_speed_mps: speed,
         heading_rad: None,
+        next_position_m: None,
     };
     let sign = |v: f32| if v.abs() < 1e-4 { 0 } else { v.signum() as i32 };
     let cases = [
@@ -287,6 +288,7 @@ const CLIMB: ControlInput = ControlInput::Waypoint(WaypointCommand {
     altitude_m: 21.0,
     cruise_speed_mps: 15.0,
     heading_rad: None,
+    next_position_m: None,
 });
 
 /// The navigation state (total energy control's demands and integrals) builds in waypoint
@@ -333,5 +335,226 @@ fn navigation_state_clears_on_prime_and_other_inputs() {
         check!(pitch(&mut guidance) != first, "{name}: the state builds");
         reset(&mut guidance, &state);
         assert_relative_eq!(pitch(&mut guidance), first, epsilon = 1e-6);
+    }
+}
+
+/// A corner at 100 m north, flown into northward, at 15 m/s: the L1 distance is 43 m.
+const CORNER: Vec2 = Vec2::new(100.0, 0.0);
+
+/// A waypoint at [`CORNER`], flown into northward, with `next` after it.
+fn corner(next: Option<Vec2>) -> ControlInput {
+    ControlInput::Waypoint(WaypointCommand {
+        position_m: CORNER,
+        velocity_mps: Some(Vec2::new(15.0, 0.0)),
+        altitude_m: 30.0,
+        cruise_speed_mps: 15.0,
+        heading_rad: None,
+        next_position_m: next,
+    })
+}
+
+/// One tick's bank from `north_m` on the leg into the corner, flying north at 15 m/s.
+fn bank_at(guidance: &mut PlaneGuidance, north_m: f32, input: &ControlInput) -> f32 {
+    bank_from(guidance, crate::Vec3::new(north_m, 0.0, 30.0), input)
+}
+
+fn bank_from(guidance: &mut PlaneGuidance, position_m: crate::Vec3, input: &ControlInput) -> f32 {
+    let state = VehicleState {
+        position_m,
+        velocity_mps: crate::Vec3::new(15.0, 0.0, 0.0),
+        airspeed_mps: Some(15.0),
+        ..Default::default()
+    };
+    match guidance.guide(0.01, FlightRegime::Plane, input, &state) {
+        Setpoint::Plane(setpoint) => setpoint.roll_rad,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Turn anticipation: within the turn distance of a corner (the L1 distance times the turn
+/// over 90°, capped), guidance banks onto the next leg; short of it, it holds the line.
+/// (case, cap m, next target, position north m, expected bank sign)
+#[test]
+fn turns_onto_the_next_leg_within_the_turn_distance() {
+    let sign = |v: f32| if v.abs() < 1e-4 { 0 } else { v.signum() as i32 };
+    let (east, west) = (
+        Some(Vec2::new(100.0, 100.0)),
+        Some(Vec2::new(100.0, -100.0)),
+    );
+    let cases = [
+        ("right angle, short of 43 m", 90.0, east, 50.0, 0),
+        ("right angle, within 43 m", 90.0, east, 60.0, 1),
+        ("left", 90.0, west, 60.0, -1),
+        (
+            "45°, short of 21 m",
+            90.0,
+            Some(Vec2::new(200.0, 100.0)),
+            75.0,
+            0,
+        ),
+        (
+            "45°, within 21 m",
+            90.0,
+            Some(Vec2::new(200.0, 100.0)),
+            80.0,
+            1,
+        ),
+        ("capped at 30 m, short of it", 30.0, east, 65.0, 0),
+        ("capped at 30 m, within it", 30.0, east, 72.0, 1),
+        ("cap 0: no turn before the corner", 0.0, east, 99.5, 0),
+        ("straight on", 90.0, Some(Vec2::new(300.0, 0.0)), 99.0, 0),
+        ("hairpin: no turn", 90.0, Some(Vec2::zeros()), 60.0, 0),
+        ("no next target, short of the corner", 90.0, None, 60.0, 0),
+        (
+            "NaN next target: as none",
+            90.0,
+            Some(Vec2::new(f32::NAN, 0.0)),
+            60.0,
+            0,
+        ),
+        (
+            "next target on the corner: as none",
+            90.0,
+            Some(CORNER),
+            60.0,
+            0,
+        ),
+    ];
+    for (case, cap_m, next, north_m, expected) in cases {
+        let config = PlaneGuidanceConfig {
+            max_turn_distance_m: cap_m,
+            ..Default::default()
+        };
+        let roll_rad = bank_at(&mut PlaneGuidance::new(config), north_m, &corner(next));
+        check!(sign(roll_rad) == expected, "{case}: {roll_rad}");
+    }
+}
+
+/// A turn latches for its waypoint: the circle carries the vehicle back out of the turn
+/// distance, and it keeps turning. A commander advancing to the next target sends the same
+/// line, so the bank doesn't step; a different target drops the turn.
+#[test]
+fn a_turn_holds_until_the_target_changes_and_advancing_steps_nothing() {
+    let next = Vec2::new(100.0, 100.0);
+    let mut guidance = PlaneGuidance::new(PlaneGuidanceConfig::default());
+    let turning = bank_at(&mut guidance, 60.0, &corner(Some(next)));
+    check!(turning > 0.0);
+    // Back out past 43 m: still turning, as freshly latched would at this point.
+    let latched = bank_at(&mut guidance, 30.0, &corner(Some(next)));
+    check!(latched > 0.0);
+
+    // Advanced: the next leg's target, flown into eastward, the corner's line.
+    let advanced = ControlInput::Waypoint(WaypointCommand {
+        position_m: next,
+        velocity_mps: Some(Vec2::new(0.0, 15.0)),
+        altitude_m: 30.0,
+        cruise_speed_mps: 15.0,
+        heading_rad: None,
+        next_position_m: Some(Vec2::new(0.0, 100.0)),
+    });
+    assert_relative_eq!(
+        bank_at(&mut guidance, 30.0, &advanced),
+        latched,
+        epsilon = 1e-5
+    );
+
+    // Back to the corner: a new target, the turn dropped, short of 43 m: the line north.
+    check!(bank_at(&mut guidance, 30.0, &corner(Some(next))).abs() < 1e-4);
+}
+
+/// Past a waypoint with a leg and no next target (the horizon ran out), guidance loiters
+/// around it rather than fly the line on, and keeps loitering as the circle brings the
+/// vehicle back before it, until the target changes or flight starts over.
+#[test]
+fn loiters_once_past_the_last_target() {
+    let loiter = ControlInput::Waypoint(WaypointCommand {
+        position_m: CORNER,
+        altitude_m: 30.0,
+        cruise_speed_mps: 15.0,
+        ..Default::default()
+    });
+    let circle_at = |north_m: f32| {
+        bank_at(
+            &mut PlaneGuidance::new(PlaneGuidanceConfig::default()),
+            north_m,
+            &loiter,
+        )
+    };
+    let mut guidance = PlaneGuidance::new(PlaneGuidanceConfig::default());
+    check!(
+        bank_at(&mut guidance, 90.0, &corner(None)).abs() < 1e-4,
+        "short: the line"
+    );
+    let past = bank_at(&mut guidance, 110.0, &corner(None));
+    assert_relative_eq!(past, circle_at(110.0), epsilon = 1e-5);
+    check!(past.abs() > 1e-3, "the loiter turns");
+    assert_relative_eq!(
+        bank_at(&mut guidance, 90.0, &corner(None)),
+        circle_at(90.0),
+        epsilon = 1e-5
+    );
+
+    type Reset = fn(&mut PlaneGuidance);
+    let resets: [(&str, Reset); 3] = [
+        ("prime", |g| g.prime(&VehicleState::default())),
+        ("sticks", |g| {
+            g.guide(
+                0.1,
+                FlightRegime::Plane,
+                &sticks(0.0, 0.0, 0.5),
+                &VehicleState::default(),
+            );
+        }),
+        ("new target", |g| {
+            bank_at(g, 90.0, &corner(Some(Vec2::new(300.0, 0.0))));
+        }),
+    ];
+    for (name, reset) in resets {
+        let mut guidance = PlaneGuidance::new(PlaneGuidanceConfig::default());
+        bank_at(&mut guidance, 110.0, &corner(None));
+        reset(&mut guidance);
+        check!(
+            bank_at(&mut guidance, 90.0, &corner(None)).abs() < 1e-4,
+            "{name}"
+        );
+    }
+}
+
+/// A turn or loiter never latches from a non-finite position or velocity, and the bank
+/// stays within its limit (input policy).
+#[test]
+fn turns_stay_bounded_on_non_finite_state() {
+    let config = PlaneGuidanceConfig::default();
+    let next = Some(Vec2::new(100.0, 100.0));
+    let positions = [
+        crate::Vec3::new(f32::NAN, 0.0, 30.0),
+        crate::Vec3::new(f32::INFINITY, 0.0, 30.0),
+        crate::Vec3::new(f32::NEG_INFINITY, f32::NAN, 30.0),
+    ];
+    for position_m in positions {
+        for input in [corner(next), corner(None)] {
+            let mut guidance = PlaneGuidance::new(config);
+            let roll_rad = bank_from(&mut guidance, position_m, &input);
+            check!(
+                roll_rad.abs() <= config.max_bank_rad,
+                "{position_m:?}: {roll_rad}"
+            );
+            check!(guidance.turn.is_none(), "{position_m:?}");
+        }
+    }
+    for velocity in [f32::NAN, f32::INFINITY] {
+        let state = VehicleState {
+            position_m: crate::Vec3::new(60.0, 0.0, 30.0),
+            velocity_mps: crate::Vec3::new(velocity, 0.0, 0.0),
+            airspeed_mps: Some(15.0),
+            ..Default::default()
+        };
+        let mut guidance = PlaneGuidance::new(config);
+        let Setpoint::Plane(setpoint) =
+            guidance.guide(0.01, FlightRegime::Plane, &corner(next), &state)
+        else {
+            panic!("waypoints give plane attitudes");
+        };
+        check!(setpoint.roll_rad.abs() <= config.max_bank_rad, "{velocity}");
     }
 }

@@ -1,0 +1,92 @@
+//! The target horizon's geometry: where a route streamed one target at a time turns, and when
+//! its commander has passed a target.
+//!
+//! A commander that streams a route (the companion's mission, a
+//! [`WaypointFollower`](crate::commanders::WaypointFollower)) sends the current target, the
+//! leg into it as [`WaypointCommand::velocity_mps`](crate::WaypointCommand::velocity_mps), and
+//! the target after it as [`next_position_m`](crate::WaypointCommand::next_position_m). Plane
+//! guidance turns onto the next leg before reaching the target; the commander advances once
+//! the vehicle crosses the corner's [`passed_waypoint`] line. Both lean on [`outgoing_leg`], so
+//! they agree on which corners have a turn: whichever acts first, the next leg flown is the
+//! line from this target to the next, so advancing steps nothing.
+
+use crate::Vec2;
+use crate::math::all_finite;
+
+#[cfg(test)]
+mod tests;
+
+/// Below this squared length, the sum of the incoming and outgoing leg directions (unit
+/// vectors) reads as zero: a hairpin, within about 0.1° of a full reversal, has no corner to
+/// cut. A numeric guard, not a tuning knob.
+const HAIRPIN_NORM_SQUARED: f32 = 1e-6;
+
+/// The unit direction of the leg from `waypoint_m` on to `next_m`, when the corner at
+/// `waypoint_m`, arrived at along `leg_direction` (any length), has a turn to anticipate.
+///
+/// `None` without a leg into the waypoint, without a next target, for a non-finite input, a
+/// zero-length leg either side, or a hairpin (the next leg reverses the incoming one).
+pub fn outgoing_leg(
+    waypoint_m: Vec2,
+    leg_direction: Option<Vec2>,
+    next_m: Option<Vec2>,
+) -> Option<Vec2> {
+    let incoming = unit(leg_direction?)?;
+    let outgoing = unit(next_m? - waypoint_m)?;
+    if (incoming + outgoing).norm_squared() < HAIRPIN_NORM_SQUARED {
+        return None;
+    }
+    Some(outgoing)
+}
+
+/// Whether a vehicle at `position_m` has passed the target at `waypoint_m`, arrived at along
+/// `leg_direction` (north, east, any length), with `next_m` the target after it.
+///
+/// The finish line runs through the waypoint along the bisector of the corner: passed once
+/// the vehicle is on the far side of it, `(position − waypoint) · (incoming + outgoing) ≥ 0`
+/// with both directions unit. A turn begun early ends on the outgoing leg, beyond that line,
+/// so it is always crossed. Without a turn ([`outgoing_leg`] gives `None`: no next target, a
+/// hairpin) the line is square to the incoming leg: past the end of the leg, as PX4's
+/// `MissionBlock::is_mission_item_reached_or_completed` judges a missed waypoint.
+///
+/// `false` without a leg into the waypoint, or for a non-finite position.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing::Vec2;
+/// use lapwing::guidance::horizon::passed_waypoint;
+///
+/// // Flying north to (100, 0), then east to (100, 100): the finish line runs north-east
+/// // to south-west through the corner.
+/// let (corner, north, next) = (Vec2::new(100.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(100.0, 100.0));
+/// // Short of the corner but already turned onto the next leg's side.
+/// assert!(passed_waypoint(Vec2::new(95.0, 10.0), corner, Some(north), Some(next)));
+/// // Short of the corner on the incoming leg.
+/// assert!(!passed_waypoint(Vec2::new(95.0, 0.0), corner, Some(north), Some(next)));
+/// // Without a next target: only past the end of the leg.
+/// assert!(!passed_waypoint(Vec2::new(95.0, 10.0), corner, Some(north), None));
+/// ```
+pub fn passed_waypoint(
+    position_m: Vec2,
+    waypoint_m: Vec2,
+    leg_direction: Option<Vec2>,
+    next_m: Option<Vec2>,
+) -> bool {
+    let Some(incoming) = leg_direction.and_then(unit) else {
+        return false;
+    };
+    if !all_finite(&position_m) {
+        return false;
+    }
+    let finish_normal = match outgoing_leg(waypoint_m, Some(incoming), next_m) {
+        Some(outgoing) => incoming + outgoing,
+        None => incoming,
+    };
+    (position_m - waypoint_m).dot(&finish_normal) >= 0.0
+}
+
+/// `direction` scaled to unit length; `None` for a zero-length or non-finite one.
+fn unit(direction: Vec2) -> Option<Vec2> {
+    direction.try_normalize(0.0).filter(all_finite)
+}

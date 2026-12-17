@@ -468,6 +468,7 @@ impl FlightModeReport {
 ///     altitude_m: 500.0,                        // Target altitude in meters
 ///     cruise_speed_mps: 25.0,                   // Speed cap on the way
 ///     heading_rad: None,                        // Heading as guidance picks it
+///     next_position_m: None,                    // No target known after it
 /// });
 /// ```
 ///
@@ -818,6 +819,7 @@ pub struct RateCommand {
 /// - `altitude_m`: Target altitude in meters (typically non-negative; negative values may be interpreted as ground level or cause undefined behavior)
 /// - `cruise_speed_mps`: Speed cap in meters per second while flying to the waypoint; zero, negative, or NaN means no cap
 /// - `heading_rad`: Optional heading in radians from north; any angle, wrapped by guidance
+/// - `next_position_m`: Optional position of the target after this one (north, east), in meters
 ///
 /// Note: The specified ranges are conventional and recommended for typical use.
 /// Values outside these ranges may be clamped, ignored, or cause undefined behavior
@@ -835,6 +837,7 @@ pub struct RateCommand {
 ///     altitude_m: 500.0,                        // Target altitude of 500 meters
 ///     cruise_speed_mps: 25.0,                   // At most 25 m/s on the way
 ///     heading_rad: Some(0.5),                   // Face 0.5 rad east of north
+///     next_position_m: Some(Vec2::new(1000.0, 3000.0)), // Then on toward this target
 /// };
 /// ```
 ///
@@ -843,6 +846,9 @@ pub struct RateCommand {
 /// - If `velocity_mps` is `None`, the aircraft stops on the waypoint.
 ///   [`WaypointFollower`](crate::commanders::WaypointFollower) fills it in along each leg so
 ///   a route is flown at cruise speed.
+/// - If `next_position_m` is `None`, the target is the last one known: plane guidance loiters
+///   around it once past it. With it, plane guidance turns onto the next leg before reaching
+///   the target ([turn anticipation](crate::guidance::plane)).
 ///
 /// # Default Implementation
 ///
@@ -853,6 +859,7 @@ pub struct RateCommand {
 /// - `altitude_m`: `0.0`
 /// - `cruise_speed_mps`: `0.0`
 /// - `heading_rad`: `None`
+/// - `next_position_m`: `None`
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WaypointCommand {
@@ -891,6 +898,18 @@ pub struct WaypointCommand {
     /// heading, the direction the belly faces. `None` (or NaN) leaves the heading to guidance.
     /// Plane guidance ignores it.
     pub heading_rad: Option<f32>,
+
+    /// Optional position of the target after this one, in meters (north, east, the same
+    /// frame as `position_m`): the next leg of the [target horizon](crate::guidance::plane),
+    /// for a commander that streams a route one target at a time.
+    ///
+    /// With a `velocity_mps` (the leg into this target), plane guidance turns onto the leg
+    /// from this target to the next one before reaching it, as a route flown whole would;
+    /// without one it is unused. `None` makes this the last target known: plane guidance
+    /// loiters around it once past it, until a new target arrives. Copter guidance ignores
+    /// it. [`WaypointFollower`](crate::commanders::WaypointFollower) fills it in from its
+    /// route when it's `None`.
+    pub next_position_m: Option<Vec2>,
 }
 
 /// An absolute attitude and collective thrust, for [`ControlInput::AbsoluteAttitude`]: what

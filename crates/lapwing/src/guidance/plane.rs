@@ -8,8 +8,19 @@
 //! | [`ControlInput::Rate`] | [`Setpoint::PlaneRate`]: sticks × [`max_rate_radps`](PlaneGuidanceConfig::max_rate_radps) (acro: rolls, loops), throttle as thrust |
 //! | [`ControlInput::AbsoluteAttitude`] | [`Setpoint::Plane`]: roll, pitch, and thrust as given (heading unused) |
 //! | [`ControlInput::AbsoluteRate`] | [`Setpoint::PlaneRate`]: rates and thrust as given |
-//! | [`ControlInput::Waypoint`] | [`Setpoint::Plane`]: with a leg velocity, L1 along the line through the waypoint in its direction; without one (a route's final hold, an offboard point), a clockwise loiter of [`loiter_radius_m`](PlaneGuidanceConfig::loiter_radius_m) around it; bank `atan(a/g)` capped at [`max_bank_rad`](PlaneGuidanceConfig::max_bank_rad). Pitch and thrust hold the waypoint's altitude and its `cruise_speed_mps` as airspeed by total energy control ([`TecsConfig`]: thrust for the total energy, pitch for its balance); without an airspeed or a speed target, pitch holds the altitude (a PI loop) and thrust is [`cruise_thrust`](PlaneGuidanceConfig::cruise_thrust) plus a climb's share |
+//! | [`ControlInput::Waypoint`] | [`Setpoint::Plane`]: with a leg velocity, L1 along the line through the waypoint in its direction, turning onto the next leg early (below); without one (a route's final hold, an offboard point), or once past a waypoint with no next target, a clockwise loiter of [`loiter_radius_m`](PlaneGuidanceConfig::loiter_radius_m) around it; bank `atan(a/g)` capped at [`max_bank_rad`](PlaneGuidanceConfig::max_bank_rad). Pitch and thrust hold the waypoint's altitude and its `cruise_speed_mps` as airspeed by total energy control ([`TecsConfig`]: thrust for the total energy, pitch for its balance); without an airspeed or a speed target, pitch holds the altitude (a PI loop) and thrust is [`cruise_thrust`](PlaneGuidanceConfig::cruise_thrust) plus a climb's share |
 //! | [`ControlInput::Land`], [`ControlInput::Descend`] | Neutral (level, zero thrust): a plane doesn't land here; a VTOL lands as a copter |
+//!
+//! **Turn anticipation.** A waypoint with a leg velocity and a
+//! [`next_position_m`](WaypointCommand::next_position_m) (the [target horizon](super::horizon))
+//! is a corner: within the turn distance of it, guidance turns onto the line from it to the
+//! next target, as ArduPlane does by reaching a waypoint at `AP_L1_Control::turn_distance`. The
+//! turn distance is the L1 distance, capped at
+//! [`max_turn_distance_m`](PlaneGuidanceConfig::max_turn_distance_m), times the turn's angle
+//! over 90°. The turn holds until the waypoint or its next target changes; a commander
+//! advancing to the next target then sends the same line, so the bank doesn't step. Once past
+//! a waypoint with a leg velocity and no next target (the horizon ran out: the companion went
+//! quiet), guidance loiters around it until a new target arrives, rather than fly the line on.
 //!
 //! Sticks and angles saturate (NaN as centered or level), throttle to `[0, 1]` (NaN as
 //! none). It flies only [`FlightRegime::Plane`], and reports a `Copter` request as
@@ -20,7 +31,7 @@ use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
 use crate::math::{DEG, all_finite, assert_dt, clamp_symmetric, saturate_throttle, saturate_unit};
 use crate::{
     BodyRateSetpoint, Configurable, ControlInput, FlightModeReport, FlightRegime, Guidance,
-    PlaneSetpoint, Setpoint, Vec3, VehicleState, WaypointCommand,
+    PlaneSetpoint, Setpoint, Vec2, Vec3, VehicleState, WaypointCommand,
 };
 
 mod navigation;
@@ -29,12 +40,19 @@ mod tecs;
 #[cfg(test)]
 mod tests;
 
-use navigation::{PiLoop, bank_for_accel_rad, loiter_accel_mps2, track_accel_mps2};
+use super::horizon::{outgoing_leg, passed_waypoint};
+use navigation::{
+    PiLoop, bank_for_accel_rad, loiter_accel_mps2, track_accel_mps2, turn_distance_m,
+};
 pub use tecs::{
     DEFAULT_AIRSPEED_RATE_TIME_CONSTANT_S, DEFAULT_HEIGHT_DEMAND_TIME_CONSTANT_S,
     DEFAULT_KINETIC_RATE_HIGH_PASS_S, DEFAULT_UNDERSPEED_SHARE, TecsConfig,
 };
 use tecs::{Limits, Tecs};
+
+/// Default [`PlaneGuidanceConfig::max_turn_distance_m`], in meters: ArduPlane's `WP_RADIUS`
+/// default.
+pub const DEFAULT_MAX_TURN_DISTANCE_M: f32 = 90.0;
 
 /// [`PlaneGuidance`] settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +76,11 @@ pub struct PlaneGuidanceConfig {
     pub l1_damping: f32,
     /// Radius of the loiter around a waypoint with no leg, in meters.
     pub loiter_radius_m: f32,
+    /// Most distance before a waypoint to turn onto the next leg, in meters: the turn
+    /// distance is the L1 distance up to this, times the turn's angle over 90°. Higher: turns
+    /// start earlier at speed and cut corners wider; 0 turns only on reaching the waypoint.
+    /// ArduPilot's `WP_RADIUS`.
+    pub max_turn_distance_m: f32,
     /// Without an airspeed: pitch per meter of altitude error, rad/m.
     pub altitude_p: f32,
     /// Without an airspeed: pitch per meter-second of accumulated altitude error.
@@ -79,7 +102,8 @@ impl Default for PlaneGuidanceConfig {
     /// (180°/s roll and pitch, yaw stick unused), level trim, and half throttle to cruise;
     /// for waypoints, ArduPilot's L1 damping (0.75) with a shorter period than its 17 s (12 s,
     /// for a small airframe), a 40 m loiter, ArduPilot's total energy control defaults
-    /// ([`TecsConfig::default`]), and starting gains for the altitude loop without an airspeed
+    /// ([`TecsConfig::default`]), ArduPlane's 90 m `WP_RADIUS` as the turn distance's cap, and
+    /// starting gains for the altitude loop without an airspeed
     /// (an airframe tunes its own).
     fn default() -> Self {
         PlaneGuidanceConfig {
@@ -92,6 +116,7 @@ impl Default for PlaneGuidanceConfig {
             l1_period_s: 12.0,
             l1_damping: 0.75,
             loiter_radius_m: 40.0,
+            max_turn_distance_m: DEFAULT_MAX_TURN_DISTANCE_M,
             altitude_p: 0.05,
             altitude_i: 0.01,
             altitude_max_integral: 20.0,
@@ -138,6 +163,7 @@ impl PlaneGuidanceConfig {
         check_positive("l1_period_s", self.l1_period_s)?;
         check_positive("l1_damping", self.l1_damping)?;
         check_positive("loiter_radius_m", self.loiter_radius_m)?;
+        check_limit("max_turn_distance_m", self.max_turn_distance_m)?;
         check_limit("altitude_p", self.altitude_p)?;
         check_limit("altitude_i", self.altitude_i)?;
         check_limit("altitude_max_integral", self.altitude_max_integral)?;
@@ -178,6 +204,27 @@ pub struct PlaneGuidance {
     altitude: PiLoop,
     /// Waypoint flight with an airspeed: total energy control.
     tecs: Tecs,
+    /// The leg flown in place of the waypoint's own, once turned or past it; `None` on the
+    /// waypoint's leg.
+    turn: Option<Turn>,
+}
+
+/// A leg [`PlaneGuidance`] flies in place of a waypoint's own, latched for that waypoint: a
+/// turn's or a loiter's circle would carry the vehicle back out of where it began.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Turn {
+    /// The waypoint's position and next target it was latched for.
+    waypoint_m: Vec2,
+    next_m: Option<Vec2>,
+    leg: TurnLeg,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TurnLeg {
+    /// The line from the waypoint on along this unit direction (north, east): the next leg.
+    Next(Vec2),
+    /// A loiter around the waypoint: passed, with no next target.
+    Loiter,
 }
 
 impl PlaneGuidance {
@@ -195,6 +242,7 @@ impl PlaneGuidance {
             requested: FlightRegime::Plane,
             altitude: PiLoop::default(),
             tecs: Tecs::default(),
+            turn: None,
         }
     }
 
@@ -215,6 +263,7 @@ impl PlaneGuidance {
             // The navigation loops are idle: clear them so waypoint flight starts fresh.
             self.altitude = PiLoop::default();
             self.tecs.reset();
+            self.turn = None;
         }
         let config = &self.config;
         match input {
@@ -255,7 +304,8 @@ impl PlaneGuidance {
         }
     }
 
-    /// Waypoint flight: bank from L1 along the leg (or a loiter without one); pitch and thrust
+    /// Waypoint flight: bank from L1 along the leg, the next one once turned (or a loiter
+    /// without one, or once past the last target); pitch and thrust
     /// from total energy control, or without an airspeed or a speed target, pitch from the
     /// altitude loop and thrust from cruise and the pitch.
     fn navigate(
@@ -272,8 +322,18 @@ impl PlaneGuidance {
         let (position_m, velocity_mps) = (state.position_m.xy(), state.velocity_mps.xy());
         let (period_s, damping) = (config.l1_period_s, config.l1_damping);
         let leg = waypoint.velocity_mps.filter(all_finite);
-        let accel_mps2 = match leg {
-            Some(leg) => track_accel_mps2(
+        let turn = self.update_turn(waypoint, leg, position_m, velocity_mps);
+        let config = &self.config;
+        let accel_mps2 = match (leg, turn) {
+            (Some(_), Some(TurnLeg::Next(next_leg))) => track_accel_mps2(
+                position_m,
+                velocity_mps,
+                waypoint.position_m,
+                next_leg,
+                period_s,
+                damping,
+            ),
+            (Some(leg), None) => track_accel_mps2(
                 position_m,
                 velocity_mps,
                 waypoint.position_m,
@@ -281,7 +341,7 @@ impl PlaneGuidance {
                 period_s,
                 damping,
             ),
-            None => loiter_accel_mps2(
+            (None, _) | (Some(_), Some(TurnLeg::Loiter)) => loiter_accel_mps2(
                 position_m,
                 velocity_mps,
                 waypoint.position_m,
@@ -343,6 +403,52 @@ impl PlaneGuidance {
         }
     }
 
+    /// The leg to fly in place of `waypoint`'s own `leg`, latching a turn onto the next leg
+    /// within the turn distance, or a loiter once past a waypoint with no next target. A turn
+    /// latched for another waypoint or next target is dropped.
+    fn update_turn(
+        &mut self,
+        waypoint: &WaypointCommand,
+        leg: Option<Vec2>,
+        position_m: Vec2,
+        velocity_mps: Vec2,
+    ) -> Option<TurnLeg> {
+        let (waypoint_m, next_m) = (waypoint.position_m, waypoint.next_position_m);
+        let latched = self
+            .turn
+            .filter(|turn| turn.waypoint_m == waypoint_m && turn.next_m == next_m);
+        if let Some(turn) = latched {
+            return Some(turn.leg);
+        }
+        self.turn = None;
+        let leg = leg?;
+        let latch = match outgoing_leg(waypoint_m, Some(leg), next_m) {
+            Some(next_leg) => {
+                let config = &self.config;
+                let incoming = leg.normalize();
+                let turn_m = turn_distance_m(
+                    velocity_mps.norm(),
+                    config.l1_period_s,
+                    config.l1_damping,
+                    config.max_turn_distance_m,
+                    incoming,
+                    next_leg,
+                );
+                // `<=` is false for NaN: no turn from a non-finite position.
+                ((waypoint_m - position_m).norm() <= turn_m).then_some(TurnLeg::Next(next_leg))
+            }
+            None => {
+                passed_waypoint(position_m, waypoint_m, Some(leg), None).then_some(TurnLeg::Loiter)
+            }
+        }?;
+        self.turn = Some(Turn {
+            waypoint_m,
+            next_m,
+            leg: latch,
+        });
+        Some(latch)
+    }
+
     /// FBWA: sticks to bank and pitch, pitch asymmetric.
     fn sticks(&self, roll: f32, pitch: f32, throttle: f32) -> PlaneSetpoint {
         let config = &self.config;
@@ -387,10 +493,11 @@ impl Guidance for PlaneGuidance {
         self.guide_capped(dt, regime, input, state, None)
     }
 
-    /// Clears the navigation loops: integrals, demands, and underspeed.
+    /// Clears the navigation loops (integrals, demands, and underspeed) and the latched turn.
     fn prime(&mut self, _state: &VehicleState) {
         self.altitude = PiLoop::default();
         self.tecs.reset();
+        self.turn = None;
     }
 
     /// Always plane; a `Copter` request is refused as unsupported.

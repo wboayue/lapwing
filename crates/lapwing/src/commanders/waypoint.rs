@@ -4,6 +4,7 @@ use core::fmt;
 
 use crate::commanders::{TouchdownConfig, TouchdownDetector};
 use crate::controllers::InvalidConfig;
+use crate::guidance::horizon::passed_waypoint;
 use crate::math::all_finite;
 use crate::{Command, Commander, ControlInput, LandCommand, Vec2, VehicleState, WaypointCommand};
 
@@ -52,9 +53,11 @@ pub enum RouteEnd {
 
 /// A [`Commander`] that flies a sequence of waypoints.
 ///
-/// Each tick it emits the active waypoint as an armed [`ControlInput::Waypoint`]. When the
-/// vehicle is within the acceptance radius of it (horizontal distance), or has passed it along
-/// the leg that leads to it (missed it wide), *and* is within the altitude acceptance of its
+/// Each tick it emits the active waypoint as an armed [`ControlInput::Waypoint`], with the
+/// waypoint after it as its [`next_position_m`](WaypointCommand::next_position_m) when that is
+/// `None`: the [target horizon](crate::guidance::horizon) plane guidance turns early on. When
+/// the vehicle is within the acceptance radius of it (horizontal distance), or has passed it
+/// ([`passed_waypoint`]: missed it wide, or turned onto the next leg early), *and* is within the altitude acceptance of its
 /// altitude, it advances to the next: an acceptance cylinder, as in PX4
 /// (`MissionBlock::is_mission_item_reached_or_completed`). So a waypoint straight above the
 /// vehicle is reached at the end of the climb, not on the ground.
@@ -251,6 +254,20 @@ impl<W: AsRef<[WaypointCommand]>> WaypointFollower<W> {
         }
     }
 
+    /// `target`'s own next target, or else the waypoint the follower advances to after it;
+    /// `None` for the last under [`RouteEnd::Hold`] or [`RouteEnd::Land`].
+    fn next_position_m(&self, target: &WaypointCommand) -> Option<Vec2> {
+        let waypoints = self.waypoints.as_ref();
+        let next = match self.current + 1 {
+            next if next < waypoints.len() => Some(next),
+            _ if self.route_end == RouteEnd::Loop => Some(0),
+            _ => None,
+        };
+        target
+            .next_position_m
+            .or_else(|| next.map(|next| waypoints[next].position_m))
+    }
+
     /// Makes `next` the active waypoint, arriving from `previous`.
     fn advance(&mut self, previous: usize, next: usize) {
         self.current = next;
@@ -279,15 +296,19 @@ impl<W: AsRef<[WaypointCommand]>> Commander for WaypointFollower<W> {
 
         // Compare squared horizontal distance to avoid a per-tick sqrt.
         let target = &waypoints[self.current];
+        let next_m = self.next_position_m(target);
         let dx = target.position_m.x - current_state.position_m.x;
         let dy = target.position_m.y - current_state.position_m.y;
         let within_radius = dx * dx + dy * dy <= self.acceptance_radius_squared;
-        // Past the waypoint along its leg: the vehicle missed it wide. Without this, the leg
-        // velocity fed forward would park it past the waypoint, outside the radius, where the
-        // position loop's pull back balances it.
-        let passed = self
-            .leg_direction
-            .is_some_and(|direction| direction.x * dx + direction.y * dy <= 0.0);
+        // Past the waypoint's finish line: the vehicle missed it wide, or turned onto the next
+        // leg early. Without this, the leg velocity fed forward would park it past the
+        // waypoint, outside the radius, where the position loop's pull back balances it.
+        let passed = passed_waypoint(
+            current_state.position_m.xy(),
+            target.position_m,
+            self.leg_direction,
+            next_m,
+        );
         // `<=` is false for NaN: a non-finite altitude never reaches a waypoint.
         let at_altitude =
             (target.altitude_m - current_state.position_m.z).abs() <= self.altitude_acceptance_m;
@@ -313,6 +334,7 @@ impl<W: AsRef<[WaypointCommand]>> Commander for WaypointFollower<W> {
         }
 
         let mut target = self.waypoints.as_ref()[self.current];
+        target.next_position_m = self.next_position_m(&target);
         if self.waiting_for_altitude {
             target.velocity_mps = None;
         } else if target.velocity_mps.is_none() {

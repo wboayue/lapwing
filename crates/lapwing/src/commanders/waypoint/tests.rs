@@ -92,6 +92,7 @@ fn works_with_static_slices_and_vecs() {
             altitude_m: 5.0,
             cruise_speed_mps: 2.0,
             heading_rad: None,
+            next_position_m: None,
         },
         WaypointCommand {
             position_m: Vec2::new(30.0, 0.0),
@@ -99,6 +100,7 @@ fn works_with_static_slices_and_vecs() {
             altitude_m: 5.0,
             cruise_speed_mps: 2.0,
             heading_rad: None,
+            next_position_m: None,
         },
     ];
 
@@ -394,8 +396,64 @@ fn leg_velocity_defers_to_the_waypoint_and_needs_a_direction_and_speed() {
     }
 }
 
-/// A waypoint missed wide still counts once the vehicle is past it along the leg into it; the
-/// first waypoint, with no leg, needs the radius.
+/// Each target goes out with the waypoint after it as its next target: the route's next,
+/// wrapping under `Loop`, none for the last under `Hold` or `Land`; a waypoint's own is kept.
+/// (case, route end, last waypoint, positions stepped from, expected next target)
+#[test]
+fn emits_the_waypoint_after_the_target_as_its_next() {
+    let own = Vec2::new(-7.0, 3.0);
+    let with_own = WaypointCommand {
+        next_position_m: Some(own),
+        ..wp(20.0, 20.0)
+    };
+    let (start, first_reached) = ([(5.0, 5.0)].as_slice(), [(0.0, 0.0)].as_slice());
+    let last_reached = [(0.0, 0.0), (20.0, 0.0)].as_slice();
+    let cases = [
+        (
+            "first",
+            RouteEnd::Hold,
+            wp(20.0, 20.0),
+            start,
+            Some(Vec2::new(20.0, 0.0)),
+        ),
+        (
+            "middle",
+            RouteEnd::Hold,
+            wp(20.0, 20.0),
+            first_reached,
+            Some(Vec2::new(20.0, 20.0)),
+        ),
+        (
+            "last, held",
+            RouteEnd::Hold,
+            wp(20.0, 20.0),
+            last_reached,
+            None,
+        ),
+        (
+            "last, looped",
+            RouteEnd::Loop,
+            wp(20.0, 20.0),
+            last_reached,
+            Some(Vec2::zeros()),
+        ),
+        ("its own", RouteEnd::Hold, with_own, last_reached, Some(own)),
+    ];
+    for (case, route_end, last, steps, expected) in cases {
+        let route = [wp(0.0, 0.0), wp(20.0, 0.0), last];
+        let mut follower = WaypointFollower::new(route)
+            .expect("non-empty")
+            .with_route_end(route_end);
+        let mut target = WaypointCommand::default();
+        for &(x, y) in steps {
+            target = step_at(&mut follower, x, y);
+        }
+        check!(target.next_position_m == expected, "{case}");
+    }
+}
+
+/// A waypoint missed wide, or cut by a turn begun early, still counts once the vehicle is
+/// past its corner's bisector; the first waypoint, with no leg, needs the radius.
 #[test]
 fn advances_past_a_waypoint_missed_wide() {
     let route = [wp(0.0, 0.0), wp(20.0, 0.0), wp(20.0, 20.0), wp(40.0, 20.0)];
@@ -404,11 +462,12 @@ fn advances_past_a_waypoint_missed_wide() {
     // (vehicle position, expected active index after the step)
     let steps = [
         ((10.0, 5.0), 0),     // first waypoint: no leg, outside the radius
-        ((0.0, 0.0), 1),      // on it: leg +x toward (20, 0)
-        ((19.0, 5.0), 1),     // 5 m wide, not yet past
-        ((21.0, 5.0), 2),     // 5 m wide, past along +x: advance; leg +y toward (20, 20)
-        ((25.0, 19.0), 2),    // wide, not yet past along +y
-        ((25.0, 21.0), 3),    // past along +y
+        ((0.0, 0.0), 1),      // on it: leg +x toward (20, 0), then +y: bisector along (1, 1)
+        ((19.0, -5.0), 1),    // 5 m wide outside the corner, short of it
+        ((21.0, -5.0), 1),    // past along +x, but outside the corner: short of the bisector
+        ((26.0, -5.0), 2),    // past the bisector: advance; leg +y toward (20, 20), then +x
+        ((15.0, 19.0), 2),    // wide, short of the bisector
+        ((19.0, 22.0), 3),    // turned early onto the next leg's side: past it
         ((0.0, f32::NAN), 3), // NaN position: neither reached nor passed
     ];
     for ((x, y), expected) in steps {

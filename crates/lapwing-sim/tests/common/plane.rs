@@ -150,6 +150,7 @@ pub fn line_command(bearing_rad: f32, altitude_m: f32, airspeed_mps: f32) -> Com
         altitude_m,
         cruise_speed_mps: airspeed_mps,
         heading_rad: None,
+        next_position_m: None,
     }))
 }
 
@@ -161,6 +162,7 @@ pub fn loiter(center_m: Vec2, altitude_m: f32, airspeed_mps: f32) -> ConstantCom
         altitude_m,
         cruise_speed_mps: airspeed_mps,
         heading_rad: None,
+        next_position_m: None,
     })))
 }
 
