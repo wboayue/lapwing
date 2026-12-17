@@ -58,7 +58,7 @@ use thiserror::Error;
 
 use lapwing::commanders::maneuver::{Axis, DEFAULT_DOUBLET_HALF_S, Maneuver, ManeuverConfig};
 use lapwing::commanders::waypoint::{
-    DEFAULT_ALTITUDE_ACCEPTANCE_M, DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M,
+    DEFAULT_ALTITUDE_ACCEPTANCE_M, DEFAULT_CORNER_RANGE_M, DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M,
 };
 use lapwing::commanders::{EmptyWaypoints, RouteEnd, TouchdownConfig, WaypointFollower};
 use lapwing::controllers::InvalidConfig;
@@ -607,6 +607,14 @@ impl ScriptCommander {
         self.follower.set_altitude_acceptance(altitude_acceptance_m);
         self.follower
             .set_wait_for_altitude(regime == FlightRegime::Plane);
+        // A plane turns early, so it passes a corner on its bisector; a rotor-borne leg flies
+        // to its waypoint, so only the line square to the leg passes it.
+        self.follower
+            .set_corner_range(if regime == FlightRegime::Plane {
+                DEFAULT_CORNER_RANGE_M
+            } else {
+                0.0
+            });
         let command = self.follower.next_command(dt, current_state);
         let lands = matches!(command.input, ControlInput::Land(_));
         let current = self.follower.current_index();

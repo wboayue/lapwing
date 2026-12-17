@@ -6,7 +6,7 @@ mod common;
 
 use assert2::check;
 use lapwing::commanders::waypoint::{
-    DEFAULT_ACCEPTANCE_RADIUS_M, DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M,
+    DEFAULT_ACCEPTANCE_RADIUS_M, DEFAULT_CORNER_RANGE_M, DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M,
 };
 use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::guidance::horizon::passed_waypoint;
@@ -173,7 +173,15 @@ impl Companion {
         };
         let (at, next) = (self.at(self.current), self.at(self.current + 1));
         let within = (at - position_m).norm() <= DEFAULT_ACCEPTANCE_RADIUS_M;
-        if within || passed_waypoint(position_m, at, Some(leg(self)), Some(next)) {
+        if within
+            || passed_waypoint(
+                position_m,
+                at,
+                Some(leg(self)),
+                Some(next),
+                DEFAULT_CORNER_RANGE_M,
+            )
+        {
             self.current += 1;
         }
         let leg_mps = leg(self).normalize() * self.speed_mps;

@@ -4,6 +4,9 @@ use super::*;
 
 const NORTH: Vec2 = Vec2::new(1.0, 0.0);
 const CORNER: Vec2 = Vec2::new(100.0, 0.0);
+/// Corner range for rows that aren't about it: wider than any of their positions are from the
+/// corner.
+const RANGE_M: f32 = 90.0;
 
 fn v(north: f32, east: f32) -> Vec2 {
     Vec2::new(north, east)
@@ -139,7 +142,103 @@ fn passed_waypoint_crosses_the_corner_bisector() {
     ];
     for (case, position, next, passed) in cases {
         check!(
-            passed_waypoint(position, CORNER, Some(NORTH), next) == passed,
+            passed_waypoint(position, CORNER, Some(NORTH), next, RANGE_M) == passed,
+            "{case}"
+        );
+    }
+}
+
+/// The bisector counts only within the corner range: a sharp corner's runs back nearly along
+/// the incoming leg, so farther out the line square to the leg decides. The far rows are the
+/// verifier's (#658). (case, turn in degrees (right), position, range, passed)
+#[test]
+fn passed_waypoint_takes_the_bisector_only_near_the_corner() {
+    let cases: [(&str, f32, Vec2, f32, bool); 13] = [
+        (
+            "179°, 100 m short, 1 m aside",
+            179.0,
+            v(0.0, 1.0),
+            90.0,
+            false,
+        ),
+        (
+            "170°, 100 m short, 9 m aside",
+            170.0,
+            v(0.0, 9.0),
+            90.0,
+            false,
+        ),
+        (
+            "150°, 50 m short, 14 m aside, far",
+            150.0,
+            v(50.0, 14.0),
+            40.0,
+            false,
+        ),
+        (
+            "150°, 50 m short, 14 m aside, near",
+            150.0,
+            v(50.0, 14.0),
+            90.0,
+            true,
+        ),
+        (
+            "135°, 50 m short, 21 m aside",
+            135.0,
+            v(50.0, 21.0),
+            40.0,
+            false,
+        ),
+        (
+            "90°, turned early within range",
+            90.0,
+            v(95.0, 10.0),
+            90.0,
+            true,
+        ),
+        ("90°, range 0: square line", 90.0, v(95.0, 10.0), 0.0, false),
+        (
+            "90°, range NaN: square line",
+            90.0,
+            v(95.0, 10.0),
+            f32::NAN,
+            false,
+        ),
+        (
+            "90°, range negative: square line",
+            90.0,
+            v(95.0, 10.0),
+            -90.0,
+            false,
+        ),
+        (
+            "90°, range infinite",
+            90.0,
+            v(95.0, 10.0),
+            f32::INFINITY,
+            true,
+        ),
+        ("90°, at the range's edge", 90.0, v(97.0, 4.0), 5.0, true),
+        (
+            "90°, just past the range's edge",
+            90.0,
+            v(97.0, 4.1),
+            5.0,
+            false,
+        ),
+        (
+            "150°, overshot past the end, far",
+            150.0,
+            v(150.0, 0.0),
+            40.0,
+            true,
+        ),
+    ];
+    for (case, turn_deg, position, range_m, passed) in cases {
+        let turn_rad = turn_deg.to_radians();
+        let next = CORNER + v(turn_rad.cos(), turn_rad.sin()) * 100.0;
+        check!(
+            passed_waypoint(position, CORNER, Some(NORTH), Some(next), range_m) == passed,
             "{case}"
         );
     }
@@ -151,7 +250,7 @@ fn passed_waypoint_needs_a_leg_into_the_waypoint() {
     let past = v(200.0, 0.0);
     for leg in [None, Some(Vec2::zeros()), Some(v(f32::NAN, 0.0))] {
         check!(
-            !passed_waypoint(past, CORNER, leg, Some(v(100.0, 100.0))),
+            !passed_waypoint(past, CORNER, leg, Some(v(100.0, 100.0)), RANGE_M),
             "{leg:?}"
         );
     }
@@ -162,7 +261,7 @@ fn passed_waypoint_needs_a_leg_into_the_waypoint() {
 fn passed_waypoint_ignores_the_leg_direction_length() {
     let position = v(97.0, 2.5);
     let next = Some(v(100.0, 100.0));
-    let unit = passed_waypoint(position, CORNER, Some(NORTH), next);
-    let long = passed_waypoint(position, CORNER, Some(NORTH * 25.0), next);
+    let unit = passed_waypoint(position, CORNER, Some(NORTH), next, RANGE_M);
+    let long = passed_waypoint(position, CORNER, Some(NORTH * 25.0), next, RANGE_M);
     check!(unit == long);
 }

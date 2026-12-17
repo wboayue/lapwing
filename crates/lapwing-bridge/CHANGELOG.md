@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absolute body rates (`ControlInput::AbsoluteRate`); all three rates must be included
   (#419).
 
+### Changed
+
+- **Breaking (behavior):** a plane flying an offboard `SET_POSITION_TARGET_LOCAL_NED` with a
+  velocity loiters around the target once past it, instead of flying the line on, until the
+  next target arrives (#658).
+
 ### Fixed
 
 - `SET_ATTITUDE_TARGET` with a non-finite `thrust` is dropped, not forwarded: the flight

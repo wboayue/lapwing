@@ -437,9 +437,8 @@ impl PlaneGuidance {
                 // `<=` is false for NaN: no turn from a non-finite position.
                 ((waypoint_m - position_m).norm() <= turn_m).then_some(TurnLeg::Next(next_leg))
             }
-            None => {
-                passed_waypoint(position_m, waypoint_m, Some(leg), None).then_some(TurnLeg::Loiter)
-            }
+            None => passed_waypoint(position_m, waypoint_m, Some(leg), None, 0.0)
+                .then_some(TurnLeg::Loiter),
         }?;
         self.turn = Some(Turn {
             waypoint_m,

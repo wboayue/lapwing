@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a waypoint with a leg velocity and a next target (ArduPlane's `AP_L1_Control::turn_distance`),
   and loiters around a waypoint it has passed with a leg velocity and no next target, instead
   of flying the line on. `WaypointFollower` sends each waypoint's next and advances once past
-  the corner's bisector, so plane routes it flies cut corners (#658).
-
+  the corner's bisector within its corner range (`with_corner_range`, `set_corner_range`,
+  default `DEFAULT_CORNER_RANGE_M`, 90 m), so plane routes it flies cut corners; copter
+  routes it flies advance there too unless the range is set to 0 (#658).
 - **Breaking (behavior):** a `FailsafeCommander` whose primary flies absolute body rates
   (`ControlInput::AbsoluteRate`) falls back after `rate_stream_timeout_s` (0.2 s) without a
   command, not `timeout_s` (1 s), so a stopped rate stream turns the vehicle 132° on the sim
