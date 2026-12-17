@@ -757,18 +757,23 @@ fn next_target_stops_at_a_back_transition() {
 }
 
 /// A plane leg passes its corner on the bisector, within the corner range, as its turn starts
-/// early; a copter leg flies to its waypoint, so only the line square to its leg passes it.
+/// early; a copter leg, or a plane leg ending in a back transition, flies to its waypoint, so
+/// only the line square to its leg passes it.
 #[test]
-fn only_plane_legs_pass_a_corner_on_its_bisector() {
+fn only_plane_legs_turning_early_pass_a_corner_on_its_bisector() {
     use FlightRegime::{Copter, Plane};
-    // (name, regime of the leg into the corner at (1000, 0), expected active index once
-    // turned early onto the next leg's side)
-    let cases = [("plane leg", Plane, 2), ("copter leg", Copter, 1)];
-    for (name, regime, expected) in cases {
+    // (name, regimes of the legs into and out of the corner at (1000, 0), expected active
+    // index once turned early onto the next leg's side)
+    let cases = [
+        ("plane into plane", [Plane, Plane], 2),
+        ("plane into copter: a back transition", [Plane, Copter], 1),
+        ("copter into copter", [Copter, Copter], 1),
+    ];
+    for (name, [into, out], expected) in cases {
         let route = vec![
             (wp(0.0, 0.0), Copter),
-            (wp(1000.0, 0.0), regime),
-            (wp(1000.0, 1000.0), regime),
+            (wp(1000.0, 0.0), into),
+            (wp(1000.0, 1000.0), out),
         ];
         let mut commander = ScriptCommander::from_route(route)
             .expect("non-empty")

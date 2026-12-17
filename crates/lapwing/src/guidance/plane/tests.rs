@@ -174,14 +174,28 @@ fn reports_plane_only() {
 #[test]
 fn validates_config() {
     type Break = fn(&mut PlaneGuidanceConfig);
-    let cases: [(Break, &str); 5] = [
+    let cases: [(Break, &str); 9] = [
         (|c| c.max_bank_rad = 2.0, "max_bank_rad"),
         (|c| c.max_pitch_down_rad = -0.1, "max_pitch_down_rad"),
         (|c| c.max_rate_radps.y = f32::NAN, "max_rate_radps.y"),
         (|c| c.trim_pitch_rad = 2.0, "trim_pitch_rad"),
         (|c| c.cruise_thrust = 1.1, "cruise_thrust"),
+        // Past the farthest a commander looks for the turn (#658).
+        (|c| c.max_turn_distance_m = 90.5, "max_turn_distance_m"),
+        (|c| c.max_turn_distance_m = -0.5, "max_turn_distance_m"),
+        (|c| c.max_turn_distance_m = f32::NAN, "max_turn_distance_m"),
+        (
+            |c| c.max_turn_distance_m = f32::INFINITY,
+            "max_turn_distance_m",
+        ),
     ];
     check!(PlaneGuidanceConfig::default().validate().is_ok());
+    let at_the_ends = |value_m| PlaneGuidanceConfig {
+        max_turn_distance_m: value_m,
+        ..Default::default()
+    };
+    check!(at_the_ends(0.0).validate().is_ok());
+    check!(at_the_ends(90.0).validate().is_ok());
     for (corrupt, field) in cases {
         let mut config = PlaneGuidanceConfig::default();
         corrupt(&mut config);

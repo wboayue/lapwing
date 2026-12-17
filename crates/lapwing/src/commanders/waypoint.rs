@@ -4,7 +4,7 @@ use core::fmt;
 
 use crate::commanders::{TouchdownConfig, TouchdownDetector};
 use crate::controllers::InvalidConfig;
-use crate::guidance::horizon::passed_waypoint;
+use crate::guidance::horizon::{MAX_TURN_DISTANCE_M, passed_waypoint};
 use crate::math::all_finite;
 use crate::{Command, Commander, ControlInput, LandCommand, Vec2, VehicleState, WaypointCommand};
 
@@ -25,10 +25,9 @@ pub const DEFAULT_ALTITUDE_ACCEPTANCE_M: f32 = 0.8;
 pub const DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M: f32 = 10.0;
 
 /// Default distance (meters) from a waypoint within which the follower takes it as passed on
-/// the corner's bisector ([`passed_waypoint`]): plane guidance's default
-/// [`max_turn_distance_m`](crate::guidance::plane::PlaneGuidanceConfig::max_turn_distance_m),
-/// the farthest out its turn starts.
-pub const DEFAULT_CORNER_RANGE_M: f32 = crate::guidance::plane::DEFAULT_MAX_TURN_DISTANCE_M;
+/// the corner's bisector ([`passed_waypoint`]): [`MAX_TURN_DISTANCE_M`], the farthest out
+/// plane guidance starts a turn, so every turn's crossing counts.
+pub const DEFAULT_CORNER_RANGE_M: f32 = MAX_TURN_DISTANCE_M;
 
 /// Returned by [`WaypointFollower::new`] when given no waypoints; there is nothing to fly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,9 +219,9 @@ impl<W: AsRef<[WaypointCommand]>> WaypointFollower<W> {
     }
 
     /// Sets the corner range (meters) from the next tick, e.g. per leg as the regime flown
-    /// changes: plane guidance's
-    /// [`max_turn_distance_m`](crate::guidance::plane::PlaneGuidanceConfig::max_turn_distance_m)
-    /// or more for a wing-borne leg, whose turn starts early; 0 for a rotor-borne one, which
+    /// changes: [`MAX_TURN_DISTANCE_M`] or more for a wing-borne leg, whose turn starts early
+    /// (less can strand a plane that turned early past a sharp corner); 0 for a rotor-borne
+    /// one, or a plane leg sent no next target, which
     /// flies to the waypoint, so only the line square to its leg passes it. A NaN or negative
     /// range reads as 0.
     pub fn set_corner_range(&mut self, range_m: f32) {

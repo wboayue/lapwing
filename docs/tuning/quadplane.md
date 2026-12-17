@@ -256,8 +256,11 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
 
 A plane leg turns onto the next before its waypoint, from `PGUID_TURN_MAX` (ArduPilot's
 `WP_RADIUS`, 90 m) or the L1 distance, whichever is less, scaled by the turn's angle over 90°.
-Raise `PGUID_L1_PERIOD` or `PGUID_TURN_MAX` if turns overshoot the next leg at speed; lower
-`PGUID_TURN_MAX` if corners are cut wider than the route allows. 0 turns only at the waypoint.
+Raise `PGUID_L1_PERIOD`, or `PGUID_TURN_MAX` up to its 90 m limit, if turns overshoot the next
+leg at speed; lower `PGUID_TURN_MAX` if corners are cut wider than the route allows. 0 turns
+only at the waypoint. The limit is the farthest a commander (`WaypointFollower`, the
+companion) looks for the turn when it advances on the corner's bisector: a turn started
+farther out could leave it never advancing.
 
 ## Plane altitude and airspeed (total energy control)
 

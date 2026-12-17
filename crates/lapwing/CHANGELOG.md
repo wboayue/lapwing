@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Target horizon (#658): `WaypointCommand::next_position_m`, the target after this one, and
   `guidance::horizon` (`outgoing_leg`, `passed_waypoint`: a corner's finish line along its
   bisector). `PlaneGuidanceConfig::max_turn_distance_m` (`PGUID_TURN_MAX`,
-  `DEFAULT_MAX_TURN_DISTANCE_M`, 90 m) caps the turn distance.
+  `DEFAULT_MAX_TURN_DISTANCE_M`, 90 m, at most `horizon::MAX_TURN_DISTANCE_M`) caps the turn
+  distance.
 
 - `SensorFrame`, `ImuSample`, `BaroSample`, and `MagSample` implement serde's `Serialize` and
   `Deserialize` with the `serde` feature, as `GnssSample` does, so a frame can cross the link
