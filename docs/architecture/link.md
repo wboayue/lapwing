@@ -226,7 +226,12 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   waypoint, but only commands while it flies sticks, so a joystick stream that stops falls back
   even though the link still heartbeats.
 * **Falls back** when the primary has gone `timeout_s` without a message, or was never heard: it
-  starts in the fallback.
+  starts in the fallback. The `Fallback` is engaged once per switch with the current state and
+  the last command flown; `HoldCommander` latches that position and arm state, or, if that
+  command was an armed land, finishes the land at the same position (as PX4 does). It latches the
+  altitude apart from the horizontal position, so a vehicle without one holds its height and
+  drifts with the wind; landing there instead is
+  [#421](https://github.com/wboayue/lapwing/issues/421).
 * **Body-rate streams fall back sooner**, after `rate_stream_timeout_s` (0.2 s): an
   `AbsoluteRate` stream that stops keeps turning the vehicle at its last rates until the
   fallback flies, where a stopped attitude stream holds an attitude and a waypoint a position.
@@ -236,19 +241,18 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   checked in `OffboardChecks::checkAndReport`; ArduPilot Copter's `GUID_TIMEOUT`, 3 s, in
   `ModeGuided::angle_control_run`, which then levels). Rejected: zeroing the rates in the gap
   (it stops the vehicle wherever it is, inverted included, and hover thrust then drives it
-  down: 49 m lost on the sim against 11 m) and leveling with the last thrust in the gap (no
-  altitude loop: 26 m). Rate sticks keep `timeout_s`: they are capped at the stabilizer's
-  full-scale rates, and a ground station's joystick stream is slower and less regular than an
-  offboard app's.
+  down: 49–50 m lost on the sim at 170–720°/s, against 11–30 m) and leveling with the last
+  thrust after 0.1 s of gap (mixed: less rotation until level at 170 and 360°/s, 203° and 262°
+  against 352° and 364°, and less height lost at 360°/s, 21 m against 30 m, but 26 m against
+  11 m at 720°/s, with no altitude loop in the gap and a third control law beside the two
+  commanders). How long the hold takes to right an inverted vehicle is
+  [#892](https://github.com/wboayue/lapwing/issues/892). Rate sticks keep `timeout_s`: they
+  are capped at the stabilizer's full-scale rates, and a ground station's joystick stream is
+  slower and less regular than an offboard app's.
 * **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
   `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`). `FailsafeCommander` serves them through
   `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists them after
-  its guidance's and stabilizer's. The `Fallback` is engaged once per switch with the current state and
-  the last command flown; `HoldCommander` latches that position and arm state, or, if that
-  command was an armed land, finishes the land at the same position (as PX4 does). It latches the
-  altitude apart from the horizontal position, so a vehicle without one holds its height and
-  drifts with the wind; landing there instead is
-  [#421](https://github.com/wboayue/lapwing/issues/421).
+  its guidance's and stabilizer's.
 * **Returns** only after the primary has been fresh for `recover_after_s` without a break, and
   the fallback allows it (`can_release`: a landing must finish).
 * **Arming:** the fallback may keep the vehicle armed or disarm it but never arms it; a fresh
