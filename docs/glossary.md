@@ -61,9 +61,10 @@ Code comments and docs link here instead of redefining a term.
 - **Takeover:** the ground station taking control back from a mission by a deliberate act: a
   stick moved fast (PX4's `MAN_OVERRIDE_SPD`), an offboard setpoint, or an arm, land, or
   transition command. It stops the mission where it is; a stick held still never takes over.
-- **Target horizon:** the targets the flight controller is flying toward: the current one and
-  the next, so plane legs can turn before a waypoint. The companion replaces it as the mission
-  advances (planned, [#658](https://github.com/wboayue/lapwing/issues/658)).
+- **Target horizon:** the targets the flight controller is flying toward: the current one
+  (with the leg into it) and the next (`WaypointCommand::next_position_m`), so plane legs can
+  turn before a waypoint. The companion replaces it as the mission advances
+  ([link](architecture/link.md#target-horizon)).
 - **Flight envelope:** limits the flight controller holds every command inside, whoever sent
   it: geofence, altitude, and distance from home. Not the autotune envelope (planned,
   [#657](https://github.com/wboayue/lapwing/issues/657)).
@@ -247,9 +248,14 @@ Code comments and docs link here instead of redefining a term.
 **Navigation**
 
 - **Waypoint / acceptance:** a waypoint counts as reached inside its acceptance radius
-  (horizontal), or once passed along its leg, and inside its altitude band. On a plane leg,
+  (horizontal), or once passed (across the line bisecting the corner it makes with the next
+  leg; without a next, square to its leg), and inside its altitude band. On a plane leg,
   near or past it but outside the band, the follower waits on it for the altitude, loitering
   around it; a plane leg ending in a back transition takes its waypoint at any altitude.
+- **Turn anticipation / turn distance:** a plane turning onto the next leg before reaching a
+  waypoint, so it rolls out on the new line instead of overshooting it. It starts at the turn
+  distance: the L1 distance, capped at `PGUID_TURN_MAX`, times the turn's angle over 90°
+  (ArduPilot's `AP_L1_Control::turn_distance`).
 - **Drag feedforward:** the push a hover leg's speed takes against the air, from the drag
   model, added to the lateral demand so the I term trims only the wind; learned by the I
   instead, it stays wound up at the stop and carries the vehicle past the waypoint.
