@@ -233,14 +233,22 @@ fn attitude_target(q: [f32; 4], type_mask: AttitudeTargetTypemask) -> SET_ATTITU
     }
 }
 
-/// The absolute attitude sent for `data`, or `None` if it was dropped.
-fn absolute_attitude(data: &SET_ATTITUDE_TARGET_DATA) -> Option<AbsoluteAttitudeCommand> {
+/// What `data` sends, or `None` if it was dropped.
+fn attitude_target_sent(data: &SET_ATTITUDE_TARGET_DATA) -> Option<ControlInput> {
     let mut out = Outbox::default();
     SetpointService::new(5.0, ThrottleMode::default()).on_attitude_target(data, &mut out);
     match sent(&out)[..] {
         [] => None,
-        [ControlInput::AbsoluteAttitude(command)] => Some(command),
-        ref other => panic!("expected one absolute attitude, got {other:?}"),
+        [input] => Some(input),
+        ref other => panic!("expected at most one command, got {other:?}"),
+    }
+}
+
+/// The absolute attitude sent for `data`, or `None` if it was dropped.
+fn sent_attitude(data: &SET_ATTITUDE_TARGET_DATA) -> Option<AbsoluteAttitudeCommand> {
+    match attitude_target_sent(data)? {
+        ControlInput::AbsoluteAttitude(command) => Some(command),
+        other => panic!("expected an absolute attitude, got {other:?}"),
     }
 }
 
@@ -277,7 +285,7 @@ fn converts_attitude_target_quaternions_to_angles() {
         ),
     ];
     for (case, q, (roll, pitch, heading)) in cases {
-        let Some(command) = absolute_attitude(&attitude_target(q, rates)) else {
+        let Some(command) = sent_attitude(&attitude_target(q, rates)) else {
             panic!("{case}: dropped");
         };
         check!(
@@ -308,9 +316,9 @@ fn drops_attitude_targets_it_cant_fly() {
         ("attitude and thrust, rates ignored", level, rates, true),
         ("rates requested: flown as angles", level, M::empty(), true),
         (
-            "no attitude",
+            "no attitude, no rates",
             level,
-            M::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE,
+            rates | M::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE,
             false,
         ),
         (
@@ -335,7 +343,87 @@ fn drops_attitude_targets_it_cant_fly() {
         ),
     ];
     for (case, q, mask, flown) in cases {
-        let command = absolute_attitude(&attitude_target(q, mask));
+        let command = sent_attitude(&attitude_target(q, mask));
         check!(command.is_some() == flown, "{case}: {command:?}");
+    }
+}
+
+/// With the attitude ignored, the body rates are flown as given (body FRD, rad/s) with the
+/// thrust, and the quaternion isn't read: MAVSDK's `set_attitude_rate` sends it zeroed.
+#[test]
+fn flies_attitude_ignored_targets_as_body_rates() {
+    let ignore_attitude = AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE;
+    // (case, q)
+    let cases = [
+        ("zero quaternion, as MAVSDK sends", [0.0; 4]),
+        ("NaN quaternion", [f32::NAN, 0.0, 0.0, 0.0]),
+        ("level quaternion", [1.0, 0.0, 0.0, 0.0]),
+    ];
+    for (case, q) in cases {
+        let sent = attitude_target_sent(&attitude_target(q, ignore_attitude));
+        check!(
+            sent == Some(ControlInput::AbsoluteRate(AbsoluteRateCommand {
+                roll_radps: 0.5,
+                pitch_radps: -0.5,
+                yaw_radps: 1.0,
+                thrust: 0.45,
+            })),
+            "{case}"
+        );
+    }
+}
+
+/// Rates pass through unsaturated, NaN included: the flight controller saturates them and
+/// treats NaN as zero (its input policy).
+#[test]
+fn passes_body_rates_through_as_given() {
+    let data = SET_ATTITUDE_TARGET_DATA {
+        body_roll_rate: f32::NAN,
+        body_pitch_rate: f32::INFINITY,
+        body_yaw_rate: -100.0,
+        thrust: 1.5,
+        ..attitude_target(
+            [0.0; 4],
+            AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE,
+        )
+    };
+    let Some(ControlInput::AbsoluteRate(rates)) = attitude_target_sent(&data) else {
+        panic!("expected absolute rates");
+    };
+    check!(rates.roll_radps.is_nan());
+    check!(rates.pitch_radps == f32::INFINITY);
+    check!(rates.yaw_radps == -100.0);
+    check!(rates.thrust == 1.5);
+}
+
+/// A rate target needs all three rates (as ArduPilot's
+/// `GCS_MAVLINK_Copter::handle_message_set_attitude_target` does) and the scalar thrust.
+#[test]
+fn drops_rate_targets_it_cant_fly() {
+    use AttitudeTargetTypemask as M;
+    let ignore_attitude = M::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE;
+    // (case, mask)
+    let cases = [
+        (
+            "no roll rate",
+            M::ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE,
+        ),
+        (
+            "no pitch rate",
+            M::ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE,
+        ),
+        (
+            "no yaw rate",
+            M::ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE,
+        ),
+        ("no throttle", M::ATTITUDE_TARGET_TYPEMASK_THROTTLE_IGNORE),
+        (
+            "thrust as a body vector",
+            M::ATTITUDE_TARGET_TYPEMASK_THRUST_BODY_SET,
+        ),
+    ];
+    for (case, mask) in cases {
+        let sent = attitude_target_sent(&attitude_target([0.0; 4], ignore_attitude | mask));
+        check!(sent.is_none(), "{case}: {sent:?}");
     }
 }

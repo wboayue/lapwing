@@ -2,8 +2,8 @@
 
 use lapwing_link::lapwing::nalgebra::{Quaternion, UnitQuaternion};
 use lapwing_link::lapwing::{
-    AbsoluteAttitudeCommand, AltitudeHoldCommand, AttitudeCommand, Command, ControlInput, Vec2,
-    WaypointCommand, euler_angles,
+    AbsoluteAttitudeCommand, AbsoluteRateCommand, AltitudeHoldCommand, AttitudeCommand, Command,
+    ControlInput, Vec2, WaypointCommand, euler_angles,
 };
 use lapwing_link::{Control, Uplink};
 use log::debug;
@@ -31,12 +31,21 @@ const VELOCITY_IGNORE: PositionTargetTypemask =
 const YAW_IGNORE: PositionTargetTypemask =
     PositionTargetTypemask::POSITION_TARGET_TYPEMASK_YAW_IGNORE;
 
-/// `SET_ATTITUDE_TARGET` type-mask bits the flight controller can't fly without: the attitude
-/// and the throttle must be included, and thrust must be the scalar `thrust`, not a vector.
-const ATTITUDE_TARGET_UNSUPPORTED: AttitudeTargetTypemask =
-    AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE
-        .union(AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_THROTTLE_IGNORE)
+/// `SET_ATTITUDE_TARGET` type-mask bits the flight controller can't fly with: the throttle
+/// must be included, and thrust must be the scalar `thrust`, not a vector.
+const THRUST_UNSUPPORTED: AttitudeTargetTypemask =
+    AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_THROTTLE_IGNORE
         .union(AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_THRUST_BODY_SET);
+
+/// The ignore bit for the attitude: set, the target is body rates.
+const ATTITUDE_IGNORE: AttitudeTargetTypemask =
+    AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE;
+
+/// The ignore bits for the body rates, all of which must be clear for a rate target.
+const BODY_RATES_IGNORE: AttitudeTargetTypemask =
+    AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE
+        .union(AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE)
+        .union(AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE);
 
 /// Smallest `SET_ATTITUDE_TARGET` quaternion norm accepted; below it the rotation is
 /// undefined.
@@ -61,12 +70,21 @@ const MIN_QUATERNION_NORM: f32 = 1e-6;
 ///   message has no speed, so the waypoint's cruise speed is
 ///   `offboard_speed_mps`. Any other frame, or a mask without the position, is dropped (the
 ///   message has no ack) and logged at debug level.
-/// - `SET_ATTITUDE_TARGET` (offboard apps) → an absolute attitude: roll, pitch, and heading
-///   from the quaternion `q` (`[w, x, y, z]`, body FRD from local NED, normalized here), and
-///   `thrust` as collective thrust. Body rates are ignored whatever the mask says (the flight
-///   controller has no rate feedforward). A mask that ignores the attitude or the throttle, or
-///   sets `THRUST_BODY_SET`, or a non-finite or zero quaternion, is dropped and logged at
-///   debug level.
+/// - `SET_ATTITUDE_TARGET` (offboard apps), with `thrust` as collective thrust (0 to 1, as
+///   PX4's `MavlinkReceiver::handle_message_set_attitude_target` reads it):
+///   - attitude included → an absolute attitude: roll, pitch, and heading from the quaternion
+///     `q` (`[w, x, y, z]`, body FRD from local NED, normalized here). Body rates are ignored
+///     whatever the mask says (the flight controller has no rate feedforward). A non-finite
+///     or zero quaternion is dropped.
+///   - attitude ignored → absolute body rates: `body_roll_rate`, `body_pitch_rate`, and
+///     `body_yaw_rate` in rad/s about body FRD (roll right, nose up, nose right positive), as
+///     MAVSDK's `Offboard::set_attitude_rate` sends them; `q` is not read. All three must be
+///     included, as ArduPilot's `GCS_MAVLINK_Copter::handle_message_set_attitude_target`
+///     requires: a mask that ignores any is dropped. Rates pass through as given; the flight
+///     controller saturates them (NaN as zero).
+///
+///   A mask that ignores the throttle or sets `THRUST_BODY_SET` is dropped. Every drop is
+///   logged at debug level.
 ///
 /// A joystick and an offboard app sending at once both go through; the last message wins.
 #[derive(Debug)]
@@ -117,26 +135,23 @@ impl SetpointService {
         send(input, out);
     }
 
-    /// `SET_ATTITUDE_TARGET`: an absolute attitude, if the mask and quaternion are supported.
+    /// `SET_ATTITUDE_TARGET`: an absolute attitude, or absolute body rates when the attitude
+    /// is ignored, if the mask (and the quaternion, for an attitude) is supported.
     pub(crate) fn on_attitude_target(&self, data: &SET_ATTITUDE_TARGET_DATA, out: &mut Outbox) {
-        if data.type_mask.intersects(ATTITUDE_TARGET_UNSUPPORTED) {
-            debug!("dropped attitude target with mask {:?}", data.type_mask);
-            return;
-        }
-        let Some(attitude) = unit_quaternion(data.q) else {
-            debug!("dropped attitude target with quaternion {:?}", data.q);
-            return;
+        let input = if data.type_mask.intersects(THRUST_UNSUPPORTED) {
+            None
+        } else if data.type_mask.contains(ATTITUDE_IGNORE) {
+            absolute_rate(data)
+        } else {
+            absolute_attitude(data)
         };
-        let (roll_rad, pitch_rad, heading_rad) = euler_angles(&attitude);
-        send(
-            ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
-                roll_rad,
-                pitch_rad,
-                heading_rad,
-                thrust: data.thrust,
-            }),
-            out,
-        );
+        match input {
+            Some(input) => send(input, out),
+            None => debug!(
+                "dropped attitude target with mask {:?}, quaternion {:?}",
+                data.type_mask, data.q
+            ),
+        }
     }
 
     /// `SET_POSITION_TARGET_LOCAL_NED`: a waypoint, if the frame and mask are supported.
@@ -179,6 +194,31 @@ fn axis(value: i16) -> f32 {
         return f32::NAN;
     }
     f32::from(value) / AXIS_FULL_SCALE
+}
+
+/// `data`'s body rates and thrust; `None` unless the mask includes all three rates.
+fn absolute_rate(data: &SET_ATTITUDE_TARGET_DATA) -> Option<ControlInput> {
+    if data.type_mask.intersects(BODY_RATES_IGNORE) {
+        return None;
+    }
+    Some(ControlInput::AbsoluteRate(AbsoluteRateCommand {
+        roll_radps: data.body_roll_rate,
+        pitch_radps: data.body_pitch_rate,
+        yaw_radps: data.body_yaw_rate,
+        thrust: data.thrust,
+    }))
+}
+
+/// `data`'s attitude as angles, and its thrust; `None` when the quaternion has no rotation.
+fn absolute_attitude(data: &SET_ATTITUDE_TARGET_DATA) -> Option<ControlInput> {
+    let attitude = unit_quaternion(data.q)?;
+    let (roll_rad, pitch_rad, heading_rad) = euler_angles(&attitude);
+    Some(ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
+        roll_rad,
+        pitch_rad,
+        heading_rad,
+        thrust: data.thrust,
+    }))
 }
 
 /// MAVLink's `[w, x, y, z]` quaternion, normalized; `None` when it has no rotation (a
