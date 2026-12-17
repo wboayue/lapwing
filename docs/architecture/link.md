@@ -245,7 +245,9 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   thrust after 0.1 s of gap (mixed: less rotation until level at 170 and 360°/s, 203° and 262°
   against 352° and 364°, and less height lost at 360°/s, 21 m against 30 m, but 26 m against
   11 m at 720°/s, with no altitude loop in the gap and a third control law beside the two
-  commanders). How long the hold takes to right an inverted vehicle is
+  commanders), and flying the last rates for 0.2 s, then leveling until the hold takes over
+  at 0.5 or 1 s (worst height lost over the three rates 31 m, against 30 m). How long the hold
+  takes to right an inverted vehicle is
   [#892](https://github.com/wboayue/lapwing/issues/892). Rate sticks keep `timeout_s`: they
   are capped at the stabilizer's full-scale rates, and a ground station's joystick stream is
   slower and less regular than an offboard app's.
