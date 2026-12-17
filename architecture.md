@@ -17,8 +17,8 @@ where it goes. The [link](docs/architecture/link.md#link) between them is the bo
   ([#136](https://github.com/wboayue/lapwing/issues/136), planned), failsafes, home (the
   takeoff point, sent on the link heartbeat for the bridge to mirror), return to launch
   ([#468](https://github.com/wboayue/lapwing/issues/468), planned), and params. Guidance
-  flies the current target; a horizon of the current target and the next is planned
-  ([#658](https://github.com/wboayue/lapwing/issues/658)), never a whole mission.
+  flies a [target horizon](docs/architecture/link.md#target-horizon) of the current target and
+  the next, turning onto the next leg before a waypoint, never a whole mission.
 * **The companion** owns everything above that horizon: mission storage, sequencing, and
   replanning (the pilot's mission service flies a QGC plan; replanning planned; after a link loss
   it resumes only on a new start), and the
@@ -224,7 +224,9 @@ pilot, owns the link (it has one peer) and hosts services on it in one process, 
 bridge, one such service, translates to MAVLink and never decides. A companion asks for a health report, the crash report, or a reboot; core
 computes the sensor rows and arm blockers, the link's report adds what the host owns (task,
 bus, and link counters). The bridge serves the requests as HTTP routes, which `fc_diag` reads.
-Details: [`link.md`](docs/architecture/link.md); the pilot:
+A route crosses the link one target at a time, each with the target after it (the target
+horizon): plane guidance turns onto the next leg early, and holds the last target in a loiter
+when the horizon runs out. Details: [`link.md`](docs/architecture/link.md); the pilot:
 [`pilot.md`](docs/architecture/pilot.md).
 
 ## Link Failsafe

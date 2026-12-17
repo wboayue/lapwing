@@ -51,6 +51,31 @@ holds a poll's worth, so a burst between two ticks arrives whole (#808). Coalesc
 than an SPSC one, and waiting a poll loses nothing. `LinkPublisher` is the
 `TelemetryPublisher` that owns `LinkTx`.
 
+### Target horizon
+
+The companion streams a route one target at a time: each `ControlInput::Waypoint` carries the
+leg into the target (`velocity_mps`) and the target after it (`next_position_m`), and the
+companion replaces it as the vehicle passes each one. The pair is PX4's
+`position_setpoint_triplet` (previous, current, next), the previous implied by the leg.
+
+* **The flight controller turns.** Plane guidance turns onto the line from the target to the
+  next within the turn distance (ArduPlane reaches a waypoint at
+  `AP_L1_Control::turn_distance` in `verify_nav_wp`): it knows its L1 distance and ground
+  speed each tick, where the companion hears state at 10 Hz. The turn latches for that target,
+  since the turn carries the vehicle back out of the turn distance.
+* **The companion advances** once the vehicle crosses the corner's bisector
+  (`guidance::horizon::passed_waypoint`; square to the leg without a next target, as PX4's
+  `MissionBlock::is_mission_item_reached_or_completed`). A turn begun early ends on the next
+  leg, past that line, so the two can't deadlock; and the advanced target's line is the one
+  already flown, so the bank doesn't step. `WaypointFollower` advances the same way.
+* **The horizon runs out** (the last target passed, the companion quiet): plane guidance loiters
+  around it until a new target arrives or the link failsafe's timeout hands over.
+
+Rejected: a `ControlInput::Horizon` variant (every guidance and mode match grows an arm for
+what a field carries), an explicit previous target (the leg already gives it), and the
+companion advancing early at the turn distance (it would need guidance's L1 params and act on
+state 0.1 s old).
+
 ### The companion's program
 
 The link has one peer, so one companion program owns it: the pilot, which hosts every companion

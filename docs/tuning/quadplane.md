@@ -252,6 +252,13 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   | Roll angle | 0.14 / 657 / 2344 ms / 1.10 | 0.07 / 644 / 762 ms / 1.04 | 0.03 / 461 / 573 ms / 1.01 |
   | Pitch angle | 0.00 / — / — / 0.51 | 0.02 / 423 / 517 ms / 0.98 | 0.01 / 469 / 559 ms / 0.98 |
 
+## Plane turns
+
+A plane leg turns onto the next before its waypoint, from `PGUID_TURN_MAX` (ArduPilot's
+`WP_RADIUS`, 90 m) or the L1 distance, whichever is less, scaled by the turn's angle over 90°.
+Raise `PGUID_L1_PERIOD` or `PGUID_TURN_MAX` if turns overshoot the next leg at speed; lower
+`PGUID_TURN_MAX` if corners are cut wider than the route allows. 0 turns only at the waypoint.
+
 ## Plane altitude and airspeed (total energy control)
 
 Waypoint flight holds altitude and airspeed together
