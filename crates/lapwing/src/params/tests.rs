@@ -537,6 +537,15 @@ fn flight_loop_serves_the_commanders_params_last() {
     check!(flight_loop.stabilizer().config().yaw.gains.p == 3.5);
 }
 
+/// A commander without params, the trait's default, serves none.
+#[test]
+fn a_commander_without_params_serves_none() {
+    use crate::Commander;
+    let mut commander = ConstantCommander::new(Command::default());
+    check!(commander.params().is_none());
+    check!(commander.params_mut().is_none());
+}
+
 /// Each failsafe default sits inside its range: 90% of it writes and reads back.
 #[test]
 fn failsafe_defaults_sit_inside_their_ranges() {
