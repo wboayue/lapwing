@@ -465,12 +465,16 @@ impl ScriptCommander {
     /// waiting on a loiter for an altitude it doesn't need. PX4 accepts that waypoint
     /// regardless of altitude too (`MissionBlock::is_mission_item_reached_or_completed`).
     fn active_altitude_acceptance_m(&self, regime: FlightRegime) -> f32 {
-        let back_transition =
-            regime == FlightRegime::Plane && self.next_regime() != FlightRegime::Plane;
-        if back_transition {
+        if self.ends_in_back_transition(regime) {
             return f32::INFINITY;
         }
         self.altitude_acceptance_m(regime)
+    }
+
+    /// Whether the active leg, flown in `regime`, ends in a back transition: a plane leg whose
+    /// next leg is rotor-borne, or that ends in the route's land.
+    fn ends_in_back_transition(&self, regime: FlightRegime) -> bool {
+        regime == FlightRegime::Plane && self.next_regime() != FlightRegime::Plane
     }
 
     /// The regime flown after the active waypoint: the next leg's, the first leg's on a
@@ -612,7 +616,25 @@ impl ScriptCommander {
         {
             return self.step_command(step);
         }
-        command.with_regime(self.active_regime())
+        let regime = self.active_regime();
+        let command = self.without_next_across_back_transition(command, regime);
+        command.with_regime(regime)
+    }
+
+    /// `command` without its waypoint's next target when its leg, flown in `regime`, ends in a
+    /// back transition: the plane then flies level to the waypoint the transition starts at,
+    /// rather than turning early toward a target it reaches rotor-borne.
+    fn without_next_across_back_transition(
+        &self,
+        mut command: Command,
+        regime: FlightRegime,
+    ) -> Command {
+        if let ControlInput::Waypoint(waypoint) = &mut command.input
+            && self.ends_in_back_transition(regime)
+        {
+            waypoint.next_position_m = None;
+        }
+        command
     }
 }
 
@@ -623,6 +645,7 @@ fn shifted(input: ControlInput, by_m: Vec3) -> ControlInput {
         ControlInput::Waypoint(waypoint) => ControlInput::Waypoint(WaypointCommand {
             position_m: waypoint.position_m + by_m.xy(),
             altitude_m: waypoint.altitude_m + by_m.z,
+            next_position_m: waypoint.next_position_m.map(|next_m| next_m + by_m.xy()),
             ..waypoint
         }),
         ControlInput::Land(land) => ControlInput::Land(LandCommand {
