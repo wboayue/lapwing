@@ -396,6 +396,7 @@ fn alia250_enters_a_turn_holding_altitude() {
         altitude_m: 300.0,
         cruise_speed_mps: airspeed_mps,
         heading_rad: None,
+        next_position_m: None,
     }));
     let commander = Interlude::new(
         north_line(300.0, airspeed_mps),
@@ -556,6 +557,7 @@ fn alia250_holds_x_planes_aileron_in_a_turn() {
         altitude_m: 300.0,
         cruise_speed_mps: airspeed_mps,
         heading_rad: None,
+        next_position_m: None,
     }));
     let commander = Interlude::new(
         north_line(300.0, airspeed_mps),

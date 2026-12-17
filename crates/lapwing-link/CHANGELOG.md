@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `PROTOCOL_VERSION` 23: `Uplink::Sensors` and `Downlink::Actuators` are new
   variants (#243), and `Record` carries the estimator's health (`estimator_health`, from
   `TelemetryRecord::estimator_health`), so a flight log or a HIL host reads when the estimate
-  was trusted (#883). Both ends must be rebuilt.
+  was trusted (#883), and a waypoint carries the target after it (`next_position_m`, #658).
+  Both ends must be rebuilt.
 
 ## [0.5.0] - 2026-12-15
 

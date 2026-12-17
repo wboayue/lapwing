@@ -16,6 +16,7 @@ impl ParamTable for PlaneGuidanceConfig {
         param!("PGUID_L1_PERIOD", l1_period_s),
         param!("PGUID_L1_DAMP", l1_damping),
         param!("PGUID_LOIT_RAD", loiter_radius_m),
+        param!("PGUID_TURN_MAX", max_turn_distance_m),
         param!("PGUID_ALT_P", altitude_p),
         param!("PGUID_ALT_I", altitude_i),
         param!("PGUID_ALT_IMAX", altitude_max_integral),
@@ -114,6 +115,14 @@ mod metadata {
                 )
                 .with_units("m")
                 .above(0.0),
+            at_least_zero(
+                NAVIGATION
+                    .param(
+                        "PGUID_TURN_MAX",
+                        "Most distance before a waypoint to turn onto the next leg",
+                    )
+                    .with_units("m"),
+            ),
             at_least_zero(
                 NAVIGATION
                     .param(

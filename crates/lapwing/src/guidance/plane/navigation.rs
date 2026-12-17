@@ -70,6 +70,35 @@ pub(crate) fn track_accel_mps2(
     if accel.is_finite() { accel } else { 0.0 }
 }
 
+/// How far before a waypoint, in meters, to turn onto the next leg: ArduPilot's
+/// `AP_L1_Control::turn_distance`, the L1 distance at `ground_speed_mps` capped at
+/// `max_distance_m`, scaled by the turn's angle over a quarter turn (a 45° turn starts at half
+/// the distance, 90° or more at all of it). So a straight leg isn't cut short, and a turn
+/// starts about as far out as L1 needs to roll onto the new line. `incoming` and `outgoing`
+/// are the legs' unit directions (north, east). Zero for a NaN or negative ground speed, or a
+/// non-finite direction.
+pub(crate) fn turn_distance_m(
+    ground_speed_mps: f32,
+    period_s: f32,
+    damping: f32,
+    max_distance_m: f32,
+    incoming: Vec2,
+    outgoing: Vec2,
+) -> f32 {
+    let (l1_distance_m, _) = l1(ground_speed_mps, period_s, damping);
+    let turn_rad = libm::atan2f(cross(incoming, outgoing), incoming.dot(&outgoing)).abs();
+    // `clamp` keeps a NaN, which `min` would turn into a full quarter turn.
+    let quarter_turns = (turn_rad / FRAC_PI_2).clamp(0.0, 1.0);
+    let distance_m = l1_distance_m.min(max_distance_m) * quarter_turns;
+    // NaN fails the comparisons (`min` would pass the cap through for a NaN L1): no turn
+    // ahead.
+    if l1_distance_m >= 0.0 && distance_m >= 0.0 {
+        distance_m
+    } else {
+        0.0
+    }
+}
+
 /// The lateral acceleration (m/s², right positive) that holds a clockwise circle of
 /// `radius_m` around `center_m`: the centripetal `V²/r` of the circle, plus L1 toward the
 /// tangent at the nearest point of it (ArduPilot's loiter, `AP_L1_Control.cpp`, combines a
