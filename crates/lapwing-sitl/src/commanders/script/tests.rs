@@ -684,6 +684,78 @@ fn wp_at(x: f32, y: f32, altitude_m: f32) -> WaypointCommand {
     }
 }
 
+/// A leg's waypoint carries the next one as its next target, except where the plane leg ends
+/// in a back transition: the plane then flies level to the waypoint the transition starts at
+/// instead of turning early toward a target it reaches rotor-borne (#658).
+#[test]
+fn next_target_stops_at_a_back_transition() {
+    use FlightRegime::{Copter, Plane};
+    // (name, regimes of the legs to waypoints 0, 1, 2, route end, expected next target of
+    // the leg to waypoint 1)
+    let cases = [
+        (
+            "plane into plane",
+            [Copter, Plane, Plane],
+            RouteEnd::Hold,
+            Some(2000.0),
+        ),
+        (
+            "plane into copter",
+            [Copter, Plane, Copter],
+            RouteEnd::Hold,
+            None,
+        ),
+        (
+            "copter into plane",
+            [Copter, Copter, Plane],
+            RouteEnd::Hold,
+            Some(2000.0),
+        ),
+        (
+            "copter into copter",
+            [Copter, Copter, Copter],
+            RouteEnd::Hold,
+            Some(2000.0),
+        ),
+    ];
+    for (name, regimes, route_end, expected) in cases {
+        let route = (0..3)
+            .map(|i| (wp(1000.0 * i as f32, 0.0), regimes[i]))
+            .collect();
+        let mut commander = ScriptCommander::from_route(route)
+            .expect("non-empty")
+            .with_route_end(route_end);
+        commander.next_command(0.01, &state_at(0.0, 0.0));
+        let leg = waypoint(commander.next_command(0.01, &state_at(10.0, 0.0)));
+        check!(commander.follower().current_index() == 1, "{name}");
+        check!(
+            leg.next_position_m == expected.map(|x| Vec2::new(x, 0.0)),
+            "{name}"
+        );
+    }
+    // A looping route's wrap: the leg to the last waypoint's next is the first waypoint.
+    // (name, regimes of the legs to waypoints 0, 1, expected next target of the leg to 1)
+    let wraps = [
+        ("wrap into a plane leg", [Plane, Plane], Some(0.0)),
+        ("wrap into a copter leg", [Copter, Plane], None),
+    ];
+    for (name, regimes, expected) in wraps {
+        let route = (0..2)
+            .map(|i| (wp(1000.0 * i as f32, 0.0), regimes[i]))
+            .collect();
+        let mut commander = ScriptCommander::from_route(route)
+            .expect("non-empty")
+            .with_route_end(RouteEnd::Loop);
+        commander.next_command(0.01, &state_at(0.0, 0.0));
+        let leg = waypoint(commander.next_command(0.01, &state_at(10.0, 0.0)));
+        check!(commander.follower().current_index() == 1, "{name}");
+        check!(
+            leg.next_position_m == expected.map(|x| Vec2::new(x, 0.0)),
+            "{name}"
+        );
+    }
+}
+
 /// An anchored script flies relative to the first position it sees: waypoints and the land
 /// move by it, and a waypoint is reached on the state seen from it.
 #[test]
@@ -703,10 +775,12 @@ fn anchored_script_flies_relative_to_the_first_position() {
     check!(commander.origin_m() == spawn);
     check!(climb.position_m == Vec2::new(100.0, 200.0));
     check!(climb.altitude_m == 1191.0);
+    check!(climb.next_position_m == Some(Vec2::new(120.0, 200.0)));
 
     let leg = waypoint(commander.next_command(0.1, &at(0.0, 0.0, 5.0)));
     check!(leg.position_m == Vec2::new(120.0, 200.0));
     check!(leg.altitude_m == 1191.0);
+    check!(leg.next_position_m == None);
 
     let land = commander.next_command(0.1, &at(20.0, 0.0, 5.0)).input;
     check!(

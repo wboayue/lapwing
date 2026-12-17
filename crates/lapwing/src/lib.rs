@@ -819,7 +819,7 @@ pub struct RateCommand {
 /// - `altitude_m`: Target altitude in meters (typically non-negative; negative values may be interpreted as ground level or cause undefined behavior)
 /// - `cruise_speed_mps`: Speed cap in meters per second while flying to the waypoint; zero, negative, or NaN means no cap
 /// - `heading_rad`: Optional heading in radians from north; any angle, wrapped by guidance
-/// - `next_position_m`: Optional position of the target after this one (north, east), in meters
+/// - `next_position_m`: Optional position of the target after this one (north, east), in meters; none on a plane leg ending in a back transition, so the transition starts wings level at this target
 ///
 /// Note: The specified ranges are conventional and recommended for typical use.
 /// Values outside these ranges may be clamped, ignored, or cause undefined behavior
