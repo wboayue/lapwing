@@ -756,6 +756,29 @@ fn next_target_stops_at_a_back_transition() {
     }
 }
 
+/// A plane leg passes its corner on the bisector, within the corner range, as its turn starts
+/// early; a copter leg flies to its waypoint, so only the line square to its leg passes it.
+#[test]
+fn only_plane_legs_pass_a_corner_on_its_bisector() {
+    use FlightRegime::{Copter, Plane};
+    // (name, regime of the leg into the corner at (1000, 0), expected active index once
+    // turned early onto the next leg's side)
+    let cases = [("plane leg", Plane, 2), ("copter leg", Copter, 1)];
+    for (name, regime, expected) in cases {
+        let route = vec![
+            (wp(0.0, 0.0), Copter),
+            (wp(1000.0, 0.0), regime),
+            (wp(1000.0, 1000.0), regime),
+        ];
+        let mut commander = ScriptCommander::from_route(route)
+            .expect("non-empty")
+            .with_route_end(RouteEnd::Hold);
+        commander.next_command(0.01, &state_at(0.0, 0.0));
+        commander.next_command(0.01, &state_at(980.0, 30.0));
+        check!(commander.follower().current_index() == expected, "{name}");
+    }
+}
+
 /// An anchored script flies relative to the first position it sees: waypoints and the land
 /// move by it, and a waypoint is reached on the state seen from it.
 #[test]

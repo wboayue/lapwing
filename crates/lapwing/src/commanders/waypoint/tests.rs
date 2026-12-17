@@ -476,6 +476,60 @@ fn advances_past_a_waypoint_missed_wide() {
     }
 }
 
+/// The bisector passes a waypoint only within the corner range: at range 0, a vehicle
+/// turned early onto the next leg's side, short of the corner, hasn't passed it, and the
+/// sharp corner's bisector doesn't pass one far short of it (#658).
+#[test]
+fn the_corner_range_bounds_the_bisector() {
+    // A 90° corner at (20, 0), then a 165° corner at (20, 20), turning back toward
+    // (20, 20) + 100 m · (−sin 15°, −cos 15°).
+    let route = [
+        wp(0.0, 0.0),
+        wp(20.0, 0.0),
+        wp(20.0, 20.0),
+        wp(-5.88, -76.59),
+    ];
+    // (name, corner range, positions stepped from the start, expected active index)
+    type Case<'a> = (&'a str, f32, &'a [(f32, f32)], usize);
+    let cases: [Case; 4] = [
+        (
+            "90°, turned early, in range",
+            10.0,
+            &[(0.0, 0.0), (17.0, 4.0)],
+            2,
+        ),
+        (
+            "90°, turned early, range 0",
+            0.0,
+            &[(0.0, 0.0), (17.0, 4.0)],
+            1,
+        ),
+        // Past the first corner, then 60 m short of the sharp one along its leg (+y), 10 m
+        // toward the next leg's side, outside the acceptance radius.
+        (
+            "165°, far short, in range",
+            90.0,
+            &[(0.0, 0.0), (26.0, 0.0), (10.0, -40.0)],
+            3,
+        ),
+        (
+            "165°, far short, out of range",
+            10.0,
+            &[(0.0, 0.0), (26.0, 0.0), (10.0, -40.0)],
+            2,
+        ),
+    ];
+    for (name, range_m, positions, expected) in cases {
+        let mut follower = WaypointFollower::new(route)
+            .expect("non-empty")
+            .with_corner_range(range_m);
+        for &(x, y) in positions {
+            step_at(&mut follower, x, y);
+        }
+        check!(follower.current_index() == expected, "{name}");
+    }
+}
+
 /// Passing the held last waypoint completes the route, like reaching it.
 #[test]
 fn hold_completes_when_the_last_waypoint_is_passed() {

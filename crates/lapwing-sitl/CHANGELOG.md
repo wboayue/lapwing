@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `ScriptCommander` sends each waypoint's next target, except on a
+  plane leg ending in a back transition, which flies level to its waypoint; plane legs pass
+  a corner on its bisector, copter legs only past the end of the leg (#658).
 - **Breaking (behavior):** `EstimationColumns` writes `est_*_ok` from the record's
   `TelemetryRecord::estimator_health` (#883): NaN for a vehicle with no estimator, and a HIL
   recording now holds the board's health.

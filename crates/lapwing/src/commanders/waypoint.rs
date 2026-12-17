@@ -24,6 +24,12 @@ pub const DEFAULT_ALTITUDE_ACCEPTANCE_M: f32 = 0.8;
 /// (`src/modules/navigator/navigator_params.yaml`).
 pub const DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M: f32 = 10.0;
 
+/// Default distance (meters) from a waypoint within which the follower takes it as passed on
+/// the corner's bisector ([`passed_waypoint`]): plane guidance's default
+/// [`max_turn_distance_m`](crate::guidance::plane::PlaneGuidanceConfig::max_turn_distance_m),
+/// the farthest out its turn starts.
+pub const DEFAULT_CORNER_RANGE_M: f32 = crate::guidance::plane::DEFAULT_MAX_TURN_DISTANCE_M;
+
 /// Returned by [`WaypointFollower::new`] when given no waypoints; there is nothing to fly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EmptyWaypoints;
@@ -123,6 +129,8 @@ pub struct WaypointFollower<W> {
     current: usize,
     acceptance_radius_squared: f32,
     altitude_acceptance_m: f32,
+    /// Distance (meters) from the active waypoint within which its bisector finish line counts.
+    corner_range_m: f32,
     route_end: RouteEnd,
     /// Unit direction of the leg into the active waypoint, from the previous one; `None` for
     /// the first waypoint flown or a zero-length leg. Set on each advance, so the per-tick
@@ -159,6 +167,7 @@ impl<W: AsRef<[WaypointCommand]>> WaypointFollower<W> {
             current: 0,
             acceptance_radius_squared: DEFAULT_ACCEPTANCE_RADIUS_M * DEFAULT_ACCEPTANCE_RADIUS_M,
             altitude_acceptance_m: DEFAULT_ALTITUDE_ACCEPTANCE_M,
+            corner_range_m: DEFAULT_CORNER_RANGE_M,
             route_end: RouteEnd::default(),
             leg_direction: None,
             leg_velocity_mps: None,
@@ -201,6 +210,23 @@ impl<W: AsRef<[WaypointCommand]>> WaypointFollower<W> {
             "altitude acceptance must be non-negative, got {altitude_m}"
         );
         self.altitude_acceptance_m = altitude_m;
+    }
+
+    /// Overrides how far (meters) from a waypoint it is passed on the corner's bisector
+    /// (default [`DEFAULT_CORNER_RANGE_M`]; [`passed_waypoint`]).
+    pub fn with_corner_range(mut self, range_m: f32) -> Self {
+        self.set_corner_range(range_m);
+        self
+    }
+
+    /// Sets the corner range (meters) from the next tick, e.g. per leg as the regime flown
+    /// changes: plane guidance's
+    /// [`max_turn_distance_m`](crate::guidance::plane::PlaneGuidanceConfig::max_turn_distance_m)
+    /// or more for a wing-borne leg, whose turn starts early; 0 for a rotor-borne one, which
+    /// flies to the waypoint, so only the line square to its leg passes it. A NaN or negative
+    /// range reads as 0.
+    pub fn set_corner_range(&mut self, range_m: f32) {
+        self.corner_range_m = range_m;
     }
 
     /// Sets when a land under [`RouteEnd::Land`] has touched down (default
@@ -308,6 +334,7 @@ impl<W: AsRef<[WaypointCommand]>> Commander for WaypointFollower<W> {
             target.position_m,
             self.leg_direction,
             next_m,
+            self.corner_range_m,
         );
         // `<=` is false for NaN: a non-finite altitude never reaches a waypoint.
         let at_altitude =

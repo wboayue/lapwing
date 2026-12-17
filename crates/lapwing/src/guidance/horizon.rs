@@ -42,12 +42,17 @@ pub fn outgoing_leg(
 /// Whether a vehicle at `position_m` has passed the target at `waypoint_m`, arrived at along
 /// `leg_direction` (north, east, any length), with `next_m` the target after it.
 ///
-/// The finish line runs through the waypoint along the bisector of the corner: passed once
-/// the vehicle is on the far side of it, `(position − waypoint) · (incoming + outgoing) ≥ 0`
-/// with both directions unit. A turn begun early ends on the outgoing leg, beyond that line,
-/// so it is always crossed. Without a turn ([`outgoing_leg`] gives `None`: no next target, a
-/// hairpin) the line is square to the incoming leg: past the end of the leg, as PX4's
-/// `MissionBlock::is_mission_item_reached_or_completed` judges a missed waypoint.
+/// Within `corner_range_m` of the waypoint, the finish line runs through it along the
+/// bisector of the corner: passed once the vehicle is on the far side of it,
+/// `(position − waypoint) · (incoming + outgoing) ≥ 0` with both directions unit. A turn
+/// begun early, within that range, ends on the outgoing leg beyond that line, so it is always
+/// crossed. Farther out, and without a turn ([`outgoing_leg`] gives `None`: no next target, a
+/// hairpin), the line is square to the incoming leg: past the end of the leg, as PX4's
+/// `MissionBlock::is_mission_item_reached_or_completed` judges a missed waypoint. The range
+/// keeps a sharp corner's bisector, which runs back nearly along the incoming leg, from
+/// passing a vehicle still far short of it; set it to the farthest a turn starts (plane
+/// guidance's [`max_turn_distance_m`](crate::guidance::plane::PlaneGuidanceConfig::max_turn_distance_m)),
+/// or 0 for a vehicle that doesn't turn early. A NaN or negative range reads as 0.
 ///
 /// `false` without a leg into the waypoint, or for a non-finite position.
 ///
@@ -60,18 +65,21 @@ pub fn outgoing_leg(
 /// // Flying north to (100, 0), then east to (100, 100): the finish line runs north-east
 /// // to south-west through the corner.
 /// let (corner, north, next) = (Vec2::new(100.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(100.0, 100.0));
+/// let range_m = 90.0;
 /// // Short of the corner but already turned onto the next leg's side.
-/// assert!(passed_waypoint(Vec2::new(95.0, 10.0), corner, Some(north), Some(next)));
+/// assert!(passed_waypoint(Vec2::new(95.0, 10.0), corner, Some(north), Some(next), range_m));
 /// // Short of the corner on the incoming leg.
-/// assert!(!passed_waypoint(Vec2::new(95.0, 0.0), corner, Some(north), Some(next)));
-/// // Without a next target: only past the end of the leg.
-/// assert!(!passed_waypoint(Vec2::new(95.0, 10.0), corner, Some(north), None));
+/// assert!(!passed_waypoint(Vec2::new(95.0, 0.0), corner, Some(north), Some(next), range_m));
+/// // Without a next target, or a range: only past the end of the leg.
+/// assert!(!passed_waypoint(Vec2::new(95.0, 10.0), corner, Some(north), None, range_m));
+/// assert!(!passed_waypoint(Vec2::new(95.0, 10.0), corner, Some(north), Some(next), 0.0));
 /// ```
 pub fn passed_waypoint(
     position_m: Vec2,
     waypoint_m: Vec2,
     leg_direction: Option<Vec2>,
     next_m: Option<Vec2>,
+    corner_range_m: f32,
 ) -> bool {
     let Some(incoming) = leg_direction.and_then(unit) else {
         return false;
@@ -79,11 +87,16 @@ pub fn passed_waypoint(
     if !all_finite(&position_m) {
         return false;
     }
-    let finish_normal = match outgoing_leg(waypoint_m, Some(incoming), next_m) {
+    let from_waypoint_m = position_m - waypoint_m;
+    // `max` takes 0 over NaN: a NaN or negative range is no range.
+    let range_m = corner_range_m.max(0.0);
+    let near_corner = from_waypoint_m.norm_squared() <= range_m * range_m;
+    let turn = outgoing_leg(waypoint_m, Some(incoming), next_m).filter(|_| near_corner);
+    let finish_normal = match turn {
         Some(outgoing) => incoming + outgoing,
         None => incoming,
     };
-    (position_m - waypoint_m).dot(&finish_normal) >= 0.0
+    from_waypoint_m.dot(&finish_normal) >= 0.0
 }
 
 /// `direction` scaled to unit length; `None` for a zero-length or non-finite one.
