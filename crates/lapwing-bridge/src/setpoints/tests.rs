@@ -373,8 +373,8 @@ fn flies_attitude_ignored_targets_as_body_rates() {
     }
 }
 
-/// Rates pass through unsaturated, NaN included: the flight controller saturates them and
-/// treats NaN as zero (its input policy).
+/// Rates and a finite thrust pass through unsaturated, NaN rates included: the flight
+/// controller saturates them and treats a NaN rate as zero (its input policy).
 #[test]
 fn passes_body_rates_through_as_given() {
     let data = SET_ATTITUDE_TARGET_DATA {
@@ -394,6 +394,35 @@ fn passes_body_rates_through_as_given() {
     check!(rates.pitch_radps == f32::INFINITY);
     check!(rates.yaw_radps == -100.0);
     check!(rates.thrust == 1.5);
+}
+
+/// A non-finite thrust is dropped on both paths: the flight controller would read a NaN as
+/// idle.
+#[test]
+fn drops_targets_with_non_finite_thrust() {
+    let ignore_attitude = AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_ATTITUDE_IGNORE;
+    let rates_ignored = AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_BODY_ROLL_RATE_IGNORE
+        | AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_BODY_PITCH_RATE_IGNORE
+        | AttitudeTargetTypemask::ATTITUDE_TARGET_TYPEMASK_BODY_YAW_RATE_IGNORE;
+    // (case, mask, thrust)
+    let cases = [
+        ("attitude, NaN thrust", rates_ignored, f32::NAN),
+        ("attitude, infinite thrust", rates_ignored, f32::INFINITY),
+        ("rates, NaN thrust", ignore_attitude, f32::NAN),
+        (
+            "rates, -infinite thrust",
+            ignore_attitude,
+            f32::NEG_INFINITY,
+        ),
+    ];
+    for (case, mask, thrust) in cases {
+        let data = SET_ATTITUDE_TARGET_DATA {
+            thrust,
+            ..attitude_target([1.0, 0.0, 0.0, 0.0], mask)
+        };
+        let sent = attitude_target_sent(&data);
+        check!(sent.is_none(), "{case}: {sent:?}");
+    }
 }
 
 /// A rate target needs all three rates (as ArduPilot's
