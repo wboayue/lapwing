@@ -54,7 +54,7 @@ fn observe(lap: &mut Lap, state: &VehicleState, roll_rad: f32) {
         .map(|i| off_segment_m(position, corner(i + 3), corner(i)))
         .fold(f32::INFINITY, f32::min);
     lap.off_route_m = lap.off_route_m.max(off_m);
-    for i in 0..CORNERS.len() {
+    for (i, turn_start_m) in lap.turn_start_m.iter_mut().enumerate() {
         let (from, at, next) = (corner(i + 3), corner(i), corner(i + 1));
         let incoming = (at - from).normalize();
         let outgoing = (next - at).normalize();
@@ -62,8 +62,8 @@ fn observe(lap: &mut Lap, state: &VehicleState, roll_rad: f32) {
         let near_leg = off_segment_m(position, from, at) < 30.0;
         let turn_sign = (incoming.x * outgoing.y - incoming.y * outgoing.x).signum();
         let in_window = (-100.0..200.0).contains(&remaining_m) && near_leg;
-        if in_window && lap.turn_start_m[i].is_none() && roll_rad * turn_sign > TURNING_RAD {
-            lap.turn_start_m[i] = Some(remaining_m);
+        if in_window && turn_start_m.is_none() && roll_rad * turn_sign > TURNING_RAD {
+            *turn_start_m = Some(remaining_m);
         }
     }
 }
