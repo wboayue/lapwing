@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absolute body rates (`ControlInput::AbsoluteRate`); all three rates must be included
   (#419).
 
+### Fixed
+
+- `SET_ATTITUDE_TARGET` with a non-finite `thrust` is dropped, not forwarded: the flight
+  controller read a NaN thrust as idle (#419).
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed

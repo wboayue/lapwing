@@ -83,8 +83,8 @@ const MIN_QUATERNION_NORM: f32 = 1e-6;
 ///     requires: a mask that ignores any is dropped. Rates pass through as given; the flight
 ///     controller saturates them (NaN as zero).
 ///
-///   A mask that ignores the throttle or sets `THRUST_BODY_SET` is dropped. Every drop is
-///   logged at debug level.
+///   A mask that ignores the throttle or sets `THRUST_BODY_SET`, or a non-finite `thrust`, is
+///   dropped. Every drop is logged at debug level.
 ///
 /// A joystick and an offboard app sending at once both go through; the last message wins.
 #[derive(Debug)]
@@ -138,7 +138,9 @@ impl SetpointService {
     /// `SET_ATTITUDE_TARGET`: an absolute attitude, or absolute body rates when the attitude
     /// is ignored, if the mask (and the quaternion, for an attitude) is supported.
     pub(crate) fn on_attitude_target(&self, data: &SET_ATTITUDE_TARGET_DATA, out: &mut Outbox) {
-        let input = if data.type_mask.intersects(THRUST_UNSUPPORTED) {
+        // A NaN thrust reads as idle on the flight controller (its input policy), which an app
+        // never means mid-flight.
+        let input = if data.type_mask.intersects(THRUST_UNSUPPORTED) || !data.thrust.is_finite() {
             None
         } else if data.type_mask.contains(ATTITUDE_IGNORE) {
             absolute_rate(data)
@@ -148,8 +150,8 @@ impl SetpointService {
         match input {
             Some(input) => send(input, out),
             None => debug!(
-                "dropped attitude target with mask {:?}, quaternion {:?}",
-                data.type_mask, data.q
+                "dropped attitude target with mask {:?}, quaternion {:?}, thrust {}",
+                data.type_mask, data.q, data.thrust
             ),
         }
     }
