@@ -40,7 +40,7 @@ mod tecs;
 #[cfg(test)]
 mod tests;
 
-use super::horizon::{outgoing_leg, passed_waypoint};
+use super::horizon::{self, outgoing_leg, passed_waypoint};
 use navigation::{
     PiLoop, bank_for_accel_rad, loiter_accel_mps2, track_accel_mps2, turn_distance_m,
 };
@@ -50,9 +50,9 @@ pub use tecs::{
 };
 use tecs::{Limits, Tecs};
 
-/// Default [`PlaneGuidanceConfig::max_turn_distance_m`], in meters: ArduPlane's `WP_RADIUS`
-/// default.
-pub const DEFAULT_MAX_TURN_DISTANCE_M: f32 = 90.0;
+/// Default [`PlaneGuidanceConfig::max_turn_distance_m`], in meters: the most it may be
+/// ([`horizon::MAX_TURN_DISTANCE_M`]), ArduPlane's `WP_RADIUS` default.
+pub const DEFAULT_MAX_TURN_DISTANCE_M: f32 = horizon::MAX_TURN_DISTANCE_M;
 
 /// [`PlaneGuidance`] settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,7 +79,8 @@ pub struct PlaneGuidanceConfig {
     /// Most distance before a waypoint to turn onto the next leg, in meters: the turn
     /// distance is the L1 distance up to this, times the turn's angle over 90°. Higher: turns
     /// start earlier at speed and cut corners wider; 0 turns only on reaching the waypoint.
-    /// ArduPilot's `WP_RADIUS`.
+    /// At most [`horizon::MAX_TURN_DISTANCE_M`] (90 m), the farthest a commander advancing on
+    /// [`passed_waypoint`] looks for the turn. ArduPilot's `WP_RADIUS`.
     pub max_turn_distance_m: f32,
     /// Without an airspeed: pitch per meter of altitude error, rad/m.
     pub altitude_p: f32,
@@ -163,7 +164,11 @@ impl PlaneGuidanceConfig {
         check_positive("l1_period_s", self.l1_period_s)?;
         check_positive("l1_damping", self.l1_damping)?;
         check_positive("loiter_radius_m", self.loiter_radius_m)?;
-        check_limit("max_turn_distance_m", self.max_turn_distance_m)?;
+        check(
+            "max_turn_distance_m",
+            (0.0..=horizon::MAX_TURN_DISTANCE_M).contains(&self.max_turn_distance_m),
+            "in [0, 90] m",
+        )?;
         check_limit("altitude_p", self.altitude_p)?;
         check_limit("altitude_i", self.altitude_i)?;
         check_limit("altitude_max_integral", self.altitude_max_integral)?;

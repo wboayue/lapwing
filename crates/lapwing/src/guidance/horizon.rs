@@ -16,6 +16,14 @@ use crate::math::all_finite;
 #[cfg(test)]
 mod tests;
 
+/// The farthest out from a waypoint, in meters, a turn onto the next leg may start: plane
+/// guidance's [`max_turn_distance_m`](crate::guidance::plane::PlaneGuidanceConfig::max_turn_distance_m)
+/// is validated against it, and a commander's corner range ([`passed_waypoint`]) set to it
+/// covers every turn. A turn's arc crosses the bisector nearer the corner than it started, so
+/// within the range; past the range, a turn over 90° would never cross the line square to the
+/// leg either, and the commander would never advance. ArduPlane's `WP_RADIUS` default.
+pub const MAX_TURN_DISTANCE_M: f32 = 90.0;
+
 /// Below this squared length, the sum of the incoming and outgoing leg directions (unit
 /// vectors) reads as zero: a hairpin, within about 0.1° of a full reversal, has no corner to
 /// cut. A numeric guard, not a tuning knob.
@@ -50,9 +58,8 @@ pub fn outgoing_leg(
 /// hairpin), the line is square to the incoming leg: past the end of the leg, as PX4's
 /// `MissionBlock::is_mission_item_reached_or_completed` judges a missed waypoint. The range
 /// keeps a sharp corner's bisector, which runs back nearly along the incoming leg, from
-/// passing a vehicle still far short of it; set it to the farthest a turn starts (plane
-/// guidance's [`max_turn_distance_m`](crate::guidance::plane::PlaneGuidanceConfig::max_turn_distance_m)),
-/// or 0 for a vehicle that doesn't turn early. A NaN or negative range reads as 0.
+/// passing a vehicle still far short of it; set it to [`MAX_TURN_DISTANCE_M`], the farthest a
+/// turn starts, or 0 for a vehicle that doesn't turn early. A NaN or negative range reads as 0.
 ///
 /// `false` without a leg into the waypoint, or for a non-finite position.
 ///

@@ -121,7 +121,8 @@ mod metadata {
                         "PGUID_TURN_MAX",
                         "Most distance before a waypoint to turn onto the next leg",
                     )
-                    .with_units("m"),
+                    .with_units("m")
+                    .at_most(crate::guidance::horizon::MAX_TURN_DISTANCE_M),
             ),
             at_least_zero(
                 NAVIGATION

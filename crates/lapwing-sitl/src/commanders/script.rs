@@ -607,14 +607,15 @@ impl ScriptCommander {
         self.follower.set_altitude_acceptance(altitude_acceptance_m);
         self.follower
             .set_wait_for_altitude(regime == FlightRegime::Plane);
-        // A plane turns early, so it passes a corner on its bisector; a rotor-borne leg flies
-        // to its waypoint, so only the line square to the leg passes it.
-        self.follower
-            .set_corner_range(if regime == FlightRegime::Plane {
-                DEFAULT_CORNER_RANGE_M
-            } else {
-                0.0
-            });
+        // A plane turns early, so it passes a corner on its bisector; a rotor-borne leg, or a
+        // plane leg ending in a back transition (sent no next target), flies to its waypoint,
+        // so only the line square to the leg passes it.
+        let turns_early = regime == FlightRegime::Plane && !self.ends_in_back_transition(regime);
+        self.follower.set_corner_range(if turns_early {
+            DEFAULT_CORNER_RANGE_M
+        } else {
+            0.0
+        });
         let command = self.follower.next_command(dt, current_state);
         let lands = matches!(command.input, ControlInput::Land(_));
         let current = self.follower.current_index();
