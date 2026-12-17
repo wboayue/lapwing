@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** a `FailsafeCommander` whose primary flies absolute body rates
   (`ControlInput::AbsoluteRate`) falls back after `rate_stream_timeout_s` (0.2 s) without a
   command, not `timeout_s` (1 s), so a stopped rate stream turns the vehicle 132° on the sim
-  rather than 704° (#779). A rate stream slower than 5 Hz now drops into the fallback.
+  rather than 704° (#779). A rate stream with a gap over 0.2 s (5 Hz or slower, with any
+  jitter) now drops into the fallback; stream at 10 Hz or faster.
 - **Breaking:** `FailsafeConfig` has a new field, `rate_stream_timeout_s` (#779): a struct
   literal building one adds it.
 - **Breaking:** `TelemetryRecord` and `testing::RecordedTick` have a new field,

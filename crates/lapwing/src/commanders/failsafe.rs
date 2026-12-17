@@ -63,7 +63,7 @@ pub const DEFAULT_FAILSAFE_TIMEOUT_S: f32 = 1.0;
 
 /// [`FailsafeConfig::rate_stream_timeout_s`]'s default, in s. A 720°/s roll stream cut on the
 /// sim's quad turns 147° before the hold takes over, against 721° on the 1 s timeout (#779);
-/// it tolerates a stream as slow as 5 Hz.
+/// a stream must send faster than 5 Hz, and 10 Hz leaves room for jitter.
 pub const DEFAULT_RATE_STREAM_TIMEOUT_S: f32 = 0.2;
 
 /// When a [`FailsafeCommander`] falls back, and when it returns.
