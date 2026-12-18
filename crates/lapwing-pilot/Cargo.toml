@@ -32,3 +32,5 @@ lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.5.0", features = [
 assert2.workspace = true
 # The serial link test's pseudo-terminal pair.
 serialport = { version = "4.10", default-features = false }
+# A mission flown on the deterministic simulator (unpublished: a path dev-dependency only).
+lapwing-sim = { path = "../lapwing-sim" }
