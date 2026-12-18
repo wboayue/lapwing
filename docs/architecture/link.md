@@ -60,8 +60,12 @@ companion replaces it as the vehicle passes each one. The pair is PX4's
 
 * **The flight controller turns.** Plane guidance turns onto the line from the target to the
   next within the turn distance (ArduPlane reaches a waypoint at
-  `AP_L1_Control::turn_distance` in `verify_nav_wp`): it knows its L1 distance and ground
-  speed each tick, where the companion hears state at 10 Hz. The turn latches for that target,
+  `AP_L1_Control::turn_distance` in `verify_nav_wp`), or farther out when its turn radius at
+  the bank cap needs more lead: it knows its L1 distance, bank cap, airspeed, and ground speed
+  each tick, where the companion hears state at 10 Hz. ArduPlane's lead stops at `WP_RADIUS`
+  (90 m) and PX4's at `DirectionalGuidance::switchDistance` (at most 500 m), neither from the
+  turn radius: a plane turning wider than that swings past the next leg by about the
+  difference (the Alia, 650 m, #899). The turn latches for that target,
   since the turn carries the vehicle back out of the turn distance.
 * **The companion advances** once the vehicle crosses the corner's bisector
   (`guidance::horizon::passed_waypoint`; square to the leg without a next target, as PX4's
@@ -80,7 +84,9 @@ companion replaces it as the vehicle passes each one. The pair is PX4's
 Rejected: a `ControlInput::Horizon` variant (every guidance and mode match grows an arm for
 what a field carries), an explicit previous target (the leg already gives it), and the
 companion advancing early at the turn distance (it would need guidance's L1 params and act on
-state 0.1 s old).
+state 0.1 s old); for the turn distance, the turn radius's lead alone (a small plane
+needs L1's longer one: 6 m past the next leg at 90° became 15 m) and L1's lead under a larger
+cap, as PX4's 500 m (the Alia still swung 278 m past at 90°), on `lapwing-sim` (#899).
 
 ### The companion's program
 

@@ -41,3 +41,4 @@ mutants.out.old/
 
 # `just cover --lcov --output-path lcov.info` (the coverage workflow)
 lcov.info
+/target-*/

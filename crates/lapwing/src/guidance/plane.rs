@@ -15,12 +15,14 @@
 //! [`next_position_m`](WaypointCommand::next_position_m) (the [target horizon](super::horizon))
 //! is a corner: within the turn distance of it, guidance turns onto the line from it to the
 //! next target, as ArduPlane does by reaching a waypoint at `AP_L1_Control::turn_distance`. The
-//! turn distance is the L1 distance, capped at
-//! [`max_turn_distance_m`](PlaneGuidanceConfig::max_turn_distance_m), times the turn's angle
-//! over 90°. The turn holds until the waypoint or its next target changes; a commander
-//! advancing to the next target then sends the same line, so the bank doesn't step. Once past
-//! a waypoint with a leg velocity and no next target (the horizon ran out: the companion went
-//! quiet), guidance loiters around it until a new target arrives, rather than fly the line on.
+//! turn distance is the larger of the L1 distance times the turn's angle over 90° and the
+//! turn's own lead, `R · tan(θ/2)` for the turn radius `R` at
+//! [`max_bank_rad`](PlaneGuidanceConfig::max_bank_rad), capped at
+//! [`max_turn_distance_m`](PlaneGuidanceConfig::max_turn_distance_m). The turn holds until
+//! the waypoint or its next target changes; a commander advancing to the next target then
+//! sends the same line, so the bank doesn't step. Once past a waypoint with a leg velocity and
+//! no next target (the horizon ran out: the companion went quiet), guidance loiters around it
+//! until a new target arrives, rather than fly the line on.
 //!
 //! Sticks and angles saturate (NaN as centered or level), throttle to `[0, 1]` (NaN as
 //! none). It flies only [`FlightRegime::Plane`], and reports a `Copter` request as
@@ -28,7 +30,9 @@
 //! ([`FlightModeReport::plane_only`]).
 
 use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
-use crate::math::{DEG, all_finite, assert_dt, clamp_symmetric, saturate_throttle, saturate_unit};
+use crate::math::{
+    DEG, all_finite, assert_dt, clamp_symmetric, euler_angles, saturate_throttle, saturate_unit,
+};
 use crate::{
     BodyRateSetpoint, Configurable, ControlInput, FlightModeReport, FlightRegime, Guidance,
     PlaneSetpoint, Setpoint, Vec2, Vec3, VehicleState, WaypointCommand,
@@ -43,6 +47,7 @@ mod tests;
 use super::horizon::{self, outgoing_leg, passed_waypoint};
 use navigation::{
     PiLoop, bank_for_accel_rad, loiter_accel_mps2, track_accel_mps2, turn_distance_m,
+    turn_ground_speed_mps,
 };
 pub use tecs::{
     DEFAULT_AIRSPEED_RATE_TIME_CONSTANT_S, DEFAULT_HEIGHT_DEMAND_TIME_CONSTANT_S,
@@ -51,7 +56,7 @@ pub use tecs::{
 use tecs::{Limits, Tecs};
 
 /// Default [`PlaneGuidanceConfig::max_turn_distance_m`], in meters: the most it may be
-/// ([`horizon::MAX_TURN_DISTANCE_M`]), ArduPlane's `WP_RADIUS` default.
+/// ([`horizon::MAX_TURN_DISTANCE_M`]), so the turn's lead is limited only by the turn.
 pub const DEFAULT_MAX_TURN_DISTANCE_M: f32 = horizon::MAX_TURN_DISTANCE_M;
 
 /// [`PlaneGuidance`] settings.
@@ -77,10 +82,12 @@ pub struct PlaneGuidanceConfig {
     /// Radius of the loiter around a waypoint with no leg, in meters.
     pub loiter_radius_m: f32,
     /// Most distance before a waypoint to turn onto the next leg, in meters: the turn
-    /// distance is the L1 distance up to this, times the turn's angle over 90°. Higher: turns
-    /// start earlier at speed and cut corners wider; 0 turns only on reaching the waypoint.
-    /// At most [`horizon::MAX_TURN_DISTANCE_M`] (90 m), the farthest a commander advancing on
-    /// [`passed_waypoint`] looks for the turn. ArduPilot's `WP_RADIUS`.
+    /// distance (the larger of the L1 distance times the turn's angle over 90° and the turn's
+    /// own lead at [`max_bank_rad`](Self::max_bank_rad)) up to this. Lower: a fast or
+    /// shallow-banking plane starts its turns later and swings past the next leg; 0 turns
+    /// only on reaching the waypoint. At most [`horizon::MAX_TURN_DISTANCE_M`] (1000 m), the
+    /// farthest a commander advancing on [`passed_waypoint`] looks for the turn. ArduPilot's
+    /// `WP_RADIUS`.
     pub max_turn_distance_m: f32,
     /// Without an airspeed: pitch per meter of altitude error, rad/m.
     pub altitude_p: f32,
@@ -103,7 +110,8 @@ impl Default for PlaneGuidanceConfig {
     /// (180°/s roll and pitch, yaw stick unused), level trim, and half throttle to cruise;
     /// for waypoints, ArduPilot's L1 damping (0.75) with a shorter period than its 17 s (12 s,
     /// for a small airframe), a 40 m loiter, ArduPilot's total energy control defaults
-    /// ([`TecsConfig::default`]), ArduPlane's 90 m `WP_RADIUS` as the turn distance's cap, and
+    /// ([`TecsConfig::default`]), the turn distance capped only at
+    /// [`horizon::MAX_TURN_DISTANCE_M`], and
     /// starting gains for the altitude loop without an airspeed
     /// (an airframe tunes its own).
     fn default() -> Self {
@@ -327,7 +335,7 @@ impl PlaneGuidance {
         let (position_m, velocity_mps) = (state.position_m.xy(), state.velocity_mps.xy());
         let (period_s, damping) = (config.l1_period_s, config.l1_damping);
         let leg = waypoint.velocity_mps.filter(all_finite);
-        let turn = self.update_turn(waypoint, leg, position_m, velocity_mps);
+        let turn = self.update_turn(waypoint, leg, state);
         let config = &self.config;
         let accel_mps2 = match (leg, turn) {
             (Some(_), Some(TurnLeg::Next(next_leg))) => track_accel_mps2(
@@ -415,9 +423,9 @@ impl PlaneGuidance {
         &mut self,
         waypoint: &WaypointCommand,
         leg: Option<Vec2>,
-        position_m: Vec2,
-        velocity_mps: Vec2,
+        state: &VehicleState,
     ) -> Option<TurnLeg> {
+        let position_m = state.position_m.xy();
         let (waypoint_m, next_m) = (waypoint.position_m, waypoint.next_position_m);
         let latched = self
             .turn
@@ -431,10 +439,17 @@ impl PlaneGuidance {
             Some(next_leg) => {
                 let config = &self.config;
                 let incoming = leg.normalize();
+                let (_, _, heading_rad) = euler_angles(&state.attitude);
+                let speed_mps = turn_ground_speed_mps(
+                    state.velocity_mps.xy(),
+                    state.valid_airspeed_mps(),
+                    heading_rad,
+                );
                 let turn_m = turn_distance_m(
-                    velocity_mps.norm(),
+                    speed_mps,
                     config.l1_period_s,
                     config.l1_damping,
+                    config.max_bank_rad,
                     config.max_turn_distance_m,
                     incoming,
                     next_leg,

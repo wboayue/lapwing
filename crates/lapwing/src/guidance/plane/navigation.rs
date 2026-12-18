@@ -70,17 +70,29 @@ pub(crate) fn track_accel_mps2(
     if accel.is_finite() { accel } else { 0.0 }
 }
 
-/// How far before a waypoint, in meters, to turn onto the next leg: ArduPilot's
-/// `AP_L1_Control::turn_distance`, the L1 distance at `ground_speed_mps` capped at
-/// `max_distance_m`, scaled by the turn's angle over a quarter turn (a 45° turn starts at half
-/// the distance, 90° or more at all of it). So a straight leg isn't cut short, and a turn
-/// starts about as far out as L1 needs to roll onto the new line. `incoming` and `outgoing`
-/// are the legs' unit directions (north, east). Zero for a NaN or negative ground speed, or a
-/// non-finite direction.
+/// How far before a waypoint, in meters, to turn onto the next leg, so the turn ends on it
+/// rather than swinging past: the larger of two leads, capped at `max_distance_m`.
+///
+/// - **L1's lead:** the L1 distance at `ground_speed_mps`, scaled by the turn's angle over a
+///   quarter turn (a 45° turn starts at half of it, 90° or more at all of it), as ArduPilot's
+///   `AP_L1_Control::turn_distance` does, though ArduPilot caps the L1 distance before the
+///   scaling and here the cap bounds the turn distance. About as far out as L1 needs to roll
+///   onto the new line; it governs a plane that turns tighter than L1 converges.
+/// - **The arc's lead:** where a circle flown at the bank cap leaves the incoming line to
+///   meet the outgoing one tangentially, `R · tan(θ/2)`, with the turn radius
+///   `R = V² / (g · tan(max_bank))` and θ the turn's angle. It governs a plane that turns
+///   wider than L1: the Alia's 20° bank at 48 m/s turns on about 650 m, where L1's lead
+///   capped at ArduPlane's 90 m `WP_RADIUS` swung it 650 m past the next leg (#899).
+///
+/// A straight leg isn't cut short (both leads are 0 straight on). `incoming` and `outgoing`
+/// are the legs' unit directions (north, east); `max_bank_rad` is guidance's bank cap. Zero
+/// for a NaN or negative ground speed, or a non-finite direction; a bank cap of 0 (no turn
+/// radius) leaves L1's lead alone.
 pub(crate) fn turn_distance_m(
     ground_speed_mps: f32,
     period_s: f32,
     damping: f32,
+    max_bank_rad: f32,
     max_distance_m: f32,
     incoming: Vec2,
     outgoing: Vec2,
@@ -89,13 +101,51 @@ pub(crate) fn turn_distance_m(
     let turn_rad = libm::atan2f(cross(incoming, outgoing), incoming.dot(&outgoing)).abs();
     // `clamp` keeps a NaN, which `min` would turn into a full quarter turn.
     let quarter_turns = (turn_rad / FRAC_PI_2).clamp(0.0, 1.0);
-    let distance_m = l1_distance_m.min(max_distance_m) * quarter_turns;
-    // NaN fails the comparisons (`min` would pass the cap through for a NaN L1): no turn
-    // ahead.
+    let l1_lead_m = l1_distance_m * quarter_turns;
+    let turn_radius_m = ground_speed_mps * ground_speed_mps / (GRAVITY * libm::tanf(max_bank_rad));
+    let arc_lead_m = turn_radius_m * libm::tanf(turn_rad / 2.0);
+    // No bank (an infinite radius) gives no arc; a full reversal's (`tan` past its pole,
+    // negative) loses to L1's lead below.
+    let arc_lead_m = if arc_lead_m.is_finite() {
+        arc_lead_m
+    } else {
+        0.0
+    };
+    // `max` takes the arc over a NaN L1 lead (a NaN direction leaves both 0 or NaN).
+    let distance_m = l1_lead_m.max(arc_lead_m).min(max_distance_m);
+    // NaN fails the comparisons: no turn ahead.
     if l1_distance_m >= 0.0 && distance_m >= 0.0 {
         distance_m
     } else {
         0.0
+    }
+}
+
+/// The fastest ground speed, in m/s, a turn from here can reach: the airspeed plus the wind's
+/// speed, the most a heading downwind adds. The wind is the ground velocity (north, east) less
+/// the air velocity along `heading_rad` (from north, east positive), sideslip read as none. A
+/// turn onto a downwind leg widens as it goes, so [`turn_distance_m`] sizes its arc for this:
+/// a 10 m/s crosswind turned downwind swung the Alia 217 m past the next leg at its ground
+/// speed, 26 m at this (#899). Without a valid airspeed, or for a non-finite heading or
+/// velocity, the ground speed.
+pub(crate) fn turn_ground_speed_mps(
+    ground_velocity_mps: Vec2,
+    airspeed_mps: Option<f32>,
+    heading_rad: f32,
+) -> f32 {
+    let ground_speed_mps = ground_velocity_mps.norm();
+    let Some(airspeed_mps) = airspeed_mps else {
+        return ground_speed_mps;
+    };
+    let air_velocity_mps =
+        Vec2::new(libm::cosf(heading_rad), libm::sinf(heading_rad)) * airspeed_mps;
+    let wind_speed_mps = (ground_velocity_mps - air_velocity_mps).norm();
+    let fastest_mps = airspeed_mps + wind_speed_mps;
+    // Never below the ground speed (the triangle inequality); NaN fails: the ground speed.
+    if fastest_mps >= ground_speed_mps {
+        fastest_mps
+    } else {
+        ground_speed_mps
     }
 }
 

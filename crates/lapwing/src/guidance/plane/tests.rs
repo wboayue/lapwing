@@ -181,7 +181,7 @@ fn validates_config() {
         (|c| c.trim_pitch_rad = 2.0, "trim_pitch_rad"),
         (|c| c.cruise_thrust = 1.1, "cruise_thrust"),
         // Past the farthest a commander looks for the turn (#658).
-        (|c| c.max_turn_distance_m = 90.5, "max_turn_distance_m"),
+        (|c| c.max_turn_distance_m = 1000.5, "max_turn_distance_m"),
         (|c| c.max_turn_distance_m = -0.5, "max_turn_distance_m"),
         (|c| c.max_turn_distance_m = f32::NAN, "max_turn_distance_m"),
         (
@@ -195,7 +195,7 @@ fn validates_config() {
         ..Default::default()
     };
     check!(at_the_ends(0.0).validate().is_ok());
-    check!(at_the_ends(90.0).validate().is_ok());
+    check!(at_the_ends(1000.0).validate().is_ok());
     for (corrupt, field) in cases {
         let mut config = PlaneGuidanceConfig::default();
         corrupt(&mut config);
@@ -385,11 +385,14 @@ fn bank_from(guidance: &mut PlaneGuidance, position_m: crate::Vec3, input: &Cont
     }
 }
 
-/// Turn anticipation: within the turn distance of a corner (the L1 distance times the turn
-/// over 90°, capped), guidance banks onto the next leg; short of it, it holds the line.
+/// Turn anticipation: within the turn distance of a corner (the larger of the L1 distance
+/// times the turn over 90° and the turn's own lead at the bank cap, capped), guidance banks
+/// onto the next leg; short of it, it holds the line.
 /// (case, cap m, next target, position north m, expected bank sign)
 #[test]
 fn turns_onto_the_next_leg_within_the_turn_distance() {
+    // Marks the rows flown at a 20° bank cap (any cap past their 63 m works).
+    const SHALLOW_CAP_M: f32 = 500.0;
     let sign = |v: f32| if v.abs() < 1e-4 { 0 } else { v.signum() as i32 };
     let (east, west) = (
         Some(Vec2::new(100.0, 100.0)),
@@ -414,6 +417,21 @@ fn turns_onto_the_next_leg_within_the_turn_distance() {
             1,
         ),
         ("capped at 30 m, short of it", 30.0, east, 65.0, 0),
+        // A 20° bank at 15 m/s turns on 63 m, past L1's 43 m.
+        (
+            "shallow bank, within its 63 m",
+            SHALLOW_CAP_M,
+            east,
+            40.0,
+            1,
+        ),
+        (
+            "shallow bank, short of its 63 m",
+            SHALLOW_CAP_M,
+            east,
+            35.0,
+            0,
+        ),
         ("capped at 30 m, within it", 30.0, east, 72.0, 1),
         ("cap 0: no turn before the corner", 0.0, east, 99.5, 0),
         ("straight on", 90.0, Some(Vec2::new(300.0, 0.0)), 99.0, 0),
@@ -435,8 +453,10 @@ fn turns_onto_the_next_leg_within_the_turn_distance() {
         ),
     ];
     for (case, cap_m, next, north_m, expected) in cases {
+        let shallow = cap_m == SHALLOW_CAP_M;
         let config = PlaneGuidanceConfig {
             max_turn_distance_m: cap_m,
+            max_bank_rad: if shallow { 20.0 * DEG } else { 45.0 * DEG },
             ..Default::default()
         };
         let roll_rad = bank_at(&mut PlaneGuidance::new(config), north_m, &corner(next));

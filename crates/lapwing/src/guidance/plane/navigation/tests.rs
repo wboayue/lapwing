@@ -162,47 +162,160 @@ fn pi_loop_clamps_and_holds_its_integral_when_pinned() {
     check!(pi.integral == before);
 }
 
-/// ArduPilot's turn distance: the L1 distance, capped, times the turn over a quarter turn.
-/// (case, ground speed m/s, cap m, outgoing direction, expected m)
+/// The fastest ground speed a turn reaches: the airspeed plus the wind's speed, or the ground
+/// speed without a valid airspeed or a finite heading.
+/// (case, ground velocity north/east m/s, airspeed m/s, heading °, expected m/s)
 #[test]
-fn turn_distance_scales_l1_by_the_turn() {
+fn a_turn_is_sized_for_its_fastest_ground_speed() {
+    let cases = [
+        ("calm", Vec2::new(50.0, 0.0), Some(50.0), 0.0, 50.0),
+        (
+            "calm, heading east",
+            Vec2::new(0.0, 50.0),
+            Some(50.0),
+            90.0,
+            50.0,
+        ),
+        // Crabbing north in a 10 m/s wind from the west: nose 11.5° left, 49 m/s over the
+        // ground.
+        ("crosswind", Vec2::new(48.99, 0.0), Some(50.0), -11.54, 60.0),
+        ("headwind", Vec2::new(40.0, 0.0), Some(50.0), 0.0, 60.0),
+        ("tailwind", Vec2::new(60.0, 0.0), Some(50.0), 0.0, 60.0),
+        ("no airspeed", Vec2::new(48.0, 0.0), None, 0.0, 48.0),
+        (
+            "NaN heading",
+            Vec2::new(48.0, 0.0),
+            Some(50.0),
+            f32::NAN,
+            48.0,
+        ),
+        (
+            "infinite heading",
+            Vec2::new(48.0, 0.0),
+            Some(50.0),
+            f32::INFINITY,
+            48.0,
+        ),
+        ("stopped", Vec2::zeros(), Some(0.0), 0.0, 0.0),
+        (
+            "NaN velocity",
+            Vec2::new(f32::NAN, 0.0),
+            Some(50.0),
+            0.0,
+            f32::NAN,
+        ),
+    ];
+    for (case, velocity_mps, airspeed_mps, heading_deg, expected_mps) in cases {
+        let got = turn_ground_speed_mps(velocity_mps, airspeed_mps, f32::to_radians(heading_deg));
+        if expected_mps.is_nan() {
+            check!(got.is_nan(), "{case}: {got}");
+        } else {
+            check!(
+                (got - expected_mps).abs() < 0.05,
+                "{case}: {got} vs {expected_mps}"
+            );
+        }
+    }
+}
+
+/// The turn distance: the larger of L1's lead (the L1 distance times the turn over a quarter
+/// turn, as ArduPilot's) and the arc's (the turn radius at the bank cap times tan(θ/2)),
+/// capped. A small plane at 15 m/s and 45° turns on 23 m, inside L1's 43 m; at 48 m/s and 20°
+/// it turns on 645 m, past L1's 137 m.
+/// (case, ground speed m/s, bank cap °, cap m, outgoing direction, expected m)
+#[test]
+fn turn_distance_is_the_larger_of_l1_and_the_arc() {
     let l1_15_m = DAMPING * PERIOD_S * 15.0 / core::f32::consts::PI; // 43 m
+    let radius_m = |speed_mps: f32, bank_deg: f32| {
+        speed_mps * speed_mps / (GRAVITY * bank_deg.to_radians().tan())
+    };
+    let radius_15_m = radius_m(15.0, 45.0); // 23 m
+    let radius_48_m = radius_m(48.0, 20.0); // 645 m
+    let tan_22_5 = (22.5f32).to_radians().tan();
+    let tan_67_5 = (67.5f32).to_radians().tan();
     let half = core::f32::consts::FRAC_1_SQRT_2;
     let north = Vec2::new(1.0, 0.0);
+    let (east, west) = (Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0));
+    let (forty_five, one_thirty_five) = (Vec2::new(half, half), Vec2::new(-half, half));
     let cases = [
-        ("right angle", 15.0, 90.0, Vec2::new(0.0, 1.0), l1_15_m),
+        ("right angle: L1's", 15.0, 45.0, 1000.0, east, l1_15_m),
+        ("right angle, left", 15.0, 45.0, 1000.0, west, l1_15_m),
         (
-            "right angle, left",
+            "45°: half L1's",
             15.0,
-            90.0,
-            Vec2::new(0.0, -1.0),
-            l1_15_m,
+            45.0,
+            1000.0,
+            forty_five,
+            l1_15_m / 2.0,
         ),
-        ("45°", 15.0, 90.0, Vec2::new(half, half), l1_15_m / 2.0),
         (
-            "135°: no more than a quarter turn's",
+            "135°: the arc's, past L1's quarter turn",
             15.0,
-            90.0,
-            Vec2::new(-half, half),
-            l1_15_m,
+            45.0,
+            1000.0,
+            one_thirty_five,
+            radius_15_m * tan_67_5,
         ),
-        ("straight on", 15.0, 90.0, north, 0.0),
-        ("capped", 15.0, 30.0, Vec2::new(0.0, 1.0), 30.0),
-        ("capped at 0", 15.0, 0.0, Vec2::new(0.0, 1.0), 0.0),
-        ("stopped", 0.0, 90.0, Vec2::new(0.0, 1.0), 0.0),
+        (
+            "wide right angle: the arc's",
+            48.0,
+            20.0,
+            1000.0,
+            east,
+            radius_48_m,
+        ),
+        (
+            "wide 45°: the arc's",
+            48.0,
+            20.0,
+            1000.0,
+            forty_five,
+            radius_48_m * tan_22_5,
+        ),
+        (
+            "wide 135°: capped",
+            48.0,
+            20.0,
+            1000.0,
+            one_thirty_five,
+            1000.0,
+        ),
+        ("wide, capped at 90 m", 48.0, 20.0, 90.0, east, 90.0),
+        ("straight on", 15.0, 45.0, 1000.0, north, 0.0),
+        ("capped", 15.0, 45.0, 30.0, east, 30.0),
+        ("capped at 0", 15.0, 45.0, 0.0, east, 0.0),
+        ("stopped", 0.0, 45.0, 1000.0, east, 0.0),
+        ("no bank: L1's", 15.0, 0.0, 1000.0, east, l1_15_m),
+        ("NaN bank: L1's", 15.0, f32::NAN, 1000.0, east, l1_15_m),
+        ("level bank: L1's", 15.0, 90.0, 1000.0, east, l1_15_m),
+        ("reversal: L1's", 15.0, 45.0, 1000.0, -north, l1_15_m),
         (
             "infinite speed: the cap",
             f32::INFINITY,
+            45.0,
             90.0,
-            Vec2::new(0.0, 1.0),
+            east,
             90.0,
         ),
-        ("NaN speed", f32::NAN, 90.0, Vec2::new(0.0, 1.0), 0.0),
-        ("negative speed", -15.0, 90.0, Vec2::new(0.0, 1.0), 0.0),
-        ("NaN direction", 15.0, 90.0, Vec2::new(f32::NAN, 0.0), 0.0),
+        ("NaN speed", f32::NAN, 45.0, 1000.0, east, 0.0),
+        ("negative speed", -15.0, 45.0, 1000.0, east, 0.0),
+        (
+            "NaN direction",
+            15.0,
+            45.0,
+            1000.0,
+            Vec2::new(f32::NAN, 0.0),
+            0.0,
+        ),
     ];
-    for (case, speed_mps, cap_m, outgoing, expected_m) in cases {
-        let got = turn_distance_m(speed_mps, PERIOD_S, DAMPING, cap_m, north, outgoing);
-        check!((got - expected_m).abs() < 1e-3, "{case}: {got}");
+    for (case, speed_mps, bank_deg, cap_m, outgoing, expected_m) in cases {
+        let bank_rad = f32::to_radians(bank_deg);
+        let got = turn_distance_m(
+            speed_mps, PERIOD_S, DAMPING, bank_rad, cap_m, north, outgoing,
+        );
+        check!(
+            (got - expected_m).abs() < 1e-2,
+            "{case}: {got} vs {expected_m}"
+        );
     }
 }

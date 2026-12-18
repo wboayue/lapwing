@@ -254,8 +254,10 @@ Code comments and docs link here instead of redefining a term.
   around it; a plane leg ending in a back transition takes its waypoint at any altitude.
 - **Turn anticipation / turn distance:** a plane turning onto the next leg before reaching a
   waypoint, so it rolls out on the new line instead of overshooting it. It starts at the turn
-  distance: the L1 distance, capped at `PGUID_TURN_MAX`, times the turn's angle over 90°
-  (ArduPilot's `AP_L1_Control::turn_distance`).
+  distance, capped at `PGUID_TURN_MAX`: the larger of the L1 distance times the turn's angle
+  over 90° (ArduPilot's `AP_L1_Control::turn_distance`), which a tightly turning plane needs,
+  and the turn's own lead, where a circle at the bank cap leaves the incoming line to meet
+  the outgoing one (turn radius × tan(θ/2)), which a plane turning wider than L1 needs.
 - **Drag feedforward:** the push a hover leg's speed takes against the air, from the drag
   model, added to the lateral demand so the I term trims only the wind; learned by the I
   instead, it stays wound up at the stop and carries the vehicle past the waypoint.

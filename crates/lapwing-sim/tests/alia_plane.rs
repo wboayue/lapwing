@@ -10,16 +10,19 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use assert2::check;
+use lapwing::commanders::waypoint::DEFAULT_CORNER_RANGE_M;
+use lapwing::guidance::horizon::passed_waypoint;
 use lapwing::guidance::vtol::{LiftTransitionConfig, QuadPlaneGuidance, QuadPlaneGuidanceConfig};
 use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizer;
 use lapwing::tuning::StepConfig;
 use lapwing::{
-    ActuatorCommand, Commander, ControlInput, ControlOutput, FlightLoop, FlightMode, Mixer,
-    Saturation, TelemetryPublisher, TelemetryRecord, Vec2, VehicleState, WaypointCommand,
+    ActuatorCommand, Command, Commander, ControlInput, ControlOutput, FlightLoop, FlightMode,
+    Mixer, Saturation, TelemetryPublisher, TelemetryRecord, Vec2, Vec3, VehicleState,
+    WaypointCommand,
 };
 use lapwing_sim::airframes::QuadPlaneAirframe;
-use lapwing_sim::{SimQuadPlane, Start, airframes};
+use lapwing_sim::{SimQuadPlane, Start, Wind, airframes};
 
 use common::fly;
 use common::plane::{Interlude, SINK_MARGIN_MPS, north_line, north_line_command, plane_command};
@@ -672,4 +675,133 @@ fn alia250_rides_out_airspeed_motion_at_its_slow_legs_period() {
         amplitude_deg <= SLOW_LEG_FORCED_PITCH_DEG,
         "{amplitude_deg}°"
     );
+}
+
+/// Airspeed the Alia flies a mission's plane legs at, in m/s: #896's X-Plane box.
+const CORNER_AIRSPEED_MPS: f32 = 50.0;
+
+/// Each leg of the corner flight, in m: long enough to settle on the line before the corner.
+const CORNER_LEG_M: f32 = 3000.0;
+
+/// How far the Alia may swing past the next leg after a corner, in m: the distance flown
+/// while rolling into the turn, 50 m/s for the 1.46 s its roll loop takes to reach a 20°
+/// bank (τ 0.7 s, #694): 73 m. A turn led by its radius ends tangent to the next leg but for
+/// that roll-in; one led by L1's 90 m swung 650 m past it, in X-Plane and here (#899). The sim
+/// swings 56 m at 90°, 17 m inside, 45 m at 45°, and 26 m and 11 m at 90° in a crosswind.
+const CORNER_OVERSHOOT_M: f32 = CORNER_AIRSPEED_MPS * 1.46;
+
+/// The companion's stand-in for a corner: streams the targets one at a time, each with the
+/// leg into it and the target after it, and advances once past it ([`passed_waypoint`] at
+/// the default corner range), as the mission sequencer does.
+struct CornerCompanion {
+    targets: [Vec2; 4],
+    current: usize,
+}
+
+impl Commander for CornerCompanion {
+    fn next_command(&mut self, _dt: f32, state: &VehicleState) -> Command {
+        let at = self.targets[self.current];
+        let leg = at - self.targets[self.current - 1];
+        let next = self.targets.get(self.current + 1).copied();
+        if next.is_some()
+            && passed_waypoint(
+                state.position_m.xy(),
+                at,
+                Some(leg),
+                next,
+                DEFAULT_CORNER_RANGE_M,
+            )
+        {
+            self.current += 1;
+        }
+        let at = self.targets[self.current];
+        let leg = at - self.targets[self.current - 1];
+        plane_command(ControlInput::Waypoint(WaypointCommand {
+            position_m: at,
+            velocity_mps: Some(leg.normalize() * CORNER_AIRSPEED_MPS),
+            altitude_m: 300.0,
+            cruise_speed_mps: CORNER_AIRSPEED_MPS,
+            heading_rad: None,
+            next_position_m: self.targets.get(self.current + 1).copied(),
+        }))
+    }
+}
+
+/// The Alia flying north to a corner, then on turning right by `turn_deg`, in `wind_mps`
+/// (north, east): how far it swung past the next leg, in m, once the companion passed the
+/// corner (`None` if it never did).
+fn corner_overshoot_m(turn_deg: f32, wind_mps: Vec2) -> Option<f32> {
+    let airframe = floorless(airframes::alia250());
+    let corner_m = Vec2::new(CORNER_LEG_M, 0.0);
+    let turn_rad = turn_deg.to_radians();
+    let outgoing = Vec2::new(turn_rad.cos(), turn_rad.sin());
+    let next_m = corner_m + outgoing * CORNER_LEG_M;
+    let commander = CornerCompanion {
+        targets: [
+            Vec2::zeros(),
+            corner_m,
+            next_m,
+            next_m + outgoing * CORNER_LEG_M,
+        ],
+        current: 1,
+    };
+    let wind = Wind {
+        steady_mps: Vec3::new(wind_mps.x, wind_mps.y, 0.0),
+        ..Wind::default()
+    };
+    let vehicle = SimQuadPlane::new(airframe.model, &airframe.mixer)
+        .expect("valid airframe")
+        .with_start(airframe.start)
+        .with_wind(wind);
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        vehicle,
+        QuadPlaneGuidance::new(airframe.guidance),
+        QuadPlaneStabilizer::new(airframe.stabilizer),
+        airframe.mixer,
+        (),
+    );
+    flight_loop.prime();
+    let mut overshoot_m: Option<f32> = None;
+    let seconds = 2.0 * CORNER_LEG_M / CORNER_AIRSPEED_MPS + 30.0;
+    fly(&mut flight_loop, seconds, |flight_loop, _| {
+        if flight_loop.commander().current != 2 {
+            return;
+        }
+        // Left of the next leg (outside a right turn) positive.
+        let from_corner_m = flight_loop.state().position_m.xy() - corner_m;
+        let outside_m = outgoing.y * from_corner_m.x - outgoing.x * from_corner_m.y;
+        overshoot_m = Some(overshoot_m.unwrap_or(0.0).max(outside_m));
+    });
+    overshoot_m
+}
+
+/// A mission's plane leg turns onto the next leg without swinging far past it: at #896's
+/// 50 m/s, within [`CORNER_OVERSHOOT_M`] of the next leg at a right angle and at 45°, in calm
+/// air and in a 10 m/s crosswind on the first leg (#899).
+/// (case, turn °, wind north/east m/s)
+#[test]
+fn alia250_turns_a_corner_onto_the_next_leg() {
+    let cases = [
+        ("right angle", 90.0, Vec2::zeros()),
+        ("45°", 45.0, Vec2::zeros()),
+        (
+            "right angle, crosswind from the west",
+            90.0,
+            Vec2::new(0.0, 10.0),
+        ),
+        (
+            "right angle, crosswind from the east",
+            90.0,
+            Vec2::new(0.0, -10.0),
+        ),
+    ];
+    for (case, turn_deg, wind_mps) in cases {
+        let overshoot_m = corner_overshoot_m(turn_deg, wind_mps);
+        println!("{case}: {overshoot_m:?} m");
+        check!(
+            overshoot_m.is_some_and(|m| m <= CORNER_OVERSHOOT_M),
+            "{case}: {overshoot_m:?} m"
+        );
+    }
 }
