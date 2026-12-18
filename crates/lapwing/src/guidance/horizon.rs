@@ -21,8 +21,10 @@ mod tests;
 /// is validated against it, and a commander's corner range ([`passed_waypoint`]) set to it
 /// covers every turn. A turn's arc crosses the bisector nearer the corner than it started, so
 /// within the range; past the range, a turn over 90° would never cross the line square to the
-/// leg either, and the commander would never advance. ArduPlane's `WP_RADIUS` default.
-pub const MAX_TURN_DISTANCE_M: f32 = 90.0;
+/// leg either, and the commander would never advance. It holds a 90° turn's lead at a 20° bank
+/// up to about 60 m/s of ground speed (the Alia's turn radius at 48 m/s is about 650 m, #899);
+/// a sharper corner's lead past it is cut to it, and the turn swings past the next leg.
+pub const MAX_TURN_DISTANCE_M: f32 = 1000.0;
 
 /// Below this squared length, the sum of the incoming and outgoing leg directions (unit
 /// vectors) reads as zero: a hairpin, within about 0.1° of a full reversal, has no corner to

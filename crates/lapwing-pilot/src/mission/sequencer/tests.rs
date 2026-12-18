@@ -478,7 +478,8 @@ fn passes_a_plane_waypoint_on_the_corner_bisector() {
         ),
         (
             "on the bisector's far side past the corner range",
-            [0.0, 200.0],
+            // 1281 m out, past the 1000 m range.
+            [-700.0, 1000.0],
             FlightMode::Plane,
             0.0,
             false,

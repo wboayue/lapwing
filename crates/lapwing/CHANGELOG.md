@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Target horizon (#658): `WaypointCommand::next_position_m`, the target after this one, and
   `guidance::horizon` (`outgoing_leg`, `passed_waypoint`: a corner's finish line along its
   bisector). `PlaneGuidanceConfig::max_turn_distance_m` (`PGUID_TURN_MAX`,
-  `DEFAULT_MAX_TURN_DISTANCE_M`, 90 m, at most `horizon::MAX_TURN_DISTANCE_M`) caps the turn
-  distance.
+  `DEFAULT_MAX_TURN_DISTANCE_M`, 1000 m, at most `horizon::MAX_TURN_DISTANCE_M`) caps the turn
+  distance (#899).
 
 - `SensorFrame`, `ImuSample`, `BaroSample`, and `MagSample` implement serde's `Serialize` and
   `Deserialize` with the `serde` feature, as `GnssSample` does, so a frame can cross the link
@@ -40,12 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `WaypointCommand` has a new public field, `next_position_m`: struct literals
   add it (`None` keeps the old meaning) (#658).
 - **Breaking (behavior):** plane guidance turns onto the next leg within the turn distance of
-  a waypoint with a leg velocity and a next target (ArduPlane's `AP_L1_Control::turn_distance`),
-  and loiters around a waypoint it has passed with a leg velocity and no next target, instead
-  of flying the line on. `WaypointFollower` sends each waypoint's next and advances once past
-  the corner's bisector within its corner range (`with_corner_range`, `set_corner_range`,
-  default `DEFAULT_CORNER_RANGE_M`, 90 m), so plane routes it flies cut corners; copter
-  routes it flies advance there too unless the range is set to 0 (#658).
+  a waypoint with a leg velocity and a next target: the larger of ArduPlane's
+  `AP_L1_Control::turn_distance` (the L1 distance times the turn over 90°) and the turn's own
+  lead, its radius at the bank cap times tan(θ/2), the radius at airspeed plus wind speed, so
+  a plane that turns wider than L1 converges (the Alia at 50 m/s swung 650 m past the next leg
+  on L1's lead, 56 m on this, #899); and loiters around a waypoint it has passed with a leg
+  velocity and no next target, instead of flying the line on. `WaypointFollower` sends each
+  waypoint's next and advances once past the corner's bisector within its corner range
+  (`with_corner_range`, `set_corner_range`, default `DEFAULT_CORNER_RANGE_M`, 1000 m), so
+  plane routes it flies cut corners; copter routes it flies advance there too unless the range
+  is set to 0 (#658).
 - **Breaking (behavior):** a `FailsafeCommander` whose primary flies absolute body rates
   (`ControlInput::AbsoluteRate`) falls back after `rate_stream_timeout_s` (0.2 s) without a
   command, not `timeout_s` (1 s), so a stopped rate stream turns the vehicle 132° on the sim
