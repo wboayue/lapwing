@@ -17,7 +17,7 @@
 //! next target, as ArduPlane does by reaching a waypoint at `AP_L1_Control::turn_distance`. The
 //! turn distance is the larger of the L1 distance times the turn's angle over 90° and the
 //! turn's own lead, `R · tan(θ/2)` for the turn radius `R` at
-//! [`max_bank_rad`](PlaneGuidanceConfig::max_bank_rad), capped at
+//! [`max_bank_rad`](PlaneGuidanceConfig::max_bank_rad) and θ up to 90°, capped at
 //! [`max_turn_distance_m`](PlaneGuidanceConfig::max_turn_distance_m). The turn holds until
 //! the waypoint or its next target changes; a commander advancing to the next target then
 //! sends the same line, so the bank doesn't step. Once past a waypoint with a leg velocity and

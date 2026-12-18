@@ -60,7 +60,9 @@ pub fn outgoing_leg(
 /// hairpin), the line is square to the incoming leg: past the end of the leg, as PX4's
 /// `MissionBlock::is_mission_item_reached_or_completed` judges a missed waypoint. The range
 /// keeps a sharp corner's bisector, which runs back nearly along the incoming leg, from
-/// passing a vehicle still far short of it; set it to [`MAX_TURN_DISTANCE_M`], the farthest a
+/// passing a vehicle still far short of it. Within the range, a vehicle short of a sharp
+/// corner but off to the outgoing leg's side still passes: at 170°, 900 m short and about
+/// 80 m off; set it to [`MAX_TURN_DISTANCE_M`], the farthest a
 /// turn starts, or 0 for a vehicle that doesn't turn early. A NaN or negative range reads as 0.
 ///
 /// `false` without a leg into the waypoint, or for a non-finite position.
