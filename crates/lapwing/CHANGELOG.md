@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** plane guidance turns onto the next leg within the turn distance of
   a waypoint with a leg velocity and a next target: the larger of ArduPlane's
   `AP_L1_Control::turn_distance` (the L1 distance times the turn over 90°) and the turn's own
-  lead, its radius at the bank cap times tan(θ/2), the radius at airspeed plus wind speed, so
+  lead, its radius at the bank cap times tan(θ/2) (θ up to 90°), the radius at airspeed plus wind speed, so
   a plane that turns wider than L1 converges (the Alia at 50 m/s swung 650 m past the next leg
   on L1's lead, 56 m on this, #899); and loiters around a waypoint it has passed with a leg
   velocity and no next target, instead of flying the line on. `WaypointFollower` sends each

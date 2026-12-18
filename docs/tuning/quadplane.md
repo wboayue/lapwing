@@ -257,11 +257,12 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
 A plane leg turns onto the next before its waypoint, at the larger of two leads, capped at
 `PGUID_TURN_MAX` (ArduPilot's `WP_RADIUS`; 1000 m, its limit): the L1 distance times the
 turn's angle over 90°, and the turn's own lead, its radius at `PGUID_BANK_MAX` times
-tan(θ/2), sized for airspeed plus wind speed. So the turn start follows the bank cap: a
-shallow bank at speed (the Alia's 20° at 50 m/s turns on about 650 m) starts its turns far
-out. Lower `PGUID_TURN_MAX` if corners are cut wider than the route allows, at the cost of
-swinging past the next leg; a corner sharper than 90° at speed can need more than the limit,
-and swings past by the difference. 0 turns only at the waypoint. The limit is the farthest a
+tan(θ/2), sized for airspeed plus wind speed. Both stop growing at a 90° turn, so a sharper
+corner leads by one turn radius and swings past the next leg instead of passing its waypoint
+far wide. So the turn start follows the bank cap: a shallow bank at speed (the Alia's 20° at
+50 m/s turns on about 650 m) starts its turns far out. Lower `PGUID_TURN_MAX` if corners are
+cut wider than the route allows, at the cost of swinging past the next leg. 0 turns only at
+the waypoint. The limit is the farthest a
 commander (`WaypointFollower`, the companion) looks for the turn when it advances on the
 corner's bisector: a turn started farther out could leave it never advancing.
 

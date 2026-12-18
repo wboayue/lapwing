@@ -80,9 +80,11 @@ pub(crate) fn track_accel_mps2(
 ///   onto the new line; it governs a plane that turns tighter than L1 converges.
 /// - **The arc's lead:** where a circle flown at the bank cap leaves the incoming line to
 ///   meet the outgoing one tangentially, `R · tan(θ/2)`, with the turn radius
-///   `R = V² / (g · tan(max_bank))` and θ the turn's angle. It governs a plane that turns
-///   wider than L1: the Alia's 20° bank at 48 m/s turns on about 650 m, where L1's lead
-///   capped at ArduPlane's 90 m `WP_RADIUS` swung it 650 m past the next leg (#899).
+///   `R = V² / (g · tan(max_bank))` and θ the turn's angle, up to 90° (a sharper turn leads
+///   by one radius, as L1's lead stops at a quarter turn: a sharp corner swings past the
+///   next leg rather than pass its waypoint far wide). It governs a plane that turns wider
+///   than L1: the Alia's 20° bank at 48 m/s turns on about 650 m, where L1's lead capped at
+///   ArduPlane's 90 m `WP_RADIUS` swung it 650 m past the next leg (#899).
 ///
 /// A straight leg isn't cut short (both leads are 0 straight on). `incoming` and `outgoing`
 /// are the legs' unit directions (north, east); `max_bank_rad` is guidance's bank cap. Zero
@@ -103,9 +105,12 @@ pub(crate) fn turn_distance_m(
     let quarter_turns = (turn_rad / FRAC_PI_2).clamp(0.0, 1.0);
     let l1_lead_m = l1_distance_m * quarter_turns;
     let turn_radius_m = ground_speed_mps * ground_speed_mps / (GRAVITY * libm::tanf(max_bank_rad));
-    let arc_lead_m = turn_radius_m * libm::tanf(turn_rad / 2.0);
-    // No bank (an infinite radius) gives no arc; a full reversal's (`tan` past its pole,
-    // negative) loses to L1's lead below.
+    // A turn past 90° leads by a quarter turn's arc, one radius: the full angle's lead grows
+    // without bound toward a reversal, and would pass a sharp corner's waypoint hundreds of
+    // meters wide (490 m at 175° on a 23 m radius). `clamp` keeps a NaN.
+    let arc_turn_rad = turn_rad.clamp(0.0, FRAC_PI_2);
+    let arc_lead_m = turn_radius_m * libm::tanf(arc_turn_rad / 2.0);
+    // No bank (an infinite radius) gives no arc.
     let arc_lead_m = if arc_lead_m.is_finite() {
         arc_lead_m
     } else {

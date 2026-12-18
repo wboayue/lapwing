@@ -220,8 +220,9 @@ fn a_turn_is_sized_for_its_fastest_ground_speed() {
 
 /// The turn distance: the larger of L1's lead (the L1 distance times the turn over a quarter
 /// turn, as ArduPilot's) and the arc's (the turn radius at the bank cap times tan(θ/2)),
-/// capped. A small plane at 15 m/s and 45° turns on 23 m, inside L1's 43 m; at 48 m/s and 20°
-/// it turns on 645 m, past L1's 137 m.
+/// capped, the arc's at most a quarter turn's, as L1's. A small plane at 15 m/s and 45° turns
+/// on 23 m, inside L1's 43 m (at 10°, on 130 m, past it); at 48 m/s and 20° it turns on 645 m,
+/// past L1's 137 m.
 /// (case, ground speed m/s, bank cap °, cap m, outgoing direction, expected m)
 #[test]
 fn turn_distance_is_the_larger_of_l1_and_the_arc() {
@@ -229,14 +230,14 @@ fn turn_distance_is_the_larger_of_l1_and_the_arc() {
     let radius_m = |speed_mps: f32, bank_deg: f32| {
         speed_mps * speed_mps / (GRAVITY * bank_deg.to_radians().tan())
     };
-    let radius_15_m = radius_m(15.0, 45.0); // 23 m
     let radius_48_m = radius_m(48.0, 20.0); // 645 m
     let tan_22_5 = (22.5f32).to_radians().tan();
-    let tan_67_5 = (67.5f32).to_radians().tan();
     let half = core::f32::consts::FRAC_1_SQRT_2;
     let north = Vec2::new(1.0, 0.0);
     let (east, west) = (Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0));
     let (forty_five, one_thirty_five) = (Vec2::new(half, half), Vec2::new(-half, half));
+    let back_rad = 175.0f32.to_radians();
+    let nearly_back = Vec2::new(back_rad.cos(), back_rad.sin());
     let cases = [
         ("right angle: L1's", 15.0, 45.0, 1000.0, east, l1_15_m),
         ("right angle, left", 15.0, 45.0, 1000.0, west, l1_15_m),
@@ -249,12 +250,28 @@ fn turn_distance_is_the_larger_of_l1_and_the_arc() {
             l1_15_m / 2.0,
         ),
         (
-            "135°: the arc's, past L1's quarter turn",
+            "135°: L1's quarter turn, past the arc's",
             15.0,
             45.0,
             1000.0,
             one_thirty_five,
-            radius_15_m * tan_67_5,
+            l1_15_m,
+        ),
+        (
+            "175°: L1's quarter turn",
+            15.0,
+            45.0,
+            1000.0,
+            nearly_back,
+            l1_15_m,
+        ),
+        (
+            "slow 175°: the arc's quarter turn, no more",
+            15.0,
+            10.0,
+            1000.0,
+            nearly_back,
+            radius_m(15.0, 10.0),
         ),
         (
             "wide right angle: the arc's",
@@ -273,12 +290,12 @@ fn turn_distance_is_the_larger_of_l1_and_the_arc() {
             radius_48_m * tan_22_5,
         ),
         (
-            "wide 135°: capped",
+            "wide 135°: a quarter turn's arc",
             48.0,
             20.0,
             1000.0,
             one_thirty_five,
-            1000.0,
+            radius_48_m,
         ),
         ("wide, capped at 90 m", 48.0, 20.0, 90.0, east, 90.0),
         ("straight on", 15.0, 45.0, 1000.0, north, 0.0),
