@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (behavior):** a mission's plane legs fly through their waypoints, turning onto the
+  next leg before each: a waypoint with no hold time followed by another goes out with the leg
+  into it and the next waypoint (the target horizon), and is passed on the corner's bisector.
+  A plane arriving outside the altitude acceptance loiters over the waypoint until within it
+  (#896).
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed

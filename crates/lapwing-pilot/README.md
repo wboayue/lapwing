@@ -33,7 +33,7 @@ QGC's start needs the vehicle armed (QGC arms it), an agent's arms it; either ne
 | Item | Flies |
 |---|---|
 | `NAV_TAKEOFF` | climbs over its point (or where the vehicle is) until within 0.8 m of its altitude |
-| `NAV_WAYPOINT` | flies to it, stopping on it, until within its acceptance radius (3 m when 0) or past it along the leg, and within 0.8 m of its altitude (10 m in plane flight); then holds its hold time |
+| `NAV_WAYPOINT` | flies to it, stopping on it, until within its acceptance radius (3 m when 0) or past it along the leg, and within 0.8 m of its altitude (10 m in plane flight); then holds its hold time. In plane flight, a waypoint with no hold time whose next item with a place is a waypoint is flown through: the flight controller gets the leg into it and the next waypoint ([target horizon](https://github.com/wboayue/lapwing/blob/main/docs/architecture/link.md#target-horizon)), turns onto the next leg before reaching it, and the mission moves on where the turn crosses the corner's bisector. A plane that arrives outside the altitude acceptance loiters over the waypoint until within it |
 | `NAV_LAND` | flies to its point at the height flown, then lands there (where the vehicle is without one); the flight controller disarms on touchdown, which completes the mission |
 | `NAV_RETURN_TO_LAUNCH` | climbs where it is to `--rtl-alt` above home, or stays higher (ArduCopter's `ModeRTL::compute_return_target`), flies home, and lands |
 | `DO_CHANGE_SPEED` | ground or air speed: the horizontal speed from now (`--mission-speed` until one does); climb and descent speeds, and "no change", do nothing |

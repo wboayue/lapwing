@@ -4,6 +4,8 @@ use lapwing_mavlink::{DEFAULT_ORIGIN, GeodeticOrigin};
 
 use super::*;
 
+mod plane_flight;
+
 const SETTINGS: Settings = Settings {
     cruise_speed_mps: 5.0,
     return_altitude_m: 15.0,
@@ -298,6 +300,265 @@ fn reaches_a_waypoint_within_its_cylinder_or_past_it() {
             "{position:?} {flight_mode:?}"
         );
     }
+}
+
+/// A plane vehicle at `position_m`.
+fn plane(position_m: [f32; 3]) -> Vehicle {
+    Vehicle {
+        flight_mode: FlightMode::Plane,
+        ..vehicle(position_m)
+    }
+}
+
+/// `waypoint` held `hold_s` seconds.
+fn held(north_m: f32, east_m: f32, up_m: f32, hold_s: f32) -> Placed {
+    match waypoint(north_m, east_m, up_m) {
+        Placed::Waypoint {
+            at,
+            up_m,
+            acceptance_radius_m,
+            heading_rad,
+            ..
+        } => Placed::Waypoint {
+            at,
+            up_m,
+            hold_s,
+            acceptance_radius_m,
+            heading_rad,
+        },
+        other => other,
+    }
+}
+
+#[test]
+fn streams_the_horizon_only_on_plane_legs_between_waypoints() {
+    struct Row {
+        name: &'static str,
+        first: Placed,
+        then: Vec<Placed>,
+        flight_mode: FlightMode,
+        cruise_speed_mps: f32,
+        start_m: [f32; 3],
+        horizon: bool,
+    }
+    let corner = waypoint(100.0, 0.0, 30.0);
+    let next = waypoint(100.0, 100.0, 30.0);
+    let row = |name, then: Vec<Placed>, horizon| Row {
+        name,
+        first: corner,
+        then,
+        flight_mode: FlightMode::Plane,
+        cruise_speed_mps: SETTINGS.cruise_speed_mps,
+        start_m: [-100.0, 0.0, 30.0],
+        horizon,
+    };
+    let land = Placed::Land {
+        at: Some(Vec2::new(100.0, 100.0)),
+        vtol: false,
+    };
+    let takeoff = Placed::Takeoff {
+        at: None,
+        up_m: 50.0,
+        vtol: false,
+    };
+    let rows = [
+        row("a waypoint next", vec![next], true),
+        row(
+            "a waypoint past a speed and a marker",
+            vec![Placed::Speed(9.0), Placed::Skip, next],
+            true,
+        ),
+        Row {
+            flight_mode: FlightMode::Copter,
+            ..row("copter flight", vec![next], false)
+        },
+        Row {
+            flight_mode: FlightMode::ToPlane,
+            ..row("a transition flying", vec![next], false)
+        },
+        Row {
+            first: held(100.0, 0.0, 30.0, 2.0),
+            ..row("a hold", vec![next], false)
+        },
+        Row {
+            first: held(100.0, 0.0, 30.0, f32::NAN),
+            ..row("a NaN hold, none", vec![next], true)
+        },
+        row("a land next", vec![land, next], false),
+        row("a return next", vec![Placed::Return, next], false),
+        row("a takeoff next", vec![takeoff, next], false),
+        row(
+            "a back transition next",
+            vec![Placed::Transition(FlightRegime::Copter), next],
+            false,
+        ),
+        row(
+            "a transition to plane next",
+            vec![Placed::Transition(FlightRegime::Plane), next],
+            false,
+        ),
+        row("the plan's end", vec![], false),
+        row("only a speed after", vec![Placed::Speed(9.0)], false),
+        Row {
+            cruise_speed_mps: 0.0,
+            ..row("no cruise speed", vec![next], false)
+        },
+        Row {
+            cruise_speed_mps: -5.0,
+            ..row("a negative cruise speed", vec![next], false)
+        },
+        Row {
+            cruise_speed_mps: f32::NAN,
+            ..row("a NaN cruise speed", vec![next], false)
+        },
+        Row {
+            cruise_speed_mps: f32::INFINITY,
+            ..row("an infinite cruise speed", vec![next], false)
+        },
+        Row {
+            start_m: [100.0, 0.0, 30.0],
+            ..row("a zero-length leg", vec![next], false)
+        },
+    ];
+    for row in rows {
+        let mut items = vec![row.first];
+        items.extend(row.then);
+        let settings = Settings {
+            cruise_speed_mps: row.cruise_speed_mps,
+            ..SETTINGS
+        };
+        let start_m = Vec3::from(row.start_m);
+        let mut run = Sequencer::new(items, 0, settings, Vec3::zeros(), start_m);
+        let at = Vehicle {
+            flight_mode: row.flight_mode,
+            ..vehicle([0.0, 0.0, 30.0])
+        };
+        let sent = target(run.step(&at, Instant::now()));
+        let name = row.name;
+        check!(sent.position_m == Vec2::new(100.0, 0.0), "{name}");
+        if row.horizon {
+            check!(sent.velocity_mps == Some(Vec2::new(5.0, 0.0)), "{name}");
+            check!(
+                sent.next_position_m == Some(Vec2::new(100.0, 100.0)),
+                "{name}"
+            );
+        } else {
+            check!(sent.velocity_mps.is_none(), "{name}");
+            check!(sent.next_position_m.is_none(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn passes_a_plane_waypoint_on_the_corner_bisector() {
+    // The leg runs north to (100, 0), then east to (100, 100): the bisector's far side is
+    // north-east of the line through the corner.
+    let rows = [
+        // (name, position, flight mode, first held, passed)
+        (
+            "turned short of the corner",
+            [95.0, 10.0],
+            FlightMode::Plane,
+            0.0,
+            true,
+        ),
+        (
+            "short of the corner on the leg",
+            [95.0, 0.0],
+            FlightMode::Plane,
+            0.0,
+            false,
+        ),
+        (
+            "short of the corner, wide of the turn",
+            [95.0, -10.0],
+            FlightMode::Plane,
+            0.0,
+            false,
+        ),
+        (
+            "on the bisector's far side past the corner range",
+            [0.0, 200.0],
+            FlightMode::Plane,
+            0.0,
+            false,
+        ),
+        (
+            "a copter turned short",
+            [95.0, 10.0],
+            FlightMode::Copter,
+            0.0,
+            false,
+        ),
+        (
+            "a held waypoint turned short",
+            [95.0, 10.0],
+            FlightMode::Plane,
+            2.0,
+            false,
+        ),
+        (
+            "a held waypoint past its line",
+            [101.0, 10.0],
+            FlightMode::Plane,
+            2.0,
+            true,
+        ),
+    ];
+    for (name, [north_m, east_m], flight_mode, hold_s, passed) in rows {
+        let items = vec![held(100.0, 0.0, 30.0, hold_s), waypoint(100.0, 100.0, 30.0)];
+        let mut run = sequencer(items, [-100.0, 0.0, 30.0]);
+        let at = Vehicle {
+            flight_mode,
+            ..vehicle([north_m, east_m, 30.0])
+        };
+        let now = Instant::now();
+        run.step(&at, now);
+        // A held waypoint, once reached, holds: passed when its hold began.
+        let reached = run.progress().current == 1 || run.held_since.is_some();
+        check!(reached == passed, "{name}");
+    }
+}
+
+#[test]
+fn a_plane_arriving_off_altitude_loiters_until_within_it() {
+    let items = vec![waypoint(100.0, 0.0, 30.0), waypoint(100.0, 100.0, 30.0)];
+    let mut run = sequencer(items, [-100.0, 0.0, 30.0]);
+    let now = Instant::now();
+
+    let flying = target(run.step(&plane([0.0, 0.0, 50.0]), now));
+    check!(flying.next_position_m.is_some(), "the horizon on the way");
+
+    let high = target(run.step(&plane([101.0, 0.0, 50.0]), now));
+    check!(run.progress().current == 0, "past it 20 m high");
+    check!(high.position_m == Vec2::new(100.0, 0.0));
+    check!(high.velocity_mps.is_none() && high.next_position_m.is_none());
+
+    let wandered = target(run.step(&plane([60.0, -40.0, 50.0]), now));
+    check!(run.progress().current == 0, "waits wherever it loiters");
+    check!(wandered.velocity_mps.is_none() && wandered.next_position_m.is_none());
+
+    run.step(&plane([60.0, -40.0, 35.0]), now);
+    check!(
+        run.progress().current == 1,
+        "reached once within the acceptance"
+    );
+}
+
+#[test]
+fn a_plane_holds_at_the_plans_end_without_the_horizon() {
+    let items = vec![waypoint(100.0, 0.0, 30.0), waypoint(100.0, 100.0, 30.0)];
+    let mut run = sequencer(items, [-100.0, 0.0, 30.0]);
+    let now = Instant::now();
+    run.step(&plane([95.0, 10.0, 30.0]), now);
+    check!(run.progress().current == 1, "passed the corner turning");
+    let last = target(run.step(&plane([100.0, 50.0, 30.0]), now));
+    check!(last.velocity_mps.is_none() && last.next_position_m.is_none());
+
+    let hold = target(run.step(&plane([100.0, 101.0, 30.0]), now));
+    check!(run.progress().state == MissionState::Complete);
+    check!(hold.position_m == Vec2::new(100.0, 100.0));
+    check!(hold.velocity_mps.is_none() && hold.next_position_m.is_none());
 }
 
 #[test]

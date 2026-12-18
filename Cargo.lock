@@ -920,6 +920,7 @@ dependencies = [
  "lapwing-bridge",
  "lapwing-link",
  "lapwing-mavlink",
+ "lapwing-sim",
  "log",
  "num-traits",
  "serde",

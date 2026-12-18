@@ -67,10 +67,13 @@ companion replaces it as the vehicle passes each one. The pair is PX4's
   (`guidance::horizon::passed_waypoint`; square to the leg without a next target, as PX4's
   `MissionBlock::is_mission_item_reached_or_completed`). A turn begun early ends on the next
   leg, past that line, so the two can't deadlock; and the advanced target's line is the one
-  already flown, so the bank doesn't step. `WaypointFollower` advances the same way.
+  already flown, so the bank doesn't step. `WaypointFollower` and the pilot's mission
+  `Sequencer` advance the same way.
 * **No next target across a back transition.** A plane leg into a rotor-borne leg carries
   none, so the plane flies level to the waypoint the back transition starts at instead of
-  starting it mid-turn (24° of bank on the eXplora, #658); `ScriptCommander` leaves it out.
+  starting it mid-turn (24° of bank on the eXplora, #658); `ScriptCommander` leaves it out,
+  and a mission streams the horizon only from a waypoint to the waypoint after it (none into
+  a transition, land, or return).
 * **The horizon runs out** (the last target passed, the companion quiet): plane guidance loiters
   around it until a new target arrives or the link failsafe's timeout hands over.
 
