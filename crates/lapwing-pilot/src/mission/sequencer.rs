@@ -453,7 +453,8 @@ impl Sequencer {
     /// Whether `vehicle` reached a waypoint at `at`, `up_m` held `hold_s`: within `radius_m`
     /// or past it ([`passed_waypoint`]: on the corner's bisector when the order carries the
     /// horizon, else square to the leg), and within the altitude acceptance (wider in plane
-    /// flight). A plane that arrives outside the altitude acceptance starts waiting for it.
+    /// flight). A plane that arrives outside the altitude acceptance starts waiting for it,
+    /// until within it or out of plane flight.
     fn reached(
         &mut self,
         at: Vec2,
@@ -463,6 +464,10 @@ impl Sequencer {
         vehicle: &Vehicle,
     ) -> bool {
         let position_m = vehicle.position_m;
+        let plane = vehicle.flight_mode == FlightMode::Plane;
+        // The wait is a plane's: one that leaves plane flight (a fallback to hover) reaches
+        // the waypoint as a copter does.
+        self.waiting_for_altitude &= plane;
         // The next target the order carries, so the commander passes the waypoint where
         // guidance turns.
         let next_m = self.horizon(at, hold_s, vehicle).map(|(_, next_m)| next_m);
@@ -473,7 +478,6 @@ impl Sequencer {
             next_m,
             DEFAULT_CORNER_RANGE_M,
         );
-        let plane = vehicle.flight_mode == FlightMode::Plane;
         let acceptance_m = if plane {
             DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M
         } else {

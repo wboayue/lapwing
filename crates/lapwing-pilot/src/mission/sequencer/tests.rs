@@ -546,6 +546,22 @@ fn a_plane_arriving_off_altitude_loiters_until_within_it() {
 }
 
 #[test]
+fn a_plane_leaving_plane_flight_stops_waiting_for_altitude() {
+    let items = vec![waypoint(100.0, 0.0, 30.0), waypoint(100.0, 100.0, 30.0)];
+    let mut run = sequencer(items, [-100.0, 0.0, 30.0]);
+    let now = Instant::now();
+    run.step(&plane([101.0, 0.0, 50.0]), now);
+    check!(run.progress().current == 0, "waiting past it 20 m high");
+
+    let hover = target(run.step(&vehicle([-400.0, 0.0, 30.0]), now));
+    check!(
+        run.progress().current == 0,
+        "a copter 500 m short hasn't reached it"
+    );
+    check!(hover.position_m == Vec2::new(100.0, 0.0));
+}
+
+#[test]
 fn a_plane_holds_at_the_plans_end_without_the_horizon() {
     let items = vec![waypoint(100.0, 0.0, 30.0), waypoint(100.0, 100.0, 30.0)];
     let mut run = sequencer(items, [-100.0, 0.0, 30.0]);
