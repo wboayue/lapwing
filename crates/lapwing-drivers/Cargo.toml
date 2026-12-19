@@ -18,6 +18,8 @@ embedded-hal = "1.0"
 embedded-hal-async = "1.0"
 # Async UART traits: the GNSS receiver's UART runs on DMA (embassy-stm32 implements them).
 embedded-io-async = "0.7"
+# The param store's record checks (`flash_store`), as the link's frames use it.
+crc.workspace = true
 # `powf` for pressure to altitude.
 libm.workspace = true
 thiserror.workspace = true
