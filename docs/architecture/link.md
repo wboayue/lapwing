@@ -297,11 +297,46 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   against 352° and 364°, and less height lost at 360°/s, 21 m against 30 m, but 26 m against
   11 m at 720°/s, with no altitude loop in the gap and a third control law beside the two
   commanders), and flying the last rates for 0.2 s, then leveling until the hold takes over
-  at 0.5 or 1 s (worst height lost over the three rates 31 m, against 30 m). How long the hold
-  takes to right an inverted vehicle is
-  [#892](https://github.com/wboayue/lapwing/issues/892). Rate sticks keep `timeout_s`: they
-  are capped at the stabilizer's full-scale rates, and a ground station's joystick stream is
-  slower and less regular than an offboard app's.
+  at 0.5 or 1 s (worst height lost over the three rates 31 m, against 30 m). Rate sticks keep
+  `timeout_s`: they are capped at the stabilizer's full-scale rates, and a ground station's
+  joystick stream is slower and less regular than an offboard app's.
+* **Righting:** a hold that takes over an overturned vehicle rights it with the copter loops
+  it flies anyway, not a stage of its own. Two things held it back: past about 84° the tilt
+  boost fades the altitude loop's thrust to none (so thrust never pushes the vehicle at the
+  ground), which leaves the mixer no motor spread to turn with (airmode raises the motors by
+  at most twice the collective), and the attitude loop turned it back at its everyday rate cap.
+  Guidance now holds a least thrust past the fade (`ThrustLimits::righting_thrust`, 0.12,
+  PX4's `MPC_THR_MIN`, whose description warns that too low a thrust loses roll, pitch, and yaw
+  authority; PX4 holds it at any tilt), and the attitude loop caps its rates at 220°/s
+  (PX4's `MC_ROLLRATE_MAX`) while the tilt error is past 60°
+  (`AttitudeControllerConfig::righting_rate_radps`, `righting_error_rad`). The error, not the
+  measured tilt, gates it, so a tailsitter's transition, whose setpoint moves with the nose,
+  doesn't trip it. ArduPilot's copter turns at no fixed cap (`ATC_RATE_R_MAX` 0) on a
+  square-root law of the error (`AC_AttitudeControl::update_ang_vel_target_from_att_error`),
+  boosts thrust as this does (`get_throttle_boosted`), and mixes toward attitude control past
+  30° of error (`Copter::update_throttle_mix`). On the sim's quad, a 170, 360, or 720°/s roll
+  stream cut at any point of its first second, the hold taking over 0.2 s later
+  (`lapwing-sim` `tests/failsafe.rs`, #892):
+
+  | Design | Worst height lost | Worst time to level |
+  |---|---|---|
+  | Neither | 30.2 m | 3.63 s |
+  | Righting thrust alone | 28.5 m | 3.00 s |
+  | Righting rate alone | 28.5 m | 3.64 s |
+  | Both | 19.9 m | 3.03 s |
+
+  Each alone moves the worst case to another rate. Handed over at once (no 0.2 s gap), a
+  720°/s roll loses 14.7 m where it lost 8.9 m: the hold now brakes and turns back where it used
+  to coast on through the roll; the worst case over all rates still falls, 30.0 to 17.4 m.
+  Rejected: a righting stage in `HoldCommander` (a third control law, and only the hold would
+  right), airmode raising the motors at zero collective (19.8 m: no better, and it acts at any
+  tilt), `min_thrust` 0.12 by default (20.2 m, and it floors every flight, a descent near the
+  ground included), the rate cap raised at any error (19.3 m, and every large stick input turns
+  at 220°/s), and holding thrust at zero until within 60° of level (50 m: the vehicle falls
+  until upright). Leveling in the 0.2 s gap before the hold, then the hold after 1 s, loses
+  more at every rate (22.8, 13.7, 19.2 m against 20.2, 9.9, 14.7 m). The sim models no rotor in
+  its own wash (`lapwing-sim` README, **Limits**), so the height lost is confirmed in
+  RealFlight.
 * **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
   `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`). `FailsafeCommander` serves them through
   `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists them after

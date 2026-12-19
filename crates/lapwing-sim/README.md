@@ -61,7 +61,7 @@ step-response specs are in `tests/common`:
 | `step_response` | Every loop (roll/pitch/yaw rate, roll/pitch angle, heading), both ways, against ArduPilot's and PX4's autotune targets: overshoot ≤ 5%, rate bounce-back ≤ 10%, rate rise ≤ 0.14 s (yaw 0.2 s), settled, clipping within the step plan's allowance. `heavy_quad` and `racer` meet the same targets on their tuned loops (roll/pitch rate and angle) |
 | `waypoint` | A square route: each leg near its line and altitude at cruise speed; holds the last corner |
 | `land` | Climb, land on a waypoint (one leg out, or over the start), disarm, rest on the ground |
-| `failsafe` | Over the link (`FcLink` + loopback): silence hands over to `HoldCommander` within the timeout, which holds in place armed; the link takes back over after recovery |
+| `failsafe` | Over the link (`FcLink` + loopback): silence hands over to `HoldCommander` within the timeout, which holds in place armed; the link takes back over after recovery. A roll stream at 170, 360, and 720°/s cut at any point of its first second hands over to a hold that rights the vehicle within 24 m and 3.5 s (measured 19.9 m, 3.03 s, [#892](https://github.com/wboayue/lapwing/issues/892)) |
 | `hil` | Hardware in the loop over the link (`lapwing_link::hil`, loopback, [#243](https://github.com/wboayue/lapwing/issues/243)): a board's loop on `Fused<LinkSensors, FusionNav>`, stepping once per frame, and the host's `HilPlant` fly a climb and half-stick pushes bit for bit as the same loop on `Sensed` |
 | `saturation` | Each limit (tilt caps, altitude thrust, moments, mixer collective, mixer near idle) sets its `Saturation` flags, and a hover sets none |
 | `autotune` | `StagePlan::copter_design_search` from low, a little high (×1.5), and far too high (×3, steps clip) rate gains tunes every stage to gains that agree within 25%; a design that rings goes back to its start; under a 0.40 yaw trim (QuadCopterX's), the yaw rate search tunes every airframe from core's defaults and from a start with I as high as P (0.6, 0.6) to gains that agree within 25%, and QuadCopterX's yaw (`quad_x` at twice the yaw inertia) from its own gains too, the mixer never clipping, its steps rising and settling within the 1 s yaw step test and meeting the spec on their pair means; from core's defaults, every airframe's roll rate loop rises within 25% of the fastest P/D pair that meets the spec (`racer` at its 75 Hz gyro low-pass) |
@@ -287,7 +287,10 @@ Landing levels the body instantly rather than modeling a tip-over, and a vehicle
 reads no contact vibration, where RealFlight's is dense
 ([realflight-ground-acceleration](../../docs/findings/realflight-ground-acceleration.md)): unit
 rows of the complementary filter's alignment and of the descend touchdown detector feed it
-jolts instead. Multirotor servos (tilt rotors) aren't modeled.
+jolts instead. Multirotor servos (tilt rotors) aren't modeled. Nor are rotors in their own wash or an
+overturned multirotor's air: thrust and drag are the same at any attitude and sink rate, so
+the height a hold loses righting a flipped copter
+([#892](https://github.com/wboayue/lapwing/issues/892)) needs a RealFlight flight to confirm.
 
 Core's synthetic barometer is white noise about the true altitude, with no drift, so a flight
 on `FusionNav` holds its height on the barometer and the GNSS height's weight (its floor and

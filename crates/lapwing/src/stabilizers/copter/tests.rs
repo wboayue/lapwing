@@ -37,6 +37,7 @@ fn setup_controller() -> CopterStabilizer {
             max_integral: 100.0,
             max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0), // 45° for roll and pitch
             max_rate_radps: Vec2::new(3.0, 3.0),           // Max roll, pitch rates in rad/s
+            ..AttitudeControllerConfig::default()
         },
         yaw: YawControllerConfig {
             gains: Gains {
@@ -778,6 +779,42 @@ fn reports_what_the_last_stabilize_clipped() {
         stabilizer.prime(state);
         stabilizer.stabilize(0.004, &setpoint, state);
         assert_eq!(stabilizer.saturation(), expected, "{setpoint:?}");
+    }
+}
+
+/// The angle loop's rate output counts as clipped at the cap in force: `max_rate_radps`
+/// (2 rad/s by default) within the 60° righting error, the 220°/s (3.84 rad/s) righting rate
+/// past it. The roll angle loop is P only, so its output is P × the roll error.
+#[test]
+fn reports_the_angle_loop_clipped_at_the_cap_in_force() {
+    let rolled = |roll_deg: f32| VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(roll_deg.to_radians(), 0.0, 0.0),
+        ..Default::default()
+    };
+    let nan = VehicleState {
+        attitude: UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(f32::NAN, 0.0, 0.0, 0.0)),
+        ..Default::default()
+    };
+    // (state, roll P, roll rate clipped): the output, P × error, in a comment
+    let cases = [
+        (rolled(45.0), 2.0, false),  // 1.57 rad/s, under 2
+        (rolled(45.0), 4.0, true),   // 3.14, over 2
+        (rolled(120.0), 1.5, false), // 3.14, under the righting rate
+        (rolled(120.0), 3.0, true),  // 6.28, over it
+        (rolled(-170.0), 3.0, true), // 8.9, over it
+        (nan, 3.0, false),           // no output
+    ];
+    for (state, p, clipped) in cases {
+        let mut config = CopterStabilizerConfig::default();
+        config.attitude.roll_gains = Gains { p, i: 0.0, d: 0.0 };
+        let mut stabilizer = CopterStabilizer::new(config);
+        stabilizer.prime(&state);
+        let level = Setpoint::Attitude(AttitudeSetpoint {
+            thrust: 0.5,
+            ..Default::default()
+        });
+        stabilizer.stabilize(0.004, &level, &state);
+        check!(stabilizer.clipped.rates[0] == clipped, "{state:?}, P {p}");
     }
 }
 

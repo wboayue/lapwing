@@ -134,7 +134,8 @@ impl CopterGuidance {
 
     /// Flies a descend: level, the heading held, and the thrust from the climb-rate loop held
     /// within `max_accel_mps2` of hover ([`DescendConfig`]), or that far below it for a
-    /// `cut_thrust`, raised for tilt up to `max_tilt_boost`.
+    /// `cut_thrust`, raised for tilt up to `max_tilt_boost`, and held at the
+    /// [`righting_thrust`](super::ThrustLimits::righting_thrust) past the boost's fade.
     pub(super) fn descend(
         &mut self,
         dt: f32,
@@ -173,7 +174,7 @@ impl CopterGuidance {
             roll_rad: 0.0,
             pitch_rad: 0.0,
             heading_rad: self.heading,
-            thrust: thrust.clamp(0.0, 1.0),
+            thrust: self.righting(thrust.clamp(0.0, 1.0), &estimated_state.attitude),
             transition: false,
             idle: false,
         }
