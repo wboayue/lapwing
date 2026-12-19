@@ -477,7 +477,7 @@ fn a_tilted_body_falling_turns_upright() {
         check!(!vehicle.on_ground());
         state.roll_rad
     };
-    // Half a second of fall turns `quadcopter_x` from 1 rad to 0.73 (measured), not past level.
+    // Half a second of fall turns `quadcopter_x` from 1 rad to 0.71 (measured), not past level.
     let righted_rad = tilt_after_fall_rad(airframes::quadcopter_x().model.drag_center_height_m);
     check!((0.0..0.85).contains(&righted_rad));
     assert_relative_eq!(tilt_after_fall_rad(0.0), 1.0, epsilon = 1e-4);

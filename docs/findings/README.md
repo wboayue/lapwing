@@ -34,7 +34,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [X-Plane steps a long frame further than it took](xplane-long-frames-step-ahead.md) | 2026-12-08 | #789 |
 | [X-Plane's Alia 250 moves in pitch in calm air; level at 50 m/s, its pusher, pitch, and frame timing don't drive it](xplane-alia-calm-air-pitch-motion.md) | 2026-12-08 | #582 |
 | [RealFlight's physics follows the wall clock, whatever the exchange rate](realflight-physics-follows-the-wall.md) | 2026-12-14 | #874 |
-| [The QuadCopterX is righted by its own fall: drag acts 4.3 cm above its center of mass](quadcopterx-fall-rights.md) | 2026-12-19 | #892 |
+| [The QuadCopterX is righted by its own fall: drag acts 5.2 cm above its center of mass](quadcopterx-fall-rights.md) | 2026-12-19 | #892 |
 
 ## Format
 
