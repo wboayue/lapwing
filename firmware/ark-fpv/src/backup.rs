@@ -7,14 +7,27 @@
 //! Reading one needs the RTC's bus clock on, writing one also the backup domain unlocked; each
 //! access turns them on, and [`release`] turns the clock back off, as reset leaves it.
 //!
-//! | Register | Holds |
+//! | Registers | Holds |
 //! |---|---|
 //! | [`DFU_MARK`] (0) | the request for the ROM DFU bootloader at the next boot |
+//! | [`PANIC_RECORD`] (1–20) | the last panic's location ([`crash`](crate::crash)) |
+//! | [`FAULT_RECORD`] (21–30) | the last processor fault's registers ([`crash`](crate::crash)) |
 
 use embassy_stm32::pac;
+use lapwing_link::diagnostics::{FAULT_RECORD_WORDS, PANIC_RECORD_WORDS};
 
 /// The register holding the DFU mark.
 pub const DFU_MARK: usize = 0;
+/// The first of the registers holding a panic's location, `PanicLocation::to_words`.
+pub const PANIC_RECORD: usize = 1;
+/// The first of the registers holding a fault's record, `FaultRecord::to_words`.
+pub const FAULT_RECORD: usize = PANIC_RECORD + PANIC_RECORD_WORDS;
+/// The H743's RTC backup registers.
+const REGISTERS: usize = 32;
+const _: () = assert!(
+    FAULT_RECORD + FAULT_RECORD_WORDS <= REGISTERS,
+    "the crash records must fit the backup registers"
+);
 
 /// Reads `register`, leaving the RTC's bus clock on.
 pub fn read(register: usize) -> u32 {

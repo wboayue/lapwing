@@ -84,6 +84,13 @@ fn restart(to_bootloader: bool) -> ! {
     if to_bootloader {
         backup::write(backup::DFU_MARK, DFU_MARK);
     }
+    reset_now()
+}
+
+/// Resets the chip now, off the USB bus first ([`detach_usb`]) with the link: a requested
+/// restart, or a crash once the board has settled ([`crash`](crate::crash)).
+pub fn reset_now() -> ! {
+    #[cfg(feature = "link-native")]
     detach_usb();
     SCB::sys_reset()
 }

@@ -1,7 +1,7 @@
 //! Answers the link's diagnostics requests (`link-native`): a health report with the flight
-//! loop's and each sensor's timing and bus, the raw sensor readings, and a reboot (into the ROM
-//! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed. No crash record
-//! yet. TODO(#805): the link and heartbeat tasks' rows, and the crash record.
+//! loop's, each sensor's, the USB task's, and the heartbeat's timing, and each sensor's bus; the
+//! crash record ([`crash`](crate::crash)); the raw sensor readings; and a reboot (into the ROM
+//! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed.
 
 use core::sync::atomic::Ordering;
 
@@ -12,17 +12,18 @@ use lapwing_link::diagnostics::{
 };
 
 use crate::{
-    CYCLES_PER_US, Flight, IMU_ERRORS, IMU_READS, IMU_READS_LAST_SECOND, IMU_RESTARTS,
-    LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, OVERRUNS, Poller, TICKS, TICKS_LAST_SECOND, app,
-    baro, gnss, imu, mag,
+    CYCLES_PER_US, Flight, HEARTBEAT_PERIOD_MS, HEARTBEAT_STATS, IMU_ERRORS, IMU_READS,
+    IMU_READS_LAST_SECOND, IMU_RESTARTS, LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, OVERRUNS,
+    Poller, TICKS, TICKS_LAST_SECOND, app, baro, gnss, imu, mag,
     sensors::{self, TaskStats},
+    usb,
 };
 
 /// The reply to `request`.
 pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> DiagnosticsReply {
     match request {
         DiagnosticsRequest::Health => DiagnosticsReply::Health(health(flight, poller)),
-        DiagnosticsRequest::CrashReport => DiagnosticsReply::CrashReport(None),
+        DiagnosticsRequest::CrashReport => DiagnosticsReply::CrashReport(crate::crash::report()),
         DiagnosticsRequest::RawSensors => DiagnosticsReply::RawSensors(RawSensors {
             mag_ut: mag::RAW.get(),
             specific_force_mps2: imu::RAW_SPECIFIC_FORCE.get(),
@@ -74,9 +75,15 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
             // A restart is a read that came 10 or more periods late.
             slips: load(&IMU_RESTARTS),
         },
-        sensor_task(TaskId::Baro, &baro::STATS, baro::RATE_HZ),
-        sensor_task(TaskId::Mag, &mag::STATS, mag::RATE_HZ),
-        sensor_task(TaskId::Gnss, &gnss::STATS, gnss::RATE_HZ),
+        task(TaskId::Baro, &baro::STATS, baro::RATE_HZ),
+        task(TaskId::Mag, &mag::STATS, mag::RATE_HZ),
+        task(TaskId::Gnss, &gnss::STATS, gnss::RATE_HZ),
+        task(TaskId::Usb, &usb::STATS, 0),
+        task(
+            TaskId::Heartbeat,
+            &HEARTBEAT_STATS,
+            1_000 / HEARTBEAT_PERIOD_MS,
+        ),
     ]);
     let buses = lapwing_link::heapless::Vec::from_array([
         BusHealth {
@@ -106,11 +113,13 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
     }
 }
 
-/// A sensor task's row: its longest run is its longest read, the wait for the bus included (none
-/// for the GNSS receiver, which waits on its sender rather than a transfer), and
-/// a slip is a restart of its bus after reads failed in a row, as the IMU's row counts its
-/// restarts.
-fn sensor_task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHealth {
+/// A task's row from its counters; none of these tasks counts overruns. A sensor task's longest
+/// run is its longest read, the wait for the bus included (none for the GNSS receiver, which
+/// waits on its sender rather than a transfer), and a slip is a restart of its bus after reads
+/// failed in a row, as the IMU's row counts its restarts. A target rate of 0 is a task woken by
+/// events rather than a period (the USB task). These tasks run at the lowest priority, so a longest
+/// run includes time the flight and IMU tasks preempted it (a USB poll's 1.6 ms on the bench).
+fn task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHealth {
     TaskHealth {
         task,
         runs: stats.runs(),

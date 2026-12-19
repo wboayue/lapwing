@@ -29,7 +29,7 @@
 //! | `mag_task`      | every 20 ms                   | 1    | mag over I2C4, BDMA; restart a stuck bus        |
 //! | `gnss_task`     | each solution, 200 ms         | 1    | GNSS over USART1, DMA1; set up at each boot     |
 //! | `imu_watchdog`  | every 10 ms                   | 1    | restart the IMU if it stopped reading           |
-//! | `heartbeat`     | every 1 s                     | 1    | toggle green; blue = on rate, red = off         |
+//! | `heartbeat`     | every 1 s                     | 1    | toggle green; blue = on rate, red = off; rates  |
 //! | `usb_link`      | USB interrupt, 1 ms           | 1    | the link's frames over USB (`link-native`)      |
 //! | `restart_board` | spawned by a reboot request   | 1    | the restart, once the reply is out ([`reboot`]) |
 //!
@@ -37,14 +37,17 @@
 //! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
 //! whoever awaits them.
 //!
-//! A panic disables interrupts and lights red alone; so does an IMU that doesn't start. A reboot
-//! request into DFU ends in the ROM bootloader, entered first thing at the next boot ([`reboot`]).
+//! A panic or a processor fault is recorded for the next boot's crash report, then restarts the
+//! board; within [`crash::SETTLE_S`] of boot (an IMU that doesn't start) it stops with red lit
+//! alone instead ([`crash`]). A reboot request into DFU ends in the ROM bootloader, entered first
+//! thing at the next boot ([`reboot`]).
 
 #![no_std]
 #![no_main]
 
 mod backup;
 mod baro;
+mod crash;
 #[cfg(feature = "link-native")]
 mod diagnostics;
 mod gnss;
@@ -180,6 +183,14 @@ static MAX_IMU_CYCLES: AtomicU32 = AtomicU32::new(0);
 /// Ticks and IMU reads in the heartbeat's last second.
 static TICKS_LAST_SECOND: AtomicU32 = AtomicU32::new(0);
 static IMU_READS_LAST_SECOND: AtomicU32 = AtomicU32::new(0);
+/// The heartbeat's period, in ms.
+const HEARTBEAT_PERIOD_MS: u32 = 1_000;
+/// The heartbeat's runs, its longest, and its late wakes.
+static HEARTBEAT_STATS: sensors::TaskStats = sensors::TaskStats::new();
+/// When `bench-crash` crashes, in heartbeat seconds after boot: settled, so the crash restarts
+/// the board.
+#[cfg(feature = "bench-crash")]
+const BENCH_CRASH_S: u32 = 15;
 
 /// The companion's commands while fresh, a position hold while not (and from boot until the
 /// first frame arrives), armed only on an estimate that supports it: the SITL examples' nesting.
@@ -312,6 +323,8 @@ mod app {
         let mut core = cx.core;
         // Before any setup: the ROM bootloader expects the chip as reset leaves it.
         reboot::enter_bootloader_if_requested(&mut core.SYST, &mut core.NVIC, &mut core.SCB);
+        // Before `embassy_stm32::init`, which can reset the backup domain the records are in.
+        crash::load();
         // Code runs from flash with wait states; the I-cache hides them. The D-cache stays
         // off until DMA buffers get a coherency plan.
         core.SCB.enable_icache();
@@ -336,8 +349,8 @@ mod app {
             interrupt.set_priority(DRIVER_IRQ_PRIORITY);
         }
 
-        // Active-low (LOW = lit): start all three HIGH (off). Red must stay on PE3: the panic
-        // handler drives it directly.
+        // Active-low (LOW = lit): start all three HIGH (off). Red must stay on PE3: the crash
+        // handlers drive it directly.
         let leds = [
             Output::new(p.PE3, Level::High, Speed::Low),
             Output::new(p.PE4, Level::High, Speed::Low),
@@ -586,7 +599,8 @@ mod app {
     /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
     /// times without an overrun, an IMU error, or an IMU restart in the last second, red if
     /// not. Under `hil` the host sets the rate, so blue needs only a step in the last second
-    /// (red with no host sending).
+    /// (red with no host sending). Stores each task's rate over the second, and at
+    /// [`crash::SETTLE_S`] lets a crash restart the board.
     #[task(priority = 1, local = [leds])]
     async fn heartbeat(cx: heartbeat::Context) {
         let leds = cx.local.leds;
@@ -594,11 +608,26 @@ mod app {
         let mut last_reads = IMU_READS.load(Ordering::Relaxed);
         let mut last_faults = faults();
         let mut green_on = false;
+        let mut seconds: u32 = 0;
         let mut next = Mono::now();
 
         loop {
-            next += rtic_monotonics::fugit::ExtU32::millis(1_000);
+            next += rtic_monotonics::fugit::ExtU32::millis(HEARTBEAT_PERIOD_MS);
             Mono::delay_until(next).await;
+            let start = DWT::cycle_count();
+            // A wake a period or more past its deadline is a slip, as `TaskHealth::slips` counts.
+            let late_ms = sensors::now_ms().wrapping_sub(next.duration_since_epoch().as_millis());
+            if late_ms >= HEARTBEAT_PERIOD_MS {
+                HEARTBEAT_STATS.restarted();
+            }
+            seconds = seconds.saturating_add(1);
+            if seconds == crash::SETTLE_S {
+                crash::settle();
+            }
+            #[cfg(feature = "bench-crash")]
+            if seconds == BENCH_CRASH_S {
+                crash::bench_crash();
+            }
 
             let ticks = TICKS.load(Ordering::Relaxed);
             let reads = IMU_READS.load(Ordering::Relaxed);
@@ -608,6 +637,9 @@ mod app {
             baro::STATS.mark_second();
             mag::STATS.mark_second();
             gnss::STATS.mark_second();
+            #[cfg(feature = "link-native")]
+            usb::STATS.mark_second();
+            HEARTBEAT_STATS.mark_second();
             // Read once: a fault landing between a compare and a store would never show.
             let faults = faults();
             let on_rate = stepping(tick_rate) && faults == last_faults;
@@ -620,6 +652,7 @@ mod app {
             leds[LED_GREEN].set_level(Level::from(!green_on));
             leds[LED_BLUE].set_level(Level::from(!on_rate));
             leds[LED_RED].set_level(Level::from(on_rate));
+            HEARTBEAT_STATS.run(start, true);
         }
     }
 
@@ -814,19 +847,17 @@ fn embassy_config() -> embassy_stm32::Config {
     config
 }
 
-/// Stops everything and lights red alone (PE3 low, green/blue high), so a panic can't leave a
-/// stale blue. Before `init` configures the LEDs these writes have no visible effect.
+/// Records where it panicked ([`crash`]), then restarts the board, or before it has run
+/// [`crash::SETTLE_S`] stops it with red lit alone.
+///
+/// Inlined into `core::panicking::panic_fmt`, which then reads only the location and drops the
+/// panic's message: called instead, the handler keeps every panic message's formatting code,
+/// 19.4 KB of flash (`just fw-size`). rustc warns that `inline` is ignored on an exported
+/// function, yet it passes it on to LLVM, which inlines; if a release stops doing so, CI's flash
+/// budget catches the growth.
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
-    cortex_m::interrupt::disable();
-    // SAFETY: interrupts are off and this never returns, so nothing else touches GPIOE; BSRR
-    // writes are atomic set/reset of the named pins only.
-    pac::GPIOE.bsrr().write(|w| {
-        w.set_br(3, true);
-        w.set_bs(4, true);
-        w.set_bs(5, true);
-    });
-    loop {
-        cortex_m::asm::wfi();
-    }
+#[allow(unused_attributes)]
+#[inline(always)]
+fn panic(info: &PanicInfo) -> ! {
+    crash::on_panic(info.location())
 }
