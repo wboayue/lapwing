@@ -100,6 +100,7 @@ use crate::controllers::{GyroFilters, NotchConfig};
 use crate::controllers::{check_limit, check_positive};
 use crate::math::{
     assert_dt, attitude_error, pitch_limit_rad, saturate_rates, saturate_unit, thrust_curve,
+    tilt_cosine,
 };
 
 mod params;
@@ -286,7 +287,8 @@ struct HeldIntegrals {
 struct Clipped {
     /// The rate loop's moment hit ±1.
     moments: [bool; 3],
-    /// The attitude or heading loop's rate setpoint hit its `max_rate_radps`.
+    /// The attitude or heading loop's rate setpoint hit its cap (`max_rate_radps`, or the
+    /// attitude loop's righting rate).
     rates: [bool; 3],
 }
 
@@ -514,14 +516,21 @@ impl CopterStabilizer {
         // rates at any attitude (a tailsitter's view pitches far over in transition).
         let [hold_roll, hold_pitch, hold_heading] = self.held_integrals();
         let config = &self.config;
-        let desired_rates =
-            self.attitude
-                .control_error(&config.attitude, dt, error.xy(), [hold_roll, hold_pitch]);
+        // Righting raises the cap only past a large error and tilt, both in this frame.
+        let max_rates = config
+            .attitude
+            .rate_limits_radps(error.xy(), tilt_cosine(attitude));
+        let desired_rates = self.attitude.control_error(
+            &config.attitude,
+            dt,
+            error.xy(),
+            [hold_roll, hold_pitch],
+            max_rates,
+        );
         let desired_yaw_rate = self
             .yaw
             .control_error(&config.yaw, dt, error.z, hold_heading);
         // The controllers clamp their rate outputs; landing on a bound means they clipped.
-        let max_rates = config.attitude.max_rate_radps;
         self.clipped.rates = [
             desired_rates.x.abs() >= max_rates.x,
             desired_rates.y.abs() >= max_rates.y,

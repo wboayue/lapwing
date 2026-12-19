@@ -19,9 +19,13 @@
 //! ([`GroundConfig`]).
 //! An idle setpoint's heading follows the vehicle's.
 //!
-//! [`ThrustLimits`] bound the thrust while flying (all off by default): a floor, a sink guard
-//! for piloted flight, and a ceiling on the tilt boost. A tailsitter's control surfaces need
-//! the propwash, a sink turns the airflow against it, and differential thrust needs headroom.
+//! [`ThrustLimits`] bound the thrust while flying: a floor, a sink guard for piloted flight,
+//! and a ceiling on the tilt boost (all off by default), which a tailsitter needs: its control
+//! surfaces need the propwash, a sink turns the airflow against it, and differential thrust
+//! needs headroom. Past where the tilt boost fades (about 84°, through upside down), the
+//! altitude loop's, attitude stick's, and descend's thrust is held at least at a
+//! [righting thrust](ThrustLimits::righting_thrust), so the mixer keeps the motor spread to
+//! turn the vehicle back upright.
 //!
 //! Switching modes doesn't jump the heading: attitude, absolute-attitude, waypoint, and land
 //! flight share one heading-hold target, and rate flight keeps it on the vehicle's heading.
@@ -52,8 +56,8 @@ use crate::{
 
 use super::rate_divider::RateDivider;
 use crate::math::{
-    all_finite, assert_dt, cap_magnitude, guard_sink, saturate_throttle, saturate_unit,
-    shaped_closing_speed, tilt_boost, wrap_angle,
+    all_finite, assert_dt, cap_magnitude, guard_sink, past_boost_fade, saturate_throttle,
+    saturate_unit, shaped_closing_speed, tilt_boost, wrap_angle,
 };
 use altitude_hold::HoldState;
 pub use altitude_hold::{
@@ -333,7 +337,7 @@ pub struct CopterGuidanceConfig {
     /// before it moves. Must be non-negative and finite. Defaults to
     /// [`DEFAULT_WIND_HEADING_DEADBAND_RAD`].
     pub wind_heading_deadband_rad: f32,
-    /// Thrust floor, sink guard, and tilt-boost ceiling; all off by default.
+    /// Thrust floor, sink guard, tilt-boost ceiling (all off by default), and righting thrust.
     pub thrust: ThrustLimits,
     /// Height, in meters, above the altitude primed on the ground past which the vehicle is
     /// airborne and the wind estimate updates: on the ground the air's push is lost in contact
@@ -350,8 +354,9 @@ pub struct CopterGuidanceConfig {
     pub wind: WindConfig,
 }
 
-/// Bounds on [`CopterGuidance`]'s thrust while flying, for an airframe whose control comes
-/// from the propwash (a tailsitter). The defaults bound nothing.
+/// Bounds on [`CopterGuidance`]'s thrust while flying: for an airframe whose control comes
+/// from the propwash (a tailsitter), off by default, and the righting thrust that keeps an
+/// overturned vehicle's moments.
 ///
 /// # Examples
 ///
@@ -359,7 +364,13 @@ pub struct CopterGuidanceConfig {
 /// use lapwing::guidance::copter::{CopterGuidanceConfig, ThrustLimits};
 ///
 /// let config = CopterGuidanceConfig {
-///     thrust: ThrustLimits { min_thrust: 0.65, sink_limit_mps: 1.0, sink_gain: 0.15, max_boost_thrust: 0.9 },
+///     thrust: ThrustLimits {
+///         min_thrust: 0.65,
+///         sink_limit_mps: 1.0,
+///         sink_gain: 0.15,
+///         max_boost_thrust: 0.9,
+///         ..Default::default()
+///     },
 ///     ..Default::default()
 /// };
 /// assert!(config.validate().is_ok());
@@ -394,23 +405,41 @@ pub struct ThrustLimits {
     /// motor headroom for the moments (a tailsitter rolling on differential thrust).
     /// Defaults to 1 (no ceiling).
     pub max_boost_thrust: f32,
+    /// Least linear thrust, in `[0, 1)`, while the vehicle is tilted past where the tilt boost
+    /// fades (about 84°, through upside down), in altitude-hold, waypoint, land, attitude
+    /// (above [`idle_throttle`](CopterGuidanceConfig::idle_throttle)), and descend flight,
+    /// whose thrust the fade takes to zero. The fade stops thrust pushing an overturned
+    /// vehicle at the ground, but at zero thrust the mixer has no motor spread to turn it with:
+    /// it can't brake a roll or right itself, and falls. Absolute inputs and rate flight fly
+    /// their thrust as given. Higher: rights faster, pushes harder toward the ground while
+    /// upside down; `0` is none. As PX4's least thrust in its position modes
+    /// (`MPC_THR_MIN`, "too low thrust leads to loss of roll/pitch/yaw torque control
+    /// authority"), which it holds whatever the tilt. Defaults to
+    /// [`DEFAULT_RIGHTING_THRUST`].
+    pub righting_thrust: f32,
 }
 
+/// Default [`ThrustLimits::righting_thrust`]: PX4's `MPC_THR_MIN` default. With the attitude
+/// loop's righting rate, it cut the worst height `lapwing-sim`'s `quad_x` lost to a hold
+/// taking over a flip on the link from 28.5 m (the rate alone) to 19.9 m (#892).
+pub const DEFAULT_RIGHTING_THRUST: f32 = 0.12;
+
 impl Default for ThrustLimits {
-    /// No floor, no sink guard, and no boost ceiling.
+    /// No floor, no sink guard, no boost ceiling, and the default righting thrust.
     fn default() -> Self {
         ThrustLimits {
             min_thrust: 0.0,
             sink_limit_mps: 0.0,
             sink_gain: 0.0,
             max_boost_thrust: 1.0,
+            righting_thrust: DEFAULT_RIGHTING_THRUST,
         }
     }
 }
 
 impl ThrustLimits {
-    /// Checks that `min_thrust` is in `[0, 1)`, that `sink_limit_mps` and `sink_gain` are
-    /// non-negative and finite, and that `max_boost_thrust` is in `(0, 1]`.
+    /// Checks that `min_thrust` and `righting_thrust` are in `[0, 1)`, that `sink_limit_mps`
+    /// and `sink_gain` are non-negative and finite, and that `max_boost_thrust` is in `(0, 1]`.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check(
             "min_thrust",
@@ -419,7 +448,12 @@ impl ThrustLimits {
         )?;
         check_limit("sink_limit_mps", self.sink_limit_mps)?;
         check_limit("sink_gain", self.sink_gain)?;
-        check_unit_interval("max_boost_thrust", self.max_boost_thrust)
+        check_unit_interval("max_boost_thrust", self.max_boost_thrust)?;
+        check(
+            "righting_thrust",
+            (0.0..1.0).contains(&self.righting_thrust),
+            "in [0, 1)",
+        )
     }
 }
 
@@ -432,7 +466,7 @@ impl Default for CopterGuidanceConfig {
     /// stick at 1 rad/s, an idle throttle of 0.05, a 1 m altitude leash, the
     /// [`AltitudeHoldConfig`] and [`GroundConfig`] defaults, no wind heading (80° off the wind when on), the wind
     /// estimated from 1 m up, a 0.3 m/s feedforward hold band, no thrust floor or sink guard,
-    /// and no boost ceiling.
+    /// no boost ceiling, and the default [`ThrustLimits::righting_thrust`].
     fn default() -> Self {
         CopterGuidanceConfig {
             altitude: AltitudeControllerConfig::default(),
@@ -871,6 +905,11 @@ impl CopterGuidance {
         let boosted = self.boost(throttle, &estimated_state.attitude);
         let boosted = self.clip_thrust(boosted);
         let (thrust, idle) = self.hold_piloted(throttle, boosted, estimated_state.velocity_mps.z);
+        let thrust = if idle {
+            thrust
+        } else {
+            self.righting(thrust, &estimated_state.attitude)
+        };
 
         AttitudeSetpoint {
             roll_rad: tilt_rad.x,
@@ -1220,7 +1259,8 @@ impl CopterGuidance {
     /// The altitude loop's thrust toward `target`, raised to
     /// [`min_thrust`](ThrustLimits::min_thrust), flagging `thrust` when the loop clipped or
     /// the floor raised it, and noting the floor's raise for the next tick's descent
-    /// ([`thrust_floored`](Self::thrust_floored)).
+    /// ([`thrust_floored`](Self::thrust_floored)); then held at the
+    /// [`righting_thrust`](ThrustLimits::righting_thrust) past the boost's fade.
     fn altitude_thrust(
         &mut self,
         dt: f32,
@@ -1241,7 +1281,21 @@ impl CopterGuidance {
         self.saturation.thrust = linear_thrust <= 0.0 || linear_thrust >= 1.0;
         // `<` is false for NaN, and never true with no floor: then nothing changes.
         self.thrust_floored = linear_thrust < self.config.thrust.min_thrust;
-        self.floor_thrust(linear_thrust)
+        let floored = self.floor_thrust(linear_thrust);
+        self.righting(floored, &estimated_state.attitude)
+    }
+
+    /// `thrust` raised to [`righting_thrust`](ThrustLimits::righting_thrust) while `attitude`
+    /// is tilted past where the tilt boost fades ([`past_boost_fade`]); otherwise, and for a
+    /// non-finite attitude, unchanged. It flags nothing: the loop asked for no more, and the
+    /// righting thrust isn't a limit it ran into. A NaN `thrust` past the fade becomes the
+    /// righting thrust (`max` ignores NaN).
+    pub(super) fn righting(&self, thrust: f32, attitude: &UnitQuaternion<f32>) -> f32 {
+        if past_boost_fade(attitude) {
+            thrust.max(self.config.thrust.righting_thrust)
+        } else {
+            thrust
+        }
     }
 
     /// Saturates a thrust request to `[0, 1]` (NaN means none), flagging `thrust` when it

@@ -3,7 +3,9 @@ use crate::{Vec2, Vec3};
 use super::*;
 use crate::estimation::wind::WindConfig;
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
-use crate::{ControlOutput, RateCommand, RateSetpoint, Stabilizer};
+use crate::{
+    AltitudeHoldCommand, ControlOutput, DescendCommand, RateCommand, RateSetpoint, Stabilizer,
+};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 /// Guidance and stabilizer run back to back, as `FlightLoop` does, for end-to-end checks of
@@ -1964,7 +1966,8 @@ fn point_mass_flies_a_route_at_cruise_speed_and_holds_the_end() {
 /// Attitude-mode throttle is divided by the cosine of the measured tilt, so the vertical thrust
 /// the stick asks for holds while tilted. The boost stops past 60°, cuts out when
 /// inverted (no thrust toward the ground), a non-finite attitude gets none, and the result
-/// saturates to [0, 1] with NaN as no thrust.
+/// saturates to [0, 1] with NaN as no thrust. The righting thrust is off, to show the boost
+/// alone.
 #[test]
 fn attitude_throttle_is_boosted_for_tilt() {
     let cos = |deg: f32| deg.to_radians().cos();
@@ -1992,7 +1995,9 @@ fn attitude_throttle_is_boosted_for_tilt() {
         (f32::NAN, tilted(30.0, 0.0), 0.0),
     ];
     for (throttle, measured, expected) in cases {
-        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        let mut config = CopterGuidanceConfig::default();
+        config.thrust.righting_thrust = 0.0;
+        let mut guidance = CopterGuidance::new(config);
         let state = VehicleState {
             attitude: measured,
             ..Default::default()
@@ -2857,6 +2862,94 @@ fn min_thrust_floors_the_thrust_while_flying() {
     }
 }
 
+/// Past where the tilt boost fades (cosine under 0.1, about 84°), the altitude loop's, the
+/// attitude stick's (above idle), and descend's thrust is held at least at the righting
+/// thrust (0.12 by default), so an overturned vehicle keeps the motors' spread to turn with:
+/// even where the faded boost still gives some, and whatever `min_thrust` (the larger holds).
+/// Short of the fade, an idle stick, rate flight, absolute inputs, and a non-finite attitude
+/// fly their thrust as before. It flags nothing.
+#[test]
+fn righting_thrust_holds_past_the_boost_fade() {
+    const RIGHTING: f32 = DEFAULT_RIGHTING_THRUST;
+    let cos = |deg: f32| deg.to_radians().cos();
+    let tilted = |roll_deg: f32, climb_mps: f32| VehicleState {
+        attitude: nalgebra::UnitQuaternion::from_euler_angles(roll_deg.to_radians(), 0.0, 0.3),
+        velocity_mps: Vec3::new(0.0, 0.0, climb_mps),
+        ..Default::default()
+    };
+    // Shooting up toward a waypoint at its altitude: the altitude loop asks for no thrust.
+    let shooting_up = |roll_deg| tilted(roll_deg, 30.0);
+    let at_rest = |roll_deg| tilted(roll_deg, 0.0);
+    let nan_attitude = VehicleState {
+        attitude: nalgebra::UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(
+            f32::NAN,
+            0.0,
+            0.0,
+            0.0,
+        )),
+        velocity_mps: Vec3::new(0.0, 0.0, 30.0),
+        ..Default::default()
+    };
+    let absolute_rate = |thrust| {
+        ControlInput::AbsoluteRate(crate::AbsoluteRateCommand {
+            thrust,
+            ..Default::default()
+        })
+    };
+    let land = ControlInput::Land(LandCommand::default());
+    let descend = ControlInput::Descend(DescendCommand::default());
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    // The faded boost at 87°: 1 / 0.5 (its floor) × cos 87° / 0.1.
+    let boost_87 = 2.0 * cos(87.0) / 0.1;
+    // (min_thrust, input, state, expected thrust)
+    let cases = [
+        (0.0, waypoint_at(0.0), shooting_up(0.0), 0.0),
+        (0.0, waypoint_at(0.0), shooting_up(60.0), 0.0),
+        (0.0, waypoint_at(0.0), shooting_up(84.0), 0.0),
+        (0.0, waypoint_at(0.0), shooting_up(87.0), RIGHTING),
+        (0.0, waypoint_at(0.0), shooting_up(90.0), RIGHTING),
+        (0.0, waypoint_at(0.0), shooting_up(-180.0), RIGHTING),
+        (0.0, waypoint_at(0.0), nan_attitude.clone(), 0.0),
+        (0.0, waypoint_at(0.0), at_rest(87.0), 0.5 * boost_87), // above it
+        (0.0, waypoint_at(0.0), at_rest(150.0), RIGHTING),
+        (0.0, land, shooting_up(150.0), RIGHTING),
+        (0.0, hold, shooting_up(150.0), RIGHTING),
+        (0.0, descend, at_rest(150.0), RIGHTING),
+        (0.0, stick(0.3), at_rest(60.0), 0.3 / cos(60.0)),
+        (0.0, stick(0.06), at_rest(87.0), RIGHTING), // 0.06 × the faded boost is less
+        (0.0, stick(0.3), at_rest(87.0), 0.3 * boost_87),
+        (0.0, stick(0.3), at_rest(150.0), RIGHTING),
+        (0.0, stick(0.03), at_rest(150.0), 0.0), // idle: the pilot can cut
+        (0.0, rate(0.06), at_rest(150.0), 0.06),
+        (0.0, absolute(0.06), at_rest(150.0), 0.06),
+        (0.0, absolute_rate(0.06), at_rest(150.0), 0.06),
+        (0.05, waypoint_at(0.0), shooting_up(150.0), RIGHTING),
+        (0.3, waypoint_at(0.0), shooting_up(150.0), 0.3),
+        (0.3, stick(0.2), at_rest(150.0), 0.3),
+    ];
+    for (row, (min_thrust, input, state, expected)) in cases.into_iter().enumerate() {
+        let limits = ThrustLimits {
+            min_thrust,
+            ..Default::default()
+        };
+        let mut guidance = limited(limits, &state);
+        // Latched at rest, so a waypoint's target doesn't start at the state's climb.
+        let resting = VehicleState {
+            velocity_mps: Vec3::zeros(),
+            ..state.clone()
+        };
+        guidance.guide(0.004, FlightRegime::Copter, &input, &resting);
+        let thrust = guidance
+            .guide(0.004, FlightRegime::Copter, &input, &state)
+            .thrust();
+        assert2::check!((thrust - expected).abs() < 1e-5, "row {row}: {thrust}");
+    }
+    // Raised from no thrust, upside down, with nothing clipped.
+    let mut guidance = limited(ThrustLimits::default(), &at_rest(150.0));
+    guidance.guide(0.004, FlightRegime::Copter, &stick(0.3), &at_rest(150.0));
+    assert2::check!(!guidance.saturation().thrust);
+}
+
 /// A tick reads as floored when the altitude loop asked for less than `min_thrust`; with no
 /// floor (a loop clipped at 0 included), at or above the floor, or on a non-finite state, where
 /// the loop holds hover, it doesn't.
@@ -3148,6 +3241,48 @@ fn rejects_thrust_limits_out_of_range() {
                 ..base()
             },
             Some("max_boost_thrust"),
+        ),
+        (
+            ThrustLimits {
+                righting_thrust: 0.0,
+                ..base()
+            },
+            None,
+        ),
+        (
+            ThrustLimits {
+                righting_thrust: 0.9,
+                ..base()
+            },
+            None,
+        ),
+        (
+            ThrustLimits {
+                righting_thrust: -0.1,
+                ..base()
+            },
+            Some("righting_thrust"),
+        ),
+        (
+            ThrustLimits {
+                righting_thrust: 1.0,
+                ..base()
+            },
+            Some("righting_thrust"),
+        ),
+        (
+            ThrustLimits {
+                righting_thrust: f32::NAN,
+                ..base()
+            },
+            Some("righting_thrust"),
+        ),
+        (
+            ThrustLimits {
+                righting_thrust: f32::INFINITY,
+                ..base()
+            },
+            Some("righting_thrust"),
         ),
     ];
     for (thrust, rejected) in cases {

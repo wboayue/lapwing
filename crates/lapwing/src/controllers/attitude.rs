@@ -26,13 +26,45 @@ pub struct AttitudeControllerConfig {
     pub max_integral: f32,
 
     /// Maximum angular rates in radians/second for roll (x) and pitch (y).
-    /// Limits the output rates sent to the rate controller.
+    /// Limits the output rates sent to the rate controller, except while righting
+    /// ([`righting_rate_radps`](Self::righting_rate_radps)).
     pub max_rate_radps: Vec2,
+
+    /// Rate cap, in rad/s on each of roll and pitch, while both the tilt error and the measured
+    /// tilt are past [`righting_error_rad`](Self::righting_error_rad): an overturned vehicle turns back
+    /// upright at up to this, not `max_rate_radps`, so it spends less time with its thrust
+    /// pointing away from the sky. Below an axis's `max_rate_radps` that axis keeps its own;
+    /// `0` turns righting off. Higher: rights faster, asks more of the motors' spread. As
+    /// PX4's attitude loop caps its rates (`MC_ROLLRATE_MAX`, `MC_PITCHRATE_MAX`,
+    /// `AttitudeControl::update`). Must be non-negative and finite. Defaults to
+    /// [`DEFAULT_RIGHTING_RATE_RADPS`].
+    pub righting_rate_radps: f32,
+
+    /// Angle, in radians, past which the rate cap is
+    /// [`righting_rate_radps`](Self::righting_rate_radps), once both the tilt error (the angle
+    /// between the body's thrust axis and the setpoint's, so heading doesn't count) and the
+    /// measured tilt from level (in the frame the stabilizer flies, a tailsitter's hover view)
+    /// are past it. The error alone would trip on a full stick reversal (a 90° error between
+    /// two 45° tilts); the tilt alone, on a setpoint far from level that the vehicle tracks (a
+    /// tailsitter's view in transition). Lower: more of a large correction flies at the
+    /// righting rate. Must be non-negative and finite; `π` or more never trips. Defaults to
+    /// [`DEFAULT_RIGHTING_ERROR_RAD`].
+    pub righting_error_rad: f32,
 }
+
+/// Default [`AttitudeControllerConfig::righting_rate_radps`]: 220°/s, PX4's `MC_ROLLRATE_MAX`
+/// and `MC_PITCHRATE_MAX` defaults. With the guidance's righting thrust, it cut the worst
+/// height `lapwing-sim`'s `quad_x` lost to a hold taking over a flip on the link from 28.5 m
+/// (the thrust alone) to 19.9 m (#892).
+pub const DEFAULT_RIGHTING_RATE_RADPS: f32 = 220.0_f32.to_radians();
+
+/// Default [`AttitudeControllerConfig::righting_error_rad`]: 60°, past any tilt an airframe
+/// flies on purpose, and past the tilt of a full stick reversal between 45° caps (#892).
+pub const DEFAULT_RIGHTING_ERROR_RAD: f32 = 60.0_f32.to_radians();
 
 impl Default for AttitudeControllerConfig {
     /// Untuned starting values (45° tilt, 2 rad/s rate cap); airframes override them with
-    /// flight-checked sets.
+    /// flight-checked sets. Righting at 220°/s past a 60° tilt error.
     fn default() -> Self {
         let gains = Gains {
             p: 3.0,
@@ -45,13 +77,15 @@ impl Default for AttitudeControllerConfig {
             max_angles_rad: Vec2::new(FRAC_PI_4, FRAC_PI_4), // 45° for roll and pitch
             max_integral: 100.0,
             max_rate_radps: Vec2::new(2.0, 2.0), // 2 rad/s (~114°/s) for roll and pitch
+            righting_rate_radps: DEFAULT_RIGHTING_RATE_RADPS,
+            righting_error_rad: DEFAULT_RIGHTING_ERROR_RAD,
         }
     }
 }
 
 impl AttitudeControllerConfig {
-    /// Checks the config: `max_angles_rad`, `max_rate_radps`, and `max_integral` must be
-    /// non-negative and finite.
+    /// Checks the config: `max_angles_rad`, `max_rate_radps`, `max_integral`,
+    /// `righting_rate_radps`, and `righting_error_rad` must be non-negative and finite.
     ///
     /// # Examples
     ///
@@ -71,7 +105,44 @@ impl AttitudeControllerConfig {
         check_limit("max_angles_rad.y", self.max_angles_rad.y)?;
         check_limit("max_rate_radps.x", self.max_rate_radps.x)?;
         check_limit("max_rate_radps.y", self.max_rate_radps.y)?;
-        check_limit("max_integral", self.max_integral)
+        check_limit("max_integral", self.max_integral)?;
+        check_limit("righting_rate_radps", self.righting_rate_radps)?;
+        check_limit("righting_error_rad", self.righting_error_rad)
+    }
+
+    /// The rate cap, in rad/s per axis (roll, pitch), for the tilt `error` in radians and the
+    /// measured `tilt_cosine` (`cos(roll) · cos(pitch)`, 1 level, −1 upside down):
+    /// `max_rate_radps`, or while both the error's magnitude and the tilt are past
+    /// `righting_error_rad`, each axis raised to `righting_rate_radps`. A non-finite error or
+    /// a NaN cosine gets `max_rate_radps`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::controllers::AttitudeControllerConfig;
+    /// use lapwing::Vec2;
+    ///
+    /// let config = AttitudeControllerConfig::default();
+    /// let upside_down = -1.0;
+    /// let small_error = Vec2::new(0.5, 0.0);
+    /// assert_eq!(config.rate_limits_radps(small_error, upside_down), config.max_rate_radps);
+    /// // A full stick reversal: a large error, but a 45° tilt.
+    /// let reversal = config.rate_limits_radps(Vec2::new(1.57, 0.0), 0.707);
+    /// assert_eq!(reversal, config.max_rate_radps);
+    /// let righting = config.rate_limits_radps(Vec2::new(3.0, 0.0), upside_down);
+    /// assert_eq!(righting, Vec2::repeat(config.righting_rate_radps));
+    /// ```
+    pub fn rate_limits_radps(&self, error: Vec2, tilt_cosine: f32) -> Vec2 {
+        let threshold_rad = self.righting_error_rad;
+        // `>` and `<` are false for NaN; the cosine is taken only for a large error.
+        let righting = error.norm_squared() > threshold_rad * threshold_rad
+            && tilt_cosine < libm::cosf(threshold_rad);
+        if righting {
+            self.max_rate_radps
+                .map(|max| max.max(self.righting_rate_radps))
+        } else {
+            self.max_rate_radps
+        }
     }
 
     /// Gains per axis: roll, pitch.
@@ -101,11 +172,13 @@ impl AttitudeController {
     /// for the rate control loop. Input angles are clamped to
     /// [-max_angles_rad.x, max_angles_rad.x] for roll and [-max_angles_rad.y, max_angles_rad.y] for pitch.
     /// Output rates are clamped to [-max_rate_radps.x, max_rate_radps.x] for roll and
-    /// [-max_rate_radps.y, max_rate_radps.y] for pitch.
+    /// [-max_rate_radps.y, max_rate_radps.y] for pitch, raised while righting
+    /// ([`rate_limits_radps`](AttitudeControllerConfig::rate_limits_radps)).
     ///
     /// # Arguments
     /// * `config` - Gains and limits; assumed valid ([`AttitudeControllerConfig::validate`]).
-    ///   An invalid limit does not panic: a negative or NaN limit acts as 0.
+    ///   An invalid limit does not panic: a negative or NaN limit acts as 0 (a rate limit, as
+    ///   the righting rate while righting).
     /// * `dt` - Time step since the last update in seconds (must be positive and finite).
     /// * `desired_angles_rad` - Target roll/pitch in radians. Values beyond `max_angles_rad`
     ///   saturate to it, and NaN is treated as 0 (level).
@@ -142,13 +215,17 @@ impl AttitudeController {
         estimated_angles_rad: Vec2,
     ) -> Vec2 {
         let error = Self::angle_error(config, desired_angles_rad, estimated_angles_rad);
-        self.control_error(config, dt, error, [false; 2])
+        let tilt_cosine = libm::cosf(estimated_angles_rad.x) * libm::cosf(estimated_angles_rad.y);
+        let max_rates_radps = config.rate_limits_radps(error, tilt_cosine);
+        self.control_error(config, dt, error, [false; 2], max_rates_radps)
     }
 
     /// The PID of [`control`](Self::control) on an angle error already taken (roll, pitch, in
     /// radians): for a caller that measures the error itself, e.g. from quaternions. Output
-    /// rates are clamped to `max_rate_radps`; a non-finite error gives zero rates. An axis set
-    /// in `hold_integral` keeps its integral this tick instead of adding its error.
+    /// rates are clamped to `max_rates_radps` (the caller's
+    /// [`rate_limits_radps`](AttitudeControllerConfig::rate_limits_radps)); a non-finite error
+    /// gives zero rates. An axis set in `hold_integral` keeps its integral this tick instead of
+    /// adding its error.
     ///
     /// # Panics
     ///
@@ -159,6 +236,7 @@ impl AttitudeController {
         dt: f32,
         error: Vec2,
         hold_integral: [bool; 2],
+        max_rates_radps: Vec2,
     ) -> Vec2 {
         assert_dt(dt);
 
@@ -190,10 +268,9 @@ impl AttitudeController {
             p * error[axis] + i * self.integrated_error[axis] + d * error_derivative[axis]
         });
 
-        // Scale output to configured maximum rates
         Vec2::new(
-            clamp_symmetric(rates.x, config.max_rate_radps.x),
-            clamp_symmetric(rates.y, config.max_rate_radps.y),
+            clamp_symmetric(rates.x, max_rates_radps.x),
+            clamp_symmetric(rates.y, max_rates_radps.y),
         )
     }
 
@@ -309,6 +386,165 @@ mod tests {
         }
     }
 
+    /// The righting rate and error take zero (righting off; righting at any error) and reject
+    /// negative or non-finite values.
+    #[test]
+    fn validate_checks_the_righting_rate_and_error() {
+        let default = AttitudeControllerConfig::default();
+        let rate = |righting_rate_radps| AttitudeControllerConfig {
+            righting_rate_radps,
+            ..default
+        };
+        let error = |righting_error_rad| AttitudeControllerConfig {
+            righting_error_rad,
+            ..default
+        };
+        // (config, offending field, if any)
+        let cases = [
+            (rate(0.0), None),
+            (error(0.0), None),
+            (error(4.0), None),
+            (rate(-0.1), Some("righting_rate_radps")),
+            (rate(f32::NAN), Some("righting_rate_radps")),
+            (rate(f32::INFINITY), Some("righting_rate_radps")),
+            (error(-0.1), Some("righting_error_rad")),
+            (error(f32::NAN), Some("righting_error_rad")),
+            (error(f32::INFINITY), Some("righting_error_rad")),
+        ];
+        for (config, field) in cases {
+            let got = config.validate().map_err(|e| e.field);
+            match field {
+                Some(field) => assert_eq!(got, Err(field)),
+                None => assert_eq!(got, Ok(()), "{config:?}"),
+            }
+        }
+    }
+
+    /// The rate cap is `max_rate_radps` unless both the error and the measured tilt are past
+    /// the righting angle (1 rad here, cosine 0.54), when each axis rises to the righting rate:
+    /// an axis already faster keeps its own, a righting rate of 0 changes nothing, and a
+    /// non-finite error or a NaN cosine gets `max_rate_radps`.
+    #[test]
+    fn rate_limits_rise_to_the_righting_rate_past_the_righting_angle() {
+        let max = Vec2::new(2.0, 5.0);
+        let config = |righting_rate_radps| AttitudeControllerConfig {
+            max_rate_radps: max,
+            righting_rate_radps,
+            righting_error_rad: 1.0,
+            ..AttitudeControllerConfig::default()
+        };
+        let righting = Vec2::new(3.84, 5.0);
+        let at_angle = libm::cosf(1.0);
+        let up = -1.0; // upside down
+        // (righting rate, error, tilt cosine, expected cap)
+        let cases = [
+            (3.84, Vec2::zeros(), up, max),
+            (3.84, Vec2::new(0.9, 0.0), up, max),
+            (3.84, Vec2::new(0.0, -0.9), up, max),
+            (3.84, Vec2::new(1.0, 0.0), up, max), // at it: not past
+            (3.84, Vec2::new(0.0, -1.0), up, max),
+            (3.84, Vec2::new(0.7, 0.7), up, max), // 0.99 together
+            (3.84, Vec2::new(0.75, 0.75), up, righting), // 1.06 together
+            (3.84, Vec2::new(1.1, 0.0), up, righting),
+            (3.84, Vec2::new(0.0, -3.0), up, righting),
+            (3.84, Vec2::new(3.0, 0.0), 0.0, righting), // on its side
+            (3.84, Vec2::new(3.0, 0.0), 0.5, righting), // 60° of tilt
+            (3.84, Vec2::new(3.0, 0.0), at_angle, max), // at it: not past
+            (3.84, Vec2::new(1.6, 0.0), 0.71, max),     // a stick reversal: 45° of tilt
+            (3.84, Vec2::new(3.0, 0.0), 1.0, max),      // level
+            (3.84, Vec2::new(3.0, 0.0), f32::NAN, max),
+            (1.0, Vec2::new(3.0, 0.0), up, max), // under both axes' own
+            (0.0, Vec2::new(3.0, 0.0), up, max), // off
+            (3.84, Vec2::new(f32::NAN, 3.0), up, max),
+            (3.84, Vec2::new(f32::INFINITY, 0.0), up, righting),
+            (3.84, Vec2::new(0.0, f32::NEG_INFINITY), up, righting),
+        ];
+        for (righting_rate_radps, error, tilt_cosine, expected) in cases {
+            let limits = config(righting_rate_radps).rate_limits_radps(error, tilt_cosine);
+            assert_eq!(
+                limits, expected,
+                "{righting_rate_radps}, {error:?}, {tilt_cosine}"
+            );
+        }
+        // At the default 60° (1.047 rad), just short of it and just past it.
+        let default = AttitudeControllerConfig::default();
+        let righting = Vec2::repeat(default.righting_rate_radps);
+        for (error_rad, expected) in [(1.03, default.max_rate_radps), (1.07, righting)] {
+            let limits = default.rate_limits_radps(Vec2::new(error_rad, 0.0), up);
+            assert_eq!(limits, expected, "{error_rad}");
+        }
+    }
+
+    /// `control_error` clamps to the cap it is given; a non-finite error, at any size, gives no
+    /// rates.
+    #[test]
+    fn control_error_clamps_to_the_cap_given() {
+        let config = gains(100.0, 0.0, 0.0);
+        // (error in rad, cap in rad/s, expected rates in rad/s)
+        let cases = [
+            (
+                Vec2::new(0.5, -0.5),
+                Vec2::new(2.0, 3.0),
+                Vec2::new(2.0, -3.0),
+            ),
+            (
+                Vec2::new(-2.0, 0.0),
+                Vec2::new(4.0, 4.0),
+                Vec2::new(-4.0, 0.0),
+            ),
+            (
+                Vec2::new(0.01, 0.0),
+                Vec2::new(4.0, 4.0),
+                Vec2::new(1.0, 0.0),
+            ),
+            (Vec2::new(f32::NAN, 3.0), Vec2::new(4.0, 4.0), Vec2::zeros()),
+            (
+                Vec2::new(f32::INFINITY, 0.0),
+                Vec2::new(4.0, 4.0),
+                Vec2::zeros(),
+            ),
+            (
+                Vec2::new(0.0, f32::NEG_INFINITY),
+                Vec2::new(4.0, 4.0),
+                Vec2::zeros(),
+            ),
+        ];
+        for (error, cap, expected) in cases {
+            let rates =
+                AttitudeController::default().control_error(&config, 0.1, error, [false; 2], cap);
+            approx::assert_relative_eq!(rates.x, expected.x, epsilon = 1e-5);
+            approx::assert_relative_eq!(rates.y, expected.y, epsilon = 1e-5);
+        }
+    }
+
+    /// `control` reads the tilt from the estimated angles: upside down, a large error turns at
+    /// the righting rate; a full stick reversal between two 45° rolls, at `max_rate_radps`.
+    #[test]
+    fn control_rights_only_past_the_righting_tilt() {
+        let config = AttitudeControllerConfig {
+            max_rate_radps: Vec2::new(2.0, 2.0),
+            righting_rate_radps: 4.0,
+            ..gains(100.0, 0.0, 0.0)
+        };
+        // (desired roll/pitch, estimated roll/pitch, expected rates in rad/s)
+        let cases = [
+            (Vec2::zeros(), Vec2::new(2.5, 0.0), Vec2::new(-4.0, 0.0)),
+            (Vec2::zeros(), Vec2::new(0.0, -2.5), Vec2::new(0.0, 4.0)),
+            // 82° of tilt, from a roll and a pitch together.
+            (Vec2::zeros(), Vec2::new(1.2, 1.2), Vec2::new(-4.0, -4.0)),
+            (
+                Vec2::new(1.0, 0.0),
+                Vec2::new(-FRAC_PI_4, 0.0),
+                Vec2::new(2.0, 0.0),
+            ),
+            (Vec2::zeros(), Vec2::new(f32::NAN, 0.0), Vec2::zeros()),
+        ];
+        for (desired, estimated, expected) in cases {
+            let rates = AttitudeController::default().control(&config, 0.1, desired, estimated);
+            assert_eq!(rates, expected, "{desired:?}, {estimated:?}");
+        }
+    }
+
     /// An invalid limit fails `validate` but `control` stays panic-free: the limit acts as 0.
     #[test]
     fn invalid_limits_give_neutral_output_without_panicking() {
@@ -365,6 +601,8 @@ mod tests {
     fn test_control_rate_clamping() {
         let config = AttitudeControllerConfig {
             max_rate_radps: Vec2::new(2.0, 2.0),
+            // 64° of error together: off, so the everyday cap holds.
+            righting_rate_radps: 0.0,
             ..gains(100.0, 0.0, 0.0) // High P gain to exceed max_rate_radps
         };
 
@@ -475,8 +713,10 @@ mod tests {
     #[test]
     fn test_control_integral_clamping() {
         let config = AttitudeControllerConfig {
-            max_integral: 1.0,         // Low limit for testing
-            ..gains(0.0, 8000.0, 0.0)  // High I to hit max_integral
+            max_integral: 1.0, // Low limit for testing
+            // 64° of error together: off, so the everyday cap holds.
+            righting_rate_radps: 0.0,
+            ..gains(0.0, 8000.0, 0.0) // High I to hit max_integral
         };
         let mut controller = AttitudeController::default();
         let dt = 2.0; // Large dt to quickly reach max_integral

@@ -52,10 +52,13 @@ D on the measured value doesn't ([D on measurement](https://github.com/wboayue/l
 - **Body rate:** `P·e + I term − D·ω̇` per axis, `ω̇` the change of the gyro rate after
   `GyroFilters`: the low-pass (40 Hz by default) and an optional notch on roll and pitch.
 - **Attitude, heading:** `CopterStabilizer` feeds them the quaternion attitude error; outputs
-  are clamped to `max_rate_radps`.
+  are clamped to `max_rate_radps`, the attitude loop's raised to `righting_rate_radps` while
+  both the tilt error and the measured tilt are past `righting_error_rad` (righting an
+  overturned vehicle).
 - **Altitude:** acceleration `a = P·e + I·∫e + D·(target climb rate − climb rate)`, thrust
   `hover_thrust · (g + a) / g`, boosted for tilt. A target climb rate therefore also feeds
-  forward through D.
+  forward through D. Past about 84° of tilt the boost fades to none, and `CopterGuidance`
+  holds the thrust at least at `ThrustLimits::righting_thrust`.
 - **Lateral:** the position term is `P·e`, or, with `brake_mps2` or `max_accel_mps2` set, a
   braking curve: `P·e` near the target and farther out the speed the vehicle can still stop
   from in the distance left (`LateralControllerConfig::brake_mps2`). The velocity target is
@@ -272,6 +275,7 @@ let attitude_config = AttitudeControllerConfig {
     max_angles_rad: Vec2::new(PI/3.0, PI/3.0), // 60 degrees max
     max_integral: 10.0,
     max_rate_radps: Vec2::new(3.0, 3.0), // rad/s
+    ..Default::default() // righting at 220°/s past 60° of error and tilt
 };
 
 assert!(body_rate_config.validate().is_ok());

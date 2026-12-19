@@ -20,7 +20,10 @@ pub use altitude::{
     AltitudeController, AltitudeControllerConfig, AltitudeEstimate, AltitudeTarget,
     DEFAULT_HOVER_THRUST, DEFAULT_INTEGRATION_BAND_M,
 };
-pub use attitude::{AttitudeController, AttitudeControllerConfig};
+pub use attitude::{
+    AttitudeController, AttitudeControllerConfig, DEFAULT_RIGHTING_ERROR_RAD,
+    DEFAULT_RIGHTING_RATE_RADPS,
+};
 pub use body_rate::{BodyRateController, BodyRateControllerConfig, RATE_I_PER_P, YAW_RATE_I_PER_P};
 pub use gyro::GyroFilters;
 pub use lateral::{
