@@ -315,7 +315,7 @@ mod app {
         baro: baro::Baro,
         mag: mag::Mag,
         gnss: gnss::Gnss,
-        param_flash: embassy_stm32::flash::Flash<'static>,
+        param_flash: param_store::BoardFlash,
         /// `param_save`'s buffers: the record it writes, and the payload's copy; at boot, the
         /// two sectors read.
         record: &'static mut param_store::Record,
@@ -352,7 +352,7 @@ mod app {
         core.DWT.enable_cycle_counter();
 
         let p = embassy_stm32::init(embassy_config());
-        let param_flash = param_store::flash(p.FLASH, DRIVER_IRQ_PRIORITY);
+        let mut param_flash = param_store::BoardFlash::new(p.FLASH, DRIVER_IRQ_PRIORITY);
         // embassy-time's timer enables its interrupt at P0 and takes no priority setting.
         // RTIC's `init` runs with interrupts off, so nothing fires before this.
         pac::Interrupt::TIM8_BRK_TIM12.set_priority(DRIVER_IRQ_PRIORITY);
@@ -498,7 +498,7 @@ mod app {
         // Under `hil` the board flies a simulated airframe on the host's sensors: no gains a
         // real airframe saved, and no save.
         if !cfg!(feature = "hil") {
-            param_store::load(flight, store, record, scratch);
+            store.load(flight, &mut param_flash, record, scratch);
         }
         flight.prime();
 
@@ -744,7 +744,7 @@ mod app {
 
     /// Saves the params or erases the kept ones, as the link asked ([`param_store::run`]).
     #[task(priority = 1, shared = [store], local = [param_flash, record, scratch])]
-    async fn param_save(mut cx: param_save::Context, job: param_store::Job) {
+    async fn param_save(mut cx: param_save::Context, job: lapwing_drivers::param_store::Job) {
         param_store::run(
             job,
             cx.local.param_flash,

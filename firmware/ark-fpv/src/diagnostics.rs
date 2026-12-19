@@ -9,6 +9,7 @@
 use core::sync::atomic::Ordering;
 
 use lapwing::estimation::Estimator;
+use lapwing_drivers::param_store::Job;
 use lapwing_link::diagnostics::{
     BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RawSensors,
     RebootReply, StoreReply, TaskHealth, TaskId, firmware_version_from,
@@ -18,7 +19,7 @@ use crate::{
     CYCLES_PER_US, Flight, HEARTBEAT_PERIOD_MS, HEARTBEAT_STATS, IMU_ERRORS, IMU_READS,
     IMU_READS_LAST_SECOND, IMU_RESTARTS, LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, OVERRUNS,
     Poller, TICKS, TICKS_LAST_SECOND, app, baro, gnss, imu, mag,
-    param_store::{self, Job, Store},
+    param_store::{self, Store},
     sensors::{self, TaskStats},
     usb,
 };
@@ -42,9 +43,9 @@ pub fn answer(
         DiagnosticsRequest::Reboot { to_bootloader } => {
             DiagnosticsReply::Reboot(reboot(to_bootloader, flight))
         }
-        DiagnosticsRequest::ParamStore => {
-            DiagnosticsReply::ParamStore((!cfg!(feature = "hil")).then(|| store.status()))
-        }
+        DiagnosticsRequest::ParamStore => DiagnosticsReply::ParamStore(
+            (!cfg!(feature = "hil")).then(|| param_store::status(store)),
+        ),
         DiagnosticsRequest::SaveParams => {
             DiagnosticsReply::SaveParams(store_job(Job::Save, flight, store))
         }
@@ -54,14 +55,16 @@ pub fn answer(
     }
 }
 
-/// Starts a save or an erase ([`param_store::request`]) on the `param_save` task.
+/// Starts a save or an erase ([`ParamStore::start`](lapwing_drivers::param_store::ParamStore::start))
+/// on the `param_save` task.
 fn store_job(job: Job, flight: &Flight, store: &mut Store) -> StoreReply {
     if cfg!(feature = "hil") {
         return StoreReply::Unsupported;
     }
-    param_store::request(job, flight.armed(), flight, store, |job| {
+    let started = store.start(job, flight.armed(), flight, |job| {
         app::param_save::spawn(job).is_ok()
-    })
+    });
+    param_store::reply(started)
 }
 
 /// Refuses while armed, as ArduPilot's `GCS_MAVLINK::handle_preflight_reboot` does without its

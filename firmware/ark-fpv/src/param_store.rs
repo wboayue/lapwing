@@ -1,13 +1,7 @@
-//! The params kept across a power cycle, in two sectors of the internal flash's bank 2.
-//!
-//! At boot, before the first tick, [`load`] takes a snapshot of the firmware's defaults, reads
-//! both sectors, and applies the newest valid record's params
-//! ([`flash_store`], [`param_image`]). On the link's request, between ticks, [`request`] lays out
-//! the params that differ from those defaults, and the `param_save` task ([`run`]) erases the
-//! sector not holding the newest record, writes the new one there (its payload, then its header
-//! last), and reads it back. A power cut at any point leaves the newest record whole in the
-//! other sector, which the next boot loads. The companion decides when to save (the bridge's
-//! autosave); the board only refuses while armed.
+//! The params kept across a power cycle, in two sectors of the internal flash's bank 2: the
+//! board's side of [`lapwing_drivers::param_store`], which holds the logic (what loads, when a
+//! job may start, the write order). Here: the flash ([`BoardFlash`], its reads guarded against
+//! ECC faults), the `param_save` task's body ([`run`]), and the link's view of the store.
 //!
 //! | Sector | Address | Holds |
 //! |---|---|---|
@@ -17,25 +11,24 @@
 //!
 //! The firmware runs from bank 1, which `memory.x` caps it to. The H743 reads one bank while it
 //! erases or programs the other (RM0433 Rev 9, §4.3.7), so a save's erase, about 2 s, stalls
-//! neither the code nor the loop: on the bench, 17 erases ran with no overrun and the IMU read
-//! on rate (`docs/findings/ark-fpv-flash-store.md`).
+//! neither the code nor the loop (`docs/findings/ark-fpv-flash-store.md`).
 //!
-//! Every read of a sector goes through [`read_word`], which survives a word whose error-correcting
-//! code fails (a write cut short by a power cut, or a word programmed twice): such a read is a
-//! bus fault, which would otherwise restart the board on every boot. The word then counts as
-//! unreadable, and so does its sector.
+//! Every read of a sector goes through [`read_word`], which survives a word whose
+//! error-correcting code fails (a write cut short by a power cut, or a word programmed twice):
+//! such a read is a bus fault, which would otherwise restart the board on every boot. The word
+//! then reads as unreadable, and its sector as holding no record.
 
 use embassy_stm32::flash::{self, Flash};
 use embassy_stm32::interrupt::{InterruptExt, Priority};
 use embassy_stm32::peripherals::FLASH;
 use embassy_stm32::{Peri, bind_interrupts, pac};
-use lapwing::params::Params;
-use lapwing_drivers::flash_store::{self, MAX_PAYLOAD_BYTES, MAX_RECORD_BYTES, Slot, WORD_BYTES};
-use lapwing_drivers::param_image;
+use lapwing_drivers::flash_store::{MAX_PAYLOAD_BYTES, MAX_RECORD_BYTES, Slot, WORD_BYTES};
+use lapwing_drivers::param_store::{self, Job, ParamStore, RecordFlash, Unreadable};
 #[cfg(feature = "link-native")]
-use lapwing_link::diagnostics::StoreReply;
+use lapwing_drivers::param_store::{Activity, Boot, Failure, Refusal};
+#[cfg(feature = "link-native")]
 use lapwing_link::diagnostics::{
-    ParamStoreStatus, StoreActivity, StoreBoot, StoreFailure, StoreSlot,
+    ParamStoreStatus, StoreActivity, StoreBoot, StoreFailure, StoreReply, StoreSlot,
 };
 
 bind_interrupts!(struct Irqs {
@@ -51,285 +44,140 @@ const SECTOR_BYTES: u32 = 128 * 1024;
 /// Where embassy's flash offsets count from.
 const FLASH_BASE: u32 = 0x0800_0000;
 
-/// The most params the board's flight loop may have: room for its defaults' snapshot. A build
-/// with more loads nothing and fails every save (`TooLarge`), so the first bench check of such a
-/// build shows it.
-pub const MAX_BOARD_PARAMS: usize = 128;
-const _: () = assert!(
-    MAX_BOARD_PARAMS <= param_image::MAX_ENTRIES,
-    "every param changed must fit one record"
-);
-
+/// The store, its payload buffer `'static` (in `init`'s locals).
+pub type Store = ParamStore<'static>;
 /// One record's bytes: a sector read at boot, or the record a save writes.
 pub type Record = [u8; MAX_RECORD_BYTES];
 /// A record's payload, as a save lays it out.
 pub type Payload = [u8; MAX_PAYLOAD_BYTES];
 
-/// A request the `param_save` task carries out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Job {
-    /// Write [`Store`]'s payload as the next record.
-    Save,
-    /// Erase both sectors.
-    Erase,
+/// Bank 2's sectors 5 and 6, through embassy's async flash driver.
+pub struct BoardFlash {
+    flash: Flash<'static>,
+    #[cfg(feature = "bench-param-fault")]
+    cut: bench::CutState,
 }
 
-/// The store's state, shared by the flight task (status, starting a job) and the `param_save`
-/// task (the job).
-pub struct Store {
-    /// The params' values when the flight loop was built: what a save compares against.
-    defaults: [f32; MAX_BOARD_PARAMS],
-    /// How many of `defaults` hold a param.
-    params: usize,
-    boot: StoreBoot,
-    activity: StoreActivity,
-    /// The newest valid record's sector and sequence; `None` with none.
-    newest: Option<(Slot, u32)>,
-    /// The payload a started save writes, laid out between ticks by [`request`]. A buffer of
-    /// its own, zeroed (`.bss`): inside the store, its initializer would take 4 KB of flash.
-    payload: &'static mut Payload,
-    payload_bytes: usize,
-}
-
-impl Store {
-    /// Empty, with `payload` its save buffer: nothing loaded, as under `hil`, which loads
-    /// nothing.
-    pub fn new(payload: &'static mut Payload) -> Self {
+impl BoardFlash {
+    /// The flash driver, its interrupt at `priority` (the drivers' level, above the tasks).
+    pub fn new(p: Peri<'static, FLASH>, priority: Priority) -> Self {
+        pac::Interrupt::FLASH.set_priority(priority);
         Self {
-            defaults: [0.0; MAX_BOARD_PARAMS],
-            params: 0,
-            boot: StoreBoot::Empty,
-            activity: StoreActivity::Idle,
-            newest: None,
-            payload,
-            payload_bytes: 0,
-        }
-    }
-
-    /// What the boot loaded and the last job since.
-    pub fn status(&self) -> ParamStoreStatus {
-        ParamStoreStatus {
-            boot: self.boot,
-            activity: self.activity,
+            flash: Flash::new(p, Irqs),
+            #[cfg(feature = "bench-param-fault")]
+            cut: bench::CutState::default(),
         }
     }
 }
 
-/// The flash driver, its interrupt at `priority` (the drivers' level, above the tasks).
-pub fn flash(p: Peri<'static, FLASH>, priority: Priority) -> Flash<'static> {
-    pac::Interrupt::FLASH.set_priority(priority);
-    Flash::new(p, Irqs)
+impl RecordFlash for BoardFlash {
+    type Error = flash::Error;
+
+    fn read_word(
+        &mut self,
+        slot: Slot,
+        offset: usize,
+        out: &mut [u8; WORD_BYTES],
+    ) -> Result<(), Unreadable> {
+        read_word(slot_address(slot) + offset as u32, out)
+    }
+
+    async fn erase(&mut self, slot: Slot) -> Result<(), Self::Error> {
+        let offset = slot_address(slot) - FLASH_BASE;
+        #[cfg(feature = "bench-param-fault")]
+        self.cut.before_erase(&mut self.flash, offset).await;
+        self.flash.erase(offset, offset + SECTOR_BYTES).await
+    }
+
+    async fn program(
+        &mut self,
+        slot: Slot,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<(), Self::Error> {
+        let offset = slot_address(slot) - FLASH_BASE + offset as u32;
+        #[cfg(feature = "bench-param-fault")]
+        self.cut
+            .before_program(&mut self.flash, offset, bytes)
+            .await;
+        self.flash.write(offset, bytes).await
+    }
 }
 
-/// Takes the snapshot of `params`' defaults, then applies the newest valid record's, reading
-/// each sector into its buffer. Runs in `init`, after the flight loop is built and before its
-/// first tick. With more params than [`MAX_BOARD_PARAMS`] it loads nothing (the boot reads
-/// `Invalid`), never stopping the boot over params.
-pub fn load(
-    params: &mut impl Params,
-    store: &mut Store,
-    sector_a: &mut Record,
-    sector_b: &mut Record,
-) {
-    let Ok(count) = param_image::snapshot(params, &mut store.defaults) else {
-        store.boot = StoreBoot::Invalid;
-        return;
-    };
-    store.params = count;
-    let a = read_record(SLOT_A, sector_a);
-    let b = read_record(SLOT_B, sector_b);
-    let Some(selected) = flash_store::select(a, b) else {
-        let erased = |sector: &[u8]| {
-            sector.len() >= WORD_BYTES && sector[..WORD_BYTES].iter().all(|&b| b == 0xFF)
-        };
-        store.boot = if erased(a) && erased(b) {
-            StoreBoot::Empty
-        } else {
-            StoreBoot::Invalid
-        };
-        return;
-    };
-    store.newest = Some((selected.slot, selected.sequence));
-    // A payload of a whole number of entries, which every save writes; anything else applies
-    // nothing.
-    let report = param_image::apply(params, selected.payload).unwrap_or_default();
-    store.boot = StoreBoot::Loaded {
-        slot: store_slot(selected.slot),
-        sequence: selected.sequence,
-        stored: report.stored,
-        applied: report.applied,
-        unknown: report.unknown,
-        rejected: report.rejected,
-    };
-}
-
-/// Starts `job` between ticks, refused while `armed` or while one runs: a save first lays out
-/// the params that differ from their defaults, then `spawn` starts the `param_save` task with
-/// the job. A task that won't spawn (the last job's still returning, though done) answers busy
-/// and leaves the store as it was.
-#[cfg(feature = "link-native")]
-pub fn request(
-    job: Job,
-    armed: bool,
-    params: &impl Params,
-    store: &mut Store,
-    spawn: impl FnOnce(Job) -> bool,
-) -> StoreReply {
-    if armed {
-        return StoreReply::RefusedArmed;
-    }
-    if matches!(
-        store.activity,
-        StoreActivity::Saving | StoreActivity::Erasing
-    ) {
-        return StoreReply::Busy;
-    }
-    let started = match job {
-        Job::Save => {
-            let defaults = &store.defaults[..store.params];
-            match param_image::encode_changed(params, defaults, store.payload) {
-                Ok(bytes) => {
-                    store.payload_bytes = bytes;
-                    StoreActivity::Saving
-                }
-                // Every param changed fits a record (MAX_BOARD_PARAMS): reported, not panicked.
-                Err(_) => {
-                    store.activity = StoreActivity::Failed(StoreFailure::TooLarge);
-                    return StoreReply::Started;
-                }
-            }
-        }
-        Job::Erase => StoreActivity::Erasing,
-    };
-    if !spawn(job) {
-        return StoreReply::Busy;
-    }
-    store.activity = started;
-    StoreReply::Started
-}
-
-/// Carries out `job`, from the `param_save` task: `store` locked only to copy the payload and
-/// to record the outcome, never across a flash operation. `record` and `scratch` are the task's
-/// buffers: the record it writes, and the payload's copy.
+/// Carries out `job`, from the `param_save` task: `store` locked only to copy the payload out
+/// and to record the outcome, never across a flash operation. `record` and `scratch` are the
+/// task's buffers: the record it writes, and the payload's copy.
 pub async fn run(
     job: Job,
-    flash: &mut Flash<'static>,
+    flash: &mut BoardFlash,
     store: &mut impl rtic::Mutex<T = &'static mut Store>,
     record: &mut Record,
     scratch: &mut Record,
 ) {
     let outcome = match job {
-        Job::Save => save(flash, store, record, scratch).await,
-        Job::Erase => erase_both(flash)
-            .await
-            .map(|()| (StoreActivity::Erased, None)),
+        Job::Save => {
+            let bytes = store.lock(|store| {
+                let payload = store.payload();
+                scratch[..payload.len()].copy_from_slice(payload);
+                payload.len()
+            });
+            #[cfg(feature = "bench-param-fault")]
+            flash.cut.arm();
+            param_store::save(flash, &scratch[..bytes], record).await
+        }
+        Job::Erase => param_store::erase(flash).await,
     };
-    store.lock(|store| match outcome {
-        Ok((activity, newest)) => {
-            store.activity = activity;
-            store.newest = newest;
-        }
-        Err(failure) => store.activity = StoreActivity::Failed(failure),
-    });
+    store.lock(|store| store.finish(outcome));
 }
 
-/// A finished job's state and the newest record after it.
-type Outcome = Result<(StoreActivity, Option<(Slot, u32)>), StoreFailure>;
-
-/// Writes the payload [`request`] laid out as the record after the newest, in the other sector.
-async fn save(
-    flash: &mut Flash<'static>,
-    store: &mut impl rtic::Mutex<T = &'static mut Store>,
-    record: &mut Record,
-    payload: &mut Record,
-) -> Outcome {
-    let (bytes, newest) = store.lock(|store| {
-        payload[..store.payload_bytes].copy_from_slice(&store.payload[..store.payload_bytes]);
-        (store.payload_bytes, store.newest)
-    });
-    let newest = newest.map(|(slot, sequence)| flash_store::Selection {
-        slot,
-        sequence,
-        payload: &[],
-    });
-    let (slot, sequence) = flash_store::next_write(newest.as_ref());
-    let image = flash_store::encode(sequence, &payload[..bytes], record)
-        .map_err(|_| StoreFailure::TooLarge)?;
-    let address = slot_address(slot);
-    let offset = address - FLASH_BASE;
-
-    #[cfg(feature = "bench-param-fault")]
-    let cut = bench::next_cut();
-    #[cfg(feature = "bench-param-fault")]
-    if cut == bench::Cut::MidErase {
-        bench::cut_mid_erase(flash, offset).await;
-    }
-    flash
-        .erase(offset, offset + SECTOR_BYTES)
-        .await
-        .map_err(|_| StoreFailure::Erase)?;
-    // Payload first, header last: the record is valid only once whole.
-    let words = image.payload_words();
-    let half = (words.len() / WORD_BYTES / 2) * WORD_BYTES;
-    #[cfg(feature = "bench-param-fault")]
-    bench::cut_if(cut, bench::Cut::AfterErase);
-    program(flash, offset + WORD_BYTES as u32, &words[..half]).await?;
-    #[cfg(feature = "bench-param-fault")]
-    bench::cut_if(cut, bench::Cut::MidPayload);
-    program(flash, offset + (WORD_BYTES + half) as u32, &words[half..]).await?;
-    #[cfg(feature = "bench-param-fault")]
-    bench::cut_if(cut, bench::Cut::BeforeHeader);
-    #[cfg(feature = "bench-param-fault")]
-    if cut == bench::Cut::CorruptHeader {
-        bench::corrupt_header(flash, offset).await;
-    }
-    program(flash, offset, image.header()).await?;
-    verify(address, image.bytes())?;
-    let stored = (bytes / param_image::ENTRY_BYTES) as u16;
-    Ok((
-        StoreActivity::Saved { sequence, stored },
-        Some((slot, sequence)),
-    ))
+/// The store's state as the link reports it.
+#[cfg(feature = "link-native")]
+pub fn status(store: &Store) -> ParamStoreStatus {
+    let boot = match store.boot() {
+        Boot::Empty => StoreBoot::Empty,
+        Boot::Invalid => StoreBoot::Invalid,
+        Boot::Loaded {
+            slot,
+            sequence,
+            report,
+        } => StoreBoot::Loaded {
+            slot: match slot {
+                Slot::A => StoreSlot::A,
+                Slot::B => StoreSlot::B,
+            },
+            sequence,
+            stored: report.stored,
+            applied: report.applied,
+            unknown: report.unknown,
+            rejected: report.rejected,
+        },
+    };
+    let activity = match store.activity() {
+        Activity::Idle => StoreActivity::Idle,
+        Activity::Saving => StoreActivity::Saving,
+        Activity::Saved { sequence, stored } => StoreActivity::Saved { sequence, stored },
+        Activity::Erasing => StoreActivity::Erasing,
+        Activity::Erased => StoreActivity::Erased,
+        Activity::Failed(failure) => StoreActivity::Failed(match failure {
+            Failure::Erase => StoreFailure::Erase,
+            Failure::Program => StoreFailure::Program,
+            Failure::Verify => StoreFailure::Verify,
+        }),
+    };
+    ParamStoreStatus { boot, activity }
 }
 
-/// Programs `bytes` (whole words) at `offset` from the flash's base.
-async fn program(
-    flash: &mut Flash<'static>,
-    offset: u32,
-    bytes: &[u8],
-) -> Result<(), StoreFailure> {
-    if bytes.is_empty() {
-        return Ok(());
+/// The link's answer to a save or erase request [`ParamStore::start`] answered with `result`.
+#[cfg(feature = "link-native")]
+pub fn reply(result: Result<(), Refusal>) -> StoreReply {
+    match result {
+        Ok(()) => StoreReply::Started,
+        Err(Refusal::Armed) => StoreReply::RefusedArmed,
+        Err(Refusal::Busy) => StoreReply::Busy,
+        Err(Refusal::TooLarge) => StoreReply::Failed(StoreFailure::TooLarge),
+        Err(Refusal::ParamCount) => StoreReply::Failed(StoreFailure::ParamCount),
+        Err(Refusal::NameTooLong) => StoreReply::Failed(StoreFailure::NameTooLong),
     }
-    flash
-        .write(offset, bytes)
-        .await
-        .map_err(|_| StoreFailure::Program)
-}
-
-/// Erases both sectors: the next boot finds none and flies the defaults.
-async fn erase_both(flash: &mut Flash<'static>) -> Result<(), StoreFailure> {
-    for address in [SLOT_A, SLOT_B] {
-        let offset = address - FLASH_BASE;
-        flash
-            .erase(offset, offset + SECTOR_BYTES)
-            .await
-            .map_err(|_| StoreFailure::Erase)?;
-    }
-    Ok(())
-}
-
-/// Reads the record at `address` back and compares it with what was written.
-fn verify(address: u32, written: &[u8]) -> Result<(), StoreFailure> {
-    let mut word = [0u8; WORD_BYTES];
-    for (index, expected) in written.as_chunks::<WORD_BYTES>().0.iter().enumerate() {
-        read_word(address + (index * WORD_BYTES) as u32, &mut word)
-            .map_err(|_| StoreFailure::Verify)?;
-        if &word != expected {
-            return Err(StoreFailure::Verify);
-        }
-    }
-    Ok(())
 }
 
 fn slot_address(slot: Slot) -> u32 {
@@ -338,41 +186,6 @@ fn slot_address(slot: Slot) -> u32 {
         Slot::B => SLOT_B,
     }
 }
-
-fn store_slot(slot: Slot) -> StoreSlot {
-    match slot {
-        Slot::A => StoreSlot::A,
-        Slot::B => StoreSlot::B,
-    }
-}
-
-/// Reads the record at `address` into `buffer`: its header word, then the payload's words its
-/// length names (bounded by the record's capacity). An unreadable word makes the whole sector
-/// unreadable: an empty slice, which [`flash_store::select`] reads as no record.
-fn read_record(address: u32, buffer: &mut Record) -> &[u8] {
-    let (header, _) = buffer.split_at_mut(WORD_BYTES);
-    if read_word(address, header).is_err() {
-        return &[];
-    }
-    let length = u32::from_le_bytes([header[12], header[13], header[14], header[15]]) as usize;
-    let length = WORD_BYTES + length.min(MAX_PAYLOAD_BYTES).next_multiple_of(WORD_BYTES);
-    for offset in (WORD_BYTES..length).step_by(WORD_BYTES) {
-        if read_word(
-            address + offset as u32,
-            &mut buffer[offset..offset + WORD_BYTES],
-        )
-        .is_err()
-        {
-            return &[];
-        }
-    }
-    &buffer[..length]
-}
-
-/// A flash word whose error-correcting code failed: two or more bits wrong, which it can't
-/// correct (RM0433 Rev 9, §4.7.7).
-#[derive(Debug)]
-struct EccError;
 
 /// Reads the flash word at `address` (in bank 2, 32-byte aligned) into `out`, surviving a word
 /// whose error-correcting code fails.
@@ -384,7 +197,7 @@ struct EccError;
 /// the bench a double-error word read this way set PRECISERR, BFARVALID with BFAR on the word,
 /// and DBECCERR2, and the board ran on (`docs/findings/ark-fpv-flash-store.md`). A word with a
 /// single wrong bit reads corrected, with SNECCERR2 set, and counts as read.
-fn read_word(address: u32, out: &mut [u8]) -> Result<(), EccError> {
+fn read_word(address: u32, out: &mut [u8; WORD_BYTES]) -> Result<(), Unreadable> {
     /// The Configurable Fault Status Register; its bits 8..16 are the BFSR.
     const CFSR: *mut u32 = 0xE000_ED28 as *mut u32;
     const BFSR_MASK: u32 = 0x0000_FF00;
@@ -428,7 +241,7 @@ fn read_word(address: u32, out: &mut [u8]) -> Result<(), EccError> {
         (bus_errors, double_error)
     };
     if bus_errors != 0 || double_error {
-        return Err(EccError);
+        return Err(Unreadable);
     }
     for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(words) {
         chunk.copy_from_slice(&word.to_le_bytes());
@@ -436,9 +249,10 @@ fn read_word(address: u32, out: &mut [u8]) -> Result<(), EccError> {
     Ok(())
 }
 
-/// `bench-param-fault`: each save is cut at the next point of [`Cut`], by a reset, walking
-/// them one save at a time; the next boot must load the record before. The step survives the
-/// reset in an RTC backup register.
+/// `bench-param-fault`: each save is cut by a reset at the next point of [`Cut`](bench::Cut),
+/// walking them one save at a time; the next boot must load the record before. The step
+/// survives the reset in an RTC backup register. The cuts assume a save of at least one
+/// changed param: a payload program, then the header's.
 #[cfg(feature = "bench-param-fault")]
 mod bench {
     use embassy_futures::select::{Either, select};
@@ -446,6 +260,7 @@ mod bench {
     use rtic_monotonics::fugit::ExtU32;
     use rtic_monotonics::systick::prelude::*;
 
+    use super::{SECTOR_BYTES, WORD_BYTES};
     use crate::{Mono, backup};
 
     /// Where a save is cut.
@@ -475,37 +290,66 @@ mod bench {
         Cut::None,
     ];
 
-    /// This save's cut, moving the step on for the next.
-    pub fn next_cut() -> Cut {
-        let step = backup::read(backup::BENCH_STEP) as usize % CUTS.len();
-        backup::write(backup::BENCH_STEP, (step + 1) as u32);
-        CUTS[step]
+    /// The running save's cut and how many program calls it has made.
+    #[derive(Default)]
+    pub struct CutState {
+        cut: Option<Cut>,
+        programs: usize,
     }
 
-    /// Resets the board if this save's cut is `at`.
-    pub fn cut_if(cut: Cut, at: Cut) {
-        if cut == at {
-            cortex_m::peripheral::SCB::sys_reset();
+    impl CutState {
+        /// Takes this save's cut, moving the step on for the next.
+        pub fn arm(&mut self) {
+            let step = backup::read(backup::BENCH_STEP) as usize % CUTS.len();
+            backup::write(backup::BENCH_STEP, (step + 1) as u32);
+            self.cut = Some(CUTS[step]);
+            self.programs = 0;
         }
-    }
 
-    /// Starts the erase at `offset` and resets 0.5 s in.
-    pub async fn cut_mid_erase(flash: &mut Flash<'static>, offset: u32) {
-        let erase = flash.erase(offset, offset + super::SECTOR_BYTES);
-        if let Either::Second(()) = select(erase, Mono::delay(500u32.millis())).await {
-            cortex_m::peripheral::SCB::sys_reset();
+        /// Starts the erase at `offset` and resets 0.5 s in, for [`Cut::MidErase`].
+        pub async fn before_erase(&mut self, flash: &mut Flash<'static>, offset: u32) {
+            if self.cut != Some(Cut::MidErase) {
+                return;
+            }
+            let erase = flash.erase(offset, offset + SECTOR_BYTES);
+            if let Either::Second(()) = select(erase, Mono::delay(500u32.millis())).await {
+                cortex_m::peripheral::SCB::sys_reset();
+            }
         }
-    }
 
-    /// Programs the header's word twice: all ones but its first `u32` zeroed, then all ones but
-    /// its second, which read back as a double error on the bench board's flash, then resets.
-    pub async fn corrupt_header(flash: &mut Flash<'static>, offset: u32) {
-        let mut first = [0xFF; super::WORD_BYTES];
-        first[..4].fill(0);
-        let mut second = [0xFF; super::WORD_BYTES];
-        second[4..8].fill(0);
-        let _ = flash.write(offset, &first).await;
-        let _ = flash.write(offset, &second).await;
-        cortex_m::peripheral::SCB::sys_reset();
+        /// Cuts before or inside this save's program calls: the payload's (the first), then
+        /// the header's.
+        pub async fn before_program(
+            &mut self,
+            flash: &mut Flash<'static>,
+            offset: u32,
+            bytes: &[u8],
+        ) {
+            let call = self.programs;
+            self.programs += 1;
+            match (self.cut, call) {
+                (Some(Cut::AfterErase), 0) | (Some(Cut::BeforeHeader), 1) => {
+                    cortex_m::peripheral::SCB::sys_reset()
+                }
+                (Some(Cut::MidPayload), 0) => {
+                    // Half the words, rounded down: a payload of two or more words cuts between them.
+                    let half = bytes.len() / WORD_BYTES / 2 * WORD_BYTES;
+                    let _ = flash.write(offset, &bytes[..half]).await;
+                    cortex_m::peripheral::SCB::sys_reset()
+                }
+                (Some(Cut::CorruptHeader), 1) => {
+                    // All ones but the first `u32` zeroed, then all ones but the second: a
+                    // double error on the bench board's flash.
+                    let mut first = [0xFF; WORD_BYTES];
+                    first[..4].fill(0);
+                    let mut second = [0xFF; WORD_BYTES];
+                    second[4..8].fill(0);
+                    let _ = flash.write(offset, &first).await;
+                    let _ = flash.write(offset, &second).await;
+                    cortex_m::peripheral::SCB::sys_reset()
+                }
+                _ => {}
+            }
+        }
     }
 }

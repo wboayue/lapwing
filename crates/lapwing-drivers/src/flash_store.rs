@@ -201,9 +201,27 @@ pub fn encode<'a>(
     Ok(Image { bytes: record })
 }
 
+/// How many bytes of a sector to read for the record `header` starts: the header and its
+/// payload's words when the header checks out, else the header alone (no record follows it).
+/// A board reads a sector word by word up to this, then passes the bytes to [`select`].
+pub fn record_bytes(header: &[u8; WORD_BYTES]) -> usize {
+    match payload_length(header) {
+        Some(length) => WORD_BYTES + length.next_multiple_of(WORD_BYTES),
+        None => WORD_BYTES,
+    }
+}
+
 /// A sector's sequence number and payload, if it holds a valid record.
 fn decode(sector: &[u8]) -> Option<(u32, &[u8])> {
     let header = sector.get(..WORD_BYTES)?;
+    let length = payload_length(header)?;
+    let payload = sector.get(WORD_BYTES..WORD_BYTES + length)?;
+    (CRC.checksum(payload) == read_u32(header, 16)).then_some((read_u32(header, 8), payload))
+}
+
+/// The payload length a header word names, if the header checks out: magic, version, its CRC,
+/// and a length within [`MAX_PAYLOAD_BYTES`].
+fn payload_length(header: &[u8]) -> Option<usize> {
     let header_crc = read_u32(header, HEADER_CHECKED_BYTES);
     if read_u32(header, 0) != MAGIC
         || u16::from_le_bytes([header[4], header[5]]) != FORMAT_VERSION
@@ -211,13 +229,8 @@ fn decode(sector: &[u8]) -> Option<(u32, &[u8])> {
     {
         return None;
     }
-    let sequence = read_u32(header, 8);
     let length = usize::try_from(read_u32(header, 12)).ok()?;
-    if length > MAX_PAYLOAD_BYTES {
-        return None;
-    }
-    let payload = sector.get(WORD_BYTES..WORD_BYTES + length)?;
-    (CRC.checksum(payload) == read_u32(header, 16)).then_some((sequence, payload))
+    (length <= MAX_PAYLOAD_BYTES).then_some(length)
 }
 
 /// The little-endian `u32` at `offset` of a header word.
@@ -232,6 +245,6 @@ fn read_u32(header: &[u8], offset: usize) -> u32 {
 
 /// Whether sequence `a` was written after `b`: within half the number space ahead of it, so
 /// the count wraps from `u32::MAX` to 0 and stays ordered (as TCP orders its sequence numbers).
-fn is_newer(a: u32, b: u32) -> bool {
+pub fn is_newer(a: u32, b: u32) -> bool {
     (a.wrapping_sub(b) as i32) > 0
 }
