@@ -3,7 +3,8 @@ use std::thread;
 
 use assert2::check;
 use lapwing_link::diagnostics::{
-    BusId, CrashReport, FaultFrame, FaultRecord, LinkHealth, PanicLocation, ResetCause, TaskId,
+    BusId, CrashReport, FaultFrame, FaultRecord, LinkHealth, PanicLocation, ResetCause,
+    StoreFailure, StoreSlot, TaskId,
 };
 use lapwing_link::lapwing::commanders::ArmBlocker;
 use lapwing_link::lapwing::estimation::{SensorStats, SensorStatsConfig};
@@ -494,6 +495,15 @@ fn asks_the_bridge_on_each_route() {
         ),
         (Request::Reboot, "POST /diagnostics/reboot HTTP/1.1"),
         (Request::Dfu, "POST /diagnostics/dfu HTTP/1.1"),
+        (Request::Params, "GET /diagnostics/params HTTP/1.1"),
+        (
+            Request::ParamsSave,
+            "POST /diagnostics/params/save HTTP/1.1",
+        ),
+        (
+            Request::ParamsErase,
+            "POST /diagnostics/params/erase HTTP/1.1",
+        ),
     ];
     for (request, line) in cases {
         let (addr, served) = bridge("HTTP/1.1 200 OK\r\n\r\n{\"CrashReport\":null}");
@@ -550,6 +560,9 @@ fn each_command_asks_its_link_request() {
                 to_bootloader: true,
             },
         ),
+        (Request::Params, DiagnosticsRequest::ParamStore),
+        (Request::ParamsSave, DiagnosticsRequest::SaveParams),
+        (Request::ParamsErase, DiagnosticsRequest::EraseParams),
     ];
     for (command, request) in cases {
         check!(command.link_request() == request, "{command:?}");
@@ -563,6 +576,9 @@ fn a_reply_answers_only_its_own_kind() {
         DiagnosticsReply::CrashReport(None),
         DiagnosticsReply::RawSensors(RawSensors::default()),
         DiagnosticsReply::Reboot(RebootReply::Accepted),
+        DiagnosticsReply::ParamStore(None),
+        DiagnosticsReply::SaveParams(StoreReply::Started),
+        DiagnosticsReply::EraseParams(StoreReply::Started),
     ];
     let requests = [
         DiagnosticsRequest::Health,
@@ -571,6 +587,9 @@ fn a_reply_answers_only_its_own_kind() {
         DiagnosticsRequest::Reboot {
             to_bootloader: true,
         },
+        DiagnosticsRequest::ParamStore,
+        DiagnosticsRequest::SaveParams,
+        DiagnosticsRequest::EraseParams,
     ];
     for (i, reply) in replies.iter().enumerate() {
         for (j, request) in requests.iter().enumerate() {
@@ -741,4 +760,236 @@ fn a_bad_timeout_is_a_usage_error() {
     let parsed = Args::try_parse_from(["fc_diag", "--timeout-s", "1.5", "health"]).expect("parses");
     check!(parsed.timeout == Duration::from_millis(1500));
     check!(parsed.command == Request::Health);
+}
+
+fn loaded() -> ParamStoreStatus {
+    ParamStoreStatus {
+        boot: StoreBoot::Loaded {
+            slot: StoreSlot::B,
+            sequence: 7,
+            stored: 3,
+            applied: 2,
+            unknown: 1,
+            rejected: 0,
+        },
+        activity: StoreActivity::Saved {
+            sequence: 8,
+            stored: 4,
+        },
+    }
+}
+
+#[test]
+fn params_prints_the_store_or_says_there_is_none() {
+    let (text, status) = answer(&DiagnosticsReply::ParamStore(Some(loaded())), false);
+    check!(status == ANSWERED);
+    check!(
+        text == "boot: loaded sector B, sequence 7: 3 stored, 2 applied, 1 unknown, 0 rejected\n\
+                 last: saved sequence 8, 4 params changed from their defaults"
+    );
+    let empty = ParamStoreStatus {
+        boot: StoreBoot::Empty,
+        activity: StoreActivity::Idle,
+    };
+    let (text, _) = answer(&DiagnosticsReply::ParamStore(Some(empty)), false);
+    check!(text == "boot: empty: the firmware's defaults\nlast: no save or erase since boot");
+    let (text, status) = answer(&DiagnosticsReply::ParamStore(None), false);
+    check!(status == ANSWERED);
+    check!(text.starts_with("no param store"));
+
+    let (text, _) = answer(&DiagnosticsReply::ParamStore(Some(loaded())), true);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["store"]["boot"]["Loaded"]["sequence"] == 7);
+    check!(json["store"]["activity"]["Saved"]["stored"] == 4);
+    let (text, _) = answer(&DiagnosticsReply::ParamStore(None), true);
+    check!(text == r#"{"store":null}"#);
+}
+
+#[test]
+fn a_save_or_erase_exits_0_only_once_done() {
+    let saved = Some(StoreActivity::Saved {
+        sequence: 1,
+        stored: 2,
+    });
+    let failed = Some(StoreActivity::Failed(StoreFailure::Erase));
+    // (command, its reply, the store's last state, exit status, text)
+    let rows = [
+        (
+            Request::ParamsSave,
+            StoreReply::Started,
+            saved,
+            ANSWERED,
+            "Started: saved sequence 1, 2 params changed from their defaults",
+        ),
+        (
+            Request::ParamsErase,
+            StoreReply::Started,
+            Some(StoreActivity::Erased),
+            ANSWERED,
+            "Started: erased: the next boot flies the defaults",
+        ),
+        (
+            Request::ParamsSave,
+            StoreReply::Started,
+            failed,
+            ANSWERED_NO,
+            "Started: failed: Erase",
+        ),
+        (
+            Request::ParamsSave,
+            StoreReply::Started,
+            Some(StoreActivity::Saving),
+            ANSWERED_NO,
+            "Started: saving",
+        ),
+        (
+            Request::ParamsErase,
+            StoreReply::Started,
+            saved,
+            ANSWERED_NO,
+            "Started: saved sequence 1, 2 params changed from their defaults",
+        ),
+        (
+            Request::ParamsSave,
+            StoreReply::RefusedArmed,
+            None,
+            ANSWERED_NO,
+            "RefusedArmed",
+        ),
+        (
+            Request::ParamsErase,
+            StoreReply::Busy,
+            None,
+            ANSWERED_NO,
+            "Busy",
+        ),
+        (
+            Request::ParamsSave,
+            StoreReply::Failed(StoreFailure::TooLarge),
+            None,
+            ANSWERED_NO,
+            "Failed(TooLarge)",
+        ),
+        (
+            Request::ParamsSave,
+            StoreReply::Unsupported,
+            None,
+            ANSWERED_NO,
+            "Unsupported",
+        ),
+    ];
+    for (command, reply, activity, status, text) in rows {
+        let label = format!("{command:?} {reply:?} {activity:?}");
+        let (got, got_status) = store_text(command, reply, activity, false);
+        check!(got == text, "{label}");
+        check!(got_status == status, "{label}");
+        let (json, _) = store_text(command, reply, activity, true);
+        let json: Value = serde_json::from_str(&json).expect("JSON");
+        check!(json["done"] == (status == ANSWERED), "{label}");
+        check!(
+            json["reply"] == serde_json::to_value(reply).expect("JSON"),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_bare_save_or_erase_reply_says_whether_it_started() {
+    let (text, status) = answer(&DiagnosticsReply::SaveParams(StoreReply::Started), false);
+    check!((text.as_str(), status) == ("Started", ANSWERED));
+    let (text, status) = answer(&DiagnosticsReply::EraseParams(StoreReply::Busy), true);
+    check!(status == ANSWERED_NO);
+    check!(text == r#"{"activity":null,"done":false,"reply":"Busy"}"#);
+}
+
+/// A server answering each of `responses` in turn, one connection each.
+fn bridge_answering(responses: Vec<String>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    thread::spawn(move || {
+        for response in responses {
+            let (mut stream, _) = listener.accept().expect("a client");
+            let mut request = Vec::new();
+            let mut byte = [0u8; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("a request");
+                request.push(byte[0]);
+            }
+            stream.write_all(response.as_bytes()).expect("answers");
+        }
+    });
+    addr
+}
+
+fn ok(reply: &DiagnosticsReply) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\n\r\n{}",
+        serde_json::to_string(reply).expect("JSON")
+    )
+}
+
+fn store(activity: StoreActivity) -> DiagnosticsReply {
+    DiagnosticsReply::ParamStore(Some(ParamStoreStatus {
+        boot: StoreBoot::Empty,
+        activity,
+    }))
+}
+
+#[test]
+fn params_save_waits_through_the_save_and_a_busy_bridge() {
+    let addr = bridge_answering(vec![
+        ok(&DiagnosticsReply::SaveParams(StoreReply::Started)),
+        ok(&store(StoreActivity::Saving)),
+        "HTTP/1.1 409 Conflict\r\n\r\n{\"error\":\"busy\"}".to_owned(),
+        ok(&store(StoreActivity::Saved {
+            sequence: 3,
+            stored: 1,
+        })),
+    ]);
+    let args = Args::try_parse_from(["fc_diag", "--bridge", &addr, "params-save"]).expect("parses");
+    let (text, status) = store_action(&args);
+    check!(status == ANSWERED, "{text}");
+    check!(text == "Started: saved sequence 3, 1 params changed from their defaults");
+}
+
+#[test]
+fn params_erase_gives_up_after_the_wait() {
+    let mut responses = vec![ok(&DiagnosticsReply::EraseParams(StoreReply::Started))];
+    responses.extend((0..20).map(|_| ok(&store(StoreActivity::Erasing))));
+    let addr = bridge_answering(responses);
+    let args = Args::try_parse_from([
+        "fc_diag",
+        "--bridge",
+        &addr,
+        "--store-wait-s",
+        "0.6",
+        "--json",
+        "params-erase",
+    ])
+    .expect("parses");
+    let (text, status) = store_action(&args);
+    check!(status == ANSWERED_NO);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["activity"] == "Erasing");
+    check!(json["done"] == false);
+}
+
+#[test]
+fn params_save_reports_a_refusal_or_no_answer_at_once() {
+    let addr = bridge_answering(vec![ok(&DiagnosticsReply::SaveParams(
+        StoreReply::RefusedArmed,
+    ))]);
+    let args = Args::try_parse_from(["fc_diag", "--bridge", &addr, "params-save"]).expect("parses");
+    check!(store_action(&args) == ("RefusedArmed".to_owned(), ANSWERED_NO));
+
+    let addr = bridge_answering(vec![ok(&DiagnosticsReply::ParamStore(None))]);
+    let args = Args::try_parse_from(["fc_diag", "--bridge", &addr, "params-save"]).expect("parses");
+    check!(store_action(&args).1 == NO_ANSWER);
+
+    let addr = bridge_answering(vec![
+        "HTTP/1.1 503 Service Unavailable\r\n\r\n{}".to_owned(),
+    ]);
+    let args =
+        Args::try_parse_from(["fc_diag", "--bridge", &addr, "params-erase"]).expect("parses");
+    check!(store_action(&args).1 == NO_ANSWER);
 }

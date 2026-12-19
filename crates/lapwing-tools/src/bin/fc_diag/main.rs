@@ -19,17 +19,25 @@
 //!   into the firmware. Progress goes to stderr.
 //! - `reboot`, `dfu`: restart the flight controller, into its bootloader for `dfu`. Refused while
 //!   armed; unsupported in SITL.
+//! - `params`: the param store: what the boot loaded (the sector, its sequence, and how many
+//!   params it held, set, didn't know, and refused) and the last save or erase.
+//! - `params-save`, `params-erase`: keep the params' current values across a power cycle, or
+//!   forget the kept ones so the next boot flies the defaults; each waits, asking the store's
+//!   state every 250 ms for up to `--store-wait-s` (15), until the save or erase ends. Refused
+//!   while armed; unsupported in SITL.
 //!
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
 //! for none), `raw` as `{"raw"}`, `mag-cal` as `{"fit"}` (`hard_iron_ut`, `soft_iron` by rows,
-//! `field_ut`, `residual_ut`, `samples`, `coverage`) or `{"error", "samples"}` when it can't fit, `reboot` and `dfu` as `{"reboot", "accepted"}`, and a failed request as
+//! `field_ut`, `residual_ut`, `samples`, `coverage`) or `{"error", "samples"}` when it can't fit, `reboot` and `dfu` as `{"reboot", "accepted"}`, `params` as `{"store"}` (`null`
+//! where params aren't kept), `params-save` and `params-erase` as `{"reply", "activity",
+//! "done"}` (`activity` the store's last state, `null` when refused), and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, or no fit |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted, the param store's state, params saved or erased |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, a save or erase refused, unsupported, failed, or still running after the wait |
 //! | 2 | usage error |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
 //!
@@ -40,6 +48,7 @@
 //! cargo run --bin fc_diag -- --bridge 192.168.1.30:14580 reboot
 //! cargo run --bin fc_diag -- mag-cal --duration-s 90
 //! cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no bridge running
+//! cargo run --bin fc_diag -- --json params-save
 //! ```
 
 use std::fmt::Write as _;
@@ -51,7 +60,7 @@ use std::time::{Duration, Instant};
 use clap::{Parser, Subcommand};
 use lapwing_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, HealthReport,
-    RawSensors, RebootReply, TaskHealth,
+    ParamStoreStatus, RawSensors, RebootReply, StoreActivity, StoreBoot, StoreReply, TaskHealth,
 };
 use lapwing_link::lapwing::estimation::{GnssFix, GnssSample, SensorKind, SensorStatus};
 use lapwing_link::lapwing::nalgebra::Vector3;
@@ -78,6 +87,10 @@ struct Args {
     /// the flight controller (3 s).
     #[arg(long = "timeout-s", value_name = "S", default_value = "5", value_parser = parse_timeout)]
     timeout: Duration,
+    /// How long `params-save` and `params-erase` wait for the save or erase to end, in s: a
+    /// sector's erase takes up to 4 s (2 s typical), and an erase clears two.
+    #[arg(long = "store-wait-s", value_name = "S", default_value = "15", value_parser = parse_timeout)]
+    store_wait: Duration,
     /// Print one JSON object rather than tables.
     #[arg(long)]
     json: bool,
@@ -109,6 +122,14 @@ enum Request {
     /// Restart the flight controller into its bootloader, to flash it; exits 1 unless it
     /// accepts.
     Dfu,
+    /// The param store: what the boot loaded, and the last save or erase.
+    Params,
+    /// Keep the params' current values across a power cycle, waiting for the save to end;
+    /// exits 1 unless it saved.
+    ParamsSave,
+    /// Forget the kept params (the next boot flies the defaults), waiting for the erase to
+    /// end; exits 1 unless it erased.
+    ParamsErase,
 }
 
 impl Args {
@@ -150,6 +171,9 @@ impl Request {
             Request::Dfu => DiagnosticsRequest::Reboot {
                 to_bootloader: true,
             },
+            Request::Params => DiagnosticsRequest::ParamStore,
+            Request::ParamsSave => DiagnosticsRequest::SaveParams,
+            Request::ParamsErase => DiagnosticsRequest::EraseParams,
         }
     }
 
@@ -161,6 +185,9 @@ impl Request {
             Request::Raw | Request::MagCal { .. } => ("GET", "/diagnostics/raw-sensors"),
             Request::Reboot => ("POST", "/diagnostics/reboot"),
             Request::Dfu => ("POST", "/diagnostics/dfu"),
+            Request::Params => ("GET", "/diagnostics/params"),
+            Request::ParamsSave => ("POST", "/diagnostics/params/save"),
+            Request::ParamsErase => ("POST", "/diagnostics/params/erase"),
         }
     }
 }
@@ -191,6 +218,7 @@ fn main() {
             duration_s,
             rate_hz,
         } => mag_cal(&args, Duration::from_secs(u64::from(duration_s)), rate_hz),
+        Request::ParamsSave | Request::ParamsErase => store_action(&args),
         request => match ask(args.via(), request, args.timeout) {
             Ok(reply) => answer(&reply, args.json),
             Err(error) => failure(&error, args.json),
@@ -232,6 +260,110 @@ fn mag_cal(args: &Args, duration: Duration, rate_hz: u32) -> (String, i32) {
         std::thread::sleep(period.saturating_sub(tick.elapsed()));
     }
     mag_cal_text(&mag_fit::fit(&readings), readings.len(), args.json)
+}
+
+/// How often [`store_action`] asks the store's state while a save or erase runs.
+const STORE_POLL: Duration = Duration::from_millis(250);
+
+/// Asks for a save or an erase, then the store's state until it ends or `--store-wait-s`
+/// passes.
+fn store_action(args: &Args) -> (String, i32) {
+    let reply = match ask(args.via(), args.command, args.timeout) {
+        Ok(DiagnosticsReply::SaveParams(reply) | DiagnosticsReply::EraseParams(reply)) => reply,
+        Ok(_) => {
+            let error = AskError::BadResponse("a reply of another kind".to_owned());
+            return failure(&error, args.json);
+        }
+        Err(error) => return failure(&error, args.json),
+    };
+    if reply != StoreReply::Started {
+        return store_text(args.command, reply, None, args.json);
+    }
+    let start = Instant::now();
+    let mut activity = None;
+    while start.elapsed() < args.store_wait {
+        std::thread::sleep(STORE_POLL);
+        match ask(args.via(), Request::Params, args.timeout) {
+            Ok(DiagnosticsReply::ParamStore(status)) => {
+                activity = status.map(|status| status.activity);
+                if !activity.is_some_and(running) {
+                    break;
+                }
+            }
+            // A missed answer: the next one may come.
+            Ok(_) | Err(AskError::Http { .. } | AskError::Silent { .. }) => {}
+            Err(error) => return failure(&error, args.json),
+        }
+    }
+    store_text(args.command, reply, activity, args.json)
+}
+
+/// Whether a save or an erase is still running.
+fn running(activity: StoreActivity) -> bool {
+    matches!(activity, StoreActivity::Saving | StoreActivity::Erasing)
+}
+
+/// The text for a save's or an erase's end and its exit status: [`ANSWERED`] once it saved
+/// (`params-save`) or erased (`params-erase`), [`ANSWERED_NO`] otherwise.
+fn store_text(
+    request: Request,
+    reply: StoreReply,
+    activity: Option<StoreActivity>,
+    as_json: bool,
+) -> (String, i32) {
+    let done = matches!(
+        (request, activity),
+        (Request::ParamsSave, Some(StoreActivity::Saved { .. }))
+            | (Request::ParamsErase, Some(StoreActivity::Erased))
+    );
+    let text = if as_json {
+        json!({ "reply": reply, "activity": activity, "done": done }).to_string()
+    } else {
+        match activity {
+            Some(activity) => format!("{reply:?}: {}", activity_text(activity)),
+            None => format!("{reply:?}"),
+        }
+    };
+    (text, if done { ANSWERED } else { ANSWERED_NO })
+}
+
+/// The param store's state as text.
+fn store_status_text(status: Option<&ParamStoreStatus>) -> String {
+    let Some(status) = status else {
+        return "no param store: params aren't kept (a simulator)".to_owned();
+    };
+    let boot = match status.boot {
+        StoreBoot::Empty => "empty: the firmware's defaults".to_owned(),
+        StoreBoot::Invalid => "no valid record: the firmware's defaults".to_owned(),
+        StoreBoot::Loaded {
+            slot,
+            sequence,
+            stored,
+            applied,
+            unknown,
+            rejected,
+        } => format!(
+            "loaded sector {slot:?}, sequence {sequence}: {stored} stored, {applied} applied, \
+             {unknown} unknown, {rejected} rejected"
+        ),
+        other => format!("{other:?}"),
+    };
+    format!("boot: {boot}\nlast: {}", activity_text(status.activity))
+}
+
+/// A save's or an erase's state as text.
+fn activity_text(activity: StoreActivity) -> String {
+    match activity {
+        StoreActivity::Idle => "no save or erase since boot".to_owned(),
+        StoreActivity::Saving => "saving".to_owned(),
+        StoreActivity::Saved { sequence, stored } => {
+            format!("saved sequence {sequence}, {stored} params changed from their defaults")
+        }
+        StoreActivity::Erasing => "erasing".to_owned(),
+        StoreActivity::Erased => "erased: the next boot flies the defaults".to_owned(),
+        StoreActivity::Failed(failure) => format!("failed: {failure:?}"),
+        other => format!("{other:?}"),
+    }
 }
 
 /// The text for a reply with no magnetometer reading, and [`ANSWERED_NO`].
@@ -396,6 +528,18 @@ fn answers(reply: &DiagnosticsReply, request: DiagnosticsRequest) -> bool {
                 DiagnosticsReply::Reboot(_),
                 DiagnosticsRequest::Reboot { .. }
             )
+            | (
+                DiagnosticsReply::ParamStore(_),
+                DiagnosticsRequest::ParamStore
+            )
+            | (
+                DiagnosticsReply::SaveParams(_),
+                DiagnosticsRequest::SaveParams
+            )
+            | (
+                DiagnosticsReply::EraseParams(_),
+                DiagnosticsRequest::EraseParams
+            )
     )
 }
 
@@ -495,6 +639,25 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
                 format!("reboot: {reboot:?}")
             };
             (text, if accepted { ANSWERED } else { ANSWERED_NO })
+        }
+        DiagnosticsReply::ParamStore(status) => {
+            let text = if as_json {
+                json!({ "store": status }).to_string()
+            } else {
+                store_status_text(status.as_ref())
+            };
+            (text, ANSWERED)
+        }
+        // Asked for by `store_action`, which waits for the end: a bare reply here only says
+        // whether it started.
+        DiagnosticsReply::SaveParams(reply) | DiagnosticsReply::EraseParams(reply) => {
+            let started = *reply == StoreReply::Started;
+            let text = if as_json {
+                json!({ "reply": reply, "activity": null, "done": false }).to_string()
+            } else {
+                format!("{reply:?}")
+            };
+            (text, if started { ANSWERED } else { ANSWERED_NO })
         }
     }
 }

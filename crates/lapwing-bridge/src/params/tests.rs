@@ -165,7 +165,13 @@ fn params_translate_between_mavlink_and_the_link() {
         match &request {
             Request::List => service.on_request_list(&mut out),
             Request::Read(data) => service.on_request_read(data, &mut out),
-            Request::Set(data) => service.on_set(data, &mut out),
+            Request::Set(data) => {
+                let forwarded = service.on_set(data, &mut out);
+                check!(
+                    forwarded == !to_fc.is_empty(),
+                    "{case}: says whether it went"
+                );
+            }
         }
         check!(out.to_fc == to_fc, "{case}");
         check!(

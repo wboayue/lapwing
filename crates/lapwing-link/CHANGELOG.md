@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reset doesn't clear, each valid by a magic word written last. `ResetFlags` and
   `ResetCause::from_flags`: the cause from the MCU's reset flags, several set at once.
 - `TaskId::Heartbeat` (#805); `MAX_TASKS` is 7.
+- The param store over diagnostics (#148): `DiagnosticsRequest::ParamStore`, answered with
+  `ParamStoreStatus` (`StoreBoot`: what the boot loaded; `StoreActivity`: the last save or
+  erase, `StoreFailure`), and `SaveParams` and `EraseParams`, answered at once with a
+  `StoreReply` (`Started`, `RefusedArmed`, `Busy`, `Unsupported`, or `Failed` when the params
+  can't be laid out as a record).
 
 ### Changed
 
@@ -38,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `PROTOCOL_VERSION` 24 (#805): `CrashReport::fault` carries a processor fault's
   record, `TaskId::Heartbeat` is a new variant, and a health report holds up to 7 task rows.
   Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 25 (#148): the param store's diagnostics requests and
+  replies are new variants. Both ends must be rebuilt.
 
 ## [0.5.0] - 2026-12-15
 

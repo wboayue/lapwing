@@ -98,19 +98,23 @@ impl ParamService {
 
     /// `PARAM_SET`: a `REAL32` write goes to the flight controller, even for a name the cache
     /// hasn't seen (the flight controller decides); another type is rejected with the cached
-    /// value. A write without a name is ignored.
-    pub(crate) fn on_set(&self, data: &PARAM_SET_DATA, out: &mut Outbox) {
+    /// value. A write without a name is ignored. Returns whether the write went to the flight
+    /// controller.
+    pub(crate) fn on_set(&self, data: &PARAM_SET_DATA, out: &mut Outbox) -> bool {
         let Some(name) = param_name(&data.param_id) else {
-            return;
+            return false;
         };
         if data.param_type == MavParamType::MAV_PARAM_TYPE_REAL32 {
             out.to_fc.push(Uplink::Param(ParamRequest::Set {
                 name,
                 value: data.param_value,
             }));
-        } else if let Some(current) = self.cache.find(&name) {
+            return true;
+        }
+        if let Some(current) = self.cache.find(&name) {
             send_value(current, out);
         }
+        false
     }
 }
 

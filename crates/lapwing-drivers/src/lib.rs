@@ -18,6 +18,12 @@
 //! - [`ubx`]: u-blox's UBX protocol (NAV-PVT, ACK, CFG-VALSET), for GNSS receivers on a UART.
 //! - [`ublox_m10`]: u-blox M10 GNSS receivers on a UART: configuration and navigation solutions.
 //!
+//! Param persistence, as pure logic over bytes (the board reads and programs the flash):
+//!
+//! - [`flash_store`]: a record in two flash sectors that a power cut can't lose.
+//! - [`param_image`]: the params changed from their defaults, as a record's payload.
+//! - [`param_store`]: loading, saving, and erasing them over a board's two flash sectors.
+//!
 //! The I2C drivers are async (DMA on the board) and move every byte through one buffer the
 //! caller hands in, so the board can place it where DMA reaches.
 
@@ -29,10 +35,13 @@ extern crate std;
 pub mod average;
 pub mod axis_map;
 pub mod bmp3xx;
+pub mod flash_store;
 mod i2c;
 pub mod iim42653;
 pub mod lis2mdl;
 pub mod mag_calibration;
+pub mod param_image;
+pub mod param_store;
 pub mod pressure_altitude;
 pub mod sample_period;
 #[cfg(test)]

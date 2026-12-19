@@ -12,6 +12,7 @@
 //! | [`DFU_MARK`] (0) | the request for the ROM DFU bootloader at the next boot |
 //! | [`PANIC_RECORD`] (1–20) | the last panic's location ([`crash`](crate::crash)) |
 //! | [`FAULT_RECORD`] (21–30) | the last processor fault's registers ([`crash`](crate::crash)) |
+//! | `BENCH_STEP` (31) | `bench-param-fault`: the next save's cut ([`param_store`](crate::param_store)) |
 
 use embassy_stm32::pac;
 use lapwing_link::diagnostics::{FAULT_RECORD_WORDS, PANIC_RECORD_WORDS};
@@ -22,11 +23,14 @@ pub const DFU_MARK: usize = 0;
 pub const PANIC_RECORD: usize = 1;
 /// The first of the registers holding a fault's record, `FaultRecord::to_words`.
 pub const FAULT_RECORD: usize = PANIC_RECORD + PANIC_RECORD_WORDS;
+/// `bench-param-fault`: where the next save is cut.
+#[cfg(feature = "bench-param-fault")]
+pub const BENCH_STEP: usize = FAULT_RECORD + FAULT_RECORD_WORDS;
 /// The H743's RTC backup registers.
 const REGISTERS: usize = 32;
 const _: () = assert!(
-    FAULT_RECORD + FAULT_RECORD_WORDS <= REGISTERS,
-    "the crash records must fit the backup registers"
+    FAULT_RECORD + FAULT_RECORD_WORDS < REGISTERS,
+    "the crash records must fit the backup registers, with the bench step after them"
 );
 
 /// Reads `register`, leaving the RTC's bus clock on.

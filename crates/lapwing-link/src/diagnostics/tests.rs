@@ -181,6 +181,76 @@ fn full_raw_sensors() -> RawSensors {
     }
 }
 
+/// The param store's status with every field at its widest.
+fn largest_store_status() -> ParamStoreStatus {
+    ParamStoreStatus {
+        boot: StoreBoot::Loaded {
+            slot: StoreSlot::B,
+            sequence: u32::MAX,
+            stored: u16::MAX,
+            applied: u16::MAX,
+            unknown: u16::MAX,
+            rejected: u16::MAX,
+        },
+        activity: StoreActivity::Saved {
+            sequence: u32::MAX,
+            stored: u16::MAX,
+        },
+    }
+}
+
+/// Every param store reply: each boot, activity, failure, and save or erase answer.
+fn store_replies() -> Vec<DiagnosticsReply> {
+    let boots = [
+        StoreBoot::Empty,
+        StoreBoot::Invalid,
+        StoreBoot::Loaded {
+            slot: StoreSlot::A,
+            sequence: 0,
+            stored: 0,
+            applied: 0,
+            unknown: 0,
+            rejected: 0,
+        },
+        largest_store_status().boot,
+    ];
+    let activities = [
+        StoreActivity::Idle,
+        StoreActivity::Saving,
+        StoreActivity::Saved {
+            sequence: 1,
+            stored: 2,
+        },
+        StoreActivity::Erasing,
+        StoreActivity::Erased,
+        StoreActivity::Failed(StoreFailure::Erase),
+        StoreActivity::Failed(StoreFailure::Program),
+        StoreActivity::Failed(StoreFailure::Verify),
+    ];
+    let mut replies = vec![DiagnosticsReply::ParamStore(None)];
+    for boot in boots {
+        for activity in activities {
+            replies.push(DiagnosticsReply::ParamStore(Some(ParamStoreStatus {
+                boot,
+                activity,
+            })));
+        }
+    }
+    for answer in [
+        StoreReply::Started,
+        StoreReply::RefusedArmed,
+        StoreReply::Busy,
+        StoreReply::Unsupported,
+        StoreReply::Failed(StoreFailure::TooLarge),
+        StoreReply::Failed(StoreFailure::ParamCount),
+        StoreReply::Failed(StoreFailure::NameTooLong),
+    ] {
+        replies.push(DiagnosticsReply::SaveParams(answer));
+        replies.push(DiagnosticsReply::EraseParams(answer));
+    }
+    replies
+}
+
 #[test]
 fn every_request_round_trips() {
     let requests = [
@@ -193,6 +263,9 @@ fn every_request_round_trips() {
         DiagnosticsRequest::Reboot {
             to_bootloader: true,
         },
+        DiagnosticsRequest::ParamStore,
+        DiagnosticsRequest::SaveParams,
+        DiagnosticsRequest::EraseParams,
     ];
     for request in requests {
         round_trip(&Uplink::Diagnostics(request));
@@ -239,6 +312,7 @@ fn every_reply_round_trips() {
         DiagnosticsReply::RawSensors(RawSensors::default()),
         DiagnosticsReply::RawSensors(full_raw_sensors()),
     ];
+    replies.extend(store_replies());
     let causes = [
         ResetCause::PowerOn,
         ResetCause::Brownout,
@@ -275,6 +349,10 @@ fn the_largest_replies_fit_one_frame() {
         full_raw_sensors(),
     )));
     check!(raw <= MAX_FRAME_LEN);
+    let store = round_trip(&Downlink::Diagnostics(DiagnosticsReply::ParamStore(Some(
+        largest_store_status(),
+    ))));
+    check!(store <= MAX_FRAME_LEN);
 }
 
 /// Every reply reads back from JSON, as the bridge serves it, with the arm blockers by name.
@@ -288,7 +366,9 @@ fn every_reply_round_trips_through_json() {
         DiagnosticsReply::Reboot(RebootReply::Unsupported),
         DiagnosticsReply::RawSensors(full_raw_sensors()),
         DiagnosticsReply::RawSensors(RawSensors::default()),
-    ];
+    ]
+    .into_iter()
+    .chain(store_replies());
     for reply in replies {
         let json = serde_json::to_string(&reply).expect("serializes");
         let read: DiagnosticsReply = serde_json::from_str(&json).expect("deserializes");

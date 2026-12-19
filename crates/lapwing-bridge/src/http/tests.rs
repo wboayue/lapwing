@@ -99,7 +99,7 @@ fn status_and_body(addr: &str, request: &str) -> (String, String) {
 
 #[test]
 fn serves_each_diagnostics_route_with_its_request_and_method() {
-    use lapwing_link::diagnostics::{DiagnosticsReply, RawSensors, RebootReply};
+    use lapwing_link::diagnostics::{DiagnosticsReply, RawSensors, RebootReply, StoreReply};
 
     // The pump echoes the request it got, so each route shows which it sent.
     let addr = diagnostics_server(|request| {
@@ -114,6 +114,9 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
                     RebootReply::RefusedArmed
                 })
             }
+            DiagnosticsRequest::ParamStore => DiagnosticsReply::ParamStore(None),
+            DiagnosticsRequest::SaveParams => DiagnosticsReply::SaveParams(StoreReply::Started),
+            DiagnosticsRequest::EraseParams => DiagnosticsReply::EraseParams(StoreReply::Busy),
         })
     });
     // (case, request, expected status line, expected body)
@@ -147,6 +150,30 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             "POST /diagnostics/dfu HTTP/1.1\r\n\r\n",
             "HTTP/1.1 200 OK",
             r#"{"Reboot":"Unsupported"}"#,
+        ),
+        (
+            "param store",
+            "GET /diagnostics/params HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"ParamStore":null}"#,
+        ),
+        (
+            "param save",
+            "POST /diagnostics/params/save HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"SaveParams":"Started"}"#,
+        ),
+        (
+            "param erase",
+            "POST /diagnostics/params/erase HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"EraseParams":"Busy"}"#,
+        ),
+        (
+            "param save fetched",
+            "GET /diagnostics/params/save HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 405 Method Not Allowed",
+            r#"{"error":"this path takes POST"}"#,
         ),
         (
             "health posted",
