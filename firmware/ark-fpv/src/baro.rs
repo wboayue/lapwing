@@ -123,7 +123,7 @@ impl Baro {
             i2c_recovery::stall_for_bench(&STATS, embassy_stm32::pac::Interrupt::I2C2_EV);
             let start = DWT::cycle_count();
             let reading = baro.read().await;
-            STATS.read(start, reading.is_ok());
+            STATS.run(start, reading.is_ok());
             let timed_out = matches!(reading, Err(bmp3xx::Error::I2c(i2c::Error::Timeout)));
             if failures.restart_after(reading.is_ok(), timed_out) {
                 return Stopped::ReadsFailed;

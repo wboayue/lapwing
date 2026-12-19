@@ -93,66 +93,70 @@ fn newest<T>(queue: &mut Consumer<'static, T>) -> Option<T> {
     newest
 }
 
-/// A sensor task's counters since boot, for the diagnostics' task and bus rows.
+/// A task's counters since boot, for the diagnostics' task rows, and a sensor task's bus row: a
+/// sensor task's run is a read, one transaction on the bus it has alone.
 pub struct TaskStats {
-    reads: AtomicU32,
+    runs: AtomicU32,
     errors: AtomicU32,
-    /// Bus restarts after reads failed in a row.
-    restarts: AtomicU32,
-    /// The longest read, in DWT cycles: the bus transfer, waits for the bus included.
-    max_read_cycles: AtomicU32,
-    reads_last_second: AtomicU32,
-    reads_at_last_second: AtomicU32,
+    /// Runs that started a period or more late; a sensor task counts each bus restart after
+    /// reads failed in a row, a run that came many periods late.
+    slips: AtomicU32,
+    /// The longest run, in DWT cycles: for a sensor task, the bus transfer, waits for the bus
+    /// included.
+    max_run_cycles: AtomicU32,
+    runs_last_second: AtomicU32,
+    runs_at_last_second: AtomicU32,
 }
 
 impl TaskStats {
     pub const fn new() -> Self {
         Self {
-            reads: AtomicU32::new(0),
+            runs: AtomicU32::new(0),
             errors: AtomicU32::new(0),
-            restarts: AtomicU32::new(0),
-            max_read_cycles: AtomicU32::new(0),
-            reads_last_second: AtomicU32::new(0),
-            reads_at_last_second: AtomicU32::new(0),
+            slips: AtomicU32::new(0),
+            max_run_cycles: AtomicU32::new(0),
+            runs_last_second: AtomicU32::new(0),
+            runs_at_last_second: AtomicU32::new(0),
         }
     }
 
-    /// Counts a read begun at DWT cycle `start`, and whether the bus failed it.
-    pub fn read(&self, start: u32, ok: bool) {
-        self.max_read_cycles
+    /// Counts a run begun at DWT cycle `start`, and whether it failed (the bus, for a sensor
+    /// task).
+    pub fn run(&self, start: u32, ok: bool) {
+        self.max_run_cycles
             .fetch_max(DWT::cycle_count().wrapping_sub(start), Ordering::Relaxed);
         self.counted(ok);
     }
 
-    /// Counts a read whose time isn't a bus transfer's (a UART task waiting on its sender), and
+    /// Counts a run whose time isn't a bus transfer's (a UART task waiting on its sender), and
     /// whether it failed.
     pub fn counted(&self, ok: bool) {
-        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.runs.fetch_add(1, Ordering::Relaxed);
         if !ok {
             self.errors.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    /// Counts a failed start, which no read counts.
+    /// Counts a failed start, which no run counts.
     pub fn start_failed(&self) {
         self.errors.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Counts a restart of the bus and the chip after reads failed in a row.
+    /// Counts a restart of the bus and the chip after reads failed in a row, as a slip.
     pub fn restarted(&self) {
-        self.restarts.fetch_add(1, Ordering::Relaxed);
+        self.slips.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Stores the reads since the last call; the heartbeat calls it once a second.
+    /// Stores the runs since the last call; the heartbeat calls it once a second.
     pub fn mark_second(&self) {
-        let reads = self.reads();
-        let last = self.reads_at_last_second.swap(reads, Ordering::Relaxed);
-        self.reads_last_second
-            .store(reads.wrapping_sub(last), Ordering::Relaxed);
+        let runs = self.runs();
+        let last = self.runs_at_last_second.swap(runs, Ordering::Relaxed);
+        self.runs_last_second
+            .store(runs.wrapping_sub(last), Ordering::Relaxed);
     }
 
-    pub fn reads(&self) -> u32 {
-        self.reads.load(Ordering::Relaxed)
+    pub fn runs(&self) -> u32 {
+        self.runs.load(Ordering::Relaxed)
     }
 
     #[cfg(feature = "link-native")]
@@ -161,18 +165,18 @@ impl TaskStats {
     }
 
     #[cfg(any(feature = "link-native", feature = "bench-bus-stall"))]
-    pub fn restarts(&self) -> u32 {
-        self.restarts.load(Ordering::Relaxed)
+    pub fn slips(&self) -> u32 {
+        self.slips.load(Ordering::Relaxed)
     }
 
     #[cfg(feature = "link-native")]
-    pub fn max_read_cycles(&self) -> u32 {
-        self.max_read_cycles.load(Ordering::Relaxed)
+    pub fn max_run_cycles(&self) -> u32 {
+        self.max_run_cycles.load(Ordering::Relaxed)
     }
 
     #[cfg(feature = "link-native")]
-    pub fn reads_last_second(&self) -> u32 {
-        self.reads_last_second.load(Ordering::Relaxed)
+    pub fn runs_last_second(&self) -> u32 {
+        self.runs_last_second.load(Ordering::Relaxed)
     }
 }
 
