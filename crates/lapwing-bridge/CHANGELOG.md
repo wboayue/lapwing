@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SET_ATTITUDE_TARGET` with the attitude ignored flies its body rates and thrust as
   absolute body rates (`ControlInput::AbsoluteRate`); all three rates must be included
   (#419).
+- `GET /diagnostics/crash` carries a processor fault's record (`fault`) beside a panic's, and
+  `/diagnostics/health` a heartbeat task row (#805).
 
 ### Changed
 

@@ -58,10 +58,12 @@ fail to build.
 | `link-native` | on | The companion link over USB (below): a link-fed `FailsafeCommander`, telemetry, and params |
 | `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
 | `bench-bus-stall` | off | Stalls the baro and mag buses once, 10 s after they start, for the bus recovery check (bench check 6) |
+| `bench-crash` | off | Crashes once a boot, 15 s after it: a panic, then a fault (an unmapped read), then a stack overflow, then none, for the crash record check (bench check 9) |
 | `hil` | off | Hardware in the loop (below): flies on a host's sensor frames, never its own sensors. Turns on `link-native`. Never fly it |
 
-The link adds 48.5 KB of flash (180.2 KB to 228.7 KB, text + data) and 20.2 KB of RAM (static
-data, the frame queues and the USB task's buffers): `just fw-size`.
+The link adds 67.6 KB of flash (212.9 KB to 280.5 KB, text + data) and 20.9 KB of RAM (static
+data, the frame queues and the USB task's buffers): `just fw-size`. Every build keeps each panic's
+location for the crash record, about 33 KB of the flash.
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
@@ -93,8 +95,12 @@ connection. A USB task below the flight task does the I/O through two frame queu
 loop never waits on the bus; a full transmit queue drops the newest frame, counted in the
 publisher's `send_errors`. Params are served between ticks. `just fc-diag health` reports the flight
 loop's and the IMU's rates, their longest runs (the loop's from the IMU read that completed its
-sample to the step's end, in µs), overruns, and SPI1's reads and errors; the crash record waits for
-[#805](https://github.com/wboayue/lapwing/issues/805). `just fc-diag reboot` restarts the
+sample to the step's end, in µs), overruns, each sensor task's and bus's counters, the USB task's
+polls and longest poll, and the heartbeat's runs and late wakes (slips). `just fc-diag crash` says
+why the board last reset (`RCC_RSR`) and where it panicked or faulted before, kept across the
+reset in RTC backup registers and cleared by the boot that reads it, so it reads the same all
+that boot. A panic or fault restarts the board once it has run 10 s; earlier, it stops with red
+lit alone, so a crash at every boot doesn't loop. `just fc-diag reboot` restarts the
 board and `just fc-diag dfu` restarts it into the ROM DFU bootloader, both refused while armed. The
 pilot on a Raspberry Pi: the [pilot
 README](../../crates/lapwing-pilot/README.md#on-a-raspberry-pi).
@@ -120,7 +126,7 @@ so its CPU and bus load stay as in flight, but their readings go unused; its `Fu
 the simulated barometer's noise. It sends a full record every tick, beside each tick's answer.
 Between hosts it doesn't step, so it sends nothing (no heartbeat, no diagnostics replies) and
 keeps its estimate: the host restarts the board at start and disarms it when it stops. The
-build is 244.7 KB of flash (text + data) and 32.8 KB of RAM: `cargo size --release
+build is 279.5 KB of flash (text + data) and 34.3 KB of RAM: `cargo size --release
 --no-default-features --features hil` here.
 
 ## Flash
@@ -189,6 +195,13 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    disarmed; once the blockers clear, an arm arms. Disarm after. A reboot doesn't open this
    window: the tilt blocker clears about 2 s after boot, before the pilot's link to the
    rebooted board is back (about 4 s).
+9. Crash record: after `just fw-flash`, `just fc-diag crash` reads `reset: Watchdog, no panic or
+   fault` (the watchdog brings the board out of DFU); after `just fc-diag reboot`, `reset:
+   Software`. On a `just fw-flash link-native,bench-crash` build, read `just fc-diag crash` about
+   20 s after each restart: a panic at `src/crash.rs` (the board restarts itself 15 s after
+   boot), then a fault with a frame (CFSR `0x00008200`, a precise bus fault at BFAR
+   `0x20020000`), then a fault with no frame (the stack overflow, SP below `0x20000000`), then
+   neither. Reflash the default build after.
 
 ### Magnetometer calibration
 
@@ -211,6 +224,6 @@ The board's own hard and soft iron are fitted on the companion and compiled into
 | Green | Toggles every second: firmware alive |
 | Blue | Last second: the loop ran 250 ticks ± 2% (the IMU's clock against the MCU's), none dropped for an overrun, no IMU read failed, no IMU restart. Under `hil`: the loop stepped on a host's frames, no IMU read failed, no IMU restart |
 | Red (green toggling) | Last second: the loop rate was off, a tick overran, an IMU read failed, or the IMU was restarted after 10 ms with no data ready |
-| Red alone, green stopped | Panic: interrupts off, firmware halted. Also an IMU that didn't answer at boot |
+| Red alone, green stopped | A panic or processor fault in the first 10 s after boot: interrupts off, firmware halted (later, one restarts the board, and `just fc-diag crash` reads it). Also an IMU that didn't answer at boot |
 
 A dim red lit whenever the board has power isn't one of these ([spec sheet](../../docs/hardware/ark-fpv.md#observed)).
