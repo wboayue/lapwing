@@ -466,6 +466,13 @@ mod tests {
                 "{righting_rate_radps}, {error:?}, {tilt_cosine}"
             );
         }
+        // At the default 60° (1.047 rad), just short of it and just past it.
+        let default = AttitudeControllerConfig::default();
+        let righting = Vec2::repeat(default.righting_rate_radps);
+        for (error_rad, expected) in [(1.03, default.max_rate_radps), (1.07, righting)] {
+            let limits = default.rate_limits_radps(Vec2::new(error_rad, 0.0), up);
+            assert_eq!(limits, expected, "{error_rad}");
+        }
     }
 
     /// `control_error` clamps to the cap it is given; a non-finite error, at any size, gives no
@@ -523,6 +530,8 @@ mod tests {
         let cases = [
             (Vec2::zeros(), Vec2::new(2.5, 0.0), Vec2::new(-4.0, 0.0)),
             (Vec2::zeros(), Vec2::new(0.0, -2.5), Vec2::new(0.0, 4.0)),
+            // 82° of tilt, from a roll and a pitch together.
+            (Vec2::zeros(), Vec2::new(1.2, 1.2), Vec2::new(-4.0, -4.0)),
             (
                 Vec2::new(1.0, 0.0),
                 Vec2::new(-FRAC_PI_4, 0.0),
