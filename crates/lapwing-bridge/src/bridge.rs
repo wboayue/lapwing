@@ -15,12 +15,13 @@ use mavlink::common::*;
 use crate::autotune;
 use crate::commands::{CommandService, FcView};
 use crate::connect::ConnectService;
-use crate::diagnostics::{DiagnosticsError, DiagnosticsService};
+use crate::diagnostics::{DiagnosticsError, DiagnosticsService, Origin};
 use crate::encode;
 use crate::interval::Interval;
 use crate::metadata::ComponentMetadata;
 use crate::missions::{MissionList, MissionService, Missions};
 use crate::outbox::Outbox;
+use crate::param_save::ParamSaver;
 use crate::params::ParamService;
 use crate::setpoints::{SetpointService, ThrottleMode};
 use crate::state::StateService;
@@ -151,6 +152,7 @@ pub(crate) struct Bridge {
     setpoints: SetpointService,
     state: StateService,
     diagnostics: DiagnosticsService,
+    param_save: ParamSaver,
     missions: MissionService,
     takeover: Takeover,
 }
@@ -180,6 +182,7 @@ impl Bridge {
                 config.slow_interval,
             ),
             diagnostics: DiagnosticsService::new(config.diagnostics_timeout),
+            param_save: ParamSaver::default(),
             missions: MissionService::new(Box::new(MissionList::default())),
             takeover: Takeover::default(),
         }
@@ -220,6 +223,7 @@ impl Bridge {
             } => {
                 if alive.is_none() {
                     self.params.fc_appeared(now, out);
+                    self.param_save.fc_appeared();
                     self.connect.fc_appeared(now, out);
                     self.state.fc_appeared(now, out);
                 }
@@ -249,7 +253,11 @@ impl Bridge {
                 out.to_gcs
                     .push(MavMessage::STATUSTEXT(encode::statustext(text.as_str())));
             }
-            Downlink::Diagnostics(reply) => self.diagnostics.on_reply(reply, out),
+            Downlink::Diagnostics(reply) => {
+                if let Some(answer) = self.diagnostics.on_reply(reply, out) {
+                    self.param_save.on_answer(answer, now, out);
+                }
+            }
             Downlink::Autotune(report) => {
                 self.commands.on_autotune(report.progress, out);
                 out.to_gcs
@@ -283,7 +291,11 @@ impl Bridge {
         match msg {
             MavMessage::PARAM_REQUEST_LIST(_) => self.params.on_request_list(out),
             MavMessage::PARAM_REQUEST_READ(data) => self.params.on_request_read(data, out),
-            MavMessage::PARAM_SET(data) => self.params.on_set(data, out),
+            MavMessage::PARAM_SET(data) => {
+                if self.params.on_set(data, out) {
+                    self.param_save.on_set(now);
+                }
+            }
             MavMessage::MISSION_COUNT(data) => self.missions.on_count(header, data, now, out),
             MavMessage::MISSION_ITEM_INT(data) => self.missions.on_item(header, data, now, out),
             MavMessage::MISSION_REQUEST_LIST(data) => {
@@ -324,12 +336,18 @@ impl Bridge {
 
     /// Sends what is due at `now`: while the flight controller is alive, the heartbeat and state,
     /// and while the ground station is too, the link heartbeat; and fails an arm request, or a
-    /// diagnostics request, the flight controller never answered, and asks again for a mission item
-    /// a ground station's upload didn't send.
+    /// diagnostics request, the flight controller never answered, asks again for a mission item
+    /// a ground station's upload didn't send, and saves the params a ground station changed
+    /// ([`ParamSaver`]).
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         self.commands.poll(now, out);
-        self.diagnostics.poll(now, out);
+        if let Some(answer) = self.diagnostics.poll(now, out) {
+            self.param_save.on_answer(answer, now, out);
+        }
         self.missions.poll(now, out);
+        let fc_armed = self.alive_fc(now).map(|fc| fc.armed);
+        self.param_save
+            .poll(now, fc_armed, &mut self.diagnostics, out);
         let Some(fc) = self.alive_fc(now) else {
             return;
         };
@@ -352,7 +370,8 @@ impl Bridge {
         out: &mut Outbox,
     ) -> Result<(), DiagnosticsError> {
         let fc_alive = self.alive_fc(now).is_some();
-        self.diagnostics.request(request, fc_alive, now, out)
+        self.diagnostics
+            .request(request, Origin::Http, fc_alive, now, out)
     }
 
     /// Whether the ground station was heard from within `gcs_timeout` of `now`.

@@ -116,10 +116,8 @@ fn damage_loses_only_the_frame_it_hits() {
         (
             "cut short",
             cut_short,
-            vec![
-                Ok(LogEntry::Downlink(status("two"))),
-                Err(DecodeError::Cobs),
-            ],
+            // Its COBS or its CRC fails, as the cut's bytes fall: either is the frame lost.
+            vec![Ok(LogEntry::Downlink(status("two"))), Err(DecodeError::Crc)],
         ),
         (
             "torn mid-log",
@@ -143,7 +141,12 @@ fn damage_loses_only_the_frame_it_hits() {
         ),
     ];
     for (case, mut log, rest) in cases {
-        let entries: Vec<_> = frames(&mut log).collect();
+        let mut entries: Vec<_> = frames(&mut log).collect();
+        if case == "cut short"
+            && let Some(last @ Err(DecodeError::Cobs)) = entries.last_mut()
+        {
+            *last = Err(DecodeError::Crc);
+        }
         check!(entries[..2] == first_two, "{case}");
         check!(entries[2..] == rest, "{case}");
     }

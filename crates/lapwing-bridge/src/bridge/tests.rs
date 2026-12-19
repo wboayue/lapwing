@@ -1071,3 +1071,57 @@ fn starts_a_mission_and_hands_control_back_on_a_moved_stick_or_a_command() {
         "only a mission commanding is said taken over"
     );
 }
+
+/// A ground station's param write is saved once the params go quiet: the save and its status
+/// go to the flight controller, the end comes back as a `STATUSTEXT`, and no answer of the
+/// autosave's reaches an HTTP client.
+#[test]
+fn saves_a_ground_stations_param_write_and_says_so() {
+    use lapwing_link::diagnostics::{
+        DiagnosticsReply, DiagnosticsRequest, ParamStoreStatus, StoreActivity, StoreBoot,
+        StoreReply,
+    };
+
+    let start = Instant::now();
+    let mut bridge = bridge_with_params(start);
+    let mut out = Outbox::default();
+    let write = MavMessage::PARAM_SET(set("A", 3.0, MavParamType::MAV_PARAM_TYPE_REAL32));
+    bridge.on_mavlink(&GCS, &write, start, &mut out);
+    out.to_fc.clear();
+
+    let quiet = start + crate::param_save::QUIET;
+    // The flight controller's heartbeat keeps it alive through the save.
+    bridge.on_downlink(&heartbeat(false), quiet, &mut out);
+    bridge.poll(quiet, &mut out);
+    let save = Uplink::Diagnostics(DiagnosticsRequest::SaveParams);
+    check!(out.to_fc.contains(&save));
+    out.to_fc.clear();
+
+    let started = DiagnosticsReply::SaveParams(StoreReply::Started);
+    bridge.on_downlink(&Downlink::Diagnostics(started), quiet, &mut out);
+    let asked = quiet + crate::param_save::STATUS_INTERVAL;
+    bridge.poll(asked, &mut out);
+    check!(
+        out.to_fc
+            .contains(&Uplink::Diagnostics(DiagnosticsRequest::ParamStore))
+    );
+    let saved = DiagnosticsReply::ParamStore(Some(ParamStoreStatus {
+        boot: StoreBoot::Empty,
+        activity: StoreActivity::Saved {
+            sequence: 0,
+            stored: 1,
+        },
+    }));
+    out.to_gcs.clear();
+    bridge.on_downlink(&Downlink::Diagnostics(saved), asked, &mut out);
+    let texts: Vec<_> = out
+        .to_gcs
+        .iter()
+        .filter_map(|msg| match msg {
+            MavMessage::STATUSTEXT(data) => data.text.to_str().ok().map(str::to_owned),
+            _ => None,
+        })
+        .collect();
+    check!(texts == ["Params saved"]);
+    check!(out.diagnostics.is_empty());
+}

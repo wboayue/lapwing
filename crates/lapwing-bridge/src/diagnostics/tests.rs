@@ -1,7 +1,7 @@
 use std::thread;
 
 use assert2::check;
-use lapwing_link::diagnostics::{HealthReport, RebootReply};
+use lapwing_link::diagnostics::{HealthReport, RebootReply, StoreReply};
 
 use super::*;
 
@@ -19,15 +19,18 @@ fn sends_a_request_only_to_a_live_flight_controller_one_at_a_time() {
     let mut out = Outbox::default();
 
     check!(
-        service.request(HEALTH, false, now, &mut out) == Err(DiagnosticsError::NoFlightController)
+        service.request(HEALTH, Origin::Http, false, now, &mut out)
+            == Err(DiagnosticsError::NoFlightController)
     );
     check!(out.to_fc.is_empty());
 
-    check!(service.request(HEALTH, true, now, &mut out) == Ok(()));
+    check!(service.request(HEALTH, Origin::Http, true, now, &mut out) == Ok(()));
     check!(out.to_fc == [Uplink::Diagnostics(HEALTH)]);
 
     let crash = DiagnosticsRequest::CrashReport;
-    check!(service.request(crash, true, now, &mut out) == Err(DiagnosticsError::Busy));
+    check!(
+        service.request(crash, Origin::Http, true, now, &mut out) == Err(DiagnosticsError::Busy)
+    );
     check!(out.to_fc.len() == 1);
 }
 
@@ -55,12 +58,29 @@ fn settles_a_request_with_the_reply_of_its_kind_only() {
             vec![health_reply(), crash.clone()],
             unsupported.clone(),
         ),
+        (
+            DiagnosticsRequest::ParamStore,
+            vec![save_started(), erase_started()],
+            DiagnosticsReply::ParamStore(None),
+        ),
+        (
+            DiagnosticsRequest::SaveParams,
+            vec![DiagnosticsReply::ParamStore(None), erase_started()],
+            save_started(),
+        ),
+        (
+            DiagnosticsRequest::EraseParams,
+            vec![DiagnosticsReply::ParamStore(None), save_started()],
+            erase_started(),
+        ),
     ];
     for (request, others, reply) in cases {
         let now = Instant::now();
         let mut service = DiagnosticsService::new(TIMEOUT);
         let mut out = Outbox::default();
-        service.request(request, true, now, &mut out).expect("sent");
+        service
+            .request(request, Origin::Http, true, now, &mut out)
+            .expect("sent");
         for other in &others {
             service.on_reply(other, &mut out);
         }
@@ -75,10 +95,57 @@ fn settles_a_request_with_the_reply_of_its_kind_only() {
         service.on_reply(&reply, &mut out);
         check!(out.diagnostics.len() == 1, "{request:?}");
         check!(
-            service.request(request, true, now, &mut out) == Ok(()),
+            service.request(request, Origin::Http, true, now, &mut out) == Ok(()),
             "{request:?}"
         );
     }
+}
+
+fn save_started() -> DiagnosticsReply {
+    DiagnosticsReply::SaveParams(StoreReply::Started)
+}
+
+fn erase_started() -> DiagnosticsReply {
+    DiagnosticsReply::EraseParams(StoreReply::Started)
+}
+
+#[test]
+fn returns_the_autosaves_answers_and_never_queues_them_for_http() {
+    let now = Instant::now();
+    let mut service = DiagnosticsService::new(TIMEOUT);
+    let mut out = Outbox::default();
+    let save = DiagnosticsRequest::SaveParams;
+    check!(service.request(save, Origin::Autosave, true, now, &mut out) == Ok(()));
+    check!(out.to_fc == [Uplink::Diagnostics(save)]);
+    // An HTTP request waits behind it.
+    check!(
+        service.request(HEALTH, Origin::Http, true, now, &mut out) == Err(DiagnosticsError::Busy)
+    );
+    check!(service.on_reply(&save_started(), &mut out) == Some(Ok(save_started())));
+    check!(out.diagnostics.is_empty());
+
+    service
+        .request(save, Origin::Autosave, true, now, &mut out)
+        .expect("sent");
+    check!(service.poll(now + TIMEOUT, &mut out) == Some(Err(DiagnosticsError::Timeout(TIMEOUT))));
+    check!(out.diagnostics.is_empty());
+}
+
+#[test]
+fn returns_nothing_for_an_http_clients_answer() {
+    let now = Instant::now();
+    let mut service = DiagnosticsService::new(TIMEOUT);
+    let mut out = Outbox::default();
+    service
+        .request(HEALTH, Origin::Http, true, now, &mut out)
+        .expect("sent");
+    check!(service.on_reply(&health_reply(), &mut out) == None);
+    check!(out.diagnostics == [Ok(health_reply())]);
+    service
+        .request(HEALTH, Origin::Http, true, now, &mut out)
+        .expect("sent");
+    check!(service.poll(now + TIMEOUT, &mut out) == None);
+    check!(out.diagnostics.len() == 2);
 }
 
 #[test]
@@ -97,7 +164,9 @@ fn times_out_a_request_unanswered_for_the_timeout() {
     service.poll(sent + TIMEOUT, &mut out);
     check!(out.diagnostics.is_empty(), "nothing in flight");
 
-    service.request(HEALTH, true, sent, &mut out).expect("sent");
+    service
+        .request(HEALTH, Origin::Http, true, sent, &mut out)
+        .expect("sent");
     service.poll(sent + TIMEOUT - Duration::from_millis(1), &mut out);
     check!(out.diagnostics.is_empty());
     service.poll(sent + TIMEOUT, &mut out);
@@ -106,7 +175,7 @@ fn times_out_a_request_unanswered_for_the_timeout() {
     // Settled: the late reply is dropped, and the next request goes out.
     service.on_reply(&health_reply(), &mut out);
     check!(out.diagnostics.len() == 1);
-    check!(service.request(HEALTH, true, sent + TIMEOUT, &mut out) == Ok(()));
+    check!(service.request(HEALTH, Origin::Http, true, sent + TIMEOUT, &mut out) == Ok(()));
 }
 
 /// The repro: a reboot times out, then a DFU is asked for. The reboot's late `Accepted` must not
@@ -124,15 +193,20 @@ fn a_late_reply_never_answers_a_later_request_of_its_kind() {
     let timed_out = sent + TIMEOUT;
     let mut service = DiagnosticsService::new(TIMEOUT);
     let mut out = Outbox::default();
-    service.request(reboot, true, sent, &mut out).expect("sent");
+    service
+        .request(reboot, Origin::Http, true, sent, &mut out)
+        .expect("sent");
     service.poll(timed_out, &mut out);
     check!(out.diagnostics == [Err(DiagnosticsError::Timeout(TIMEOUT))]);
 
-    check!(service.request(dfu, true, timed_out, &mut out) == Err(DiagnosticsError::RecentTimeout));
+    check!(
+        service.request(dfu, Origin::Http, true, timed_out, &mut out)
+            == Err(DiagnosticsError::RecentTimeout)
+    );
     service.on_reply(&DiagnosticsReply::Reboot(RebootReply::Accepted), &mut out);
     check!(out.diagnostics.len() == 1, "the late reply is dropped");
 
-    check!(service.request(dfu, true, timed_out, &mut out) == Ok(()));
+    check!(service.request(dfu, Origin::Http, true, timed_out, &mut out) == Ok(()));
     let unsupported = DiagnosticsReply::Reboot(RebootReply::Unsupported);
     service.on_reply(&unsupported, &mut out);
     check!(out.diagnostics[1] == Ok(unsupported));
@@ -146,11 +220,13 @@ fn a_timed_out_kind_waits_one_more_timeout_and_others_go_on() {
     let timed_out = sent + TIMEOUT;
     let mut service = DiagnosticsService::new(TIMEOUT);
     let mut out = Outbox::default();
-    service.request(HEALTH, true, sent, &mut out).expect("sent");
+    service
+        .request(HEALTH, Origin::Http, true, sent, &mut out)
+        .expect("sent");
     service.poll(timed_out, &mut out);
 
     let crash = DiagnosticsRequest::CrashReport;
-    check!(service.request(crash, true, timed_out, &mut out) == Ok(()));
+    check!(service.request(crash, Origin::Http, true, timed_out, &mut out) == Ok(()));
     service.on_reply(&health_reply(), &mut out);
     check!(
         out.diagnostics.len() == 1,
@@ -161,14 +237,16 @@ fn a_timed_out_kind_waits_one_more_timeout_and_others_go_on() {
 
     // A second service, its late reply never coming.
     let mut service = DiagnosticsService::new(TIMEOUT);
-    service.request(HEALTH, true, sent, &mut out).expect("sent");
+    service
+        .request(HEALTH, Origin::Http, true, sent, &mut out)
+        .expect("sent");
     service.poll(timed_out, &mut out);
     let just_before = timed_out + TIMEOUT - Duration::from_millis(1);
     check!(
-        service.request(HEALTH, true, just_before, &mut out)
+        service.request(HEALTH, Origin::Http, true, just_before, &mut out)
             == Err(DiagnosticsError::RecentTimeout)
     );
-    check!(service.request(HEALTH, true, timed_out + TIMEOUT, &mut out) == Ok(()));
+    check!(service.request(HEALTH, Origin::Http, true, timed_out + TIMEOUT, &mut out) == Ok(()));
 }
 
 #[test]

@@ -1,5 +1,6 @@
-//! Diagnostics requests from the HTTP server, answered by the flight controller over the link:
-//! [`DiagnosticsService`] tracks the one request in flight with no I/O; a [`DiagnosticsCall`]
+//! Diagnostics requests from the HTTP server and the param autosave, answered by the flight
+//! controller over the link: [`DiagnosticsService`] tracks the one request in flight with no
+//! I/O; a [`DiagnosticsCall`]
 //! carries a request from the server's thread to the [`Pump`](crate::pump::Pump) and its
 //! answer back.
 
@@ -40,24 +41,35 @@ pub(crate) enum DiagnosticsError {
 /// What a diagnostics request came to: the flight controller's reply, or why there is none.
 pub(crate) type DiagnosticsAnswer = Result<DiagnosticsReply, DiagnosticsError>;
 
-/// A request sent, and when.
+/// Who asked: where a request's answer goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// An HTTP client: the answer goes to [`Outbox::diagnostics`].
+    Http,
+    /// The param autosave ([`ParamSaver`](crate::param_save::ParamSaver)): the answer is
+    /// returned to the bridge, and never reaches an HTTP client.
+    Autosave,
+}
+
+/// A request sent, by whom, and when.
 #[derive(Debug, Clone, Copy)]
 struct Sent {
     kind: Kind,
+    origin: Origin,
     at: Instant,
 }
 
 /// Sends one diagnostics request to the flight controller at a time and matches its reply.
 ///
-/// A reply carries no request id, only its [`Kind`]: health, crash report, raw sensors, or
-/// reboot, a
-/// reboot and a reboot to the bootloader alike. So:
+/// A reply carries no request id, only its [`Kind`]: health, crash report, raw sensors,
+/// reboot (a reboot and a reboot to the bootloader alike), param store, param save, or param
+/// erase. So:
 ///
 /// - [`request`](Self::request) queues the uplink, or refuses with no flight controller or a
-///   request already in flight.
-/// - The first reply of the pending request's kind settles it, queued in
-///   [`Outbox::diagnostics`]. With none within `timeout`, [`poll`](Self::poll) settles it
-///   [`Timeout`](DiagnosticsError::Timeout).
+///   request already in flight, from either [`Origin`].
+/// - The first reply of the pending request's kind settles it: an HTTP client's queued in
+///   [`Outbox::diagnostics`], the autosave's returned. With none within `timeout`,
+///   [`poll`](Self::poll) settles it [`Timeout`](DiagnosticsError::Timeout).
 /// - After a timeout, a request of the same kind is refused
 ///   [`RecentTimeout`](DiagnosticsError::RecentTimeout) for another `timeout`, or until the late
 ///   reply comes (and is dropped), so a late reply can't answer it: a timed-out reboot's late
@@ -80,12 +92,13 @@ impl DiagnosticsService {
         }
     }
 
-    /// Sends `request` at `now` when the flight controller is alive (`fc_alive`), nothing
-    /// else is in flight, and no request of its kind timed out within the last `timeout`
-    /// with its reply still to come.
+    /// Sends `request` from `origin` at `now` when the flight controller is alive
+    /// (`fc_alive`), nothing else is in flight, and no request of its kind timed out within the
+    /// last `timeout` with its reply still to come.
     pub(crate) fn request(
         &mut self,
         request: DiagnosticsRequest,
+        origin: Origin,
         fc_alive: bool,
         now: Instant,
         out: &mut Outbox,
@@ -104,18 +117,26 @@ impl DiagnosticsService {
                 return Err(DiagnosticsError::RecentTimeout);
             }
         }
-        self.pending = Some(Sent { kind, at: now });
+        self.pending = Some(Sent {
+            kind,
+            origin,
+            at: now,
+        });
         out.to_fc.push(Uplink::Diagnostics(request));
         Ok(())
     }
 
-    /// Settles the request in flight with `reply`, if it answers it; drops it as the late
-    /// reply to a timed-out request of its kind.
-    pub(crate) fn on_reply(&mut self, reply: &DiagnosticsReply, out: &mut Outbox) {
+    /// Settles the request in flight with `reply`, if it answers it, and returns the answer when
+    /// the autosave asked; drops it as the late reply to a timed-out request of its kind.
+    pub(crate) fn on_reply(
+        &mut self,
+        reply: &DiagnosticsReply,
+        out: &mut Outbox,
+    ) -> Option<DiagnosticsAnswer> {
         let kind = Kind::of_reply(reply);
-        if self.pending.is_some_and(|pending| pending.kind == kind) {
+        if let Some(pending) = self.pending.filter(|pending| pending.kind == kind) {
             self.pending = None;
-            out.diagnostics.push(Ok(reply.clone()));
+            return settle(pending.origin, Ok(reply.clone()), out);
         } else if self
             .timed_out
             .is_some_and(|timed_out| timed_out.kind == kind)
@@ -125,22 +146,37 @@ impl DiagnosticsService {
         } else {
             debug!("diagnostics reply with no request waiting for it: ignored");
         }
+        None
     }
 
     /// Settles the request in flight [`Timeout`](DiagnosticsError::Timeout) once `timeout` has
-    /// passed at `now`.
-    pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
-        if let Some(pending) = self.pending
-            && now.saturating_duration_since(pending.at) >= self.timeout
-        {
-            self.pending = None;
-            self.timed_out = Some(Sent {
-                kind: pending.kind,
-                at: now,
-            });
-            out.diagnostics
-                .push(Err(DiagnosticsError::Timeout(self.timeout)));
+    /// passed at `now`, returning the answer when the autosave asked.
+    pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) -> Option<DiagnosticsAnswer> {
+        let pending = self
+            .pending
+            .filter(|pending| now.saturating_duration_since(pending.at) >= self.timeout)?;
+        self.pending = None;
+        self.timed_out = Some(Sent { at: now, ..pending });
+        settle(
+            pending.origin,
+            Err(DiagnosticsError::Timeout(self.timeout)),
+            out,
+        )
+    }
+}
+
+/// Sends `answer` where `origin` takes it: an HTTP client's into `out`, the autosave's back.
+fn settle(
+    origin: Origin,
+    answer: DiagnosticsAnswer,
+    out: &mut Outbox,
+) -> Option<DiagnosticsAnswer> {
+    match origin {
+        Origin::Http => {
+            out.diagnostics.push(answer);
+            None
         }
+        Origin::Autosave => Some(answer),
     }
 }
 
@@ -151,6 +187,9 @@ enum Kind {
     CrashReport,
     RawSensors,
     Reboot,
+    ParamStore,
+    SaveParams,
+    EraseParams,
 }
 
 impl Kind {
@@ -160,6 +199,9 @@ impl Kind {
             DiagnosticsRequest::CrashReport => Kind::CrashReport,
             DiagnosticsRequest::RawSensors => Kind::RawSensors,
             DiagnosticsRequest::Reboot { .. } => Kind::Reboot,
+            DiagnosticsRequest::ParamStore => Kind::ParamStore,
+            DiagnosticsRequest::SaveParams => Kind::SaveParams,
+            DiagnosticsRequest::EraseParams => Kind::EraseParams,
         }
     }
 
@@ -169,6 +211,9 @@ impl Kind {
             DiagnosticsReply::CrashReport(_) => Kind::CrashReport,
             DiagnosticsReply::RawSensors(_) => Kind::RawSensors,
             DiagnosticsReply::Reboot(_) => Kind::Reboot,
+            DiagnosticsReply::ParamStore(_) => Kind::ParamStore,
+            DiagnosticsReply::SaveParams(_) => Kind::SaveParams,
+            DiagnosticsReply::EraseParams(_) => Kind::EraseParams,
         }
     }
 }

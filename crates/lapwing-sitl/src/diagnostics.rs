@@ -1,6 +1,7 @@
 //! Answers the link's diagnostics requests from a SITL host: [`serve`] takes each request the
 //! [`FcPoller`] received and replies, a health report from [`HostHealth`], no crash report
-//! (a simulator keeps nothing across a restart), and a reboot [`Unsupported`].
+//! (a simulator keeps nothing across a restart), and a reboot, a param save, and a param
+//! erase [`Unsupported`], with no param store.
 //!
 //! Call it from [`RealTimeRunner::run_with`](crate::RealTimeRunner::run_with)'s hook, after
 //! [`FcPoller::poll`]: the report is built only when asked, on the stack, so a tick without a
@@ -15,7 +16,7 @@ use lapwing::estimation::{EstimatorHealth, SensorReport};
 use lapwing_link::LinkRx;
 use lapwing_link::diagnostics::{
     DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, HealthReport, LinkHealth, RawSensors,
-    RebootReply, TaskHealth, TaskId, firmware_version_from,
+    RebootReply, StoreReply, TaskHealth, TaskId, firmware_version_from,
 };
 use lapwing_link::fc::FcPoller;
 use log::{debug, info};
@@ -130,7 +131,8 @@ pub fn firmware_version() -> FirmwareVersion {
 /// The reply a SITL host gives `request`: `health()` for a health report, no crash report, no
 /// raw sensor readings (a simulator's need no calibration), and
 /// a reboot (to the firmware or the bootloader) [`Unsupported`](RebootReply::Unsupported), armed
-/// or not: a simulator can't restart itself.
+/// or not: a simulator can't restart itself. It keeps no params across a run: no param store,
+/// and a save or erase [`Unsupported`](StoreReply::Unsupported).
 pub fn answer(
     request: DiagnosticsRequest,
     health: impl FnOnce() -> HealthReport,
@@ -140,6 +142,9 @@ pub fn answer(
         DiagnosticsRequest::CrashReport => DiagnosticsReply::CrashReport(None),
         DiagnosticsRequest::RawSensors => DiagnosticsReply::RawSensors(RawSensors::default()),
         DiagnosticsRequest::Reboot { .. } => DiagnosticsReply::Reboot(RebootReply::Unsupported),
+        DiagnosticsRequest::ParamStore => DiagnosticsReply::ParamStore(None),
+        DiagnosticsRequest::SaveParams => DiagnosticsReply::SaveParams(StoreReply::Unsupported),
+        DiagnosticsRequest::EraseParams => DiagnosticsReply::EraseParams(StoreReply::Unsupported),
     }
 }
 

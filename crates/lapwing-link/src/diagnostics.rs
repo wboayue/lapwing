@@ -1,6 +1,7 @@
 //! Diagnostics over the link: a companion asks how the flight controller is doing
 //! ([`HealthReport`]), why it last reset ([`CrashReport`]), what its sensors read before
-//! calibration ([`RawSensors`]), or for a reboot ([`DiagnosticsRequest`]), and the flight controller answers each request once
+//! calibration ([`RawSensors`]), what its param store holds ([`ParamStoreStatus`]), for a
+//! reboot, or to save or erase its params ([`DiagnosticsRequest`]), and the flight controller answers each request once
 //! ([`DiagnosticsReply`]). Nothing is sent unasked: a companion restarting mid-flight asks again.
 //!
 //! Core computes what it owns ([`EstimatorHealth`], each sensor's
@@ -47,6 +48,17 @@ pub enum DiagnosticsRequest {
         /// Restart into the bootloader rather than the firmware.
         to_bootloader: bool,
     },
+    /// What the param store loaded at boot and what its last save or erase came to: answered
+    /// with [`DiagnosticsReply::ParamStore`].
+    ParamStore,
+    /// Keep the params' current values across a power cycle: answered at once with
+    /// [`DiagnosticsReply::SaveParams`]; the save itself takes seconds, and
+    /// [`ParamStore`](Self::ParamStore) says when it ends. Refused while armed.
+    SaveParams,
+    /// Forget the kept params, so the next boot flies the firmware's defaults (the params in
+    /// use now are unchanged): answered at once with [`DiagnosticsReply::EraseParams`], the
+    /// erase followed as a save is. Refused while armed.
+    EraseParams,
 }
 
 /// The answer to a [`DiagnosticsRequest`]:
@@ -78,6 +90,13 @@ pub enum DiagnosticsReply {
     RawSensors(RawSensors),
     /// What became of a reboot request.
     Reboot(RebootReply),
+    /// The param store's state; `None` where params aren't kept (a simulator, a hardware in
+    /// the loop build).
+    ParamStore(Option<ParamStoreStatus>),
+    /// What became of a save request.
+    SaveParams(StoreReply),
+    /// What became of an erase request.
+    EraseParams(StoreReply),
 }
 
 /// The sensors' newest readings before calibration: what a calibration fits.
@@ -128,6 +147,118 @@ pub enum RebootReply {
     RefusedArmed,
     /// The flight controller can't restart itself (a simulator).
     Unsupported,
+}
+
+/// What became of a [`DiagnosticsRequest::SaveParams`] or
+/// [`DiagnosticsRequest::EraseParams`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum StoreReply {
+    /// Started: [`ParamStoreStatus::activity`] reads [`StoreActivity::Saving`] or
+    /// [`StoreActivity::Erasing`] from this reply on, until it ends.
+    Started,
+    /// Refused: the motors are armed. The flight controller writes its flash only on the
+    /// ground, as PX4's `ParamAutosave` waits for disarm.
+    RefusedArmed,
+    /// Refused: a save or erase is still running.
+    Busy,
+    /// The flight controller keeps no params (a simulator, a hardware in the loop build).
+    Unsupported,
+}
+
+/// What the param store holds and is doing: the answer to [`DiagnosticsRequest::ParamStore`].
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::{
+///     DiagnosticsReply, ParamStoreStatus, StoreActivity, StoreBoot, StoreSlot,
+/// };
+/// use lapwing_link::{Downlink, MAX_FRAME_LEN, Message};
+///
+/// let status = ParamStoreStatus {
+///     boot: StoreBoot::Loaded {
+///         slot: StoreSlot::B,
+///         sequence: 7,
+///         stored: 3,
+///         applied: 3,
+///         unknown: 0,
+///         rejected: 0,
+///     },
+///     activity: StoreActivity::Saved { sequence: 8, stored: 4 },
+/// };
+/// let reply = Downlink::Diagnostics(DiagnosticsReply::ParamStore(Some(status)));
+/// let mut frame = [0u8; MAX_FRAME_LEN];
+/// let len = reply.encode(&mut frame).unwrap();
+/// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(reply));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParamStoreStatus {
+    /// What the boot found and applied.
+    pub boot: StoreBoot,
+    /// The last save or erase since boot.
+    pub activity: StoreActivity,
+}
+
+/// One of the param store's two flash sectors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StoreSlot {
+    A,
+    B,
+}
+
+/// What the param store found at boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum StoreBoot {
+    /// Both sectors erased: the params are the firmware's defaults.
+    Empty,
+    /// Something in the sectors, but no valid record (corrupt, or another format version): the
+    /// params are the firmware's defaults.
+    Invalid,
+    /// A record loaded from `slot` with `sequence`: of its `stored` params, `applied` were set,
+    /// `unknown` name no param of this firmware, and `rejected` were refused by validation
+    /// (those keep their defaults).
+    Loaded {
+        slot: StoreSlot,
+        sequence: u32,
+        stored: u16,
+        applied: u16,
+        unknown: u16,
+        rejected: u16,
+    },
+}
+
+/// The param store's last save or erase since boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum StoreActivity {
+    /// None since boot.
+    Idle,
+    /// A save is running: erasing a sector, then writing the record.
+    Saving,
+    /// A save wrote the record with `sequence`, `stored` params changed from their defaults.
+    Saved { sequence: u32, stored: u16 },
+    /// An erase is running.
+    Erasing,
+    /// An erase cleared both sectors.
+    Erased,
+    /// The last save or erase failed; the record before it, if any, still loads.
+    Failed(StoreFailure),
+}
+
+/// Why a save or erase failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum StoreFailure {
+    /// The changed params don't fit one record.
+    TooLarge,
+    /// The flash refused an erase.
+    Erase,
+    /// The flash refused a write.
+    Program,
+    /// The record read back doesn't match what was written.
+    Verify,
 }
 
 /// Longest [`HealthReport::firmware_version`] in bytes.
