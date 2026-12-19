@@ -6,11 +6,10 @@
 //! unless it armed in the meantime. Only the link (`link-native`) makes requests. Each restart
 //! first takes the board off the USB bus, so the host sees it unplug cleanly.
 //!
-//! A restart into DFU leaves a mark in an RTC backup register, which a reset keeps, then
-//! resets. The next boot
-//! sees the mark first thing in `init`, before any clock or peripheral setup, so the chip is as
-//! it comes out of reset, the state the ROM bootloader expects. It clears the mark, arms the
-//! independent watchdog, and jumps to the bootloader.
+//! A restart into DFU leaves a mark in an RTC backup register ([`backup`]), which a reset keeps,
+//! then resets. The next boot sees the mark first thing in `init`, before any clock or peripheral
+//! setup, so the chip is as it comes out of reset, the state the ROM bootloader expects. It
+//! clears the mark, arms the independent watchdog, and jumps to the bootloader.
 //!
 //! The watchdog brings the board back. The ROM's DFU leave (`dfu-util :leave`) never runs the
 //! firmware on this board, and the ROM doesn't feed the watchdog while DFU idles, but each
@@ -26,6 +25,8 @@ use cortex_m::peripheral::{NVIC, SCB, SYST};
 use embassy_stm32::pac;
 use embassy_stm32::pac::iwdg::vals::{Key, Pr};
 
+use crate::backup;
+
 /// Where the H743's ROM bootloader's vector table starts (AN2606, STM32H74xxx/75xxx system
 /// memory): its initial stack pointer, then its reset handler.
 const ROM_BOOTLOADER: u32 = 0x1FF0_9800;
@@ -33,10 +34,6 @@ const ROM_BOOTLOADER: u32 = 0x1FF0_9800;
 /// The mark: no value a power-on leaves in the register (zero, or what a battery-backed
 /// register held, which a boot clears) passes for it.
 const DFU_MARK: u32 = 0xDF00_B007;
-/// The RTC backup register holding the mark. Backup registers survive a system reset and, unlike
-/// RAM, carry no ECC: a never-written ECC word read at power-on can raise an uncorrectable-error
-/// fault (AN5342), which a register can't.
-const MARK_REGISTER: usize = 0;
 
 /// The watchdog's longest timeout: the 32 kHz LSI / 256 counting down from 4095, about 33 s
 /// (35–36 s measured on the bench board). Each sector write must fit in it: 23–24 s for a full
@@ -85,7 +82,7 @@ pub fn restart_if_due(armed: bool) {
 #[cfg(feature = "link-native")]
 fn restart(to_bootloader: bool) -> ! {
     if to_bootloader {
-        write_mark(DFU_MARK);
+        backup::write(backup::DFU_MARK, DFU_MARK);
     }
     detach_usb();
     SCB::sys_reset()
@@ -109,13 +106,12 @@ fn detach_usb() {
 /// in `init`, before clocks or peripherals are set up: the bootloader expects the chip as reset
 /// leaves it, and RTIC's `init` runs with interrupts masked, so none fires on the way.
 pub fn enter_bootloader_if_requested(syst: &mut SYST, nvic: &mut NVIC, scb: &mut SCB) {
-    let requested = read_mark() == DFU_MARK;
+    let requested = backup::read(backup::DFU_MARK) == DFU_MARK;
     if requested {
         // Cleared first: the next reset, the watchdog's after flashing, must boot the firmware.
-        write_mark(0);
+        backup::write(backup::DFU_MARK, 0);
     }
-    // Back as reset left it, for the bootloader or `embassy_stm32::init`.
-    pac::RCC.apb4enr().modify(|w| w.set_rtcapben(false));
+    backup::release();
     if !requested {
         return;
     }
@@ -156,19 +152,4 @@ fn arm_watchdog() {
     // The new prescaler and reload cross into the LSI's clock domain before they count.
     while iwdg.sr().read().pvu() || iwdg.sr().read().rvu() {}
     iwdg.kr().write(|w| w.set_key(Key::RESET));
-}
-
-/// Reads the mark, leaving the RTC's bus clock on.
-fn read_mark() -> u32 {
-    pac::RCC.apb4enr().modify(|w| w.set_rtcapben(true));
-    pac::RTC.bkpr(MARK_REGISTER).read().bkp()
-}
-
-/// Writes the mark, leaving the RTC's bus clock on and the backup domain writable.
-fn write_mark(mark: u32) {
-    pac::RCC.apb4enr().modify(|w| w.set_rtcapben(true));
-    // Backup registers ignore writes until the backup domain is unlocked.
-    pac::PWR.cr1().modify(|w| w.set_dbp(true));
-    pac::RTC.bkpr(MARK_REGISTER).write(|w| w.set_bkp(mark));
-    pac::PWR.cr1().modify(|w| w.set_dbp(false));
 }
