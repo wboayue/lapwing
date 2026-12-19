@@ -91,7 +91,8 @@ impl Gnss {
                     STATS.start_failed();
                     Mono::delay(RETRY_MS.millis()).await;
                 }
-                Stopped::ReadsFailed => STATS.restarted(),
+                // A restart: a read that came many periods late.
+                Stopped::ReadsFailed => STATS.slipped(),
             }
         }
     }

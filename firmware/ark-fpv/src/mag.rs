@@ -110,7 +110,8 @@ impl Mag {
                     STATS.start_failed();
                     Mono::delay(RETRY_MS.millis()).await;
                 }
-                Stopped::ReadsFailed => STATS.restarted(),
+                // A restart: a read that came many periods late.
+                Stopped::ReadsFailed => STATS.slipped(),
             }
             i2c_recovery::clear_bus(self.pins.scl.reborrow(), self.pins.sda.reborrow());
         }
