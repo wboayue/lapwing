@@ -142,8 +142,9 @@ impl TaskStats {
         self.errors.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Counts a restart of the bus and the chip after reads failed in a row, as a slip.
-    pub fn restarted(&self) {
+    /// Counts a slip: a run that started a period or more late. A sensor task counts each
+    /// restart of its bus and chip after reads failed in a row as one.
+    pub fn slipped(&self) {
         self.slips.fetch_add(1, Ordering::Relaxed);
     }
 

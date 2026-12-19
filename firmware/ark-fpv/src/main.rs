@@ -618,7 +618,7 @@ mod app {
             // A wake a period or more past its deadline is a slip, as `TaskHealth::slips` counts.
             let late_ms = sensors::now_ms().wrapping_sub(next.duration_since_epoch().as_millis());
             if late_ms >= HEARTBEAT_PERIOD_MS {
-                HEARTBEAT_STATS.restarted();
+                HEARTBEAT_STATS.slipped();
             }
             seconds = seconds.saturating_add(1);
             if seconds == crash::SETTLE_S {
