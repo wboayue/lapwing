@@ -117,7 +117,6 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             sink_limit_mps: 0.0,
             sink_gain: 0.0,
             max_boost_thrust: 1.0,
-            righting_thrust: 0.12,
         },
         wind: WindConfig::default(),
     };

@@ -74,6 +74,9 @@ pub struct Recovery {
     pub lost_m: f32,
     /// Seconds after the handover until the tilt stays within [`LEVEL_DEG`].
     pub level_s: f32,
+    /// Fastest the vehicle tilted (roll and pitch rates together) after the handover while
+    /// within 90° of level, the upright half where the hold turns it back, in °/s.
+    pub upright_rate_degps: f32,
 }
 
 /// Tilt from level (the body's z axis from the vertical), in degrees.
@@ -106,16 +109,23 @@ pub fn roll_then_hold(plant: &Plant, rate_degps: f32, stream_s: f32) -> Recovery
     let handover_tilt_deg = tilt_deg(flight_loop.state());
     let mut lowest_m = start_m;
     let mut level_s = 0.0;
+    let mut upright_rate_degps = 0.0_f32;
     super::fly(&mut flight_loop, RECOVERY_S, |flight_loop, t_s| {
         let state = flight_loop.state();
         lowest_m = lowest_m.min(state.position_m.z);
-        if tilt_deg(state) > LEVEL_DEG {
+        let tilt_deg = tilt_deg(state);
+        if tilt_deg > LEVEL_DEG {
             level_s = t_s + TICK.as_secs_f32();
+        }
+        if tilt_deg < 90.0 {
+            let tilt_rate_degps = state.angular_velocity_radps.xy().norm().to_degrees();
+            upright_rate_degps = upright_rate_degps.max(tilt_rate_degps);
         }
     });
     Recovery {
         handover_tilt_deg,
         lost_m: start_m - lowest_m,
         level_s,
+        upright_rate_degps,
     }
 }

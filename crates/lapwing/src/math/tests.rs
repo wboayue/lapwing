@@ -375,45 +375,33 @@ fn tilt_boost_compensates_tilt_and_cuts_out_inverted() {
     }
 }
 
-/// `tilt_cosine` is `cos(roll) · cos(pitch)` whatever the heading, NaN for a non-finite
-/// attitude; `past_boost_fade` is true only under a cosine of 0.1 (about 84°), through upside
-/// down, and false for a non-finite attitude.
+/// `tilt_cosine` is `cos(roll) · cos(pitch)` whatever the heading, and NaN for a non-finite
+/// attitude.
 #[test]
-fn tilt_cosine_and_the_boost_fade() {
+fn tilt_cosine_is_the_body_z_axis_from_vertical() {
     let euler = |roll: f32, pitch: f32, yaw: f32| {
         UnitQuaternion::from_euler_angles(roll.to_radians(), pitch.to_radians(), yaw.to_radians())
     };
     let cos = |deg: f32| deg.to_radians().cos();
-    // (attitude, expected cosine, past the fade)
+    // (attitude, expected cosine)
     let cases = [
-        (euler(0.0, 0.0, 0.0), 1.0, false),
-        (euler(60.0, 0.0, 2.0), 0.5, false),
-        (euler(0.0, -60.0, -1.0), 0.5, false),
-        (euler(40.0, 40.0, 0.0), cos(40.0) * cos(40.0), false),
-        (euler(83.0, 0.0, 0.0), cos(83.0), false),
-        (euler(-87.0, 0.0, 1.0), cos(87.0), true),
-        (euler(0.0, 87.0, 0.0), cos(87.0), true),
-        (euler(90.0, 0.0, 0.0), 0.0, true),
-        (euler(120.0, 0.0, 3.0), -0.5, true),
-        (euler(180.0, 0.0, 0.0), -1.0, true),
+        (euler(0.0, 0.0, 0.0), 1.0),
+        (euler(60.0, 0.0, 2.0), 0.5),
+        (euler(0.0, -60.0, -1.0), 0.5),
+        (euler(40.0, 40.0, 0.0), cos(40.0) * cos(40.0)),
+        (euler(-87.0, 0.0, 1.0), cos(87.0)),
+        (euler(90.0, 0.0, 0.0), 0.0),
+        (euler(120.0, 0.0, 3.0), -0.5),
+        (euler(180.0, 0.0, 0.0), -1.0),
     ];
-    for (attitude, cosine, past) in cases {
+    for (attitude, cosine) in cases {
         assert_relative_eq!(tilt_cosine(&attitude), cosine, epsilon = 1e-5);
-        assert_eq!(past_boost_fade(&attitude), past, "{attitude:?}");
     }
     let quaternion =
         |w, x, y| UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(w, x, y, 0.0));
     let (nan, inf) = (f32::NAN, f32::INFINITY);
-    let non_finite = [
-        quaternion(nan, 0.0, 0.0),
-        quaternion(0.0, nan, 0.0),
-        quaternion(0.0, 0.0, inf),
-        quaternion(0.0, -inf, 0.0),
-    ];
-    for attitude in non_finite {
-        assert!(!past_boost_fade(&attitude), "{attitude:?}");
-    }
     assert!(tilt_cosine(&quaternion(0.0, nan, 0.0)).is_nan());
+    assert!(!tilt_cosine(&quaternion(0.0, 0.0, inf)).is_finite());
 }
 
 /// `nose_up_cosine` is the sine of the pitch, whatever the roll and heading, and stays defined

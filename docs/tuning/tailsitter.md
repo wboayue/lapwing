@@ -187,7 +187,6 @@ The axes are the hover view's:
 | `GUID_SINK_LIM` | `hover.thrust.sink_limit_mps` | 1.0 m/s |
 | `GUID_SINK_GAIN` | `hover.thrust.sink_gain` | 0.15 per m/s |
 | `GUID_BOOST_MAX` | `hover.thrust.max_boost_thrust` | 0.9 |
-| `GUID_THR_RIGHT` | `hover.thrust.righting_thrust` | 0.12 (default) |
 
 - **Floor:** keeps prop wash over the elevons. 0.65 gives 60% of hover thrust force, since
   force goes as thrust²; a throttle at idle still passes through. Keep it below
@@ -200,9 +199,6 @@ The axes are the hover view's:
   (`GUID_ALT_LEASH`), so a hover handed over still climbing doesn't sink past it.
 - **Boost ceiling:** caps the tilt boost, so the motors keep headroom for differential thrust.
   At full boost the motor pair saturates, and a roll can only be pushed one way.
-- **Righting thrust:** the least thrust past about 84° of view tilt, where the tilt boost
-  fades. The floor above holds more wherever it applies; descend flies no floor, so there the
-  righting thrust is what holds (except on a thrust cut).
 - **Symptoms:**
   - The nose drops in a piloted descent: raise the floor or tighten the sink guard. In a
     waypoint descent, lower the descent rate first (step 5).

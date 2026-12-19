@@ -68,7 +68,6 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_DSC_SPD", descend.speed_mps),
         param!("GUID_DSC_ACC_MAX", descend.max_accel_mps2),
         param!("GUID_DSC_BOOST", descend.max_tilt_boost),
-        param!("GUID_THR_RIGHT", thrust.righting_thrust),
     ];
 }
 
@@ -440,13 +439,6 @@ mod metadata {
                     "Most a descend raises its thrust for tilt, as a multiplier",
                 )
                 .at_least(1.0),
-            LIMITS
-                .param(
-                    "GUID_THR_RIGHT",
-                    "Least thrust tilted past 84 deg, to right the vehicle (0: none)",
-                )
-                .at_least(0.0)
-                .below(1.0),
         ];
     }
 }

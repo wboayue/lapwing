@@ -34,30 +34,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AutotuneHold` forward them, and `FlightLoop` serves them after its guidance's and
   stabilizer's.
 - `testing::ConstantCommander` is a `LinkedCommander`, always fresh (#779).
-- Righting an overturned copter (#892): `ThrustLimits::righting_thrust` (`GUID_THR_RIGHT`,
-  `DEFAULT_RIGHTING_THRUST`), `AttitudeControllerConfig::righting_rate_radps` and
+- Righting an overturned copter (#892): `AttitudeControllerConfig::righting_rate_radps` and
   `righting_error_rad` (`STAB_ATT_RRATE`, `STAB_ATT_RERR`, `DEFAULT_RIGHTING_RATE_RADPS`,
   `DEFAULT_RIGHTING_ERROR_RAD`), and `AttitudeControllerConfig::rate_limits_radps`, the rate
   cap in force for an error and a tilt.
 
 ### Changed
 
-- **Breaking (behavior):** copter guidance holds the thrust at least at
-  `ThrustLimits::righting_thrust` (0.12, PX4's `MPC_THR_MIN`) while the vehicle is tilted past
-  where the tilt boost fades (about 84°, through upside down), in altitude-hold, waypoint, land,
-  attitude (above idle), and descend flight, where it used to fade to none and leave the mixer
-  no motor spread to turn with. A hold taking over a flip on the sim's quad loses at most
-  19.9 m and levels within 3.28 s, against 30.2 m and 3.63 s (#892). A descend's thrust cut
-  (the touchdown detector's) still cuts to none. Set it to 0 for the old
-  behavior.
 - **Breaking (behavior):** the copter attitude loop caps roll and pitch rates at
   `righting_rate_radps` (220°/s, PX4's `MC_ROLLRATE_MAX`) instead of `max_rate_radps` while the
   tilt error and the measured tilt are both past `righting_error_rad` (60°), so an overturned
   vehicle turns back faster; an everyday cap above it is kept. A stick reversal (a large error
-  between two tilts short of 60°) keeps the everyday cap (#892). Set `righting_rate_radps` to 0 for the old behavior.
-- **Breaking:** `ThrustLimits` and `AttitudeControllerConfig` have new fields
-  (`righting_thrust`; `righting_rate_radps`, `righting_error_rad`): struct literals add them or
-  `..Default::default()` (#892).
+  between two tilts short of 60°) keeps the everyday cap. On the sim, a hold taking over
+  `quad_x` upside down levels in 1.2–2.6 s instead of 2.1–3.1 s; the QuadCopterX, which its
+  fall turns upright, gains little (#892). Set `righting_rate_radps` to 0 for the old
+  behavior.
+- **Breaking:** `AttitudeControllerConfig` has new fields (`righting_rate_radps`,
+  `righting_error_rad`): struct literals add them or `..Default::default()` (#892).
 - **Breaking:** `WaypointCommand` has a new public field, `next_position_m`: struct literals
   add it (`None` keeps the old meaning) (#658).
 - **Breaking (behavior):** plane guidance turns onto the next leg within the turn distance of

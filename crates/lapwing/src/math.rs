@@ -2,7 +2,7 @@
 //! [`saturate_unit`], [`saturate_symmetric`], [`saturate_throttle`], [`desaturate`],
 //! [`cap_magnitude`], [`clamp_symmetric`] and its per-component [`clamp_symmetric_each`],
 //! [`limit_or_zero`], [`all_finite`], [`neu_to_ned`], [`assert_dt`], [`tilt_cosine`],
-//! [`tilt_boost`], [`past_boost_fade`], [`guard_sink`],
+//! [`tilt_boost`], [`guard_sink`],
 //! [`shaped_closing_speed`], [`twist_angle_rad`], and
 //! [`wrap_angle`], [`euler_angles`], and [`SplitMix64`] (public at the crate root).
 //!
@@ -221,15 +221,6 @@ const INVERTED_FADE_COSINE: f32 = 0.1;
 pub(crate) fn tilt_cosine(attitude: &UnitQuaternion<f32>) -> f32 {
     let (x, y) = (attitude.i, attitude.j);
     1.0 - 2.0 * (x * x + y * y)
-}
-
-/// Whether `attitude` is tilted past where [`tilt_boost`] starts fading (about 84°, through
-/// upside down): there the boost gives the altitude loop's thrust less vertical lift, down to
-/// none. False for a non-finite attitude.
-pub(crate) fn past_boost_fade(attitude: &UnitQuaternion<f32>) -> bool {
-    let cosine = tilt_cosine(attitude);
-    // An infinite component gives −∞, which would read as overturned.
-    cosine.is_finite() && cosine < INVERTED_FADE_COSINE
 }
 
 /// Thrust multiplier that keeps a level thrust's vertical component while tilted:

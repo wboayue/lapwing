@@ -57,8 +57,7 @@ D on the measured value doesn't ([D on measurement](https://github.com/wboayue/l
   overturned vehicle).
 - **Altitude:** acceleration `a = P·e + I·∫e + D·(target climb rate − climb rate)`, thrust
   `hover_thrust · (g + a) / g`, boosted for tilt. A target climb rate therefore also feeds
-  forward through D. Past about 84° of tilt the boost fades to none, and `CopterGuidance`
-  holds the thrust at least at `ThrustLimits::righting_thrust`.
+  forward through D.
 - **Lateral:** the position term is `P·e`, or, with `brake_mps2` or `max_accel_mps2` set, a
   braking curve: `P·e` near the target and farther out the speed the vehicle can still stop
   from in the distance left (`LateralControllerConfig::brake_mps2`). The velocity target is

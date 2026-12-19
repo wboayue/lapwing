@@ -53,9 +53,10 @@ pub struct AttitudeControllerConfig {
 }
 
 /// Default [`AttitudeControllerConfig::righting_rate_radps`]: 220°/s, PX4's `MC_ROLLRATE_MAX`
-/// and `MC_PITCHRATE_MAX` defaults. With the guidance's righting thrust, it cut the worst
-/// height `lapwing-sim`'s `quad_x` lost to a hold taking over a flip on the link from 28.5 m
-/// (the thrust alone) to 19.9 m (#892).
+/// and `MC_PITCHRATE_MAX` defaults. A hold taking over `lapwing-sim`'s `quad_x` upside down
+/// comes level in 1.2–2.6 s at it, against 2.1–3.1 s at the 115°/s everyday cap. The
+/// QuadCopterX, which its own fall turns upright, gains little: its worst cases read the same
+/// within 0.12 m and 0.01 s (#892).
 pub const DEFAULT_RIGHTING_RATE_RADPS: f32 = 220.0_f32.to_radians();
 
 /// Default [`AttitudeControllerConfig::righting_error_rad`]: 60°, past any tilt an airframe

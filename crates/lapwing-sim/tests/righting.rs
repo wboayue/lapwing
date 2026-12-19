@@ -1,6 +1,7 @@
-//! Righting stays out of everyday flight: a full stick reversal in attitude flight, a large
-//! tilt error between two tilts short of the righting angle, flies at the attitude loop's
-//! everyday rate cap, not its righting rate (#892).
+//! The attitude loop's righting rate: a hold that takes over an upside-down vehicle turns it
+//! back faster than the everyday rate cap, and a full stick reversal in attitude flight, a
+//! large tilt error between two tilts short of the righting angle, flies at the everyday cap
+//! (#892).
 
 mod common;
 
@@ -9,6 +10,34 @@ use lapwing::{AttitudeCommand, Command, Commander, ControlInput, VehicleState};
 use lapwing_sim::airframes;
 
 use common::Plant;
+use common::roll::roll_then_hold;
+
+/// Roll rate that leaves `quad_x` upside down when its stream stops, in °/s: the hold takes over
+/// at 105–173° for streams of 0.5–1.0 s.
+const ROLL_DEGPS: f32 = 170.0;
+
+/// Fastest a hold may turn an upside-down `quad_x` back no faster than, in °/s: halfway between
+/// its everyday cap (115°/s) and the righting rate (220°/s), so the rate loop's overshoot past
+/// either doesn't decide it. Measured 195–207°/s, and 114–125°/s with the righting rate at 0.
+const RIGHTING_MIN_DEGPS: f32 = 167.5;
+
+/// A hold taking over `quad_x` upside down turns it back past the everyday rate cap, at the
+/// righting rate: the tilt and its error are both past the righting angle. On `quad_x`, whose
+/// drag acts through its center of mass, the attitude loop alone turns it upright; there it
+/// comes level in 1.2–2.6 s and loses 17–21 m, against 2.1–3.1 s and 23–25 m at the everyday
+/// cap.
+#[test]
+fn a_hold_turns_an_upside_down_vehicle_back_at_the_righting_rate() {
+    let plant = Plant::clean(airframes::quad_x());
+    for tenths in 5..=10 {
+        let stream_s = tenths as f32 * 0.1;
+        let recovery = roll_then_hold(&plant, ROLL_DEGPS, stream_s);
+        check!(
+            recovery.upright_rate_degps > RIGHTING_MIN_DEGPS,
+            "{stream_s:.1} s: {recovery:?}"
+        );
+    }
+}
 
 /// Seconds hovering at the waypoint before the sticks.
 const SETTLE_S: f32 = 20.0;

@@ -136,14 +136,9 @@ Code comments and docs link here instead of redefining a term.
   props, whose thrust goes as the command squared, so thrust is linear in the setpoint and the
   altitude loop answers as hard at any throttle.
 - **Tilt cap:** the most a copter may lean to chase a position, leaving thrust to hold altitude.
-- **Tilt boost:** copter thrust raised by `1 / cos(tilt)` so a tilted vehicle keeps the
-  vertical lift it had level (at most 2×, past 60°), faded to none past about 84° so thrust
-  never pushes an overturned vehicle at the ground (`math::tilt_boost`).
-- **Righting:** turning an overturned copter (tilted past the tilt boost's fade, or with both
-  its tilt error and tilt past `righting_error_rad`) back upright. Guidance holds a least thrust, the righting
-  thrust (`ThrustLimits::righting_thrust`), so the mixer has the motors' spread to make moments
-  with, and the attitude loop turns at the righting rate (`righting_rate_radps`), faster than
-  its everyday cap.
+- **Righting:** turning an overturned copter back upright. While both its tilt error and its
+  tilt are past `righting_error_rad`, the attitude loop turns at the righting rate
+  (`righting_rate_radps`), faster than its everyday cap.
 - **Slew / slew rate:** a limit on how fast a value may change per second, so a step request
   becomes a ramp.
 - **Leash:** a limit on how far a moving target may run ahead of the vehicle.

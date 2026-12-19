@@ -80,7 +80,6 @@
 //! | `GUID_SINK_LIM` | `thrust.sink_limit_mps` |
 //! | `GUID_SINK_GAIN` | `thrust.sink_gain` |
 //! | `GUID_BOOST_MAX` | `thrust.max_boost_thrust` |
-//! | `GUID_THR_RIGHT` | `thrust.righting_thrust` |
 //! | `GUID_STICK_X`, `_Y` | `max_stick_angles_rad` |
 //! | `GUID_STICK_YAW` | `stick_yaw_rate_radps` |
 //! | `GUID_THR_IDLE` | `idle_throttle` |

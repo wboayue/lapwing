@@ -16,7 +16,4 @@ exclude_re = [
     # The hairpin guard differs only when the legs' unit sum has a squared length of exactly
     # 1e-6, a turn no f32 directions land on.
     'horizon\.rs:.*replace < with <= in outgoing_leg',
-    # The tilt cosine `1 − 2(x² + y²)` is a multiple of 2⁻²⁴ near 0.1 (Sterbenz: the
-    # subtraction is exact), and 0.1f32 isn't one, so it never equals the fade cosine.
-    'math\.rs:.*replace < with <= in past_boost_fade',
 ]

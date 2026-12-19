@@ -134,9 +134,7 @@ impl CopterGuidance {
 
     /// Flies a descend: level, the heading held, and the thrust from the climb-rate loop held
     /// within `max_accel_mps2` of hover ([`DescendConfig`]), or that far below it for a
-    /// `cut_thrust`, raised for tilt up to `max_tilt_boost`, and held at the
-    /// [`righting_thrust`](super::ThrustLimits::righting_thrust) past the boost's fade unless
-    /// cutting thrust.
+    /// `cut_thrust`, raised for tilt up to `max_tilt_boost`.
     pub(super) fn descend(
         &mut self,
         dt: f32,
@@ -170,19 +168,12 @@ impl CopterGuidance {
             .hover_thrust
             .unwrap_or(self.config.altitude.hover_thrust);
         let boost = tilt_boost(&estimated_state.attitude).min(config.max_tilt_boost);
-        let thrust = (hover_thrust * (GRAVITY + accel_mps2) / GRAVITY * boost).clamp(0.0, 1.0);
-        // A thrust cut tells the ground apart from a sink (the touchdown detector's): a vehicle
-        // tipped over on the ground gets none, not the righting thrust.
-        let thrust = if command.cut_thrust {
-            thrust
-        } else {
-            self.righting(thrust, &estimated_state.attitude)
-        };
+        let thrust = hover_thrust * (GRAVITY + accel_mps2) / GRAVITY * boost;
         AttitudeSetpoint {
             roll_rad: 0.0,
             pitch_rad: 0.0,
             heading_rad: self.heading,
-            thrust,
+            thrust: thrust.clamp(0.0, 1.0),
             transition: false,
             idle: false,
         }

@@ -55,3 +55,45 @@ fn hold_recovers_from_a_roll_as_realflight_does() {
         );
     }
 }
+
+/// Most height a hold may lose righting the QuadCopterX from upside down, in m: RealFlight's
+/// worst among the screened runs on main handed over past 110° (m170b, 11.6 m), plus the 1.0 m
+/// [`hold_recovers_from_a_roll_as_realflight_does`] holds the sim to RealFlight within
+/// (`docs/findings/quadcopterx-fall-rights.md`, #892's run table). Measured 11.6 m (170°/s, a
+/// 1.0 s stream, handed over at 171°).
+const UPSIDE_DOWN_MAX_LOST_M: f32 = 12.6;
+
+/// Longest a hold may take to bring the QuadCopterX level from upside down, in s: RealFlight's
+/// slowest among the same runs (m170a, 1.60 s), plus the 0.75 s the sim is held to it within.
+/// Measured 1.92 s (170°/s, a 0.6 s stream, handed over at 117°).
+const UPSIDE_DOWN_MAX_LEVEL_S: f32 = 2.35;
+
+/// Least tilt at the handover for a row to count as upside down, in degrees: past 110° the sim
+/// matches RealFlight's height lost and time to level (the finding's closed-loop table).
+const UPSIDE_DOWN_DEG: f32 = 110.0;
+
+/// A hold taking over the QuadCopterX upside down, at any point of a 170, 360, or 720°/s roll
+/// streamed for up to 1 s, rights it within [`UPSIDE_DOWN_MAX_LOST_M`] and
+/// [`UPSIDE_DOWN_MAX_LEVEL_S`]. The attitude loop's righting rate barely changes these:
+/// without it the worst rows read 11.7 m and 1.93 s, since its fall turns the QuadCopterX
+/// upright faster than either rate cap (#892).
+#[test]
+fn a_hold_rights_the_quadcopter_x_from_upside_down() {
+    let plant = realflight_plant();
+    let mut upside_down = 0;
+    for rate_degps in [170.0, 360.0, 720.0] {
+        for tenths in 1..=10 {
+            let stream_s = tenths as f32 * 0.1;
+            let recovery = roll_then_hold(&plant, rate_degps, stream_s);
+            if recovery.handover_tilt_deg < UPSIDE_DOWN_DEG {
+                continue;
+            }
+            upside_down += 1;
+            let row = format!("{rate_degps}°/s for {stream_s:.1} s: {recovery:?}");
+            check!(recovery.lost_m <= UPSIDE_DOWN_MAX_LOST_M, "{row}");
+            check!(recovery.level_s <= UPSIDE_DOWN_MAX_LEVEL_S, "{row}");
+        }
+    }
+    // 5 rows at 170°/s, 4 at 360°/s, 4 at 720°/s.
+    check!(upside_down == 13);
+}

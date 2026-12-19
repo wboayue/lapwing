@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - QGC's param metadata covers the link failsafe's `FS_` params (#779).
-- QGC's param metadata covers the righting params `GUID_THR_RIGHT`, `STAB_ATT_RRATE`, and
-  `STAB_ATT_RERR` (#892).
+- QGC's param metadata covers the righting params `STAB_ATT_RRATE` and `STAB_ATT_RERR`
+  (#892).
 - `SET_ATTITUDE_TARGET` with the attitude ignored flies its body rates and thrust as
   absolute body rates (`ControlInput::AbsoluteRate`); all three rates must be included
   (#419).
