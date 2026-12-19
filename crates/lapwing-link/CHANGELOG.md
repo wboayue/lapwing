@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each message it relays.
 - `SerialRx::wait` (#243): blocks until a frame is queued or a timeout passes, for a host that
   idles without a busy loop.
+- Crash records kept across a reset (#805): `PanicLocation::to_words` and `from_words`
+  (`PANIC_RECORD_WORDS`), and `FaultRecord` (`FaultFrame`, `FAULT_RECORD_WORDS`), a processor
+  fault's stacked registers and fault status registers, as words a board keeps in memory a
+  reset doesn't clear, each valid by a magic word written last. `ResetFlags` and
+  `ResetCause::from_flags`: the cause from the MCU's reset flags, several set at once.
+- `TaskId::Heartbeat` (#805); `MAX_TASKS` is 7.
 
 ### Changed
 
@@ -28,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   variants (#243), and `Record` carries the estimator's health (`estimator_health`, from
   `TelemetryRecord::estimator_health`), so a flight log or a HIL host reads when the estimate
   was trusted (#883), and a waypoint carries the target after it (`next_position_m`, #658).
+  Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 24 (#805): `CrashReport::fault` carries a processor fault's
+  record, `TaskId::Heartbeat` is a new variant, and a health report holds up to 7 task rows.
   Both ends must be rebuilt.
 
 ## [0.5.0] - 2026-12-15

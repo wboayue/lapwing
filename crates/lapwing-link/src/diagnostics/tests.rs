@@ -55,6 +55,7 @@ fn largest_report() -> HealthReport {
         TaskId::Mag,
         TaskId::Gnss,
         TaskId::Usb,
+        TaskId::Heartbeat,
     ];
     let buses: [BusId; MAX_BUSES] = [
         BusId::Spi(u8::MAX),
@@ -138,7 +139,24 @@ fn largest_crash_report() -> CrashReport {
             line: u32::MAX,
             column: u32::MAX,
         }),
+        fault: Some(largest_fault()),
         reset_cause: ResetCause::Unknown,
+    }
+}
+
+/// A fault record at the top of every range.
+fn largest_fault() -> FaultRecord {
+    FaultRecord {
+        frame: Some(FaultFrame {
+            pc: u32::MAX,
+            lr: u32::MAX,
+            xpsr: u32::MAX,
+        }),
+        sp: u32::MAX,
+        cfsr: u32::MAX,
+        hfsr: u32::MAX,
+        mmfar: u32::MAX,
+        bfar: u32::MAX,
     }
 }
 
@@ -200,6 +218,19 @@ fn every_reply_round_trips() {
         DiagnosticsReply::CrashReport(Some(largest_crash_report())),
         DiagnosticsReply::CrashReport(Some(CrashReport {
             panic: Some(PanicLocation::new("", 0, 0)),
+            fault: None,
+            reset_cause: ResetCause::Software,
+        })),
+        DiagnosticsReply::CrashReport(Some(CrashReport {
+            panic: None,
+            fault: Some(FaultRecord {
+                frame: None,
+                sp: 0,
+                cfsr: 0,
+                hfsr: 0,
+                mmfar: 0,
+                bfar: 0,
+            }),
             reset_cause: ResetCause::Software,
         })),
         DiagnosticsReply::Reboot(RebootReply::Accepted),
@@ -221,6 +252,7 @@ fn every_reply_round_trips() {
     replies.extend(causes.map(|reset_cause| {
         DiagnosticsReply::CrashReport(Some(CrashReport {
             panic: None,
+            fault: None,
             reset_cause,
         }))
     }));
@@ -359,6 +391,280 @@ fn a_panic_location_comes_from_the_panic() {
     check!(location.file.as_str() == here.file());
     check!(location.line == here.line());
     check!(location.column == here.column());
+}
+
+#[test]
+fn a_panic_location_survives_as_words() {
+    // (what, location)
+    let rows = [
+        ("short", PanicLocation::new("src/main.rs", 42, 7)),
+        ("empty", PanicLocation::new("", 0, 0)),
+        (
+            "exactly the limit",
+            PanicLocation::new(&"d".repeat(MAX_PANIC_FILE_LEN), 1, 1),
+        ),
+        (
+            "longer, cut to its end",
+            PanicLocation::new(&format!("{}/src/main.rs", "deep/".repeat(20)), 9, 3),
+        ),
+        (
+            "multibyte across a word boundary",
+            PanicLocation::new("abcé/µ.rs", 5, 6),
+        ),
+        (
+            "line and column at their ends",
+            PanicLocation::new("src/x.rs", u32::MAX, u32::MAX),
+        ),
+    ];
+    for (what, location) in rows {
+        let words = location.to_words();
+        check!(
+            PanicLocation::from_words(&words) == Some(location),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn panic_words_that_hold_no_panic_read_as_none() {
+    let valid = PanicLocation::new("src/main.rs", 42, 7).to_words();
+    let with = |index: usize, value: u32| {
+        let mut words = valid;
+        words[index] = value;
+        words
+    };
+    let mut bad_utf8 = valid;
+    // 0xFF never appears in UTF-8.
+    bad_utf8[4] = 0x0000_00FF;
+    // (what, words)
+    let rows = [
+        ("zeros", [0; PANIC_RECORD_WORDS]),
+        ("all ones", [u32::MAX; PANIC_RECORD_WORDS]),
+        ("the DFU mark's value", with(0, 0xDF00_B007)),
+        ("the fault record's magic", with(0, FAULT_MAGIC)),
+        ("magic absent, body valid", with(0, 0)),
+        (
+            "file one byte too long",
+            with(3, MAX_PANIC_FILE_LEN as u32 + 1),
+        ),
+        ("file length past usize", with(3, u32::MAX)),
+        ("not UTF-8", bad_utf8),
+    ];
+    for (what, words) in rows {
+        check!(PanicLocation::from_words(&words) == None, "{what}");
+    }
+}
+
+#[test]
+fn a_fault_record_survives_as_words() {
+    let stacked = FaultRecord {
+        frame: Some(FaultFrame {
+            pc: 0x0800_1234,
+            lr: 0x0800_1201,
+            xpsr: 0x0100_0000,
+        }),
+        sp: 0x2001_FF00,
+        cfsr: 0x0000_8200,
+        hfsr: 0x4000_0000,
+        mmfar: 0xE000_ED34,
+        bfar: 0xFFFF_FFF0,
+    };
+    let overflowed = FaultRecord {
+        frame: None,
+        sp: 0x1FFF_FFE0,
+        cfsr: 0x0000_1000,
+        hfsr: 0x4000_0000,
+        mmfar: 1,
+        bfar: 2,
+    };
+    // (what, record)
+    let rows = [
+        ("a stacked frame", stacked),
+        ("no frame", overflowed),
+        ("every field at its top", largest_fault()),
+    ];
+    for (what, record) in rows {
+        check!(
+            FaultRecord::from_words(&record.to_words()) == Some(record),
+            "{what}"
+        );
+    }
+}
+
+#[test]
+fn fault_words_that_hold_no_fault_read_as_none() {
+    let valid = largest_fault().to_words();
+    let with = |index: usize, value: u32| {
+        let mut words = valid;
+        words[index] = value;
+        words
+    };
+    // (what, words)
+    let rows = [
+        ("zeros", [0; FAULT_RECORD_WORDS]),
+        ("all ones", [u32::MAX; FAULT_RECORD_WORDS]),
+        ("the DFU mark's value", with(0, 0xDF00_B007)),
+        ("the panic record's magic", with(0, PANIC_MAGIC)),
+        ("magic absent, body valid", with(0, 0)),
+        ("frame flag 2", with(1, 2)),
+        ("frame flag all ones", with(1, u32::MAX)),
+    ];
+    for (what, words) in rows {
+        check!(FaultRecord::from_words(&words) == None, "{what}");
+    }
+}
+
+#[test]
+fn reset_flags_name_one_cause() {
+    let none = ResetFlags::default();
+    // (what, flags, cause)
+    let rows = [
+        ("none", none, ResetCause::Unknown),
+        (
+            "power-on alone",
+            ResetFlags {
+                power_on: true,
+                ..none
+            },
+            ResetCause::PowerOn,
+        ),
+        (
+            "brownout alone",
+            ResetFlags {
+                brownout: true,
+                ..none
+            },
+            ResetCause::Brownout,
+        ),
+        (
+            "pin alone",
+            ResetFlags { pin: true, ..none },
+            ResetCause::Pin,
+        ),
+        (
+            "software alone",
+            ResetFlags {
+                software: true,
+                ..none
+            },
+            ResetCause::Software,
+        ),
+        (
+            "watchdog alone",
+            ResetFlags {
+                watchdog: true,
+                ..none
+            },
+            ResetCause::Watchdog,
+        ),
+        (
+            "window watchdog alone",
+            ResetFlags {
+                window_watchdog: true,
+                ..none
+            },
+            ResetCause::WindowWatchdog,
+        ),
+        (
+            "low power alone",
+            ResetFlags {
+                low_power: true,
+                ..none
+            },
+            ResetCause::LowPower,
+        ),
+        (
+            "power-on, as the chip reports it",
+            ResetFlags {
+                power_on: true,
+                brownout: true,
+                pin: true,
+                ..none
+            },
+            ResetCause::PowerOn,
+        ),
+        (
+            "brownout and pin",
+            ResetFlags {
+                brownout: true,
+                pin: true,
+                ..none
+            },
+            ResetCause::Brownout,
+        ),
+        (
+            "software and pin",
+            ResetFlags {
+                software: true,
+                pin: true,
+                ..none
+            },
+            ResetCause::Software,
+        ),
+        (
+            "watchdog after a software reset into DFU",
+            ResetFlags {
+                watchdog: true,
+                software: true,
+                pin: true,
+                ..none
+            },
+            ResetCause::Watchdog,
+        ),
+        (
+            "window watchdog over software",
+            ResetFlags {
+                window_watchdog: true,
+                software: true,
+                pin: true,
+                ..none
+            },
+            ResetCause::WindowWatchdog,
+        ),
+        (
+            "low power and pin",
+            ResetFlags {
+                low_power: true,
+                pin: true,
+                ..none
+            },
+            ResetCause::LowPower,
+        ),
+        (
+            "software over low power",
+            ResetFlags {
+                software: true,
+                low_power: true,
+                ..none
+            },
+            ResetCause::Software,
+        ),
+        (
+            "watchdog over window watchdog",
+            ResetFlags {
+                watchdog: true,
+                window_watchdog: true,
+                ..none
+            },
+            ResetCause::Watchdog,
+        ),
+        (
+            "every flag",
+            ResetFlags {
+                power_on: true,
+                brownout: true,
+                pin: true,
+                software: true,
+                watchdog: true,
+                window_watchdog: true,
+                low_power: true,
+            },
+            ResetCause::PowerOn,
+        ),
+    ];
+    for (what, flags, cause) in rows {
+        check!(ResetCause::from_flags(flags) == cause, "{what}");
+    }
 }
 
 #[test]
