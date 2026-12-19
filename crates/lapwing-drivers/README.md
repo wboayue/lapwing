@@ -18,6 +18,8 @@ tested on the host against a mock bus. Board crates only wire pins, interrupts, 
 | `MagCalibration` | Hard- and soft-iron correction in the magnetometer's axes |
 | `AxisMap` | A sensor's mounting: which of its axes points forward, right, and down. Refuses a mirror image |
 | `ImuAverage` | Averages every N IMU samples into one, for a loop slower than the IMU |
+| `flash_store` | Two flash records, A and B: a record's 32-byte header (magic, version, sequence, length, CRC-32s) and payload, written header last; the boot picks the newest valid, so a write cut short leaves the record before it |
+| `param_image` | A board's params as a record's payload: those changed from the defaults, by name; applied back through `set_param`, counting names unknown and values refused |
 | `SamplePeriod` | The loop's real period when a sensor's clock paces it, measured against the MCU's and smoothed, for `dt` |
 
 ## Usage
