@@ -22,6 +22,7 @@
 //!
 //! - [`flash_store`]: a record in two flash sectors that a power cut can't lose.
 //! - [`param_image`]: the params changed from their defaults, as a record's payload.
+//! - [`param_store`]: loading, saving, and erasing them over a board's two flash sectors.
 //!
 //! The I2C drivers are async (DMA on the board) and move every byte through one buffer the
 //! caller hands in, so the board can place it where DMA reaches.
@@ -40,6 +41,7 @@ pub mod iim42653;
 pub mod lis2mdl;
 pub mod mag_calibration;
 pub mod param_image;
+pub mod param_store;
 pub mod pressure_altitude;
 pub mod sample_period;
 #[cfg(test)]

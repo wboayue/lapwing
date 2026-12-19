@@ -241,6 +241,39 @@ fn next_write_alternates_sectors_and_counts_up() {
 }
 
 #[test]
+fn record_bytes_reads_a_valid_headers_payload_words_or_the_header_alone() {
+    let header = |sector: &[u8]| -> [u8; WORD_BYTES] { sector[..WORD_BYTES].try_into().unwrap() };
+    let too_long = (MAX_PAYLOAD_BYTES as u32 + 1).to_le_bytes();
+    // (sector, bytes to read)
+    let rows = [
+        (sector(0, &[]), WORD_BYTES),
+        (sector(0, &[1]), 2 * WORD_BYTES),
+        (sector(0, &[1; WORD_BYTES]), 2 * WORD_BYTES),
+        (sector(0, &[1; WORD_BYTES + 1]), 3 * WORD_BYTES),
+        (sector(0, &[1; MAX_PAYLOAD_BYTES]), MAX_RECORD_BYTES),
+        (erased(), WORD_BYTES),
+        (with_header(sector(0, &[1]), |h| h[0] ^= 1), WORD_BYTES),
+        (with_header(sector(0, &[1]), |h| h[4] ^= 1), WORD_BYTES),
+        (
+            with_header(sector(0, &[1]), |h| h[12..16].copy_from_slice(&too_long)),
+            WORD_BYTES,
+        ),
+        // The header's own CRC broken.
+        (
+            {
+                let mut s = sector(0, &[1]);
+                s[HEADER_CHECKED_BYTES] ^= 1;
+                s
+            },
+            WORD_BYTES,
+        ),
+    ];
+    for (index, (sector, bytes)) in rows.iter().enumerate() {
+        check!(record_bytes(&header(sector)) == *bytes, "row {index}");
+    }
+}
+
+#[test]
 fn encodes_the_header_then_the_payload_padded_with_erased_bytes() {
     let mut out = [0u8; 3 * WORD_BYTES];
     assert!(let Ok(image) = encode(0x0102_0304, b"abc", &mut out));
