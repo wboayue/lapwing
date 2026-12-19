@@ -140,7 +140,7 @@ pub fn stall_for_bench(
     stats: &crate::sensors::TaskStats,
     interrupt: embassy_stm32::pac::Interrupt,
 ) {
-    if stats.reads() == STALL_AT_READ && stats.restarts() == 0 {
+    if stats.runs() == STALL_AT_READ && stats.slips() == 0 {
         cortex_m::peripheral::NVIC::mask(interrupt);
     }
 }

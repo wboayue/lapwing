@@ -113,12 +113,12 @@ fn health(flight: &Flight, poller: &Poller) -> HealthReport {
 fn sensor_task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHealth {
     TaskHealth {
         task,
-        runs: stats.reads(),
+        runs: stats.runs(),
         target_rate_hz: target_rate_hz as u16,
-        rate_hz: stats.reads_last_second() as f32,
-        max_run_us: stats.max_read_cycles() / CYCLES_PER_US,
+        rate_hz: stats.runs_last_second() as f32,
+        max_run_us: stats.max_run_cycles() / CYCLES_PER_US,
         overruns: 0,
-        slips: stats.restarts(),
+        slips: stats.slips(),
     }
 }
 
@@ -127,7 +127,7 @@ fn sensor_task(task: TaskId, stats: &TaskStats, target_rate_hz: u32) -> TaskHeal
 fn sensor_bus(bus: BusId, stats: &TaskStats) -> BusHealth {
     BusHealth {
         bus,
-        transactions: stats.reads(),
+        transactions: stats.runs(),
         errors: stats.errors(),
     }
 }
