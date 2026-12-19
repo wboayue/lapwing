@@ -35,5 +35,5 @@ The firmware that shipped (`src/param_store.rs`) was then run through its bench 
 - An ECC double error is a precise bus fault the firmware can mask and catch, so a word torn by a
   power cut makes its sector unreadable instead of faulting every boot.
 - The bench's ECC fault needs a known pattern pair: not every double program fails its ECC.
-- Erases run at x8 after the first program: about 2 s a sector, within DS12110 Rev 11 Table 43's
+- Erases run at x8 after the first program: about 2 s a sector, within DS12110 Rev 11 Table 140's (revision V)
   2 s typical.

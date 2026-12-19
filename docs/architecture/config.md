@@ -111,13 +111,18 @@ split them:
   update's new default reaches every param nobody tuned.
 * **Where:** two 128 KB flash sectors, each holding at most one record: a 32-byte header
   (magic, format version, sequence, length, payload and header CRC-32) and its payload
-  (`lapwing_drivers::flash_store`). A save erases the sector not holding the newest record,
-  writes the payload, then the header, so a power cut anywhere leaves the newest record whole in
-  the other. The boot loads the valid record with the higher sequence. On the ARK FPV they are
-  bank 2's sectors 5 and 6, which it erases while running from bank 1 without stalling the loop
+  (`lapwing_drivers::flash_store`). A save reads both sectors for the newest valid record,
+  erases the other, writes the payload, then the header, and reads the record back, so a power
+  cut anywhere leaves the newest record whole in one sector, and the save after it writes past
+  that record, never over it. The boot loads the valid record with the higher sequence. That
+  logic is `lapwing_drivers::param_store`, host-tested with a power cut at every flash
+  operation; a board supplies only the flash (`RecordFlash`). On the ARK FPV the sectors are
+  bank 2's 5 and 6, which it erases while running from bank 1 without stalling the loop
   ([finding](../findings/ark-fpv-flash-store.md); `firmware/ark-fpv/src/param_store.rs`).
 * **When:** on the companion's request only (`SaveParams`, `EraseParams` over
-  [diagnostics](link.md#diagnostics-over-the-link)), refused while armed. QGC has no save action
+  [diagnostics](link.md#diagnostics-over-the-link)), refused while armed. Where to write comes
+  from the sectors, not from state kept in RAM, so a failed save or erase never leaves the board
+  believing a record is where it isn't. QGC has no save action
   and sends only `PARAM_SET`, so the bridge saves after it once the params go quiet
   ([bridge](link.md#the-bridge)).
 
