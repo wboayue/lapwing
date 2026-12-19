@@ -783,8 +783,9 @@ fn reports_what_the_last_stabilize_clipped() {
 }
 
 /// The angle loop's rate output counts as clipped at the cap in force: `max_rate_radps`
-/// (2 rad/s by default) within the 60° righting error, the 220°/s (3.84 rad/s) righting rate
-/// past it. The roll angle loop is P only, so its output is P × the roll error.
+/// (2 rad/s by default) unless both the error and the tilt are past the 60° righting angle,
+/// then the 220°/s (3.84 rad/s) righting rate; a stick reversal (a 90° error at a 45° tilt)
+/// keeps the everyday cap. The roll angle loop is P only, so its output is P × the roll error.
 #[test]
 fn reports_the_angle_loop_clipped_at_the_cap_in_force() {
     let rolled = |roll_deg: f32| VehicleState {
@@ -795,26 +796,32 @@ fn reports_the_angle_loop_clipped_at_the_cap_in_force() {
         attitude: UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(f32::NAN, 0.0, 0.0, 0.0)),
         ..Default::default()
     };
-    // (state, roll P, roll rate clipped): the output, P × error, in a comment
+    // (state, roll setpoint in degrees, roll P, roll rate clipped): the output, P × error, in
+    // a comment
     let cases = [
-        (rolled(45.0), 2.0, false),  // 1.57 rad/s, under 2
-        (rolled(45.0), 4.0, true),   // 3.14, over 2
-        (rolled(120.0), 1.5, false), // 3.14, under the righting rate
-        (rolled(120.0), 3.0, true),  // 6.28, over it
-        (rolled(-170.0), 3.0, true), // 8.9, over it
-        (nan, 3.0, false),           // no output
+        (rolled(45.0), 0.0_f32, 2.0, false), // 1.57 rad/s, under 2
+        (rolled(45.0), 0.0, 4.0, true),      // 3.14, over 2
+        (rolled(120.0), 0.0, 1.5, false),    // 3.14, under the righting rate
+        (rolled(120.0), 0.0, 3.0, true),     // 6.28, over it
+        (rolled(-170.0), 0.0, 3.0, true),    // 8.9, over it
+        (rolled(-45.0), 45.0, 1.5, true),    // a reversal: 2.36, over 2
+        (nan, 0.0, 3.0, false),              // no output
     ];
-    for (state, p, clipped) in cases {
+    for (state, roll_deg, p, clipped) in cases {
         let mut config = CopterStabilizerConfig::default();
         config.attitude.roll_gains = Gains { p, i: 0.0, d: 0.0 };
         let mut stabilizer = CopterStabilizer::new(config);
         stabilizer.prime(&state);
-        let level = Setpoint::Attitude(AttitudeSetpoint {
+        let setpoint = Setpoint::Attitude(AttitudeSetpoint {
+            roll_rad: roll_deg.to_radians(),
             thrust: 0.5,
             ..Default::default()
         });
-        stabilizer.stabilize(0.004, &level, &state);
-        check!(stabilizer.clipped.rates[0] == clipped, "{state:?}, P {p}");
+        stabilizer.stabilize(0.004, &setpoint, &state);
+        check!(
+            stabilizer.clipped.rates[0] == clipped,
+            "{state:?}, {roll_deg}°, P {p}"
+        );
     }
 }
 
