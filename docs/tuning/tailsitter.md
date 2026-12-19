@@ -166,6 +166,7 @@ The axes are the hover view's:
 | `STAB_ATT_RLL_P`, `STAB_ATT_PIT_P` | `hover.attitude.*_gains.p` | 2.3554, 9 |
 | `STAB_ATT_AMAX_X`, `_Y` (deg) | `hover.attitude.max_angles_rad` | 30°, 30° |
 | `STAB_ATT_RMAX_X`, `_Y` (deg) | `hover.attitude.max_rate_radps` | 2 rad/s (115°/s) |
+| `STAB_ATT_RRATE`, `STAB_ATT_RERR` (deg) | `hover.attitude.righting_rate_radps`, `.righting_error_rad` | 220°/s past 60° (default) |
 | `GUID_STICK_X`, `_Y` (deg) | `hover.max_stick_angles_rad` | 30°, 30° |
 
 - **P:** the autotune's, after the rate loops. 5° steps rise in 546 ms in roll and 164 ms in
@@ -173,6 +174,9 @@ The axes are the hover view's:
   loop is.
 - **Angle cap:** keep it modest. The transition ramps fly past it, so it doesn't limit
   transitions.
+- **Righting rate:** past 60° of view tilt error the angle loop turns at up to 220°/s, to
+  right a hover knocked over. A transition ramp's setpoint moves with the nose, so its error
+  stays well short of it.
 
 ## 4. Hover thrust limits
 
@@ -182,6 +186,7 @@ The axes are the hover view's:
 | `GUID_SINK_LIM` | `hover.thrust.sink_limit_mps` | 1.0 m/s |
 | `GUID_SINK_GAIN` | `hover.thrust.sink_gain` | 0.15 per m/s |
 | `GUID_BOOST_MAX` | `hover.thrust.max_boost_thrust` | 0.9 |
+| `GUID_THR_RIGHT` | `hover.thrust.righting_thrust` | 0.12 (default) |
 
 - **Floor:** keeps prop wash over the elevons. 0.65 gives 60% of hover thrust force, since
   force goes as thrust²; a throttle at idle still passes through. Keep it below
@@ -194,6 +199,8 @@ The axes are the hover view's:
   (`GUID_ALT_LEASH`), so a hover handed over still climbing doesn't sink past it.
 - **Boost ceiling:** caps the tilt boost, so the motors keep headroom for differential thrust.
   At full boost the motor pair saturates, and a roll can only be pushed one way.
+- **Righting thrust:** the least thrust past about 84° of view tilt, where the tilt boost
+  fades. The floor above it holds more, so it never acts on the eXplora.
 - **Symptoms:**
   - The nose drops in a piloted descent: raise the floor or tighten the sink guard. In a
     waypoint descent, lower the descent rate first (step 5).

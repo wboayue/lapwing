@@ -286,7 +286,8 @@ struct HeldIntegrals {
 struct Clipped {
     /// The rate loop's moment hit ±1.
     moments: [bool; 3],
-    /// The attitude or heading loop's rate setpoint hit its `max_rate_radps`.
+    /// The attitude or heading loop's rate setpoint hit its cap (`max_rate_radps`, or the
+    /// attitude loop's righting rate).
     rates: [bool; 3],
 }
 
@@ -521,7 +522,7 @@ impl CopterStabilizer {
             .yaw
             .control_error(&config.yaw, dt, error.z, hold_heading);
         // The controllers clamp their rate outputs; landing on a bound means they clipped.
-        let max_rates = config.attitude.max_rate_radps;
+        let max_rates = config.attitude.rate_limits_radps(error.xy());
         self.clipped.rates = [
             desired_rates.x.abs() >= max_rates.x,
             desired_rates.y.abs() >= max_rates.y,

@@ -54,6 +54,8 @@ fn tables_cover_every_config_field() {
                 max_angles_rad: _,
                 max_integral: _,
                 max_rate_radps: _,
+                righting_rate_radps: _,
+                righting_error_rad: _,
             },
         yaw:
             YawControllerConfig {
@@ -141,6 +143,7 @@ fn tables_cover_every_config_field() {
                 sink_limit_mps: _,
                 sink_gain: _,
                 max_boost_thrust: _,
+                righting_thrust: _,
             },
         wind:
             WindConfig {
@@ -154,8 +157,8 @@ fn tables_cover_every_config_field() {
             },
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
-    check!(names::<CopterStabilizerConfig>().len() == 36);
-    check!(names::<CopterGuidanceConfig>().len() == 63);
+    check!(names::<CopterStabilizerConfig>().len() == 38);
+    check!(names::<CopterGuidanceConfig>().len() == 64);
 }
 
 /// Fails to compile when the plane guidance config gains a field, so its param table gets
@@ -479,7 +482,7 @@ fn flight_loop_indexes_guidance_then_stabilizer() {
     let mut flight_loop = flight_loop();
     let guidance_count = names::<CopterGuidanceConfig>().len();
     check!(flight_loop.param_count() == all_names().len());
-    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_DSC_BOOST"));
+    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_THR_RIGHT"));
     check!(flight_loop.param_name(guidance_count) == Some("STAB_RATE_RLL_P"));
     check!(flight_loop.param_index("STAB_RATE_RLL_P") == Some(guidance_count));
     check!(flight_loop.param_name(all_names().len()) == None);

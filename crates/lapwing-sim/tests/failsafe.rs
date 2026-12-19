@@ -1,7 +1,8 @@
 //! Failsafe handover: a companion flies the vehicle over the link (`FcLink::wire_linked`), goes
 //! silent, and comes back. `FailsafeCommander` hands over to `HoldCommander`, which holds the
 //! vehicle where it was, armed, and back to the link once it's heard again, in the regime the
-//! hold flew. A body-rate stream that stops hands over sooner, so the vehicle stops turning.
+//! hold flew. A body-rate stream that stops hands over sooner, so the vehicle stops turning,
+//! and the hold rights a vehicle it takes over upside down.
 
 mod common;
 
@@ -286,6 +287,17 @@ fn a_vtol_the_hold_brought_to_a_hover_stays_there_when_the_link_returns() {
 /// Roll rate the companion streams, in rad/s: a flip, past `quad_x`'s default full-scale rate.
 const FLIP_RADPS: f32 = 4.0 * core::f32::consts::PI;
 
+/// Where a cut body-rate stream starts, in m: high enough that the worst fall before the hold
+/// rights the vehicle doesn't reach the ground.
+const STREAM_ALTITUDE_M: f32 = 40.0;
+
+/// How long a cut body-rate stream is flown after its last command, in s: past the hold's
+/// slowest righting.
+const AFTER_CUT_S: f32 = 10.0;
+
+/// Tilt within which the vehicle counts as level, in degrees.
+const LEVEL_TILT_DEG: f32 = 10.0;
+
 /// What a cut body-rate stream flew.
 #[derive(Debug, Default)]
 struct RateStream {
@@ -295,19 +307,29 @@ struct RateStream {
     rotation_deg: f32,
     /// Seconds from the last command until the hold flew; `None` if it never did.
     handover_s: Option<f32>,
+    /// Tilt when the hold took over, in degrees.
+    handover_tilt_deg: f32,
+    /// Height lost below where the stream started, in m (lowest point).
+    lost_m: f32,
+    /// Seconds from the handover until the vehicle stayed within [`LEVEL_TILT_DEG`]; `None`
+    /// if it never did by the end.
+    level_s: Option<f32>,
 }
 
-/// What one tick left: who flew, the roll rate in rad/s, and the thrust setpoint.
+/// What one tick left: who flew, the roll rate in rad/s, the thrust setpoint, the altitude in
+/// m, and the tilt from level in degrees.
 struct Ticked {
     failsafe: Option<FailsafeState>,
     roll_radps: f32,
     thrust: f32,
+    altitude_m: f32,
+    tilt_deg: f32,
 }
 
-/// `quad_x` (full-scale rates raised to [`FLIP_RADPS`]) hovering on the link at 40 m, then
-/// rolling at [`FLIP_RADPS`] on an `AbsoluteRate` stream sent every `period_s` for
-/// `stream_s`; then commands stop while heartbeats go on.
-fn cut_rate_stream(period_s: f32, stream_s: f32) -> RateStream {
+/// `quad_x` (full-scale rates raised to [`FLIP_RADPS`]) hovering on the link at
+/// [`STREAM_ALTITUDE_M`], then rolling at `roll_radps` on an `AbsoluteRate` stream sent every
+/// `period_s` for `stream_s`; then commands stop while heartbeats go on, for [`AFTER_CUT_S`].
+fn cut_rate_stream(roll_radps: f32, period_s: f32, stream_s: f32) -> RateStream {
     let loopback = Loopback::<DEPTH>::new();
     let (mut companion, fc_end) = loopback.split();
     let (rx, tx) = fc_end.into_halves();
@@ -339,10 +361,15 @@ fn cut_rate_stream(period_s: f32, stream_s: f32) -> RateStream {
         poller.poll(&mut flight_loop).expect("loopback receives");
         flight_loop.step(TICK);
         tick += 1;
+        let state = flight_loop.state();
+        // The body's z (thrust) axis seen in NED: its z is the tilt's cosine.
+        let tilt_cosine = (state.attitude * Vec3::z()).z;
         Ticked {
             failsafe: flight_loop.commander().failsafe(),
-            roll_radps: flight_loop.state().angular_velocity_radps.x,
+            roll_radps: state.angular_velocity_radps.x,
             thrust: flight_loop.setpoint().thrust(),
+            altitude_m: state.position_m.z,
+            tilt_deg: tilt_cosine.clamp(-1.0, 1.0).acos().to_degrees(),
         }
     };
 
@@ -351,7 +378,7 @@ fn cut_rate_stream(period_s: f32, stream_s: f32) -> RateStream {
         step(None);
     }
     let climb = ControlInput::Waypoint(WaypointCommand {
-        altitude_m: 40.0,
+        altitude_m: STREAM_ALTITUDE_M,
         ..Default::default()
     });
     step(Some(Control::Arm(true)));
@@ -360,32 +387,52 @@ fn cut_rate_stream(period_s: f32, stream_s: f32) -> RateStream {
         settled = step(None);
     }
     assert!(settled.failsafe == Some(FailsafeState::Primary));
+    let start_m = settled.altitude_m;
     let roll = Command::new(
         true,
         ControlInput::AbsoluteRate(AbsoluteRateCommand {
-            roll_radps: FLIP_RADPS,
+            roll_radps,
             thrust: settled.thrust,
             ..Default::default()
         }),
     );
 
     let mut flown = RateStream::default();
+    let mut lowest_m = start_m;
     let period_ticks = common::ticks(period_s);
     let stream_ticks = common::ticks(stream_s);
     for i in 0..stream_ticks {
         let control = (i % period_ticks == 0).then_some(Control::Command(roll));
-        flown.fell_back_while_streaming |= step(control).failsafe != Some(FailsafeState::Primary);
+        let ticked = step(control);
+        flown.fell_back_while_streaming |= ticked.failsafe != Some(FailsafeState::Primary);
+        lowest_m = lowest_m.min(ticked.altitude_m);
     }
     // The last command went out on the last period's first tick.
     let since_last_s = common::seconds((stream_ticks - 1) % period_ticks);
-    for i in 1..=common::ticks(2.0) {
+    // The last tick tilted past level, in s after the cut.
+    let mut last_tilted_s = None;
+    for i in 1..=common::ticks(AFTER_CUT_S) {
         let ticked = step(None);
+        lowest_m = lowest_m.min(ticked.altitude_m);
+        if ticked.tilt_deg > LEVEL_TILT_DEG {
+            last_tilted_s = Some(common::seconds(i));
+        }
         if ticked.failsafe == Some(FailsafeState::Primary) {
             flown.rotation_deg += ticked.roll_radps.abs().to_degrees() * TICK.as_secs_f32();
         } else if flown.handover_s.is_none() {
             flown.handover_s = Some(since_last_s + common::seconds(i));
+            flown.handover_tilt_deg = ticked.tilt_deg;
         }
     }
+    flown.lost_m = start_m - lowest_m;
+    let handover_after_cut_s = flown.handover_s.map(|s| s - since_last_s);
+    flown.level_s = match (handover_after_cut_s, last_tilted_s) {
+        // Still tilted on the last tick: never level.
+        (_, Some(tilted_s)) if tilted_s >= AFTER_CUT_S - TICK.as_secs_f32() / 2.0 => None,
+        (Some(handover_s), Some(tilted_s)) => Some((tilted_s - handover_s).max(0.0)),
+        (Some(_), None) => Some(0.0),
+        (None, _) => None,
+    };
     flown
 }
 
@@ -399,7 +446,7 @@ const CUT_STREAM_MAX_ROLL_DEG: f32 = 180.0;
 /// [`CUT_STREAM_MAX_ROLL_DEG`].
 #[test]
 fn a_cut_body_rate_stream_hands_over_within_half_a_turn() {
-    let flown = cut_rate_stream(0.02, 0.5);
+    let flown = cut_rate_stream(FLIP_RADPS, 0.02, 0.5);
     check!(!flown.fell_back_while_streaming, "{flown:?}");
     check!(flown.rotation_deg <= CUT_STREAM_MAX_ROLL_DEG, "{flown:?}");
     let handover_s = FailsafeConfig::default().rate_stream_timeout_s + 2.0 * TICK.as_secs_f32();
@@ -413,6 +460,36 @@ fn a_cut_body_rate_stream_hands_over_within_half_a_turn() {
 /// timeout doesn't drop a slow but live stream into the hold.
 #[test]
 fn a_slow_body_rate_stream_keeps_flying() {
-    let flown = cut_rate_stream(0.1, 1.0);
+    let flown = cut_rate_stream(FLIP_RADPS, 0.1, 1.0);
     check!(!flown.fell_back_while_streaming, "{flown:?}");
+}
+
+/// Most height a hold may lose righting a vehicle it took over mid-flip, in m. Measured 19.9 m
+/// worst (170°/s, cut after 1.0 s); 30.2 m without the righting thrust and rate, 28.5 m with
+/// either alone (#892). 4 m margin.
+const RIGHTING_MAX_LOST_M: f32 = 24.0;
+
+/// Longest a hold may take from taking over mid-flip to staying level, in s. Measured 3.03 s
+/// worst (360°/s, cut after 0.1 s); 3.63 s without the righting thrust and rate, 3.64 s
+/// without the rate (#892). 0.47 s margin.
+const RIGHTING_MAX_LEVEL_S: f32 = 3.5;
+
+/// A hold that takes over a flip cut at any point of its first turn, upside down included,
+/// rights the vehicle within [`RIGHTING_MAX_LOST_M`] and [`RIGHTING_MAX_LEVEL_S`]: the
+/// guidance's righting thrust keeps the motors' spread to turn with, and the attitude loop's
+/// righting rate turns it back faster than its everyday cap (#892).
+#[test]
+fn a_hold_taking_over_mid_flip_rights_the_vehicle() {
+    for rate_degps in [170.0_f32, 360.0, 720.0] {
+        for cut in 1..=10 {
+            let stream_s = cut as f32 * 0.1;
+            let flown = cut_rate_stream(rate_degps.to_radians(), 0.02, stream_s);
+            let row = format!("{rate_degps}°/s cut after {stream_s:.1} s: {flown:?}");
+            check!(flown.lost_m <= RIGHTING_MAX_LOST_M, "{row}");
+            check!(
+                flown.level_s.is_some_and(|s| s <= RIGHTING_MAX_LEVEL_S),
+                "{row}"
+            );
+        }
+    }
 }

@@ -68,7 +68,7 @@ lapwing::conformance_tests! {
 
 ### Guidance
 
-Guidance is the outer loop: it turns the commander's `ControlInput` into a `Setpoint` (an attitude or rate target) for the stabilizer. `CopterGuidance` flies waypoints with altitude and lateral position loops (the lateral loop at a configurable, slower rate, capped at each waypoint's cruise speed), turns attitude-mode yaw stick into a heading-hold target that waypoint flight also holds, flies an offboard absolute attitude (`ControlInput::AbsoluteAttitude`) as given, lands (`ControlInput::Land`: hold position, descend at a set rate), descends without a height (`ControlInput::Descend`: level, at a set sink rate on the climb rate alone), and passes rate commands through. Waypoint descents are limited (`max_descent_mps`), start from the vehicle's climb (shed at `climb_decel_mps2`), and brake onto the waypoint (`descent_accel_mps2`), so a low waypoint descends instead of cutting thrust and stops on it. Optional `ThrustLimits` (a thrust floor, a sink guard, and a tilt-boost ceiling) keep a tailsitter's propwash over its elevons and its motors short of saturation.
+Guidance is the outer loop: it turns the commander's `ControlInput` into a `Setpoint` (an attitude or rate target) for the stabilizer. `CopterGuidance` flies waypoints with altitude and lateral position loops (the lateral loop at a configurable, slower rate, capped at each waypoint's cruise speed), turns attitude-mode yaw stick into a heading-hold target that waypoint flight also holds, flies an offboard absolute attitude (`ControlInput::AbsoluteAttitude`) as given, lands (`ControlInput::Land`: hold position, descend at a set rate), descends without a height (`ControlInput::Descend`: level, at a set sink rate on the climb rate alone), and passes rate commands through. Waypoint descents are limited (`max_descent_mps`), start from the vehicle's climb (shed at `climb_decel_mps2`), and brake onto the waypoint (`descent_accel_mps2`), so a low waypoint descends instead of cutting thrust and stops on it. Optional `ThrustLimits` (a thrust floor, a sink guard, and a tilt-boost ceiling) keep a tailsitter's propwash over its elevons and its motors short of saturation; their righting thrust, on by default, keeps an overturned copter's motors spinning enough to turn it back upright, which the attitude loop does at a faster righting rate.
 
 Altitude-hold, waypoint, and land flight read whether the vehicle is on the ground (`GroundConfig`): a descending target it doesn't follow, a quarter of the leash below it, for 1 s means the ground holds it up, and a climb lifts it off once it climbs past 0.2 m/s or rises a quarter of the leash. On the ground with nothing asking it up, the setpoint is idle at zero thrust; piloted inputs idle at or below `idle_throttle`. At idle the stabilizer holds its integrals out of the moments and the heading target follows the vehicle. `Guidance::landed` reports the reading in `TelemetryRecord::landed`, which the link and the bridge's `EXTENDED_SYS_STATE` carry.
 
@@ -104,6 +104,7 @@ let stabilizer = CopterStabilizer::new(CopterStabilizerConfig {
         max_integral: 100.0,
         max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
         max_rate_radps: Vec2::new(3.0, 3.0),
+        ..Default::default()
     },
     ..Default::default()
 });

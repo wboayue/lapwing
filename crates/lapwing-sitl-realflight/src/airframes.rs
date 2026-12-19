@@ -136,6 +136,7 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
                 max_integral: 100.0,
                 max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0), // 45° for roll and pitch
                 max_rate_radps: Vec2::new(3.0, 3.0),           // Max roll, pitch rates in rad/s
+                ..AttitudeControllerConfig::default()
             },
             ..Default::default()
         },
@@ -231,6 +232,8 @@ pub fn explora_vtol()
                     // At full boost the motor pair saturates and differential thrust (view
                     // roll) can only push one way, so a roll can't be stopped (#123).
                     max_boost_thrust: 0.9,
+                    // The floor above holds more.
+                    ..ThrustLimits::default()
                 },
                 // A new leg along the span asked for 20° of view roll in one tick, which
                 // differential thrust overshot to 35°; shaped at 1 m/s², the request starts at
@@ -346,6 +349,7 @@ pub fn explora_vtol()
                     // the quaternion attitude error flies cleanly (#124).
                     max_angles_rad: Vec2::new(PI / 6.0, PI / 6.0),
                     max_rate_radps: Vec2::new(2.0, 2.0),
+                    ..AttitudeControllerConfig::default()
                 },
                 // Squared, which its hover, transition thrusts, and gains were flown on. Its
                 // props read about linear (`docs/findings/explora-thrust.md`), which 1 would
@@ -617,6 +621,7 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                     max_integral: 100.0,
                     max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
                     max_rate_radps: Vec2::new(3.0, 3.0),
+                    ..AttitudeControllerConfig::default()
                 },
                 // Squared, which its hover thrust and gains were flown on; its lift rotors'
                 // curve is unmeasured.
