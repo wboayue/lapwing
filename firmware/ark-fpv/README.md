@@ -110,7 +110,8 @@ README](../../crates/lapwing-pilot/README.md#on-a-raspberry-pi).
 ## Params across a power cycle
 
 The board keeps the params changed from its defaults in bank 2's sectors 5 and 6
-(`src/param_store.rs`; the design: [config](../../docs/architecture/config.md#persistence)). At
+(`lapwing_drivers::param_store`, its flash in `src/param_store.rs`; the design:
+[config](../../docs/architecture/config.md#persistence)). At
 boot, before the first tick, it loads the newest valid record over the defaults. A save writes
 the other sector, header last, so a power cut mid-save boots the record before. Through the
 pilot, QGC's param edits are saved on their own once they go quiet for a second, disarmed, and
@@ -230,9 +231,11 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     `boot: empty`. Change a param in QGC: it shows "Params saved". Reboot: `params` reads `boot:
     loaded`, 1 applied, and QGC shows the new value. Save and reboot 20 times (`params-save`,
     `reboot`): each boot loads the save before it, the sectors alternating, and `just fc-diag
-    health` shows no overruns. Armed from QGC, `params-save` is refused, and an edit is saved
-    after disarm. `just fw-flash` keeps the record. Power the board off and on: the record loads.
-    On a `just fw-flash link-native,bench-param-fault` build, `params-save` six times, each
+    health` shows no overruns. Armed from QGC, `params-save` is refused, and an edit made while
+    armed is not saved, however long the board stays armed, until disarm. `just fw-flash` keeps
+    the record. Power the board off and on: the record loads. On a `just fw-flash
+    link-native,bench-param-fault` build, with two or more params changed (a payload of two
+    words, so the mid-payload cut falls between them), `params-save` six times, each
     followed by `params` once the board is back: the first five boots load the record before the
     save (mid-erase, after the erase, mid-payload, before the header, the header unreadable), with
     `just fc-diag crash` showing a software reset and no fault; the sixth saves. Reflash the
