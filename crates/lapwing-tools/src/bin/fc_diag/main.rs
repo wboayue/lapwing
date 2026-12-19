@@ -50,8 +50,8 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use lapwing_link::diagnostics::{
-    BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, HealthReport, RawSensors,
-    RebootReply, TaskHealth,
+    BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, HealthReport,
+    RawSensors, RebootReply, TaskHealth,
 };
 use lapwing_link::lapwing::estimation::{GnssFix, GnssSample, SensorKind, SensorStatus};
 use lapwing_link::lapwing::nalgebra::Vector3;
@@ -629,18 +629,43 @@ fn health_tables(report: &HealthReport, unhealthy: &[String]) -> String {
     out
 }
 
-/// The crash report as a sentence.
+/// The crash report as a sentence: the reset's cause, then the panic or fault before it.
 fn crash_text(crash: Option<&CrashReport>) -> String {
     let Some(crash) = crash else {
         return "crash report: none kept".to_owned();
     };
-    match &crash.panic {
-        Some(panic) => format!(
-            "reset: {:?}, after a panic at {}:{}:{}",
-            crash.reset_cause, panic.file, panic.line, panic.column
-        ),
-        None => format!("reset: {:?}, no panic", crash.reset_cause),
+    let mut text = format!("reset: {:?}", crash.reset_cause);
+    if let Some(panic) = &crash.panic {
+        let _ = write!(
+            text,
+            ", after a panic at {}:{}:{}",
+            panic.file, panic.line, panic.column
+        );
     }
+    if let Some(fault) = &crash.fault {
+        let _ = write!(text, ", after a fault: {}", fault_text(fault));
+    }
+    if crash.panic.is_none() && crash.fault.is_none() {
+        text.push_str(", no panic or fault");
+    }
+    text
+}
+
+/// A fault's registers in hex, for `llvm-objdump` and the reference manual.
+fn fault_text(fault: &FaultRecord) -> String {
+    let frame = fault.frame.map_or_else(
+        || "no frame (stack pointer outside the stack)".to_owned(),
+        |frame| {
+            format!(
+                "pc {:#010x}, lr {:#010x}, xpsr {:#010x}",
+                frame.pc, frame.lr, frame.xpsr
+            )
+        },
+    );
+    format!(
+        "{frame}, sp {:#010x}, cfsr {:#010x}, hfsr {:#010x}, mmfar {:#010x}, bfar {:#010x}",
+        fault.sp, fault.cfsr, fault.hfsr, fault.mmfar, fault.bfar
+    )
 }
 
 /// The raw readings, one line each.

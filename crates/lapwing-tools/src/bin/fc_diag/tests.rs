@@ -3,7 +3,7 @@ use std::thread;
 
 use assert2::check;
 use lapwing_link::diagnostics::{
-    BusId, CrashReport, LinkHealth, PanicLocation, ResetCause, TaskId,
+    BusId, CrashReport, FaultFrame, FaultRecord, LinkHealth, PanicLocation, ResetCause, TaskId,
 };
 use lapwing_link::lapwing::commanders::ArmBlocker;
 use lapwing_link::lapwing::estimation::{SensorStats, SensorStatsConfig};
@@ -193,11 +193,39 @@ fn health_as_json_carries_the_verdict_and_the_report() {
 fn crash_and_reboot_answers() {
     let panicked = CrashReport {
         panic: Some(PanicLocation::new("src/main.rs", 42, 7)),
+        fault: None,
         reset_cause: ResetCause::Software,
     };
     let watchdog = CrashReport {
         panic: None,
+        fault: None,
         reset_cause: ResetCause::Watchdog,
+    };
+    let fault = FaultRecord {
+        frame: Some(FaultFrame {
+            pc: 0x0800_1234,
+            lr: 0x0800_1201,
+            xpsr: 0x0100_0000,
+        }),
+        sp: 0x2001_FF00,
+        cfsr: 0x8200,
+        hfsr: 0x4000_0000,
+        mmfar: 0,
+        bfar: 0xFFFF_FFF0,
+    };
+    let faulted = CrashReport {
+        panic: None,
+        fault: Some(fault),
+        reset_cause: ResetCause::Software,
+    };
+    let overflowed = CrashReport {
+        panic: None,
+        fault: Some(FaultRecord {
+            frame: None,
+            sp: 0x1FFF_FFE0,
+            ..fault
+        }),
+        reset_cause: ResetCause::Software,
     };
     // (case, reply, table text, JSON, status)
     let cases = [
@@ -212,14 +240,28 @@ fn crash_and_reboot_answers() {
             "a panic",
             DiagnosticsReply::CrashReport(Some(panicked)),
             "reset: Software, after a panic at src/main.rs:42:7",
-            json!({ "crash": { "panic": { "file": "src/main.rs", "line": 42, "column": 7 }, "reset_cause": "Software" } }),
+            json!({ "crash": { "panic": { "file": "src/main.rs", "line": 42, "column": 7 }, "fault": null, "reset_cause": "Software" } }),
             ANSWERED,
         ),
         (
             "a watchdog",
             DiagnosticsReply::CrashReport(Some(watchdog)),
-            "reset: Watchdog, no panic",
-            json!({ "crash": { "panic": null, "reset_cause": "Watchdog" } }),
+            "reset: Watchdog, no panic or fault",
+            json!({ "crash": { "panic": null, "fault": null, "reset_cause": "Watchdog" } }),
+            ANSWERED,
+        ),
+        (
+            "a fault",
+            DiagnosticsReply::CrashReport(Some(faulted)),
+            "reset: Software, after a fault: pc 0x08001234, lr 0x08001201, xpsr 0x01000000, sp 0x2001ff00, cfsr 0x00008200, hfsr 0x40000000, mmfar 0x00000000, bfar 0xfffffff0",
+            json!({ "crash": { "panic": null, "fault": { "frame": { "pc": 0x0800_1234, "lr": 0x0800_1201, "xpsr": 0x0100_0000 }, "sp": 0x2001_FF00, "cfsr": 0x8200, "hfsr": 0x4000_0000, "mmfar": 0, "bfar": 0xFFFF_FFF0u32 }, "reset_cause": "Software" } }),
+            ANSWERED,
+        ),
+        (
+            "a fault with no frame",
+            DiagnosticsReply::CrashReport(Some(overflowed)),
+            "reset: Software, after a fault: no frame (stack pointer outside the stack), sp 0x1fffffe0, cfsr 0x00008200, hfsr 0x40000000, mmfar 0x00000000, bfar 0xfffffff0",
+            json!({ "crash": { "panic": null, "fault": { "frame": null, "sp": 0x1FFF_FFE0, "cfsr": 0x8200, "hfsr": 0x4000_0000, "mmfar": 0, "bfar": 0xFFFF_FFF0u32 }, "reset_cause": "Software" } }),
             ANSWERED,
         ),
         (

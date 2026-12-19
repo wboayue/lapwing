@@ -158,7 +158,7 @@ pub fn firmware_version_from(text: &str) -> FirmwareVersion {
 }
 
 /// Most [`HealthReport::tasks`] rows.
-pub const MAX_TASKS: usize = 6;
+pub const MAX_TASKS: usize = 7;
 
 /// Most [`HealthReport::buses`] rows: a board's IMU, barometer, and magnetometer buses, and
 /// UARTs for satellite navigation, the receiver, and telemetry.
@@ -266,6 +266,8 @@ pub enum TaskId {
     Link,
     /// The USB stack.
     Usb,
+    /// A once-a-second housekeeping task (status LEDs, per-second rates).
+    Heartbeat,
 }
 
 /// One task's timing since boot, as ArduPilot's `AP_Scheduler` keeps per task
@@ -367,10 +369,17 @@ fn saturate(count: usize) -> u32 {
 /// What the flight controller kept across its last reset: the answer to
 /// [`DiagnosticsRequest::CrashReport`], as ArduPilot's `CrashDump` and PX4's `hardfault_log`
 /// keep one, at this protocol's size.
+///
+/// A board keeps a panic's [`PanicLocation`] and a fault's [`FaultRecord`] as 32-bit words
+/// ([`PanicLocation::to_words`], [`FaultRecord::to_words`]) in memory that survives a reset, each
+/// marked valid by a magic word written last, and reads them back at the next boot
+/// ([`PanicLocation::from_words`], [`FaultRecord::from_words`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrashReport {
     /// Where the firmware panicked before the reset; `None` when the reset wasn't a panic.
     pub panic: Option<PanicLocation>,
+    /// The processor's fault before the reset; `None` when the reset wasn't a fault.
+    pub fault: Option<FaultRecord>,
     /// What reset the flight controller.
     pub reset_cause: ResetCause,
 }
@@ -423,9 +432,180 @@ impl PanicLocation {
     }
 }
 
+/// Words in a [`PanicLocation`] kept as words ([`PanicLocation::to_words`]): a magic word, the
+/// line, the column, the file's length, and the file's [`MAX_PANIC_FILE_LEN`] bytes.
+pub const PANIC_RECORD_WORDS: usize = 4 + MAX_PANIC_FILE_LEN / 4;
+
+/// The first word of a kept [`PanicLocation`]: no value a power-on leaves (zero, all ones), nor
+/// another record's magic.
+const PANIC_MAGIC: u32 = 0x5041_4E43;
+
+impl PanicLocation {
+    /// The location as words, to keep across a reset: word 0 a magic value, 1 the line, 2 the
+    /// column, 3 the file's length in bytes, then the file's bytes four to a word,
+    /// little-endian, zero past its end. Write word 0 last: until it lands, what the words held
+    /// before reads as no panic ([`from_words`](Self::from_words)).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing_link::diagnostics::PanicLocation;
+    ///
+    /// let location = PanicLocation::new("src/main.rs", 42, 7);
+    /// let words = location.to_words();
+    /// assert_eq!(PanicLocation::from_words(&words), Some(location));
+    /// assert_eq!(PanicLocation::from_words(&[0; 20]), None);
+    /// ```
+    pub fn to_words(&self) -> [u32; PANIC_RECORD_WORDS] {
+        let mut words = [0; PANIC_RECORD_WORDS];
+        words[1] = self.line;
+        words[2] = self.column;
+        let file = self.file.as_bytes();
+        words[3] = file.len() as u32;
+        for (word, chunk) in words[4..].iter_mut().zip(file.chunks(4)) {
+            let mut bytes = [0; 4];
+            bytes[..chunk.len()].copy_from_slice(chunk);
+            *word = u32::from_le_bytes(bytes);
+        }
+        words[0] = PANIC_MAGIC;
+        words
+    }
+
+    /// The location [`to_words`](Self::to_words) kept, or `None` when the words hold none: no
+    /// magic word, a file longer than [`MAX_PANIC_FILE_LEN`], or a file that isn't UTF-8.
+    pub fn from_words(words: &[u32; PANIC_RECORD_WORDS]) -> Option<Self> {
+        if words[0] != PANIC_MAGIC {
+            return None;
+        }
+        let len = usize::try_from(words[3]).ok()?;
+        if len > MAX_PANIC_FILE_LEN {
+            return None;
+        }
+        let mut bytes = [0u8; MAX_PANIC_FILE_LEN];
+        for (chunk, word) in bytes.chunks_mut(4).zip(&words[4..]) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        let file = core::str::from_utf8(&bytes[..len]).ok()?;
+        Some(Self {
+            file: PanicFile::try_from(file).ok()?,
+            line: words[1],
+            column: words[2],
+        })
+    }
+}
+
 impl From<&Location<'_>> for PanicLocation {
     fn from(location: &Location<'_>) -> Self {
         Self::new(location.file(), location.line(), location.column())
+    }
+}
+
+/// A processor fault (a Cortex-M `HardFault`, which faults the firmware doesn't handle escalate
+/// to), as the fault handler saw it: where it struck, and the fault status registers that say
+/// why. `HardFault` is a different event from a panic: a bad memory access, an undefined
+/// instruction, a stack that overflowed, none of which Rust's checks catch.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::{FaultFrame, FaultRecord};
+///
+/// let fault = FaultRecord {
+///     frame: Some(FaultFrame { pc: 0x0800_1234, lr: 0x0800_1201, xpsr: 0x0100_0000 }),
+///     sp: 0x2001_FF00,
+///     cfsr: 0x0000_8200, // a precise bus fault, BFAR valid
+///     hfsr: 0x4000_0000, // escalated
+///     mmfar: 0,
+///     bfar: 0xFFFF_FFF0,
+/// };
+/// assert_eq!(FaultRecord::from_words(&fault.to_words()), Some(fault));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaultRecord {
+    /// The registers the processor pushed on the stack as it took the fault; `None` when the
+    /// stack pointer was outside the stack (it overflowed), so no frame could be read.
+    pub frame: Option<FaultFrame>,
+    /// The stack pointer the fault left, the frame's address.
+    pub sp: u32,
+    /// Configurable Fault Status Register (`SCB->CFSR`): which memory-management, bus, or usage
+    /// fault it was.
+    pub cfsr: u32,
+    /// HardFault Status Register (`SCB->HFSR`): bit 30 set when a fault escalated to it.
+    pub hfsr: u32,
+    /// MemManage Fault Address Register (`SCB->MMFAR`): valid when `cfsr`'s MMARVALID (bit 7)
+    /// is set.
+    pub mmfar: u32,
+    /// BusFault Address Register (`SCB->BFAR`): valid when `cfsr`'s BFARVALID (bit 15) is set.
+    pub bfar: u32,
+}
+
+/// Registers from a fault's stacked exception frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaultFrame {
+    /// The instruction that faulted, or the next one for an imprecise bus fault.
+    pub pc: u32,
+    /// The link register: where the faulting function was called from.
+    pub lr: u32,
+    /// The program status register: its low 9 bits the exception the processor was handling, 0
+    /// in thread mode.
+    pub xpsr: u32,
+}
+
+/// Words in a [`FaultRecord`] kept as words ([`FaultRecord::to_words`]).
+pub const FAULT_RECORD_WORDS: usize = 10;
+
+/// The first word of a kept [`FaultRecord`]: no value a power-on leaves (zero, all ones), nor
+/// another record's magic.
+const FAULT_MAGIC: u32 = 0x4641_554C;
+
+impl FaultRecord {
+    /// The record as words, to keep across a reset: word 0 a magic value, 1 whether the frame
+    /// was read (1) or not (0), 2–4 the frame's `pc`, `lr`, and `xpsr` (zero without one), 5
+    /// `sp`, 6 `cfsr`, 7 `hfsr`, 8 `mmfar`, 9 `bfar`. Write word 0 last: until it lands, what the
+    /// words held before reads as no fault ([`from_words`](Self::from_words)).
+    pub fn to_words(&self) -> [u32; FAULT_RECORD_WORDS] {
+        let frame = self.frame.unwrap_or(FaultFrame {
+            pc: 0,
+            lr: 0,
+            xpsr: 0,
+        });
+        [
+            FAULT_MAGIC,
+            u32::from(self.frame.is_some()),
+            frame.pc,
+            frame.lr,
+            frame.xpsr,
+            self.sp,
+            self.cfsr,
+            self.hfsr,
+            self.mmfar,
+            self.bfar,
+        ]
+    }
+
+    /// The record [`to_words`](Self::to_words) kept, or `None` when the words hold none: no
+    /// magic word, or a frame flag other than 0 or 1.
+    pub fn from_words(words: &[u32; FAULT_RECORD_WORDS]) -> Option<Self> {
+        if words[0] != FAULT_MAGIC {
+            return None;
+        }
+        let frame = match words[1] {
+            0 => None,
+            1 => Some(FaultFrame {
+                pc: words[2],
+                lr: words[3],
+                xpsr: words[4],
+            }),
+            _ => return None,
+        };
+        Some(Self {
+            frame,
+            sp: words[5],
+            cfsr: words[6],
+            hfsr: words[7],
+            mmfar: words[8],
+            bfar: words[9],
+        })
     }
 }
 
@@ -449,4 +629,61 @@ pub enum ResetCause {
     LowPower,
     /// No flag the firmware knows.
     Unknown,
+}
+
+impl ResetCause {
+    /// The cause the reset flags name. More than one flag is set after most resets, so the
+    /// first that applies wins, in this order: [`PowerOn`](Self::PowerOn) and
+    /// [`Brownout`](Self::Brownout), which set others beside them; [`Watchdog`](Self::Watchdog)
+    /// and [`WindowWatchdog`](Self::WindowWatchdog) over [`Software`](Self::Software), since a
+    /// software reset whose flags nothing cleared (a board that reset into its bootloader, whose
+    /// watchdog then reset it) still shows it; [`LowPower`](Self::LowPower); and
+    /// [`Pin`](Self::Pin) last, since every reset drives the reset pin and sets it.
+    /// [`Unknown`](Self::Unknown) when none is set.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing_link::diagnostics::{ResetCause, ResetFlags};
+    ///
+    /// // A software reset also pulls the reset pin.
+    /// let flags = ResetFlags { software: true, pin: true, ..ResetFlags::default() };
+    /// assert_eq!(ResetCause::from_flags(flags), ResetCause::Software);
+    /// ```
+    pub fn from_flags(flags: ResetFlags) -> Self {
+        let causes = [
+            (flags.power_on, Self::PowerOn),
+            (flags.brownout, Self::Brownout),
+            (flags.watchdog, Self::Watchdog),
+            (flags.window_watchdog, Self::WindowWatchdog),
+            (flags.software, Self::Software),
+            (flags.low_power, Self::LowPower),
+            (flags.pin, Self::Pin),
+        ];
+        causes
+            .into_iter()
+            .find_map(|(set, cause)| set.then_some(cause))
+            .unwrap_or(Self::Unknown)
+    }
+}
+
+/// The MCU's reset flags, each set by one kind of reset and kept until the firmware clears them
+/// (the STM32's `RCC_RSR`, cleared by its `RMVF` bit): [`ResetCause::from_flags`] reads the
+/// cause from them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResetFlags {
+    /// Power came on (`PORRSTF`).
+    pub power_on: bool,
+    /// The supply sagged below the brownout threshold (`BORRSTF`).
+    pub brownout: bool,
+    /// The reset pin went low (`PINRSTF`).
+    pub pin: bool,
+    /// The firmware asked for a reset (`SFTRSTF`).
+    pub software: bool,
+    /// The independent watchdog ran out (`IWDG1RSTF`).
+    pub watchdog: bool,
+    /// The window watchdog (`WWDG1RSTF`).
+    pub window_watchdog: bool,
+    /// Entering a low-power mode reset it (`LPWRRSTF`).
+    pub low_power: bool,
 }
