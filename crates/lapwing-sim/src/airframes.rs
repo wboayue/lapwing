@@ -300,6 +300,7 @@ pub fn quadcopter_x() -> Airframe {
             max_integral: 100.0,
             max_angles_rad: Vec2::repeat(FRAC_PI_4),
             max_rate_radps: Vec2::repeat(3.0),
+            ..defaults.attitude
         },
         ..defaults
     };
