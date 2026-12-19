@@ -371,3 +371,131 @@ fn loads_point_the_contract_way() {
         );
     }
 }
+
+/// The drag's torque about the center of mass, from its center
+/// [`drag_center_height_m`](MultirotorModel::drag_center_height_m) up the body −z axis: air
+/// across the body pushes its top downwind; air along body z, through the center, turns
+/// nothing.
+#[test]
+fn drag_above_the_center_of_mass_turns_the_top_downwind() {
+    const HEIGHT_M: f32 = 0.05;
+    let model = MultirotorModel {
+        drag_center_height_m: HEIGHT_M,
+        ..airframes::quad_x().model
+    };
+    let mut dynamics = SimCopter::new(model, &airframes::quad_x().mixer)
+        .expect("valid airframe")
+        .dynamics;
+    dynamics.begin(0.001);
+    let drag_nm_per_mps = HEIGHT_M * model.drag_n_per_mps;
+    // (roll rad, body velocity NED m/s, wind NED m/s, expected torque FRD N·m)
+    let cases = [
+        // Moving right (body +y, level, nose north: east): rolls left.
+        (
+            0.0,
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::zeros(),
+            Vec3::new(-2.0 * drag_nm_per_mps, 0.0, 0.0),
+        ),
+        // Moving forward (body +x): pitches nose up.
+        (
+            0.0,
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::zeros(),
+            Vec3::new(0.0, 3.0 * drag_nm_per_mps, 0.0),
+        ),
+        // Falling level (body +z): through the center, no torque.
+        (0.0, Vec3::new(0.0, 0.0, 4.0), Vec3::zeros(), Vec3::zeros()),
+        // At rest in a wind from the east (blowing west): air from the right, as moving
+        // right, rolls it left.
+        (
+            0.0,
+            Vec3::zeros(),
+            Vec3::new(0.0, -2.0, 0.0),
+            Vec3::new(-2.0 * drag_nm_per_mps, 0.0, 0.0),
+        ),
+        // Rolled 90° right, falling: the fall comes up through its right side (body +y), so
+        // it rolls back left.
+        (
+            core::f32::consts::FRAC_PI_2,
+            Vec3::new(0.0, 0.0, 4.0),
+            Vec3::zeros(),
+            Vec3::new(-4.0 * drag_nm_per_mps, 0.0, 0.0),
+        ),
+    ];
+    for (roll_rad, velocity_ned_mps, wind_ned_mps, torque_nm) in cases {
+        let body = Body {
+            position_ned_m: Vec3::new(0.0, 0.0, -10.0),
+            velocity_ned_mps,
+            attitude: UnitQuaternion::from_euler_angles(roll_rad, 0.0, 0.0),
+            ..Body::default()
+        };
+        // Motors stopped: the drag's is the only torque.
+        let loads = dynamics.clone().loads(&motors(0.0), &body, wind_ned_mps);
+        assert_relative_eq!(loads.torque_nm, torque_nm, epsilon = 1e-6);
+    }
+}
+
+/// With no drag center height, the torque is the motors' alone, bit for bit, even at an
+/// infinite airspeed (where `0 × ∞` would be NaN).
+#[test]
+fn drag_through_the_center_of_mass_leaves_the_motor_torque() {
+    let mut dynamics = vehicle().dynamics;
+    check!(dynamics.model.drag_center_height_m == 0.0);
+    dynamics.begin(0.001);
+    let mut command = motors(0.6);
+    command.motors[0] = 0.8;
+    for velocity_ned_mps in [Vec3::new(1.0, -2.0, 3.0), Vec3::repeat(f32::INFINITY)] {
+        let body = Body {
+            velocity_ned_mps,
+            attitude: UnitQuaternion::from_euler_angles(0.3, -0.2, 1.0),
+            ..Body::default()
+        };
+        let mut motors_only = dynamics.clone();
+        motors_only.motors.spin(&command.motors, motors_only.alpha);
+        let (_, motor_torque_nm) = motors_only.motors.wrench();
+        let loads = dynamics.clone().loads(&command, &body, Vec3::zeros());
+        check!(loads.torque_nm == motor_torque_nm, "{velocity_ned_mps:?}");
+    }
+}
+
+/// Motors stopped, a body dropped tilted 1 rad is turned upright by its fall through the air: with
+/// the drag's center above the center of mass the tilt shrinks; with it at the center the body
+/// stays as dropped.
+#[test]
+fn a_tilted_body_falling_turns_upright() {
+    let tilt_after_fall_rad = |drag_center_height_m: f32| {
+        let airframe = airframes::quadcopter_x();
+        let model = MultirotorModel {
+            drag_center_height_m,
+            ..airframe.model
+        };
+        let mut vehicle = SimCopter::new(model, &airframe.mixer).expect("valid airframe");
+        vehicle.lockstep.body.position_ned_m.z = -100.0;
+        vehicle.lockstep.body.attitude = UnitQuaternion::from_euler_angles(1.0, 0.0, 0.0);
+        let state = fly(&mut vehicle, &motors(0.0), 125);
+        check!(!vehicle.on_ground());
+        state.roll_rad
+    };
+    // Half a second of fall turns `quadcopter_x` from 1 rad to 0.73 (measured), not past level.
+    let righted_rad = tilt_after_fall_rad(airframes::quadcopter_x().model.drag_center_height_m);
+    check!((0.0..0.85).contains(&righted_rad));
+    assert_relative_eq!(tilt_after_fall_rad(0.0), 1.0, epsilon = 1e-4);
+}
+
+/// The ground holds a resting vehicle level, so the wind's drag torque doesn't tip it.
+#[test]
+fn wind_does_not_tip_a_resting_vehicle() {
+    let airframe = airframes::quadcopter_x();
+    let mut vehicle = SimCopter::new(airframe.model, &airframe.mixer)
+        .expect("valid airframe")
+        .with_wind(Wind {
+            steady_mps: Vec3::new(8.0, 6.0, 0.0),
+            gust: None,
+        });
+    let state = fly(&mut vehicle, &motors(0.3), 500);
+    check!(vehicle.on_ground());
+    check!(state.roll_rad.abs() < 1e-6);
+    check!(state.pitch_rad.abs() < 1e-6);
+    check!(state.angular_velocity_radps == Vec3::zeros());
+}

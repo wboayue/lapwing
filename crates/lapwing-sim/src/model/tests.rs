@@ -18,7 +18,7 @@ type Change = fn(&mut MultirotorModel);
 #[test]
 fn rejects_each_out_of_range_parameter() {
     // (change to a valid model, expected error)
-    let cases: [(Change, ModelError); 12] = [
+    let cases: [(Change, ModelError); 14] = [
         (|m| m.mass_kg = 0.0, ModelError::NotPositive("mass_kg")),
         (|m| m.mass_kg = f32::NAN, ModelError::NotPositive("mass_kg")),
         (
@@ -61,6 +61,14 @@ fn rejects_each_out_of_range_parameter() {
             |m| m.max_step_s = 0.0,
             ModelError::NotPositive("max_step_s"),
         ),
+        (
+            |m| m.drag_center_height_m = f32::NAN,
+            ModelError::NotFinite("drag_center_height_m"),
+        ),
+        (
+            |m| m.drag_center_height_m = f32::NEG_INFINITY,
+            ModelError::NotFinite("drag_center_height_m"),
+        ),
     ];
     for (change, expected) in cases {
         let mut model = valid();
@@ -76,6 +84,15 @@ fn accepts_zero_for_non_negative_parameters() {
         drag_n_per_mps: 0.0,
         angular_damping_nm_per_radps: Vec3::zeros(),
         ground_friction: 0.0,
+        ..valid()
+    };
+    check!(model.validate() == Ok(()));
+}
+
+#[test]
+fn accepts_a_drag_center_below_the_center_of_mass() {
+    let model = MultirotorModel {
+        drag_center_height_m: -0.05,
         ..valid()
     };
     check!(model.validate() == Ok(()));
