@@ -81,7 +81,7 @@ impl HostHealth {
     /// buses (a simulator has none), and the rest as given.
     pub fn report(&self) -> HealthReport {
         let mut tasks = lapwing_link::heapless::Vec::new();
-        // One row into an empty list of `MAX_TASKS` (6) always fits.
+        // One row into an empty list of `MAX_TASKS` (7) always fits.
         let _ = tasks.push(flight_loop_task(&self.stats, self.period));
         HealthReport {
             uptime_ms: saturate(self.stats.elapsed.as_millis()),

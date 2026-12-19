@@ -279,7 +279,8 @@ pub struct TaskHealth {
     pub task: TaskId,
     /// Runs since boot, saturating.
     pub runs: u32,
-    /// The rate it is scheduled at, in Hz.
+    /// The rate it is scheduled at, in Hz; 0 for a task woken by events rather than a period
+    /// (a USB stack).
     pub target_rate_hz: u16,
     /// The rate it ran at, measured over the host's last window, in Hz.
     pub rate_hz: f32,
