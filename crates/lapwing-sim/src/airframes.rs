@@ -202,11 +202,11 @@ pub const RACER_GYRO_CUTOFF_HZ: f32 = 75.0;
 /// configs `lapwing-sitl-realflight`'s `airframes::quadcopter_x` flies it on in RealFlight.
 ///
 /// The model comes from [`quadcopterx-fall-rights`]: mass and geometry from the `.RFX`, the
-/// rest fitted to twelve RealFlight runs that roll at 170–720°/s, stop the roll's rate
+/// rest fitted to nine RealFlight runs that roll at 170 and 360°/s, stop the roll's rate
 /// stream, and fall while the hold rights the vehicle. What sets it apart from [`quad_x`] is
-/// the drag's center 4.3 cm above the center of mass (from the fitted 1.90 rad/s² of roll per
+/// the drag's center 5.2 cm above the center of mass (from the fitted 2.04 rad/s² of roll per
 /// m/s of air along body y): a vehicle falling tilted is turned upright by the air, so a hold
-/// taking over upside down after a 170°/s roll loses 11–14 m, as RealFlight's did (10–13 m),
+/// taking over upside down after a 170°/s roll loses 11–12 m, as RealFlight's did (10–12 m),
 /// where a drag through the center of mass loses 18–20 m.
 ///
 /// - **Mass:** 1.67 kg, the `.RFX` parts' weights.
@@ -214,16 +214,21 @@ pub const RACER_GYRO_CUTOFF_HZ: f32 = 75.0;
 ///   (8-inch props on a 435 mm diagonal).
 /// - **Thrust:** `max_thrust_n · command^1.85`
 ///   ([`quadcopterx-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-thrust.md)),
-///   thrust-to-weight 2.56 at full command (fitted in flight).
+///   thrust-to-weight 2.57 at full command (fitted in flight).
 /// - **Roll inertia:** what gives the fitted roll acceleration per unit of motor differential
-///   on that arm and thrust; pitch takes the same, yaw twice it (ArduPilot's ring model's
-///   ratio).
-/// - **Motor lag, rotational damping, drag, drag center:** fitted.
+///   on that arm and thrust. Pitch takes the same: the rolls barely excite it, so it isn't
+///   fitted. Yaw takes twice it (ArduPilot's ring model's ratio).
+/// - **Motor lag, rotational damping, drag, drag center:** fitted. The drag center holds
+///   across the runs kept; the motor lag doesn't (26 ms with the three slow runs, 15 ms
+///   without).
 /// - **Yaw torque per thrust:** `quad_x`'s scaled by prop diameter (8-inch against 5), not
 ///   measured.
 ///
 /// RealFlight's yaw trim (a steady yaw moment RealFlight's model needs in a hover) is left
 /// out: the sim has no such moment, and `tests/common/yaw.rs` adds one where a test needs it.
+///
+/// Not in [`all`]: its gains are RealFlight's hand tune, not the sim autotune's, so the
+/// sim-autotune bands the tests over [`all`] hold don't apply to it.
 ///
 /// [`quadcopterx-fall-rights`]: https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-fall-rights.md
 ///
@@ -315,11 +320,11 @@ pub fn quadcopter_x() -> Airframe {
 }
 
 /// [`quadcopter_x`]'s thrust-to-weight at full command: the fit of its falls' vertical
-/// acceleration to `command^1.85` thrust, below the 2.79 its liftoff windows read (#360)
-/// because thrust falls with climb and the fit spans climbs and falls ([finding]).
+/// acceleration to `command^1.85` thrust (#892), below the 2.79 its liftoff windows read
+/// (#360) because thrust falls with climb and the fit spans climbs and falls ([finding]).
 ///
 /// [finding]: https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-fall-rights.md
-const QUADCOPTER_X_THRUST_TO_WEIGHT: f32 = 2.56;
+const QUADCOPTER_X_THRUST_TO_WEIGHT: f32 = 2.57;
 
 /// How [`quadcopter_x`]'s thrust grows with the command
 /// ([`quadcopterx-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-thrust.md)).
@@ -327,20 +332,20 @@ const QUADCOPTER_X_THRUST_EXPONENT: f32 = 1.85;
 
 /// [`quadcopter_x`]'s roll acceleration per unit of motor differential (the sum over the
 /// motors of `± command^1.85` by their roll factor), in rad/s², fitted (#892).
-const QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL: f32 = 69.3;
+const QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL: f32 = 66.5;
 
 /// [`quadcopter_x`]'s motor lag, in s, fitted (#892).
-const QUADCOPTER_X_MOTOR_TIME_CONSTANT_S: f32 = 0.026;
+const QUADCOPTER_X_MOTOR_TIME_CONSTANT_S: f32 = 0.015;
 
 /// [`quadcopter_x`]'s rotational damping, the body rate's decay per second, fitted (#892).
-const QUADCOPTER_X_RATE_DAMPING_PER_S: f32 = 0.58;
+const QUADCOPTER_X_RATE_DAMPING_PER_S: f32 = 0.51;
 
 /// [`quadcopter_x`]'s linear drag, the velocity's decay per second, fitted (#892).
-const QUADCOPTER_X_DRAG_PER_S: f32 = 0.62;
+const QUADCOPTER_X_DRAG_PER_S: f32 = 0.57;
 
 /// [`quadcopter_x`]'s roll acceleration per m/s of air along body y, in rad/s², fitted
 /// (#892): air from the right rolls it left.
-const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 1.90;
+const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 2.04;
 
 /// The Alia's mixer: [`alia250_hover`]'s reasons.
 // TODO(#440): a higher yaw ratio once yaw yields to collective in the mixer.
