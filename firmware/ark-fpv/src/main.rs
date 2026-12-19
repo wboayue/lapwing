@@ -43,6 +43,7 @@
 #![no_std]
 #![no_main]
 
+mod backup;
 mod baro;
 #[cfg(feature = "link-native")]
 mod diagnostics;
