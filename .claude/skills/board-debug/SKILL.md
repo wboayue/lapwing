@@ -53,7 +53,8 @@ comes last, or is flashed from a BOOT0 DFU.
    reads the last panic's location or fault's PC, LR, SP, and fault status registers (#805).
    For a board that doesn't, the ROM bootloader won't upload RAM, so have the scratch `HardFault`
    handler write the stacked PC, LR, xPSR, CFSR (`0xE000_ED28`), HFSR, MMFAR, BFAR, SP, and
-   r0–r3 to an unused flash sector (bank 2 sector 7, `0x081E_0000`: unlock `FLASH_KEYR2`, erase
+   r0–r3 to an unused flash sector (bank 2 sector 7, `0x081E_0000`; sectors 5 and 6 hold the
+   param store: unlock `FLASH_KEYR2`, erase
    the sector, program 256-bit words). After the fault, reset into DFU and read it:
    `dfu-util -a 0 -s 0x081E0000:64 -U fault.bin`, then `xxd -e -c 4 fault.bin`. Wait for the
    board to leave DFU and come back before reading, or you read the last record.

@@ -40,6 +40,10 @@ bench-bus-stall = []
 # then (after a boot that read it) a fault reading unmapped memory, then a stack overflow, then
 # none. For the crash record's bench check (#805) only.
 bench-crash = []
+# Cuts each param save with a reset, one point a save: mid-erase, after the erase, mid-payload,
+# before the header, the header programmed into an uncorrectable word, then none, and round
+# again. Each boot must load the record before. For the param store's bench check (#148) only.
+bench-param-fault = ["link-native"]
 
 [dependencies]
 # `fusion-nav`: the board estimator (#133 feeds it the board's sensors).

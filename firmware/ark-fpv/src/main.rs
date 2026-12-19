@@ -32,10 +32,14 @@
 //! | `heartbeat`     | every 1 s                     | 1    | toggle green; blue = on rate, red = off; rates  |
 //! | `usb_link`      | USB interrupt, 1 ms           | 1    | the link's frames over USB (`link-native`)      |
 //! | `restart_board` | spawned by a reboot request   | 1    | the restart, once the reply is out ([`reboot`]) |
+//! | `param_save`    | spawned by a save or erase    | 1    | the params' flash record ([`param_store`])      |
 //!
 //! Driver interrupts (DMA, I2C, USART1, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
 //! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
 //! whoever awaits them.
+//!
+//! At boot, before the first tick, the params kept in flash replace the defaults; a save
+//! requested over the link writes them there ([`param_store`]).
 //!
 //! A panic or a processor fault is recorded for the next boot's crash report, then restarts the
 //! board; within [`crash::SETTLE_S`] of boot (an IMU that doesn't start) it stops with red lit
@@ -54,6 +58,7 @@ mod gnss;
 mod i2c_recovery;
 mod imu;
 mod mag;
+mod param_store;
 mod reboot;
 mod sensors;
 mod stub;
@@ -290,7 +295,11 @@ mod app {
     const LED_BLUE: usize = 2;
 
     #[shared]
-    struct Shared {}
+    struct Shared {
+        /// The param store: the flight task starts its jobs, `param_save` carries them out.
+        /// In `init`'s `store_slot`, as `flight` is.
+        store: &'static mut param_store::Store,
+    }
 
     #[local]
     struct Local {
@@ -306,10 +315,19 @@ mod app {
         baro: baro::Baro,
         mag: mag::Mag,
         gnss: gnss::Gnss,
+        param_flash: embassy_stm32::flash::Flash<'static>,
+        /// `param_save`'s buffers: the record it writes, and the payload's copy; at boot, the
+        /// two sectors read.
+        record: &'static mut param_store::Record,
+        scratch: &'static mut param_store::Record,
     }
 
     #[init(local = [
         flight_slot: MaybeUninit<Flight> = MaybeUninit::uninit(),
+        store_slot: MaybeUninit<param_store::Store> = MaybeUninit::uninit(),
+        payload_slot: param_store::Payload = [0; lapwing_drivers::flash_store::MAX_PAYLOAD_BYTES],
+        record_slot: param_store::Record = [0; lapwing_drivers::flash_store::MAX_RECORD_BYTES],
+        scratch_slot: param_store::Record = [0; lapwing_drivers::flash_store::MAX_RECORD_BYTES],
         link_storage: LinkStorage = LinkStorage::new(),
         imu_queue: Queue<ImuSample, IMU_QUEUE> = Queue::new(),
         baro_queue: Queue<BaroSample, BARO_QUEUE> = Queue::new(),
@@ -334,6 +352,7 @@ mod app {
         core.DWT.enable_cycle_counter();
 
         let p = embassy_stm32::init(embassy_config());
+        let param_flash = param_store::flash(p.FLASH, DRIVER_IRQ_PRIORITY);
         // embassy-time's timer enables its interrupt at P0 and takes no priority setting.
         // RTIC's `init` runs with interrupts off, so nothing fires before this.
         pac::Interrupt::TIM8_BRK_TIM12.set_priority(DRIVER_IRQ_PRIORITY);
@@ -471,6 +490,16 @@ mod app {
             TableMixer::quad_x(),
             telemetry,
         ));
+        let store = cx
+            .local
+            .store_slot
+            .write(param_store::Store::new(cx.local.payload_slot));
+        let (record, scratch) = (cx.local.record_slot, cx.local.scratch_slot);
+        // Under `hil` the board flies a simulated airframe on the host's sensors: no gains a
+        // real airframe saved, and no save.
+        if !cfg!(feature = "hil") {
+            param_store::load(flight, store, record, scratch);
+        }
         flight.prime();
 
         heartbeat::spawn().ok();
@@ -480,7 +509,7 @@ mod app {
         imu_watchdog::spawn().ok();
 
         (
-            Shared {},
+            Shared { store },
             Local {
                 flight,
                 poller,
@@ -496,6 +525,9 @@ mod app {
                 baro,
                 mag,
                 gnss,
+                param_flash,
+                record,
+                scratch,
             },
         )
     }
@@ -552,17 +584,20 @@ mod app {
     ///
     /// Under `hil` it steps only when the host's frame waits, on the frame's `dt`; the longest
     /// tick runs from this task's start (the poll and the step).
-    #[task(priority = 2, local = [
+    #[task(priority = 2, shared = [store], local = [
         flight,
         poller,
         tick_period,
         last_start: Option<u32> = None,
         last_sample: Option<u32> = None,
     ])]
-    async fn flight_step(cx: flight_step::Context) {
+    async fn flight_step(mut cx: flight_step::Context) {
         let start = DWT::cycle_count();
         guard_estimate(cx.local.flight);
-        poll_link(cx.local.poller, cx.local.flight);
+        // Free: this task is the store's highest-priority user.
+        cx.shared
+            .store
+            .lock(|store| poll_link(cx.local.poller, cx.local.flight, store));
         #[cfg(feature = "hil")]
         let Some(dt) = cx.local.flight.vehicle().source().sensors().pending_dt() else {
             return;
@@ -707,6 +742,19 @@ mod app {
         cx.local.usb_link.serve().await
     }
 
+    /// Saves the params or erases the kept ones, as the link asked ([`param_store::run`]).
+    #[task(priority = 1, shared = [store], local = [param_flash, record, scratch])]
+    async fn param_save(mut cx: param_save::Context, job: param_store::Job) {
+        param_store::run(
+            job,
+            cx.local.param_flash,
+            &mut cx.shared.store,
+            cx.local.record,
+            cx.local.scratch,
+        )
+        .await
+    }
+
     /// Waits [`reboot::RESTART_DELAY_MS`] after a reboot request was accepted, so the reply
     /// saying so reaches the companion first, then hands the restart to the flight task.
     #[task(priority = 1)]
@@ -768,11 +816,11 @@ fn cycles_to_duration(cycles: u32) -> Duration {
 }
 
 /// Routes the link's waiting frames (commands to the commander's queue), serves params from
-/// `flight`, answers diagnostics requests, takes a bootloader touch on the USB port, and
-/// restarts the board once an accepted reboot is due. A receive error can't happen: the
-/// router's buffer holds any frame.
+/// `flight`, answers diagnostics requests (the param store's from `store`), takes a bootloader
+/// touch on the USB port, and restarts the board once an accepted reboot is due. A receive
+/// error can't happen: the router's buffer holds any frame.
 #[cfg(feature = "link-native")]
-fn poll_link(poller: &mut Poller, flight: &mut Flight) {
+fn poll_link(poller: &mut Poller, flight: &mut Flight, store: &mut param_store::Store) {
     let _ = poller.poll(flight);
     if usb::BOOTLOADER_TOUCH.swap(false, Ordering::Relaxed) {
         // Nobody to tell: a refusal while armed drops the touch.
@@ -780,13 +828,13 @@ fn poll_link(poller: &mut Poller, flight: &mut Flight) {
     }
     reboot::restart_if_due(flight.armed());
     while let Some(request) = poller.diagnostics_request() {
-        let reply = diagnostics::answer(request, flight, poller);
+        let reply = diagnostics::answer(request, flight, poller, store);
         let _ = poller.reply_diagnostics(reply);
     }
 }
 
 #[cfg(not(feature = "link-native"))]
-fn poll_link(_poller: &mut Poller, _flight: &mut Flight) {}
+fn poll_link(_poller: &mut Poller, _flight: &mut Flight, _store: &mut param_store::Store) {}
 
 /// Hands the estimator failsafe what the estimate can be trusted for, as of the coming tick,
 /// dropping the link commander's latched arm request while it holds the vehicle disarmed

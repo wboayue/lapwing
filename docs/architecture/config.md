@@ -93,4 +93,40 @@ joystick, a script) usable as it is.
   both run inside the tick, with no `&mut` to guidance or the stabilizer. So two bounded queues
   carry requests to `lapwing_link::params::ParamServer`, polled between ticks (sitl
   `RealTimeRunner::run_with`, or the firmware loop task), and its replies to the publisher.
-* Out of scope: persistence and non-`f32` params.
+* Out of scope: non-`f32` params.
+
+#### Persistence
+
+A board keeps the params a ground station changed across a power cycle (the ARK FPV, #148);
+SITL starts from its airframe's values every run. The flight controller holds the mechanism and
+the companion the policy, as the [design principles](../../architecture.md#design-principles)
+split them:
+
+* **What is stored:** each param whose value differs from the firmware's default, by name, as
+  `f32` (`lapwing_drivers::param_image`): at boot the firmware snapshots its defaults, then
+  sets each stored name through `set_param`, so validation applies as to a live write. A name
+  the build doesn't know is skipped and counted, a value it refuses keeps the default and is
+  counted, and a value refused only beside another stored one (a low limit above the old high)
+  is tried again until a pass sets none. A param not stored flies its default, so a firmware
+  update's new default reaches every param nobody tuned.
+* **Where:** two 128 KB flash sectors, each holding at most one record: a 32-byte header
+  (magic, format version, sequence, length, payload and header CRC-32) and its payload
+  (`lapwing_drivers::flash_store`). A save erases the sector not holding the newest record,
+  writes the payload, then the header, so a power cut anywhere leaves the newest record whole in
+  the other. The boot loads the valid record with the higher sequence. On the ARK FPV they are
+  bank 2's sectors 5 and 6, which it erases while running from bank 1 without stalling the loop
+  ([finding](../findings/ark-fpv-flash-store.md); `firmware/ark-fpv/src/param_store.rs`).
+* **When:** on the companion's request only (`SaveParams`, `EraseParams` over
+  [diagnostics](link.md#diagnostics-over-the-link)), refused while armed. QGC has no save action
+  and sends only `PARAM_SET`, so the bridge saves after it once the params go quiet
+  ([bridge](link.md#the-bridge)).
+
+Rejected: an SD card, which the ARK FPV has, but whose driver and filesystem cost more flash
+than the store, and whose card can be missing; storing the configs as postcard structs, which
+aren't self-describing, so a field added or moved reads every stored value wrong after an
+update, where names survive one; an autosave policy on the flight controller (PX4's
+`ParamAutosave`), which keeps timing the companion can own; a log-structured store
+(ArduPilot's `AP_FlashStorage`, the `sequential-storage` crate), which writes less per save but
+needs compaction and its own recovery for a cut at any point, more code to keep correct for a
+few saves a session; and storing every param, which pins the defaults of the build that saved
+them.

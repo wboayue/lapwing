@@ -204,7 +204,9 @@ state: [`config.md`](docs/architecture/config.md).
 ### Params
 
 `lapwing::params` is a flat name → `f32` view over the same configs, named to fit
-MAVLink's `param_id`, in degrees at the edge, indexed, and validated through `set_config`.
+MAVLink's `param_id`, in degrees at the edge, indexed, and validated through `set_config`. A
+board keeps the params changed from its defaults, by name, in an A/B pair of flash sectors,
+saved on the companion's request: the bridge saves after a ground station's writes go quiet.
 Details: [`config.md#params`](docs/architecture/config.md#params).
 
 ## Flight Regimes

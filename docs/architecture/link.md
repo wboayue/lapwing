@@ -109,6 +109,16 @@ forwarded unchanged, so the flight controller stays the only judge of a value. S
 failsafe, and arm decisions stay on the flight controller; the bridge translates and never
 decides. What it translates: the [bridge README](../../crates/lapwing-bridge/README.md).
 
+It also decides when the flight controller saves its params (`ParamSaver`): QGC's param editor
+sends only `PARAM_SET` (`ParameterManager::_factRawValueUpdated`) and has no save action, so
+after a forwarded write the bridge asks for a save once the params have gone 1 s unchanged, at
+most every 2 s, and only disarmed, as PX4's `ParamAutosave` does on its own flight controller,
+and tells the ground station how it ended in a `STATUSTEXT`. The policy sits on the companion,
+the mechanism on the flight controller, which only refuses while armed. Rejected: the flight
+controller saving on its own after each write, a timer and wear policy in firmware the
+companion can hold; and a save per write, as ArduPilot's `GCS_MAVLINK::handle_param_set` does
+into its log-structured store, where each of ours erases a sector.
+
 Home is the flight controller's too: `LinkPublisher` keeps it from each arming (core
 `HomeTracker`) and sends it in every `Downlink::Heartbeat`, so a bridge restarted in flight
 reports the same takeoff point instead of wherever the vehicle was when it came back. PX4 and
@@ -172,8 +182,9 @@ and a disarm reverts.
 
 A companion, or an agent judging a bench check or a flight, asks the flight controller how it
 is doing (`DiagnosticsRequest::Health`), why it last reset (`CrashReport`), for its sensors'
-newest readings before calibration (`RawSensors`, what a calibration fits), or for a reboot
-(`Reboot { to_bootloader }`), and gets one `Downlink::Diagnostics` back. The host takes the
+newest readings before calibration (`RawSensors`, what a calibration fits), for a reboot
+(`Reboot { to_bootloader }`), or for its param store's state, a save, or an erase
+(`ParamStore`, `SaveParams`, `EraseParams`), and gets one `Downlink::Diagnostics` back. The host takes the
 requests from `FcPoller::diagnostics_request` between ticks and answers with
 `FcPoller::reply_diagnostics`; the publisher sends the answer on its next tick, as autotune
 reports go.
@@ -230,6 +241,18 @@ reports go.
   finding](../findings/ark-fpv-dfu.md)); backup SRAM, which has the same ECC; a flash sector,
   whose erase and program in a fault handler take milliseconds and wear the sector; and the
   panic's message, whose formatting code costs about 20 KB of flash.
+* **Param saves start at once and are followed by status.** `SaveParams` and `EraseParams`
+  answer `Started` (or `RefusedArmed`, `Busy`, `Unsupported`) as soon as the host takes them;
+  the erase behind them takes about 2 s, past the bridge's 2 s reply timeout, so the companion
+  asks `ParamStore` until its activity reads `Saved`, `Erased`, or `Failed`. `ParamStore` also
+  says what the boot loaded (the record's sector and sequence, and how many params it held,
+  set, didn't know, and refused). Saves are refused while armed, though a save doesn't stall
+  the ARK FPV's loop ([finding](../findings/ark-fpv-flash-store.md)): none is needed in flight,
+  and a refusal keeps a ground station's mid-flight edits from wearing the flash. A host with
+  no store (SITL, the ARK FPV's `hil` build) answers no status and `Unsupported`. Rejected:
+  replying when the save ends, which outlasts the reply timeout and holds the one request in
+  flight for 2 s; MAVLink's `MAV_CMD_PREFLIGHT_STORAGE`, which QGC sends only to reset params
+  to defaults, never to save.
 * **A SITL host fills the report from its runner.** `lapwing_sitl::diagnostics` gives the
   flight loop one task row from `RunStats`: the average rate since priming (at 250 Hz, one
   tick in or out of the runner's 0.5 s rate window moves its rate 0.8%, most of a 1% check),
@@ -239,8 +262,8 @@ reports go.
 * **The companion asks over HTTP, through the bridge.** The pilot owns the link's companion port,
   so a client beside it (QGC flying, an agent checking health) can't speak the link itself. Its HTTP
   server, already serving QGC's metadata, sends each request and waits for the reply (2 s, one in
-  flight): `GET /diagnostics/health`, `/crash`, and `/raw-sensors`, `POST /diagnostics/reboot` and
-  `/dfu`, the reply as JSON, and a missing flight controller, a busy request, or a timeout as an
+  flight): `GET /diagnostics/health`, `/crash`, `/raw-sensors`, and `/params`, `POST
+  /diagnostics/reboot`, `/dfu`, `/params/save`, and `/params/erase`, the reply as JSON, and a missing flight controller, a busy request, or a timeout as an
   HTTP error. A reply carries no request id, only its kind, so after a timeout a request of that
   kind waits one more timeout, or for the late reply, which is dropped; an id would need a protocol
   change for a case a 2 s timeout makes rare. `fc_diag` reads them as tables or JSON, its exit
