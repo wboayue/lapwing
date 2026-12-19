@@ -13,7 +13,11 @@
 //! that opens the port at [`TOUCH_BAUD`] and closes it asks for the DFU bootloader
 //! ([`BOOTLOADER_TOUCH`]).
 
+use core::future::{Future, poll_fn};
+use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
+
+use cortex_m::peripheral::DWT;
 
 use embassy_futures::join::join3;
 use embassy_stm32::peripherals::{PA11, PA12, USB_OTG_FS};
@@ -24,6 +28,8 @@ use embassy_usb::class::cdc_acm::{CdcAcmClass, Receiver, Sender, State};
 use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, UsbDevice};
 use lapwing_link::stream::{FrameQueues, StreamIn, StreamOut};
+
+use crate::sensors::TaskStats;
 
 bind_interrupts!(struct Irqs {
     OTG_FS => InterruptHandler<USB_OTG_FS>;
@@ -55,6 +61,10 @@ pub const TOUCH_BAUD: u32 = 1200;
 /// Set when a host closed the port (DTR cleared) at [`TOUCH_BAUD`]; the flight task takes it
 /// and restarts into the DFU bootloader unless armed, as it does for the link's request.
 pub static BOOTLOADER_TOUCH: AtomicBool = AtomicBool::new(false);
+
+/// The USB task's polls, its longest, for the diagnostics' task row. It runs when the USB
+/// interrupt or its own 1 ms timer wakes it, so it has no rate to keep.
+pub static STATS: TaskStats = TaskStats::new();
 
 /// Full-speed bulk packet size, the most a CDC data packet carries.
 const MAX_PACKET_LEN: usize = 64;
@@ -106,14 +116,22 @@ pub struct UsbLink {
 impl UsbLink {
     /// Brings up the CDC-ACM device on OTG_FS and serves the link on it for as long as the
     /// board runs. The OTG_FS interrupt runs at whatever NVIC priority it was given before this.
+    ///
+    /// Each poll is timed into [`STATS`]: a run is one poll, whatever woke it.
     pub async fn serve(&mut self) -> ! {
         let mut buffers = UsbBuffers::new();
         let (mut device, mut tx, mut rx) = build(&mut self.pins, &mut buffers);
-        join3(
+        let mut io = pin!(join3(
             device.run(),
             receive(&mut rx, &mut self.input),
             send(&mut tx, &mut self.output),
-        )
+        ));
+        poll_fn(|cx| {
+            let start = DWT::cycle_count();
+            let poll = io.as_mut().poll(cx);
+            STATS.run(start, true);
+            poll
+        })
         .await
         .0
     }

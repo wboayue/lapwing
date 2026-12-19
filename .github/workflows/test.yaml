@@ -154,10 +154,10 @@ jobs:
       env:
         # The STM32H743 has 2 MB of flash and the linker fails past it; this budget catches
         # unexpected growth (formatting, dynamic math, a stray dependency) long before that.
-        # 256 KiB leaves about 30 KB over the 228,688 B release build with the link, IMU, barometer,
-        # and magnetometer; a PR that grows the firmware on purpose raises it with the measured
-        # size (`just fw-size`).
-        FLASH_BUDGET_BYTES: 262144
+        # 288 KiB leaves about 14 KB over the 280,472 B release build with the link, the sensors,
+        # and the crash record (whose panic locations alone take about 33 KB, #805); a PR that
+        # grows the firmware on purpose raises it with the measured size (`just fw-size`).
+        FLASH_BUDGET_BYTES: 294912
         # The stack's room after its largest frame (RTIC's `init`, the boot peak); the rest serves
         # task call chains and interrupts, which the check doesn't sum. `just fw-size` prints it.
         STACK_HEADROOM_BYTES: 32768
@@ -168,6 +168,7 @@ jobs:
         cargo clippy --locked --release --no-default-features -- -D warnings
         cargo clippy --locked --release --no-default-features --features bench-armed -- -D warnings
         cargo clippy --locked --release --features bench-bus-stall -- -D warnings
+        cargo clippy --locked --release --features bench-crash -- -D warnings
         cargo build --locked --release
         # llvm-size from the llvm-tools component, so no cargo-binutils install is needed.
         sizes=$("$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/llvm-size" \
