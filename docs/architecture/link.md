@@ -242,7 +242,7 @@ reports go.
   whose erase and program in a fault handler take milliseconds and wear the sector; and the
   panic's message, whose formatting code costs about 20 KB of flash.
 * **Param saves start at once and are followed by status.** `SaveParams` and `EraseParams`
-  answer `Started` (or `RefusedArmed`, `Busy`, `Unsupported`) as soon as the host takes them;
+  answer `Started` (or `RefusedArmed`, `Busy`, `Unsupported`, or `Failed` for params that can't be laid out as a record) as soon as the host takes them;
   the erase behind them takes about 2 s, past the bridge's 2 s reply timeout, so the companion
   asks `ParamStore` until its activity reads `Saved`, `Erased`, or `Failed`. `ParamStore` also
   says what the boot loaded (the record's sector and sequence, and how many params it held,
