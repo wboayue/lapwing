@@ -64,8 +64,10 @@ fail to build.
 
 The link adds 67.6 KB of flash (212.9 KB to 280.5 KB, text + data) and 20.9 KB of RAM (static
 data, the frame queues and the USB task's buffers): `just fw-size`. Every build keeps each panic's
-location for the crash record, about 33 KB of the flash; the param store adds 10.1 KB (280.3 KB
-to 290.5 KB) and 13.1 KB of RAM (its buffers and the defaults' snapshot).
+location for the crash record, about 33 KB of the flash; the param store adds 10,604 B
+(279,880 B to 290,484 B in CI's build; a local build differs by a few hundred bytes with its
+checkout's path, which the panic locations hold) and 13,360 B of RAM (its buffers and the
+defaults' snapshot).
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
