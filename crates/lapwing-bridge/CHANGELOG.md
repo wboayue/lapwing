@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#419).
 - `GET /diagnostics/crash` carries a processor fault's record (`fault`) beside a panic's, and
   `/diagnostics/health` a heartbeat task row (#805).
+- Param autosave (#148): a `PARAM_SET` forwarded to the flight controller is saved to its
+  flash once the params go unchanged for 1 s, at most once per 2 s, and only disarmed (a save
+  refused while armed waits for disarm); the ground station gets "Params saved" or "Param
+  save failed" as a `STATUSTEXT`. A flight controller that keeps no params (SITL) answers
+  unsupported, and the bridge stops asking.
+- `GET /diagnostics/params` (the param store's state), `POST /diagnostics/params/save`, and
+  `POST /diagnostics/params/erase` (#148).
 
 ### Changed
 

@@ -176,6 +176,18 @@ fn answers_health_with_a_report_and_the_rest_as_a_simulator() {
             },
             DiagnosticsReply::Reboot(RebootReply::Unsupported),
         ),
+        (
+            DiagnosticsRequest::ParamStore,
+            DiagnosticsReply::ParamStore(None),
+        ),
+        (
+            DiagnosticsRequest::SaveParams,
+            DiagnosticsReply::SaveParams(StoreReply::Unsupported),
+        ),
+        (
+            DiagnosticsRequest::EraseParams,
+            DiagnosticsReply::EraseParams(StoreReply::Unsupported),
+        ),
     ];
     for (request, reply) in cases {
         let mut built = 0;

@@ -8,7 +8,7 @@ use core::sync::atomic::Ordering;
 use lapwing::estimation::Estimator;
 use lapwing_link::diagnostics::{
     BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RawSensors,
-    RebootReply, TaskHealth, TaskId, firmware_version_from,
+    RebootReply, StoreReply, TaskHealth, TaskId, firmware_version_from,
 };
 
 use crate::{
@@ -33,6 +33,9 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
         DiagnosticsRequest::Reboot { to_bootloader } => {
             DiagnosticsReply::Reboot(reboot(to_bootloader, flight))
         }
+        DiagnosticsRequest::ParamStore => DiagnosticsReply::ParamStore(None),
+        DiagnosticsRequest::SaveParams => DiagnosticsReply::SaveParams(StoreReply::Unsupported),
+        DiagnosticsRequest::EraseParams => DiagnosticsReply::EraseParams(StoreReply::Unsupported),
     }
 }
 

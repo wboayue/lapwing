@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `estimation::EstimationFeed` (#243): records an estimate beside the truth from outside the
   vehicle (a HIL host).
+- `diagnostics::answer` replies to the param store's requests (#148): no store, and a save or
+  erase `Unsupported`: a simulator keeps no params across a run.
 
 ### Changed
 
