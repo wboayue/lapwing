@@ -30,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The param store over diagnostics (#148): `DiagnosticsRequest::ParamStore`, answered with
   `ParamStoreStatus` (`StoreBoot`: what the boot loaded; `StoreActivity`: the last save or
   erase, `StoreFailure`), and `SaveParams` and `EraseParams`, answered at once with a
-  `StoreReply` (`Started`, `RefusedArmed`, `Busy`, `Unsupported`).
+  `StoreReply` (`Started`, `RefusedArmed`, `Busy`, `Unsupported`, or `Failed` when the params
+  can't be laid out as a record).
 
 ### Changed
 

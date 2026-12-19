@@ -223,7 +223,6 @@ fn store_replies() -> Vec<DiagnosticsReply> {
         },
         StoreActivity::Erasing,
         StoreActivity::Erased,
-        StoreActivity::Failed(StoreFailure::TooLarge),
         StoreActivity::Failed(StoreFailure::Erase),
         StoreActivity::Failed(StoreFailure::Program),
         StoreActivity::Failed(StoreFailure::Verify),
@@ -242,6 +241,9 @@ fn store_replies() -> Vec<DiagnosticsReply> {
         StoreReply::RefusedArmed,
         StoreReply::Busy,
         StoreReply::Unsupported,
+        StoreReply::Failed(StoreFailure::TooLarge),
+        StoreReply::Failed(StoreFailure::ParamCount),
+        StoreReply::Failed(StoreFailure::NameTooLong),
     ] {
         replies.push(DiagnosticsReply::SaveParams(answer));
         replies.push(DiagnosticsReply::EraseParams(answer));
