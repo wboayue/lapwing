@@ -94,7 +94,7 @@ Board firmware lives outside the workspace, one nested workspace per board:
 
 | Board | Firmware | Status |
 |---|---|---|
-| [ARK FPV](https://arkelectron.com/product/ark-fpv/) (STM32H743) | [`firmware/ark-fpv`](firmware/ark-fpv) | Stub, does not fly: runs `FlightLoop` at 250 Hz on RTIC 2 on the estimator fed by its IMU, barometer, magnetometer, and GNSS; drives no motors; the companion link runs over USB ([#155](https://github.com/wboayue/lapwing/issues/155)) |
+| [ARK FPV](https://arkelectron.com/product/ark-fpv/) (STM32H743) | [`firmware/ark-fpv`](firmware/ark-fpv) | Stub, does not fly: runs `FlightLoop` at 250 Hz on RTIC 2 on the estimator fed by its IMU, barometer, magnetometer, and GNSS; drives no motors; the companion link runs over USB ([#155](https://github.com/wboayue/lapwing/issues/155)); keeps changed params across a power cycle ([#148](https://github.com/wboayue/lapwing/issues/148)) |
 
 ## Supported Simulators
 

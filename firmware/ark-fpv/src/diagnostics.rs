@@ -1,7 +1,10 @@
 //! Answers the link's diagnostics requests (`link-native`): a health report with the flight
 //! loop's, each sensor's, the USB task's, and the heartbeat's timing, and each sensor's bus; the
-//! crash record ([`crash`](crate::crash)); the raw sensor readings; and a reboot (into the ROM
-//! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed.
+//! crash record ([`crash`](crate::crash)); the raw sensor readings; a reboot (into the ROM
+//! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed; and the param
+//! store's state, a save, and an erase ([`param_store`](crate::param_store)), the last two
+//! refused while armed. Under `hil` the board keeps no params: no store, and a save or erase
+//! unsupported.
 
 use core::sync::atomic::Ordering;
 
@@ -15,12 +18,18 @@ use crate::{
     CYCLES_PER_US, Flight, HEARTBEAT_PERIOD_MS, HEARTBEAT_STATS, IMU_ERRORS, IMU_READS,
     IMU_READS_LAST_SECOND, IMU_RESTARTS, LOOP_RATE_HZ, MAX_IMU_CYCLES, MAX_TICK_CYCLES, OVERRUNS,
     Poller, TICKS, TICKS_LAST_SECOND, app, baro, gnss, imu, mag,
+    param_store::{self, Job, Store},
     sensors::{self, TaskStats},
     usb,
 };
 
 /// The reply to `request`.
-pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> DiagnosticsReply {
+pub fn answer(
+    request: DiagnosticsRequest,
+    flight: &Flight,
+    poller: &Poller,
+    store: &mut Store,
+) -> DiagnosticsReply {
     match request {
         DiagnosticsRequest::Health => DiagnosticsReply::Health(health(flight, poller)),
         DiagnosticsRequest::CrashReport => DiagnosticsReply::CrashReport(crate::crash::report()),
@@ -33,10 +42,26 @@ pub fn answer(request: DiagnosticsRequest, flight: &Flight, poller: &Poller) -> 
         DiagnosticsRequest::Reboot { to_bootloader } => {
             DiagnosticsReply::Reboot(reboot(to_bootloader, flight))
         }
-        DiagnosticsRequest::ParamStore => DiagnosticsReply::ParamStore(None),
-        DiagnosticsRequest::SaveParams => DiagnosticsReply::SaveParams(StoreReply::Unsupported),
-        DiagnosticsRequest::EraseParams => DiagnosticsReply::EraseParams(StoreReply::Unsupported),
+        DiagnosticsRequest::ParamStore => {
+            DiagnosticsReply::ParamStore((!cfg!(feature = "hil")).then(|| store.status()))
+        }
+        DiagnosticsRequest::SaveParams => {
+            DiagnosticsReply::SaveParams(store_job(Job::Save, flight, store))
+        }
+        DiagnosticsRequest::EraseParams => {
+            DiagnosticsReply::EraseParams(store_job(Job::Erase, flight, store))
+        }
     }
+}
+
+/// Starts a save or an erase ([`param_store::request`]) on the `param_save` task.
+fn store_job(job: Job, flight: &Flight, store: &mut Store) -> StoreReply {
+    if cfg!(feature = "hil") {
+        return StoreReply::Unsupported;
+    }
+    param_store::request(job, flight.armed(), flight, store, |job| {
+        app::param_save::spawn(job).is_ok()
+    })
 }
 
 /// Refuses while armed, as ArduPilot's `GCS_MAVLINK::handle_preflight_reboot` does without its

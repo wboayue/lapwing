@@ -59,11 +59,13 @@ fail to build.
 | `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
 | `bench-bus-stall` | off | Stalls the baro and mag buses once, 10 s after they start, for the bus recovery check (bench check 6) |
 | `bench-crash` | off | Crashes once a boot, 15 s after it: a panic, then a fault (an unmapped read), then a stack overflow, then none, for the crash record check (bench check 9) |
-| `hil` | off | Hardware in the loop (below): flies on a host's sensor frames, never its own sensors. Turns on `link-native`. Never fly it |
+| `bench-param-fault` | off | Cuts each param save with a reset, one point a save: mid-erase, after the erase, mid-payload, before the header, the header programmed into an uncorrectable word, then none, and round again, for the param store check (bench check 10). Turns on `link-native` |
+| `hil` | off | Hardware in the loop (below): flies on a host's sensor frames, never its own sensors. Keeps no params. Turns on `link-native`. Never fly it |
 
 The link adds 67.6 KB of flash (212.9 KB to 280.5 KB, text + data) and 20.9 KB of RAM (static
 data, the frame queues and the USB task's buffers): `just fw-size`. Every build keeps each panic's
-location for the crash record, about 33 KB of the flash.
+location for the crash record, about 33 KB of the flash; the param store adds 10.1 KB (280.3 KB
+to 290.5 KB) and 13.1 KB of RAM (its buffers and the defaults' snapshot).
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
@@ -104,6 +106,28 @@ lit alone, so a crash at every boot doesn't loop. `just fc-diag reboot` restarts
 board and `just fc-diag dfu` restarts it into the ROM DFU bootloader, both refused while armed. The
 pilot on a Raspberry Pi: the [pilot
 README](../../crates/lapwing-pilot/README.md#on-a-raspberry-pi).
+
+## Params across a power cycle
+
+The board keeps the params changed from its defaults in bank 2's sectors 5 and 6
+(`src/param_store.rs`; the design: [config](../../docs/architecture/config.md#persistence)). At
+boot, before the first tick, it loads the newest valid record over the defaults. A save writes
+the other sector, header last, so a power cut mid-save boots the record before. Through the
+pilot, QGC's param edits are saved on their own once they go quiet for a second, disarmed, and
+QGC shows "Params saved" ([bridge](../../crates/lapwing-bridge/README.md#param-autosave)); by
+hand:
+
+```bash
+just fc-diag params          # what the boot loaded, and the last save or erase
+just fc-diag params-save     # save now; exits 0 once saved, 1 refused (armed) or failed
+just fc-diag params-erase    # forget them: the next boot flies the defaults
+```
+
+A save or erase is refused while armed, takes about 2 s (an erase of one 128 KB sector), and
+doesn't slow the loop: the H743 erases bank 2 while it runs from bank 1
+([finding](../../docs/findings/ark-fpv-flash-store.md)). `just fw-flash` keeps the params;
+a DFU mass erase clears them. Each sector takes 10,000 erases, about 20,000 saves. The `hil`
+build loads none and answers a save `Unsupported`.
 
 ## Hardware in the loop
 
@@ -202,6 +226,17 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    boot), then a fault with a frame (CFSR `0x00008200`, a precise bus fault at BFAR
    `0x20020000`), then a fault with no frame (the stack overflow, SP below `0x20000000`), then
    neither. Reflash the default build after.
+10. Params: `just fc-diag params-erase`, then `just fc-diag reboot`; `just fc-diag params` reads
+    `boot: empty`. Change a param in QGC: it shows "Params saved". Reboot: `params` reads `boot:
+    loaded`, 1 applied, and QGC shows the new value. Save and reboot 20 times (`params-save`,
+    `reboot`): each boot loads the save before it, the sectors alternating, and `just fc-diag
+    health` shows no overruns. Armed from QGC, `params-save` is refused, and an edit is saved
+    after disarm. `just fw-flash` keeps the record. Power the board off and on: the record loads.
+    On a `just fw-flash link-native,bench-param-fault` build, `params-save` six times, each
+    followed by `params` once the board is back: the first five boots load the record before the
+    save (mid-erase, after the erase, mid-payload, before the header, the header unreadable), with
+    `just fc-diag crash` showing a software reset and no fault; the sixth saves. Reflash the
+    default build after.
 
 ### Magnetometer calibration
 
