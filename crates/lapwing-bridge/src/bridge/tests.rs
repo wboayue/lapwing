@@ -1102,6 +1102,26 @@ fn asks_again_for_a_save_the_flight_controller_never_answered() {
     check!(saves == [1_000, 5_000]);
 }
 
+/// A `PARAM_SET` the bridge doesn't forward (not `REAL32`) changes nothing on the flight
+/// controller, so it starts no save.
+#[test]
+fn saves_nothing_for_a_param_write_it_doesnt_forward() {
+    use lapwing_link::diagnostics::DiagnosticsRequest;
+
+    let start = Instant::now();
+    let mut bridge = bridge_with_params(start);
+    let mut out = Outbox::default();
+    let write = MavMessage::PARAM_SET(set("A", 3.0, MavParamType::MAV_PARAM_TYPE_INT32));
+    bridge.on_mavlink(&GCS, &write, start, &mut out);
+    let save = Uplink::Diagnostics(DiagnosticsRequest::SaveParams);
+    for step in 0..30 {
+        let now = start + Duration::from_millis(step * 100);
+        bridge.on_downlink(&heartbeat(false), now, &mut out);
+        bridge.poll(now, &mut out);
+    }
+    check!(!out.to_fc.contains(&save));
+}
+
 #[test]
 fn saves_a_ground_stations_param_write_and_says_so() {
     use lapwing_link::diagnostics::{

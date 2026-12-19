@@ -293,6 +293,8 @@ impl<'a> ParamStore<'a> {
                         ImageError::NameTooLong => Refusal::NameTooLong,
                         // The params counted differently than at the snapshot.
                         ImageError::DefaultsMismatch { .. } => Refusal::ParamCount,
+                        // Unreachable while the snapshot holds at most `MAX_ENTRIES` params,
+                        // which fill the payload: a guard, not a path.
                         _ => Refusal::TooLarge,
                     })?;
                 Activity::Saving

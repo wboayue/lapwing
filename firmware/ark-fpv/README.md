@@ -235,7 +235,8 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     armed is not saved, however long the board stays armed, until disarm. `just fw-flash` keeps
     the record. Power the board off and on: the record loads. On a `just fw-flash
     link-native,bench-param-fault` build, with two or more params changed (a payload of two
-    words, so the mid-payload cut falls between them), `params-save` six times, each
+    words, so the mid-payload cut falls between them), `params-save` until one completes (the
+    next cut sits in a backup register, which a reflash keeps), then six times, each
     followed by `params` once the board is back: the first five boots load the record before the
     save (mid-erase, after the erase, mid-payload, before the header, the header unreadable), with
     `just fc-diag crash` showing a software reset and no fault; the sixth saves. Reflash the
