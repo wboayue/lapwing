@@ -3,9 +3,11 @@
 
 use std::time::{Duration, Instant};
 
-use lapwing_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest, StoreActivity, StoreReply};
+use lapwing_link::diagnostics::{
+    DiagnosticsReply, DiagnosticsRequest, StoreActivity, StoreFailure, StoreReply,
+};
 use log::{debug, info, warn};
-use mavlink::common::{MavMessage, MavSeverity};
+use mavlink::common::{MavMessage, MavSeverity, STATUSTEXT_DATA};
 
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsService, Origin};
 use crate::encode;
@@ -129,7 +131,7 @@ impl ParamSaver {
     pub(crate) fn on_answer(&mut self, answer: DiagnosticsAnswer, now: Instant, out: &mut Outbox) {
         match (self.phase, answer) {
             (Phase::Starting, Ok(DiagnosticsReply::SaveParams(reply))) => {
-                self.on_save_reply(reply, now);
+                self.on_save_reply(reply, now, out);
             }
             (Phase::Starting, _) => {
                 debug!("param save request unanswered: asking again");
@@ -161,7 +163,7 @@ impl ParamSaver {
         quiet && spaced && !armed && !self.unsupported
     }
 
-    fn on_save_reply(&mut self, reply: StoreReply, now: Instant) {
+    fn on_save_reply(&mut self, reply: StoreReply, now: Instant, out: &mut Outbox) {
         match reply {
             StoreReply::Started => {
                 self.phase = Phase::Saving {
@@ -171,6 +173,13 @@ impl ParamSaver {
             StoreReply::Unsupported => {
                 debug!("the flight controller keeps no params: autosave off");
                 self.unsupported = true;
+                self.phase = Phase::Idle;
+            }
+            // The params can't be laid out as a record: the same params fail again, so the
+            // saver waits for a change.
+            StoreReply::Failed(failure) => {
+                out.to_gcs
+                    .push(MavMessage::STATUSTEXT(failed_text(failure)));
                 self.phase = Phase::Idle;
             }
             // Armed, a save already running, or a reply this version doesn't know: the change
@@ -197,13 +206,7 @@ impl ParamSaver {
                 info!("params saved: {stored} changed from their defaults");
                 encode::statustext_at("Params saved", MavSeverity::MAV_SEVERITY_INFO)
             }
-            StoreActivity::Failed(failure) => {
-                warn!("param save failed: {failure:?}");
-                encode::statustext_at(
-                    &format!("Param save failed: {failure:?}"),
-                    MavSeverity::MAV_SEVERITY_WARNING,
-                )
-            }
+            StoreActivity::Failed(failure) => failed_text(failure),
             // Ended in what no save ends in (an erase from an HTTP client ran instead):
             // nothing to say.
             _ => {
@@ -214,4 +217,14 @@ impl ParamSaver {
         out.to_gcs.push(MavMessage::STATUSTEXT(text));
         self.phase = Phase::Idle;
     }
+}
+
+/// The ground station's word that a save failed: once, with no retry until the params change
+/// again (a flash that failed one save is likely to fail the next).
+fn failed_text(failure: StoreFailure) -> STATUSTEXT_DATA {
+    warn!("param save failed: {failure:?}");
+    encode::statustext_at(
+        &format!("Param save failed: {failure:?}"),
+        MavSeverity::MAV_SEVERITY_WARNING,
+    )
 }

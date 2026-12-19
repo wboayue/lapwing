@@ -164,6 +164,10 @@ pub enum StoreReply {
     Busy,
     /// The flight controller keeps no params (a simulator, a hardware in the loop build).
     Unsupported,
+    /// Refused: the params can't be laid out as a record ([`StoreFailure::TooLarge`],
+    /// [`StoreFailure::ParamCount`], [`StoreFailure::NameTooLong`]); the activity is
+    /// unchanged. The same params fail again until they change.
+    Failed(StoreFailure),
 }
 
 /// What the param store holds and is doing: the answer to [`DiagnosticsRequest::ParamStore`].
@@ -247,12 +251,18 @@ pub enum StoreActivity {
     Failed(StoreFailure),
 }
 
-/// Why a save or erase failed.
+/// Why a save or erase failed: laying the record out, answered at once in
+/// [`StoreReply::Failed`], or the flash, in [`StoreActivity::Failed`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum StoreFailure {
-    /// The changed params don't fit one record.
+    /// More params changed from their defaults than one record holds.
     TooLarge,
+    /// The firmware has more params than the store's snapshot of their defaults holds, so it
+    /// can't tell which changed: a fault of the build, not of the params.
+    ParamCount,
+    /// A param's name is longer than a record's entry holds.
+    NameTooLong,
     /// The flash refused an erase.
     Erase,
     /// The flash refused a write.

@@ -865,6 +865,13 @@ fn a_save_or_erase_exits_0_only_once_done() {
         ),
         (
             Request::ParamsSave,
+            StoreReply::Failed(StoreFailure::TooLarge),
+            None,
+            ANSWERED_NO,
+            "Failed(TooLarge)",
+        ),
+        (
+            Request::ParamsSave,
             StoreReply::Unsupported,
             None,
             ANSWERED_NO,

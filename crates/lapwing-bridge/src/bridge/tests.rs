@@ -1075,6 +1075,33 @@ fn starts_a_mission_and_hands_control_back_on_a_moved_stick_or_a_command() {
 /// A ground station's param write is saved once the params go quiet: the save and its status
 /// go to the flight controller, the end comes back as a `STATUSTEXT`, and no answer of the
 /// autosave's reaches an HTTP client.
+/// An autosave the flight controller never answers times out like any diagnostics request
+/// and is asked again once that kind may be: the saver isn't left waiting on it.
+#[test]
+fn asks_again_for_a_save_the_flight_controller_never_answered() {
+    use lapwing_link::diagnostics::DiagnosticsRequest;
+
+    let start = Instant::now();
+    let mut bridge = bridge_with_params(start);
+    let mut out = Outbox::default();
+    let write = MavMessage::PARAM_SET(set("A", 3.0, MavParamType::MAV_PARAM_TYPE_REAL32));
+    bridge.on_mavlink(&GCS, &write, start, &mut out);
+    let save = Uplink::Diagnostics(DiagnosticsRequest::SaveParams);
+    let mut saves = Vec::new();
+    // Polled every 100 ms for 7 s, the flight controller alive and silent but for heartbeats.
+    for step in 0..70 {
+        let now = start + Duration::from_millis(step * 100);
+        bridge.on_downlink(&heartbeat(false), now, &mut out);
+        out.to_fc.clear();
+        bridge.poll(now, &mut out);
+        if out.to_fc.contains(&save) {
+            saves.push(step * 100);
+        }
+    }
+    // Asked once quiet, then again after the 2 s timeout and the 2 s its kind waits after one.
+    check!(saves == [1_000, 5_000]);
+}
+
 #[test]
 fn saves_a_ground_stations_param_write_and_says_so() {
     use lapwing_link::diagnostics::{

@@ -339,3 +339,45 @@ fn ignores_an_answer_it_didnt_ask_for() {
     check!(rig.texts().is_empty());
     check!(rig.poll(5_000, DISARMED).is_empty());
 }
+
+/// After an answer that ends no wait (lost, or not the status), and after a status that says
+/// the save still runs, the saver waits one [`STATUS_INTERVAL`] before asking again.
+#[test]
+fn waits_a_status_interval_before_asking_again() {
+    let unknown = Ok(save_reply(StoreReply::Started));
+    let still_saving = Ok(status(StoreActivity::Saving));
+    for (label, answer) in [("unknown", unknown), ("still saving", still_saving)] {
+        let mut rig = Rig::new();
+        rig.set(0);
+        rig.poll(1_000, DISARMED);
+        rig.reply(1_000, save_reply(StoreReply::Started));
+        check!(rig.poll(1_250, DISARMED) == [STATUS], "{label}");
+        rig.saver.on_answer(answer, rig.at(1_300), &mut rig.out);
+        // A fresh service: nothing in flight holds the request back, only the saver's wait.
+        rig.diagnostics = DiagnosticsService::new(TIMEOUT);
+        check!(rig.poll(1_549, DISARMED).is_empty(), "{label}");
+        check!(rig.poll(1_550, DISARMED) == [STATUS], "{label}");
+    }
+}
+
+#[test]
+fn reports_a_save_the_flight_controller_cant_lay_out_and_waits_for_a_change() {
+    let mut rig = Rig::new();
+    rig.set(0);
+    rig.poll(1_000, DISARMED);
+    rig.reply(
+        1_000,
+        save_reply(StoreReply::Failed(StoreFailure::NameTooLong)),
+    );
+    check!(
+        rig.texts()
+            == [(
+                "Param save failed: NameTooLong".to_owned(),
+                MavSeverity::MAV_SEVERITY_WARNING
+            )]
+    );
+    // The same params fail again: no save until one changes.
+    check!(rig.poll(10_000, DISARMED).is_empty());
+    rig.set(10_000);
+    check!(rig.poll(11_000, DISARMED) == [SAVE]);
+}
