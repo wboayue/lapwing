@@ -425,6 +425,24 @@ fn a_panic_location_survives_as_words() {
     }
 }
 
+/// The words a board keeps are a layout two builds must agree on: pinned word by word.
+#[test]
+fn a_panic_location_keeps_its_word_layout() {
+    let words = PanicLocation::new("src/ab.rs", 42, 7).to_words();
+    let mut expected = [0; PANIC_RECORD_WORDS];
+    expected[0] = PANIC_MAGIC;
+    expected[1] = 42;
+    expected[2] = 7;
+    expected[3] = 9;
+    // "src/", "ab.r", "s": four bytes a word, little-endian.
+    expected[4] = u32::from_le_bytes(*b"src/");
+    expected[5] = u32::from_le_bytes(*b"ab.r");
+    expected[6] = u32::from_le_bytes([b's', 0, 0, 0]);
+    check!(words == expected);
+    check!(PANIC_RECORD_WORDS == 20);
+    check!(FAULT_RECORD_WORDS == 10);
+}
+
 #[test]
 fn panic_words_that_hold_no_panic_read_as_none() {
     let valid = PanicLocation::new("src/main.rs", 42, 7).to_words();
@@ -489,6 +507,42 @@ fn a_fault_record_survives_as_words() {
             "{what}"
         );
     }
+}
+
+#[test]
+fn a_fault_record_keeps_its_word_layout() {
+    let record = FaultRecord {
+        frame: Some(FaultFrame {
+            pc: 0x0800_1234,
+            lr: 0x0800_1201,
+            xpsr: 0x0100_0000,
+        }),
+        sp: 0x2001_FF00,
+        cfsr: 0x0000_8200,
+        hfsr: 0x4000_0000,
+        mmfar: 0xE000_ED34,
+        bfar: 0xFFFF_FFF0,
+    };
+    check!(
+        record.to_words()
+            == [
+                FAULT_MAGIC,
+                1,
+                0x0800_1234,
+                0x0800_1201,
+                0x0100_0000,
+                0x2001_FF00,
+                0x0000_8200,
+                0x4000_0000,
+                0xE000_ED34,
+                0xFFFF_FFF0,
+            ]
+    );
+    let no_frame = FaultRecord {
+        frame: None,
+        ..record
+    };
+    check!(no_frame.to_words()[1..5] == [0, 0, 0, 0]);
 }
 
 #[test]
