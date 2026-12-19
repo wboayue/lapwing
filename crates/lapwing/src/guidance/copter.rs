@@ -419,9 +419,9 @@ pub struct ThrustLimits {
     pub righting_thrust: f32,
 }
 
-/// Default [`ThrustLimits::righting_thrust`]: PX4's `MPC_THR_MIN` default. On `lapwing-sim`'s
-/// `quad_x` it cut the worst height lost by a hold engaged mid-roll with the attitude loop's
-/// righting rate from 28.4 m to 20.1 m (#892).
+/// Default [`ThrustLimits::righting_thrust`]: PX4's `MPC_THR_MIN` default. With the attitude
+/// loop's righting rate, it cut the worst height `lapwing-sim`'s `quad_x` lost to a hold
+/// taking over a flip on the link from 28.5 m (the rate alone) to 19.9 m (#892).
 pub const DEFAULT_RIGHTING_THRUST: f32 = 0.12;
 
 impl Default for ThrustLimits {

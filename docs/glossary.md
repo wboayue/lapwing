@@ -139,8 +139,8 @@ Code comments and docs link here instead of redefining a term.
 - **Tilt boost:** copter thrust raised by `1 / cos(tilt)` so a tilted vehicle keeps the
   vertical lift it had level (at most 2×, past 60°), faded to none past about 84° so thrust
   never pushes an overturned vehicle at the ground (`math::tilt_boost`).
-- **Righting:** turning an overturned copter (tilted past the tilt boost's fade, or with a tilt
-  error past `righting_error_rad`) back upright. Guidance holds a least thrust, the righting
+- **Righting:** turning an overturned copter (tilted past the tilt boost's fade, or with both
+  its tilt error and tilt past `righting_error_rad`) back upright. Guidance holds a least thrust, the righting
   thrust (`ThrustLimits::righting_thrust`), so the mixer has the motors' spread to make moments
   with, and the attitude loop turns at the righting rate (`righting_rate_radps`), faster than
   its everyday cap.

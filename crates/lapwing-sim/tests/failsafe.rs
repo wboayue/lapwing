@@ -469,9 +469,9 @@ fn a_slow_body_rate_stream_keeps_flying() {
 /// either alone (#892). 4 m margin.
 const RIGHTING_MAX_LOST_M: f32 = 24.0;
 
-/// Longest a hold may take from taking over mid-flip to staying level, in s. Measured 3.03 s
-/// worst (360°/s, cut after 0.1 s); 3.63 s without the righting thrust and rate, 3.64 s
-/// without the rate (#892). 0.47 s margin.
+/// Longest a hold may take from taking over mid-flip to staying level, in s. Measured 3.28 s
+/// worst (360°/s); 3.63 s without the righting thrust and rate, 3.64 s without the rate
+/// (#892). 0.22 s margin.
 const RIGHTING_MAX_LEVEL_S: f32 = 3.5;
 
 /// A hold that takes over a flip cut at any point of its first turn, upside down included,

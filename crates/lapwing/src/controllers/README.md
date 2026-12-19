@@ -53,7 +53,8 @@ D on the measured value doesn't ([D on measurement](https://github.com/wboayue/l
   `GyroFilters`: the low-pass (40 Hz by default) and an optional notch on roll and pitch.
 - **Attitude, heading:** `CopterStabilizer` feeds them the quaternion attitude error; outputs
   are clamped to `max_rate_radps`, the attitude loop's raised to `righting_rate_radps` while
-  the tilt error is past `righting_error_rad` (righting an overturned vehicle).
+  both the tilt error and the measured tilt are past `righting_error_rad` (righting an
+  overturned vehicle).
 - **Altitude:** acceleration `a = P·e + I·∫e + D·(target climb rate − climb rate)`, thrust
   `hover_thrust · (g + a) / g`, boosted for tilt. A target climb rate therefore also feeds
   forward through D. Past about 84° of tilt the boost fades to none, and `CopterGuidance`
@@ -274,7 +275,7 @@ let attitude_config = AttitudeControllerConfig {
     max_angles_rad: Vec2::new(PI/3.0, PI/3.0), // 60 degrees max
     max_integral: 10.0,
     max_rate_radps: Vec2::new(3.0, 3.0), // rad/s
-    ..Default::default() // righting at 220°/s past a 60° tilt error
+    ..Default::default() // righting at 220°/s past 60° of error and tilt
 };
 
 assert!(body_rate_config.validate().is_ok());

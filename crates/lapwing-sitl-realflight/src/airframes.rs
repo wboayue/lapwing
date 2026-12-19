@@ -232,7 +232,8 @@ pub fn explora_vtol()
                     // At full boost the motor pair saturates and differential thrust (view
                     // roll) can only push one way, so a roll can't be stopped (#123).
                     max_boost_thrust: 0.9,
-                    // The floor above holds more.
+                    // The floor above holds more, but descend flies no floor: there the
+                    // righting thrust acts past about 84° of view tilt.
                     ..ThrustLimits::default()
                 },
                 // A new leg along the span asked for 20° of view roll in one tick, which
