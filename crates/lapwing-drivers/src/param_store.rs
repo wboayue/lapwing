@@ -270,7 +270,9 @@ impl<'a> ParamStore<'a> {
     /// Starts `job` between ticks: refused while `armed` or while a job runs; a save first
     /// lays out the params that differ from their defaults. Then `spawn` starts the board's
     /// task with the job, returning whether it did; a task that won't spawn (the last job's
-    /// still returning) refuses [`Refusal::Busy`]. On a refusal the store is as it was.
+    /// still returning) refuses [`Refusal::Busy`]. On a refusal the activity and what
+    /// [`payload`](Self::payload) returns are as they were; the buffer behind it may hold the
+    /// refused layout, which no save reads.
     pub fn start(
         &mut self,
         job: Job,
@@ -284,32 +286,38 @@ impl<'a> ParamStore<'a> {
         if matches!(self.activity, Activity::Saving | Activity::Erasing) {
             return Err(Refusal::Busy);
         }
-        let running = match job {
+        let (running, payload_bytes) = match job {
             Job::Save => {
                 let count = self.params.ok_or(Refusal::ParamCount)?;
                 let defaults = &self.defaults[..count];
-                self.payload_bytes = param_image::encode_changed(params, defaults, self.payload)
-                    .map_err(|error| match error {
+                let bytes = param_image::encode_changed(params, defaults, self.payload).map_err(
+                    |error| match error {
                         ImageError::NameTooLong => Refusal::NameTooLong,
                         // The params counted differently than at the snapshot.
                         ImageError::DefaultsMismatch { .. } => Refusal::ParamCount,
                         // Unreachable while the snapshot holds at most `MAX_ENTRIES` params,
                         // which fill the payload: a guard, not a path.
                         _ => Refusal::TooLarge,
-                    })?;
-                Activity::Saving
+                    },
+                )?;
+                (Activity::Saving, bytes)
             }
-            Job::Erase => Activity::Erasing,
+            Job::Erase => (Activity::Erasing, 0),
         };
         if !spawn(job) {
             return Err(Refusal::Busy);
         }
         self.activity = running;
+        self.payload_bytes = payload_bytes;
         Ok(())
     }
 
-    /// The payload the running save writes, for its task to copy out.
+    /// The payload the running save writes, for its task to copy out; empty when no save is
+    /// running.
     pub fn payload(&self) -> &[u8] {
+        if self.activity != Activity::Saving {
+            return &[];
+        }
         &self.payload[..self.payload_bytes]
     }
 

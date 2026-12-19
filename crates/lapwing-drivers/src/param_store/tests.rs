@@ -442,11 +442,13 @@ fn start_answers_busy_when_the_task_wont_spawn_and_changes_nothing() {
     for job in [Job::Save, Job::Erase] {
         let mut params = Double::new();
         let mut store = boot(&mut params, &mut MockFlash::erased());
+        params.values[0] = 2.5;
         check!(
             store.start(job, false, &params, |_| false) == Err(Refusal::Busy),
             "{job:?}"
         );
         check!(store.activity() == Activity::Idle, "{job:?}");
+        check!(store.payload().is_empty(), "{job:?}");
     }
 }
 
