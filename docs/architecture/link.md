@@ -192,10 +192,11 @@ reports go.
   concepts in core. Rejected: all in core, which would gain task names, link counters, and
   capacities it doesn't own; all in the link, which would compute the arm blockers apart from
   the arm gate, and leave sim tests unable to read them without the link.
-* **Fixed size, one frame.** Tasks and buses are bounded lists (6 rows each: a board's IMU,
-  baro, and mag buses and its GNSS, receiver, and telemetry UARTs), the version and a panic's
-  file bounded strings; the largest report is 412 of `MAX_FRAME_LEN`'s 512 bytes (a test checks
-  it), room for about eight rows more. Rejected: smaller rows, which save too little (a bus row
+* **Fixed size, one frame.** Tasks and buses are bounded lists (7 task rows: the ARK FPV's
+  flight loop, IMU, baro, mag, GNSS, USB, and heartbeat; 6 bus rows: a board's IMU, baro, and mag
+  buses and its GNSS, receiver, and telemetry UARTs), the version and a panic's file bounded
+  strings; the largest report is 440 of `MAX_FRAME_LEN`'s 512 bytes (a test checks it), room for
+  two task rows more. Rejected: smaller rows, which save too little (a bus row
   is 12 bytes at most), and buses in a reply of their own, a second request for one report.
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
@@ -216,6 +217,19 @@ reports go.
   refused while armed, silently. Rejected: one DFU request frame frozen across versions, which
   keeps a reply but puts a permanent exception into the link's versioning and still fails when
   the link's framing breaks.
+* **The ARK FPV keeps its crash record in RTC backup registers.** The panic handler writes the
+  panic's location, and a `HardFault` handler the fault's stacked registers and fault status
+  registers, as words (`PanicLocation::to_words`, `FaultRecord::to_words`), each record's magic
+  word last, so a reset mid-write leaves none. The next boot reads them and the reset flags
+  (`RCC_RSR`, the cause by `ResetCause::from_flags`) before `embassy_stm32::init`, which can reset
+  the backup domain, clears them, and answers from RAM all that boot. A crash restarts the board
+  once it has run 10 s; earlier it halts with red lit, so a crash at every boot doesn't loop. The
+  fault handler runs on a stack of its own, so a stack overflow is recorded, not a lockup.
+  Rejected: a `.uninit` RAM record, since AXI SRAM's ECC loses writes narrower than 64 bits
+  across a reset and can fault on a word nothing wrote since power-on ([DFU
+  finding](../findings/ark-fpv-dfu.md)); backup SRAM, which has the same ECC; a flash sector,
+  whose erase and program in a fault handler take milliseconds and wear the sector; and the
+  panic's message, whose formatting code costs about 20 KB of flash.
 * **A SITL host fills the report from its runner.** `lapwing_sitl::diagnostics` gives the
   flight loop one task row from `RunStats`: the average rate since priming (at 250 Hz, one
   tick in or out of the runner's 0.5 s rate window moves its rate 0.8%, most of a 1% check),

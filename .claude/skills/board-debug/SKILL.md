@@ -49,7 +49,9 @@ comes last, or is flashed from a BOOT0 DFU.
    Add a `#[cortex_m_rt::exception] HardFault` that blinks green fast, so a fault reads apart
    from a hang. A steady state means a hang there; the fast blink, a fault somewhere after the
    last marker.
-5. **Fault record:** the ROM bootloader won't upload RAM, so have the scratch `HardFault`
+5. **Fault record:** a board that still comes back on USB keeps its own: `just fc-diag crash`
+   reads the last panic's location or fault's PC, LR, SP, and fault status registers (#805).
+   For a board that doesn't, the ROM bootloader won't upload RAM, so have the scratch `HardFault`
    handler write the stacked PC, LR, xPSR, CFSR (`0xE000_ED28`), HFSR, MMFAR, BFAR, SP, and
    r0–r3 to an unused flash sector (bank 2 sector 7, `0x081E_0000`: unlock `FLASH_KEYR2`, erase
    the sector, program 256-bit words). After the fault, reset into DFU and read it:
