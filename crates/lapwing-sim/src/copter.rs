@@ -22,7 +22,8 @@ mod tests;
 /// [`StateSource`] and [`Actuator`] stepped in lockstep with the loop, with no wall clock.
 ///
 /// The physics: a rigid body with [`MultirotorModel`]'s mass and diagonal inertia, under gravity,
-/// motor thrust and torque, linear drag through the [`Wind`], and rotational damping, on a
+/// motor thrust and torque, linear drag through the [`Wind`] (with its torque about the center
+/// of mass, [`MultirotorModel::drag_center_height_m`]), and rotational damping, on a
 /// ground plane at altitude 0. It starts at rest there, at the origin, level, nose north.
 /// [`Perturbations`] add delay, gyro noise, a disturbance moment, and motor mismatch.
 ///
@@ -171,7 +172,7 @@ impl Dynamics for Multirotor {
             body.air_relative_velocity_ned_mps(wind_ned_mps) * self.model.drag_n_per_mps;
         Loads {
             force_ned_n: thrust_ned_n - drag_ned_n,
-            torque_nm,
+            torque_nm: self.with_drag_torque_nm(torque_nm, body, drag_ned_n),
             damping_nm: self
                 .model
                 .angular_damping_nm_per_radps
@@ -181,6 +182,25 @@ impl Dynamics for Multirotor {
 
     fn lift_n(&self, body: &Body) -> f32 {
         -(body.attitude * Vec3::new(0.0, 0.0, -self.thrust_n)).z
+    }
+}
+
+impl Multirotor {
+    /// `torque_nm` plus the torque, in N·m on the FRD body axes, of the drag acting at its
+    /// center, [`drag_center_height_m`](MultirotorModel::drag_center_height_m) up the body −z
+    /// axis: air from the body's right (moving right, body +y) rolls it left, from ahead
+    /// (moving forward, body +x) pitches it nose up. `drag_ned_n` is the drag opposing the
+    /// motion, subtracted from the force.
+    fn with_drag_torque_nm(&self, torque_nm: Vec3, body: &Body, drag_ned_n: Vec3) -> Vec3 {
+        let height_m = self.model.drag_center_height_m;
+        // Untouched at zero height: no −0 turned +0 by an added zero, and no 0 × ∞ at an
+        // infinite airspeed, so those airframes' torques are exactly the motors'.
+        if height_m == 0.0 {
+            return torque_nm;
+        }
+        let drag_force_body_n = body.attitude.inverse_transform_vector(&-drag_ned_n);
+        let center_body_m = Vec3::new(0.0, 0.0, -height_m);
+        torque_nm + center_body_m.cross(&drag_force_body_n)
     }
 }
 

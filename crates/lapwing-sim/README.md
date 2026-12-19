@@ -84,6 +84,7 @@ step-response specs are in `tests/common`:
 | `quadplane_waypoints` | Copter legs on the lift rotors from a hover at 30 m, each within PX4's 20 m altitude loss (`VT_QC_T_ALT_LOSS`) and then held within the copter's calm-air position and altitude bands: in calm air 100 m ahead, behind, and to the side, uncapped and at ArduPilot's 5 m/s `Q_WP_SPD`; in an 11 m/s headwind a takeoff and hold, and legs upwind and downwind at 5 m/s ([#427](https://github.com/wboayue/lapwing/issues/427)) |
 | `alia` | The Alia 250, a full-size multirotor, on the autotune plan scaled to it (`tests/common/large.rs`: 0.2 rad/s rate and 5° angle steps, a 30 s settle): every stage `Tuned` from rate P 1 and 3 to the airframe's gains within 25%, and on the design search scaled to it (rate D 0) every loop `Designed`, then tuned or kept, to the same gains ([#572](https://github.com/wboayue/lapwing/issues/572)); every loop's steps (yaw rate 0.2 rad/s, heading 29°) within the step spec's overshoot, bounce-back, settling, and clipping bands (PX4's rise time aside: the motors alone lag 0.17 s); the calm-air hover bands; back after `hover`'s gust (measured + margin) |
 | `alia_plane` | `alia250()` in plane flight from 300 m at 45 m/s: level flight within ±5 m and 1.5 m/s of climb rate for 2 minutes, and a climb asked for at 40 m/s that the pitch limit can't make alone climbing at least 1 m/s on full thrust ([#454](https://github.com/wboayue/lapwing/issues/454)); PX4's attitude step spec on 20° roll and 5° pitch steps (roll's overshoot measured, [#458](https://github.com/wboayue/lapwing/issues/458)); ±30 m altitude steps and a turn entry within measured bands; entering plane flight from a forward transition within PX4's 20 m (`VT_QC_T_ALT_LOSS`), and within 30 m at 1.5× the pitch rate P and 2× the TECS damping ([#392](https://github.com/wboayue/lapwing/issues/392)) |
+| `quadcopter_x` | On `airframes::quadcopter_x()` under RealFlight's yaw torque and trim: a roll at 170, 360, and 720°/s streamed as RealFlight's runs on main were, its last rates for 0.2 s, then `HoldCommander` from past 110° of tilt, losing height within 1.5 m of RealFlight's and coming level within 0.75 s of it (measured 1.0 m and 0.58 s, [`docs/findings/quadcopterx-fall-rights.md`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-fall-rights.md)) |
 | `determinism` | A windy, gusty route twice gives bit-identical states, clean and with every perturbation on (one seed); the airplane's line, the tailsitter's takeoff, transition to plane flight, and back, and the quadplane's takeoff to a hover through the same wind too |
 
 ## Timing
@@ -110,7 +111,7 @@ Shared by every vehicle:
 |---|---|
 | Motors | First-order lag on each command; thrust `max_thrust_n · command^thrust_exponent` (2 when the command sets prop speed, 2/3 when it sets motor power); yaw drag torque ∝ thrust |
 | Geometry | From the mixer's rows: a roll or pitch factor of 1 acts at `moment_arm_m`, a yaw factor of ±1 gives `yaw_torque_per_thrust_m`, so torques always match what the mixer expects. Motor-only mixers (servo rows are rejected) |
-| Aerodynamics | Linear drag on the velocity through the air; linear rotational damping |
+| Aerodynamics | Linear drag on the velocity through the air, acting `drag_center_height_m` above the center of mass (0, through it, but on `quadcopter_x`), so air across the body turns its top downwind; linear rotational damping |
 
 `SimPlane` (`FixedWingModel`, `AeroCoefficients`):
 
@@ -164,9 +165,19 @@ command^(2/3), on core's altitude gains.
 | `heavy_quad()` | 3 kg | 350 mm | 2 | 50 ms | Mass and diagonal from ArduPilot SITL's default frame; yaw and heading `quad_x`'s |
 | `racer()` | 0.8 kg | 250 mm | 8 | 15 ms | Mass and diagonal from ArduPilot SITL's freestyle model; yaw and heading `quad_x`'s |
 | `alia250_hover()` | 2,857 kg | 5.2 m × 6.1 m | 1.34 | 170 ms | X-Plane's Alia 250 (`.acf`, `engine-sweep-xplane`); yaw and heading hand-tuned on its yaw steps; not in `all()` (below) |
+| `quadcopter_x()` | 1.67 kg | 435 mm | 2.56 | 26 ms | RealFlight's QuadCopterX (`.RFX`, fitted to its falls); RealFlight's configs; not in `all()` |
 
 `heavy_quad` and `racer` take ArduPilot's ring inertia (half the mass on the motor ring); their
 thrust-to-weight and motor lag are chosen to span the range (sources in `airframes` rustdoc).
+
+`quadcopter_x()` is RealFlight's QuadCopterX: mass and prop hubs from its `.RFX`, thrust going
+with command^1.85, and roll inertia, motor lag, damping, drag, and the drag's center (4.3 cm
+above the center of mass) fitted to twelve RealFlight runs of the hold righting it after a roll
+([`docs/findings/quadcopterx-fall-rights.md`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-fall-rights.md),
+[#892](https://github.com/wboayue/lapwing/issues/892)). It flies `lapwing-sitl-realflight`'s
+configs for the QuadCopterX, its hover thrust measured there, but for the yaw trim, which
+answers a steady yaw torque RealFlight's model has and this one doesn't (`tests/common/yaw.rs`
+adds both).
 
 `plane()` is ArduPilot SITL's default airplane (2 kg, 1.88 m span, 0.45 m² wing, its
 coefficients and ±20° surfaces) on `TableMixer::plane()`, with the Aerosonde's inertia scaled
@@ -259,6 +270,13 @@ X-Plane; the X-Plane Alia flies twice the sim's pitch rate I for it
 ([#547](https://github.com/wboayue/lapwing/issues/547)). In calm air, X-Plane's Alia moves
 in pitch from its own plant, which the sim's model leaves out
 ([xplane-alia-calm-air-pitch-motion](../../docs/findings/xplane-alia-calm-air-pitch-motion.md)).
+
+`quadcopter_x()`'s drag center is fitted on rolls up to 690°/s, falls up to 11 m/s, and
+sideways speeds up to 8 m/s, on the roll axis alone (its pitch is taken as the same), with the torque linear in the air's speed
+across the body. Handed over between 60° and 75° of tilt its recovery's height loss jumps
+between 1 and 5–8 m, as RealFlight's does, but about 10° earlier
+([finding](../../docs/findings/quadcopterx-fall-rights.md)). The other multirotors' drag acts
+through their center of mass.
 
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
 (the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from
