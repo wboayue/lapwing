@@ -228,3 +228,67 @@ fn quadplane_pusher_commands_are_as_measured() {
         assert!((command - expected).abs() < 1e-4, "{what}: {command}");
     }
 }
+
+#[test]
+fn quadcopter_x_is_valid() {
+    let airframe = quadcopter_x();
+    check!(airframe.model.validate() == Ok(()));
+    check!(airframe.guidance.validate() == Ok(()));
+    check!(airframe.stabilizer.validate() == Ok(()));
+}
+
+/// The model gives back the fitted accelerations: roll per unit of motor differential, roll per
+/// m/s of air along body y, and the damping and drag decays.
+#[test]
+fn quadcopter_x_model_gives_the_fitted_accelerations() {
+    let model = quadcopter_x().model;
+    let roll_kgm2 = model.inertia_kgm2.x;
+    assert_relative_eq!(
+        model.moment_arm_m * model.max_thrust_n / roll_kgm2,
+        QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL,
+        max_relative = 1e-5
+    );
+    assert_relative_eq!(
+        model.drag_center_height_m * model.drag_n_per_mps / roll_kgm2,
+        QUADCOPTER_X_ROLL_RADPS2_PER_MPS,
+        max_relative = 1e-5
+    );
+    assert_relative_eq!(
+        model.angular_damping_nm_per_radps.x / roll_kgm2,
+        QUADCOPTER_X_RATE_DAMPING_PER_S,
+        max_relative = 1e-5
+    );
+    assert_relative_eq!(
+        model.drag_n_per_mps / model.mass_kg,
+        QUADCOPTER_X_DRAG_PER_S,
+        max_relative = 1e-5
+    );
+    assert_relative_eq!(
+        4.0 * model.max_thrust_n / (model.mass_kg * GRAVITY),
+        QUADCOPTER_X_THRUST_TO_WEIGHT,
+        max_relative = 1e-5
+    );
+}
+
+/// RealFlight's measured hover thrust carries the fitted model's weight within 2% (the altitude
+/// loop's I holds the rest): the two were measured apart.
+#[test]
+fn quadcopter_x_hover_thrust_nearly_carries_the_weight() {
+    let airframe = quadcopter_x();
+    let mut stabilizer = CopterStabilizer::new(airframe.stabilizer);
+    let setpoint = Setpoint::Attitude(AttitudeSetpoint {
+        thrust: airframe.guidance.altitude.hover_thrust,
+        ..Default::default()
+    });
+    let output = stabilizer.stabilize(0.004, &setpoint, &VehicleState::default());
+    let mut mixer = airframe.mixer;
+    let command = mixer.mix(&output);
+    let mut motors = Motors::new(airframe.mixer.rows(), &airframe.model.motor_layout());
+    motors.spin(&command.motors, 1.0);
+    let (thrust_n, _) = motors.wrench();
+    assert_relative_eq!(
+        thrust_n,
+        airframe.model.mass_kg * GRAVITY,
+        max_relative = 0.02
+    );
+}

@@ -1,8 +1,9 @@
 //! Simulated airframes: physics paired with the mixer and flight-controller configs that fly
 //! them.
 
+use core::f32::consts::FRAC_PI_4;
+
 use lapwing::GRAVITY;
-use lapwing::Vec3;
 use lapwing::controllers::{
     AltitudeControllerConfig, AttitudeControllerConfig, BodyRateControllerConfig, Gains,
     LateralControllerConfig, RATE_I_PER_P, YawControllerConfig,
@@ -10,6 +11,7 @@ use lapwing::controllers::{
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::mixers::{MixerConfig, Slot, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
+use lapwing::{Vec2, Vec3};
 
 use crate::model::MultirotorModel;
 use crate::motors::QUADRATIC;
@@ -81,6 +83,7 @@ pub fn quad_x() -> Airframe {
         motor_time_constant_s: 0.03,
         yaw_torque_per_thrust_m: 0.016,
         drag_n_per_mps: 0.3,
+        drag_center_height_m: 0.0,
         angular_damping_nm_per_radps: Vec3::new(0.002, 0.002, 0.004),
         ground_friction: 0.5,
         max_step_s: 0.001,
@@ -123,6 +126,7 @@ pub fn heavy_quad() -> Airframe {
         yaw_torque_per_thrust_m: 0.022,
         // Frontal area goes with the diagonal squared.
         drag_n_per_mps: 0.6,
+        drag_center_height_m: 0.0,
         // `quad_x`'s scaled by mass × moment arm (about 4.2).
         angular_damping_nm_per_radps: Vec3::new(0.0084, 0.0084, 0.0168),
         ground_friction: 0.5,
@@ -165,6 +169,7 @@ pub fn racer() -> Airframe {
         motor_time_constant_s: 0.015,
         yaw_torque_per_thrust_m: 0.016,
         drag_n_per_mps: 0.3,
+        drag_center_height_m: 0.0,
         // `quad_x`'s scaled by mass (same moment arm).
         angular_damping_nm_per_radps: Vec3::new(0.0016, 0.0016, 0.0032),
         ground_friction: 0.5,
@@ -192,6 +197,150 @@ pub fn racer() -> Airframe {
 /// than the fastest P/D pair at 40 Hz. Higher: less lag, more gyro noise in the moments; at
 /// 80 Hz the noise row's autotune runs 388 s, past its 350 s budget (#552).
 pub const RACER_GYRO_CUTOFF_HZ: f32 = 75.0;
+
+/// RealFlight's QuadCopterX, its physics fitted to its recorded falls (#892), flown on the
+/// configs `lapwing-sitl-realflight`'s `airframes::quadcopter_x` flies it on in RealFlight.
+///
+/// The model comes from [`quadcopterx-fall-rights`]: mass and geometry from the `.RFX`, the
+/// rest fitted to twelve RealFlight runs that roll at 170–720°/s, stop the roll's rate
+/// stream, and fall while the hold rights the vehicle. What sets it apart from [`quad_x`] is
+/// the drag's center 4.3 cm above the center of mass (from the fitted 1.90 rad/s² of roll per
+/// m/s of air along body y): a vehicle falling tilted is turned upright by the air, so a hold
+/// taking over upside down after a 170°/s roll loses 11–14 m, as RealFlight's did (10–13 m),
+/// where a drag through the center of mass loses 18–20 m.
+///
+/// - **Mass:** 1.67 kg, the `.RFX` parts' weights.
+/// - **Moment arm:** 0.154 m, the `.RFX` prop hubs' distance from the roll and pitch axes
+///   (8-inch props on a 435 mm diagonal).
+/// - **Thrust:** `max_thrust_n · command^1.85`
+///   ([`quadcopterx-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-thrust.md)),
+///   thrust-to-weight 2.56 at full command (fitted in flight).
+/// - **Roll inertia:** what gives the fitted roll acceleration per unit of motor differential
+///   on that arm and thrust; pitch takes the same, yaw twice it (ArduPilot's ring model's
+///   ratio).
+/// - **Motor lag, rotational damping, drag, drag center:** fitted.
+/// - **Yaw torque per thrust:** `quad_x`'s scaled by prop diameter (8-inch against 5), not
+///   measured.
+///
+/// RealFlight's yaw trim (a steady yaw moment RealFlight's model needs in a hover) is left
+/// out: the sim has no such moment, and `tests/common/yaw.rs` adds one where a test needs it.
+///
+/// [`quadcopterx-fall-rights`]: https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-fall-rights.md
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sim::{SimCopter, airframes};
+///
+/// let airframe = airframes::quadcopter_x();
+/// assert!(airframe.model.drag_center_height_m > 0.0);
+/// let vehicle = SimCopter::new(airframe.model, &airframe.mixer).expect("valid airframe");
+/// ```
+pub fn quadcopter_x() -> Airframe {
+    const MASS_KG: f32 = 1.67;
+    const MOMENT_ARM_M: f32 = 0.154;
+    let max_thrust_n = max_thrust_n(MASS_KG, QUADCOPTER_X_THRUST_TO_WEIGHT);
+    // Roll acceleration = moment arm · max thrust · differential / inertia.
+    let roll_inertia_kgm2 = MOMENT_ARM_M * max_thrust_n / QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL;
+    let inertia_kgm2 = Vec3::new(
+        roll_inertia_kgm2,
+        roll_inertia_kgm2,
+        2.0 * roll_inertia_kgm2,
+    );
+    let drag_n_per_mps = QUADCOPTER_X_DRAG_PER_S * MASS_KG;
+    // Roll acceleration per m/s of air along body y = height · drag / inertia.
+    let drag_center_height_m =
+        QUADCOPTER_X_ROLL_RADPS2_PER_MPS * roll_inertia_kgm2 / drag_n_per_mps;
+    let model = MultirotorModel {
+        mass_kg: MASS_KG,
+        inertia_kgm2,
+        moment_arm_m: MOMENT_ARM_M,
+        max_thrust_n,
+        thrust_exponent: QUADCOPTER_X_THRUST_EXPONENT,
+        motor_time_constant_s: QUADCOPTER_X_MOTOR_TIME_CONSTANT_S,
+        yaw_torque_per_thrust_m: 0.016 * 8.0 / 5.0,
+        drag_n_per_mps,
+        drag_center_height_m,
+        angular_damping_nm_per_radps: inertia_kgm2 * QUADCOPTER_X_RATE_DAMPING_PER_S,
+        ground_friction: 0.5,
+        max_step_s: 0.001,
+    };
+    // The configs below are `lapwing-sitl-realflight`'s `airframes::quadcopter_x` (this crate
+    // can't depend on it), but for its yaw trim; that function holds their evidence.
+    let rate_roll_pitch = Gains {
+        p: 0.5,
+        i: 0.2,
+        d: 0.004,
+    };
+    let attitude_roll_pitch = Gains {
+        p: 3.0,
+        i: 0.0,
+        d: 0.1,
+    };
+    let defaults = CopterStabilizerConfig::default();
+    let stabilizer = CopterStabilizerConfig {
+        body_rate: BodyRateControllerConfig {
+            roll_gains: rate_roll_pitch,
+            pitch_gains: rate_roll_pitch,
+            yaw_gains: Gains {
+                p: 1.1532,
+                i: 0.3460,
+                d: 0.0,
+            },
+            ..defaults.body_rate
+        },
+        attitude: AttitudeControllerConfig {
+            roll_gains: attitude_roll_pitch,
+            pitch_gains: attitude_roll_pitch,
+            max_integral: 100.0,
+            max_angles_rad: Vec2::repeat(FRAC_PI_4),
+            max_rate_radps: Vec2::repeat(3.0),
+        },
+        ..defaults
+    };
+    let guidance = CopterGuidanceConfig {
+        altitude: AltitudeControllerConfig {
+            hover_thrust: 0.453,
+            gains: ALTITUDE_GAINS,
+            ..CopterGuidanceConfig::default().altitude
+        },
+        ..CopterGuidanceConfig::default()
+    };
+    Airframe {
+        model,
+        mixer: TableMixer::quad_x(),
+        guidance,
+        stabilizer,
+    }
+}
+
+/// [`quadcopter_x`]'s thrust-to-weight at full command: the fit of its falls' vertical
+/// acceleration to `command^1.85` thrust, below the 2.79 its liftoff windows read (#360)
+/// because thrust falls with climb and the fit spans climbs and falls ([finding]).
+///
+/// [finding]: https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-fall-rights.md
+const QUADCOPTER_X_THRUST_TO_WEIGHT: f32 = 2.56;
+
+/// How [`quadcopter_x`]'s thrust grows with the command
+/// ([`quadcopterx-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-thrust.md)).
+const QUADCOPTER_X_THRUST_EXPONENT: f32 = 1.85;
+
+/// [`quadcopter_x`]'s roll acceleration per unit of motor differential (the sum over the
+/// motors of `± command^1.85` by their roll factor), in rad/s², fitted (#892).
+const QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL: f32 = 69.3;
+
+/// [`quadcopter_x`]'s motor lag, in s, fitted (#892).
+const QUADCOPTER_X_MOTOR_TIME_CONSTANT_S: f32 = 0.026;
+
+/// [`quadcopter_x`]'s rotational damping, the body rate's decay per second, fitted (#892).
+const QUADCOPTER_X_RATE_DAMPING_PER_S: f32 = 0.58;
+
+/// [`quadcopter_x`]'s linear drag, the velocity's decay per second, fitted (#892).
+const QUADCOPTER_X_DRAG_PER_S: f32 = 0.62;
+
+/// [`quadcopter_x`]'s roll acceleration per m/s of air along body y, in rad/s², fitted
+/// (#892): air from the right rolls it left.
+const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 1.90;
 
 /// The Alia's mixer: [`alia250_hover`]'s reasons.
 // TODO(#440): a higher yaw ratio once yaw yields to collective in the mixer.
@@ -245,6 +394,7 @@ pub fn alia250_hover() -> Airframe {
         // About 100 N per m/s: side and top area of a 15 m wing and 12 m fuselage at a few
         // m/s.
         drag_n_per_mps: 100.0,
+        drag_center_height_m: 0.0,
         angular_damping_nm_per_radps: Vec3::zeros(),
         ground_friction: 0.5,
         max_step_s: 0.001,

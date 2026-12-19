@@ -46,6 +46,11 @@ pub struct MultirotorModel {
     pub yaw_torque_per_thrust_m: f32,
     /// Linear drag on the velocity through the air, in N per m/s.
     pub drag_n_per_mps: f32,
+    /// Height of the drag's center above the center of mass, along body −z, in m: the drag
+    /// acts there, so air crossing the body pushes its top downwind. A vehicle falling tilted
+    /// meets air from below its low side, which turns it upright. 0 puts the drag through the
+    /// center of mass (no torque); negative puts it below.
+    pub drag_center_height_m: f32,
     /// Rotational damping on the body rates (roll, pitch, yaw), in N·m per rad/s.
     pub angular_damping_nm_per_radps: Vec3,
     /// Friction coefficient against the ground while resting on it (Coulomb, unitless).
@@ -110,7 +115,8 @@ impl MultirotorModel {
     ///
     /// [`ModelError::NotPositive`] for a mass, inertia, moment arm, max thrust, thrust exponent,
     /// motor time constant, or max step that isn't positive and finite; [`ModelError::Negative`] for a yaw
-    /// torque, drag, damping, or friction that is negative or not finite.
+    /// torque, drag, damping, or friction that is negative or not finite; [`ModelError::NotFinite`]
+    /// for a drag center height that isn't finite.
     pub fn validate(&self) -> Result<(), ModelError> {
         let positive = [
             ("mass_kg", self.mass_kg),
@@ -141,7 +147,8 @@ impl MultirotorModel {
             ),
             ("ground_friction", self.ground_friction),
         ];
-        check_non_negative(&non_negative)
+        check_non_negative(&non_negative)?;
+        check_finite(&[("drag_center_height_m", self.drag_center_height_m)])
     }
 }
 
