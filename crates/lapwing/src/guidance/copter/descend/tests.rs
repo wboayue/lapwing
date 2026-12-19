@@ -2,7 +2,7 @@ use approx::assert_relative_eq;
 use assert2::check;
 
 use super::*;
-use crate::guidance::copter::CopterGuidanceConfig;
+use crate::guidance::copter::{CopterGuidanceConfig, DEFAULT_RIGHTING_THRUST};
 use crate::nalgebra::UnitQuaternion;
 use crate::{AltitudeHoldCommand, ControlInput, FlightRegime, Guidance, Setpoint, Vec3};
 
@@ -143,6 +143,35 @@ fn boosts_the_thrust_for_tilt_up_to_30_degrees() {
     ];
     for (roll_deg, boost) in rows {
         assert_relative_eq!(on_rate_thrust(roll_deg), level * boost, epsilon = 1e-5);
+    }
+}
+
+/// Tipped past the tilt boost's fade, a descend on its sink rate holds the righting thrust
+/// (0.12 by default), and a thrust cut doesn't: a vehicle tipped over on the ground stops its
+/// motors.
+#[test]
+fn rights_past_the_fade_except_on_a_thrust_cut() {
+    let thrust = |roll_deg: f32, cut_thrust| {
+        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        let state = VehicleState {
+            attitude: UnitQuaternion::from_euler_angles(roll_deg.to_radians(), 0.0, 0.0),
+            ..climbing(-1.0)
+        };
+        attitude(guidance.guide(DT, FlightRegime::Copter, &descend(cut_thrust), &state)).thrust
+    };
+    // (roll in degrees, cutting thrust, expected thrust)
+    let rows = [
+        (150.0_f32, false, DEFAULT_RIGHTING_THRUST),
+        (90.0, false, DEFAULT_RIGHTING_THRUST),
+        (150.0, true, 0.0),
+        (90.0, true, 0.0), // the fade's last sliver: about 5e-7
+    ];
+    for (roll_deg, cut_thrust, expected) in rows {
+        let thrust = thrust(roll_deg, cut_thrust);
+        check!(
+            (thrust - expected).abs() < 1e-5,
+            "{roll_deg}° cut {cut_thrust}: {thrust}"
+        );
     }
 }
 
