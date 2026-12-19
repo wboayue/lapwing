@@ -20,6 +20,7 @@ tested on the host against a mock bus. Board crates only wire pins, interrupts, 
 | `ImuAverage` | Averages every N IMU samples into one, for a loop slower than the IMU |
 | `flash_store` | Two flash records, A and B: a record's 32-byte header (magic, version, sequence, length, CRC-32s) and payload, written header last; the boot picks the newest valid, so a write cut short leaves the record before it |
 | `param_image` | A board's params as a record's payload: those changed from the defaults, by name; applied back through `set_param`, counting names unknown and values refused |
+| `param_store` | A board's param store over its flash (`RecordFlash`: read a word, erase, program): loads the newest record at boot, starts a save or erase between ticks (refused while armed or busy), and runs it, finding where to write from the sectors themselves; a power cut anywhere leaves the record before it |
 | `SamplePeriod` | The loop's real period when a sensor's clock paces it, measured against the MCU's and smoothed, for `dt` |
 
 ## Usage
