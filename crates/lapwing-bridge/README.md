@@ -65,7 +65,7 @@ The same HTTP server asks the flight controller for its diagnostics over the lin
 | Route | Asks for | `200` body |
 |---|---|---|
 | `GET /diagnostics/health` | `DiagnosticsRequest::Health` | `{"Health": {...}}`: the `HealthReport`, arm blockers by name |
-| `GET /diagnostics/crash` | `DiagnosticsRequest::CrashReport` | `{"CrashReport": null}` or `{"CrashReport": {"panic": ..., "reset_cause": ...}}` |
+| `GET /diagnostics/crash` | `DiagnosticsRequest::CrashReport` | `{"CrashReport": null}` or `{"CrashReport": {"panic": ..., "fault": ..., "reset_cause": ...}}` |
 | `GET /diagnostics/raw-sensors` | `DiagnosticsRequest::RawSensors` | `{"RawSensors": {"mag_ut": [x, y, z] or null, "specific_force_mps2": [x, y, z] or null, "baro_altitude_m": m or null}}` |
 | `POST /diagnostics/reboot` | `DiagnosticsRequest::Reboot { to_bootloader: false }` | `{"Reboot": "Accepted"}`, `"RefusedArmed"`, or `"Unsupported"` |
 | `POST /diagnostics/dfu` | `DiagnosticsRequest::Reboot { to_bootloader: true }` | as `reboot` |
