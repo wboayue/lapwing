@@ -13,6 +13,8 @@ exclude_re = [
     'replace Fallback::engage with \(\)',
     # The drivers' register fields and the read bit never share a bit, so `|` and `^` agree.
     '(iim42653|bmp3xx|lis2mdl)\.rs:.*replace \| with \^',
+    # A FAT entry's kept top four bits and its new cluster bits never share a bit either.
+    'fat_log\.rs:.*replace \| with \^ in set_chain',
     # The hairpin guard differs only when the legs' unit sum has a squared length of exactly
     # 1e-6, a turn no f32 directions land on.
     'horizon\.rs:.*replace < with <= in outgoing_leg',
