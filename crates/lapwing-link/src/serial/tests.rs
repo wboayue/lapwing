@@ -483,6 +483,107 @@ fn dropping_the_sender_returns_while_a_write_is_stuck() {
     check!(returns_within(move || drop(tx), DROP_LIMIT));
 }
 
+/// Warnings logged by any test, for the ones checking a thread left running is reported.
+static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct WarningLog;
+
+impl log::Log for WarningLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Warn
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            WARNINGS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// Installs [`WarningLog`] as the process's logger, once.
+fn capture_warnings() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        log::set_logger(&WarningLog).expect("no other logger");
+        log::set_max_level(log::LevelFilter::Warn);
+    });
+}
+
+/// Whether a warning names `thread` as left running.
+fn warned_left_running(thread: &str) -> bool {
+    WARNINGS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|warning| warning.contains(thread) && warning.contains("left with its port open"))
+}
+
+#[test]
+fn a_writer_left_running_by_the_drop_is_logged() {
+    capture_warnings();
+    let (_main, path) = pty();
+    let (_rx, mut tx) = open(&path).into_halves();
+    stick_writer(&mut tx);
+
+    drop(tx);
+
+    check!(warned_left_running(&format!("serial-tx {path}")));
+}
+
+#[test]
+fn the_reader_comes_back_on_a_reopened_port_while_the_retired_writer_is_stuck() {
+    capture_warnings();
+    let (lost_main, lost_path) = pty();
+    let link_path = symlink_path("stuck-writer");
+    let _ = std::fs::remove_file(&link_path);
+    std::os::unix::fs::symlink(&lost_path, &link_path).expect("symlink");
+    let link_path = link_path.to_str().expect("utf-8").to_owned();
+    let (mut rx, mut tx) = open(&link_path).into_halves();
+
+    // The writer sticks on a port of its own, whose main end stays open and unread, so the
+    // write stays stuck when the reader's port goes away.
+    let (_stuck_main, stuck_path) = pty();
+    tx.transmit
+        .install(open_port(&stuck_path, BAUD).expect("port opens"))
+        .expect("writer starts");
+    stick_writer(&mut tx);
+
+    // The reader's port goes away and comes back at the same path; the reopen retires the
+    // stuck writer.
+    drop(lost_main);
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    let start = Instant::now();
+    let mut lost = false;
+    while !lost && start.elapsed() < DEADLINE {
+        lost = rx.try_recv(&mut buf).is_err();
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(lost);
+    let (mut main, path) = pty();
+    std::fs::remove_file(&link_path).expect("symlink removed");
+    std::os::unix::fs::symlink(&path, &link_path).expect("symlink");
+
+    // Back within a few reopen attempts, not held by the stuck writer.
+    let frame = status("back with the writer stuck");
+    let start = Instant::now();
+    let mut heard = false;
+    while !heard && start.elapsed() < Duration::from_secs(3) {
+        let _ = main.write_all(&frame);
+        heard = receive_for(&mut rx, Duration::from_millis(100))
+            .iter()
+            .any(|f| f == &frame);
+    }
+    check!(heard);
+    check!(warned_left_running(&format!("serial-tx {link_path}")));
+
+    let _ = std::fs::remove_file(&link_path);
+}
+
 /// A reopen that hangs, as an open of a macOS USB-CDC port can for about 100 s (#860).
 fn hanging_open(_path: &str, _baud: u32) -> io::Result<Box<dyn SerialPort>> {
     thread::sleep(Duration::from_secs(60));
