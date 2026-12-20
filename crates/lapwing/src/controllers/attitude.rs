@@ -49,7 +49,8 @@ pub struct AttitudeControllerConfig {
     /// level, which [`rate_limits_radps`](Self::rate_limits_radps) keeps at the everyday cap.
     /// Lower: more of a large correction flies at the righting rate. Must be finite and at
     /// least the tilt [`max_angles_rad`](Self::max_angles_rad) combine to (full roll and pitch
-    /// together: 60° for 45° caps), so a full diagonal stick reversal can't trip it. At `π`
+    /// together: 60° for 45° caps), so a full diagonal stick reversal can't trip it; raise it
+    /// before raising the caps when writing them one at a time. At `π`
     /// the stabilizer's quaternion error and tilt never trip it; the Euler angles
     /// [`AttitudeController::control`] takes can. Defaults to [`DEFAULT_RIGHTING_ERROR_RAD`].
     pub righting_error_rad: f32,
@@ -61,6 +62,12 @@ pub struct AttitudeControllerConfig {
 /// QuadCopterX, which its own fall turns upright, gains little: over streams up to 1 s its
 /// worst cases read the same within 0.12 m and 0.01 s (#892).
 pub const DEFAULT_RIGHTING_RATE_RADPS: f32 = 220.0_f32.to_radians();
+
+/// How far, as a cosine, the righting angle may sit short of the tilt the angle caps combine
+/// to: f32 rounding of the cosines, so a threshold computed from the caps (or the default 60°
+/// for the default 45° caps) passes whatever ulp `libm` lands on. About 0.0007° at 60°, far
+/// under any setting's resolution.
+const RIGHTING_COSINE_TOLERANCE: f32 = 1e-5;
 
 /// Default [`AttitudeControllerConfig::righting_error_rad`]: 60°, the tilt the default 45° roll
 /// and pitch caps combine to, so a full diagonal stick reaches it but doesn't pass it (#892).
@@ -113,11 +120,14 @@ impl AttitudeControllerConfig {
         check_limit("max_integral", self.max_integral)?;
         check_limit("righting_rate_radps", self.righting_rate_radps)?;
         check_limit("righting_error_rad", self.righting_error_rad)?;
-        // Compared as cosines, which fall as the tilt grows.
+        // Compared as cosines, which fall as the tilt grows; past `π` counts as `π`, as the
+        // caps do.
+        let righting_cosine = libm::cosf(self.righting_error_rad.min(PI));
         check(
             "righting_error_rad",
-            libm::cosf(self.righting_error_rad) <= self.steepest_tilt_cosine(),
-            "at least the tilt max_angles_rad combine to",
+            righting_cosine <= self.steepest_tilt_cosine() + RIGHTING_COSINE_TOLERANCE,
+            "at least the tilt max_angles_rad combine to (lower the caps, or raise \
+             righting_error_rad before them)",
         )
     }
 
@@ -445,7 +455,8 @@ mod tests {
 
     /// The righting angle must be at least the tilt the angle caps combine to: 60° for 45°
     /// caps, 45° for a 45° roll cap and no pitch, 0 with no caps. Past 90° the steeper axis
-    /// alone sets it, and a cap past `π` asks for `π`.
+    /// alone sets it, and a cap or a righting angle past `π` counts as `π`. The combined tilt
+    /// computed in f32 passes for any caps.
     #[test]
     fn validate_holds_the_righting_angle_at_the_caps_combined_tilt() {
         let config =
@@ -456,15 +467,16 @@ mod tests {
             };
         // (roll cap °, pitch cap °, righting angle °, accepted)
         let cases = [
-            (45.0, 45.0, 60.0, true),
+            (45.0, 45.0, 60.0, true), // the defaults: equal cosines, within the tolerance
+            (45.0, 45.0, 60.5, true),
             (45.0, 45.0, 59.0, false),
             (30.0, 30.0, 41.5, true), // combined 41.4°
             (30.0, 30.0, 41.0, false),
-            (45.0, 0.0, 45.0, true),
+            (45.0, 0.0, 45.5, true),
             (45.0, 0.0, 44.0, false),
-            (0.0, 50.0, 50.0, true),
+            (0.0, 50.0, 50.5, true),
             (0.0, 50.0, 49.0, false),
-            (0.0, 0.0, 0.0, true),
+            (0.0, 0.0, 0.5, true),
             (60.0, 60.0, 76.0, true), // combined 75.5°
             (60.0, 60.0, 75.0, false),
             (100.0, 60.0, 100.5, true), // roll alone: 100°
@@ -474,6 +486,8 @@ mod tests {
             (120.0, 100.0, 110.0, false),
             (250.0, 0.0, 180.0, true), // past π counts as π
             (250.0, 0.0, 170.0, false),
+            (60.0, 60.0, 360.0, true), // a righting angle past π counts as π
+            (60.0, 60.0, 229.0, true),
         ];
         for (roll_cap_deg, pitch_cap_deg, righting_deg, accepted) in cases {
             let got = config(roll_cap_deg, pitch_cap_deg, righting_deg).validate();
@@ -482,6 +496,17 @@ mod tests {
                 true => assert!(got.is_ok(), "{row}"),
                 false => assert_eq!(got.map_err(|e| e.field), Err("righting_error_rad"), "{row}"),
             }
+        }
+        // The combined tilt computed in f32 from any whole-degree caps passes.
+        for cap_deg in 1..=89 {
+            let cap_rad = (cap_deg as f32).to_radians();
+            let combined_tilt_rad = (cap_rad.cos() * cap_rad.cos()).acos();
+            let config = AttitudeControllerConfig {
+                max_angles_rad: Vec2::repeat(cap_rad),
+                righting_error_rad: combined_tilt_rad,
+                ..AttitudeControllerConfig::default()
+            };
+            assert!(config.validate().is_ok(), "{cap_deg}°");
         }
     }
 

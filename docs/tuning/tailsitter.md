@@ -177,7 +177,7 @@ The axes are the hover view's:
 - **Righting rate:** past 60° of both view tilt error and view tilt, the angle loop turns
   at up to 220°/s, to right a hover knocked over. A stick reversal between the 30° caps tilts
   well short of 60°. `STAB_ATT_RERR` must be at least the tilt the angle caps combine to, so
-  raising the caps past 45° raises it too.
+  raising the caps past 45° raises it first.
 
 ## 4. Hover thrust limits
 

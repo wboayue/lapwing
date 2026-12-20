@@ -54,7 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `AttitudeControllerConfig::validate` (and so the copter stabilizer's
   `set_config` and `STAB_ATT_AMAX_X`/`_Y` writes) rejects a `righting_error_rad` under the tilt
   `max_angles_rad` combine to: angle caps past 45° need the righting angle raised with them
-  (75.5° for 60° caps), or a full diagonal stick reversal would right at 220°/s (#892).
+  (75.5° for 60° caps), or a full diagonal stick reversal would right at 220°/s. Params
+  written one at a time in table order put the caps first, so raise `STAB_ATT_RERR` before
+  them (#892).
 - **Breaking:** `WaypointCommand` has a new public field, `next_position_m`: struct literals
   add it (`None` keeps the old meaning) (#658).
 - **Breaking (behavior):** plane guidance turns onto the next leg within the turn distance of

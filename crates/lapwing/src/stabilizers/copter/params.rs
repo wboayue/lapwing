@@ -94,11 +94,11 @@ mod metadata {
             ATTITUDE.param("STAB_ATT_PIT_I", "Pitch angle loop integral gain"),
             ATTITUDE.param("STAB_ATT_PIT_D", "Pitch angle loop derivative gain"),
             ATTITUDE
-                .param("STAB_ATT_AMAX_X", "Largest roll angle")
+                .param("STAB_ATT_AMAX_X", "Largest roll angle; with _Y, at most STAB_ATT_RERR combined (raise it first)")
                 .with_units("deg")
                 .at_least(0.0),
             ATTITUDE
-                .param("STAB_ATT_AMAX_Y", "Largest pitch angle")
+                .param("STAB_ATT_AMAX_Y", "Largest pitch angle; with _X, at most STAB_ATT_RERR combined (raise it first)")
                 .with_units("deg")
                 .at_least(0.0),
             ATTITUDE
