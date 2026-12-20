@@ -1,10 +1,8 @@
 //! Diagnostics requests from the HTTP server and the param autosave, answered by the flight
 //! controller over the link: [`DiagnosticsService`] tracks the one request in flight with no
-//! I/O; a [`DiagnosticsCall`]
-//! carries a request from the server's thread to the [`Pump`](crate::pump::Pump) and its
-//! answer back.
+//! I/O; a [`DiagnosticsCall`] carries a request from the server's thread to the
+//! [`Pump`](crate::pump::Pump) and its answer back.
 
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::{Duration, Instant};
 
 use lapwing_link::Uplink;
@@ -12,6 +10,7 @@ use lapwing_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest};
 use log::debug;
 use thiserror::Error;
 
+use crate::call::{Call, Client};
 use crate::outbox::Outbox;
 
 #[cfg(test)]
@@ -221,39 +220,7 @@ impl Kind {
     }
 }
 
-/// A request from the HTTP server's thread, with where its answer goes.
-#[derive(Debug)]
-pub(crate) struct DiagnosticsCall {
-    pub(crate) request: DiagnosticsRequest,
-    pub(crate) answer: SyncSender<DiagnosticsAnswer>,
-}
-
-/// The HTTP server's end of the channel to the pump: [`ask`](Self::ask) sends a request and
-/// waits for its answer.
-#[derive(Debug, Clone)]
-pub(crate) struct DiagnosticsClient {
-    calls: Sender<DiagnosticsCall>,
-    wait: Duration,
-}
-
-impl DiagnosticsClient {
-    /// A client and the pump's end of its channel; [`ask`](Self::ask) waits at most `wait` for
-    /// an answer, which should outlast the service's timeout so the pump's answer arrives first.
-    pub(crate) fn new(wait: Duration) -> (Self, Receiver<DiagnosticsCall>) {
-        let (calls, receiver) = mpsc::channel();
-        (Self { calls, wait }, receiver)
-    }
-
-    /// Sends `request` to the pump and waits for its answer;
-    /// [`BridgeStopped`](DiagnosticsError::BridgeStopped) when the pump is gone or doesn't
-    /// answer within the wait.
-    pub(crate) fn ask(&self, request: DiagnosticsRequest) -> DiagnosticsAnswer {
-        let (answer, answered) = mpsc::sync_channel(1);
-        self.calls
-            .send(DiagnosticsCall { request, answer })
-            .map_err(|_| DiagnosticsError::BridgeStopped)?;
-        answered
-            .recv_timeout(self.wait)
-            .unwrap_or(Err(DiagnosticsError::BridgeStopped))
-    }
-}
+/// The HTTP server's end of the diagnostics channel to the pump.
+pub(crate) type DiagnosticsClient = Client<DiagnosticsRequest, DiagnosticsAnswer>;
+/// A diagnostics request from the HTTP server's thread.
+pub(crate) type DiagnosticsCall = Call<DiagnosticsRequest, DiagnosticsAnswer>;

@@ -1,5 +1,3 @@
-use std::thread;
-
 use assert2::check;
 use lapwing_link::diagnostics::{FlightLogStatus, HealthReport, RebootReply, StoreReply};
 
@@ -252,30 +250,6 @@ fn a_timed_out_kind_waits_one_more_timeout_and_others_go_on() {
             == Err(DiagnosticsError::RecentTimeout)
     );
     check!(service.request(HEALTH, Origin::Http, true, timed_out + TIMEOUT, &mut out) == Ok(()));
-}
-
-#[test]
-fn a_client_gets_the_pumps_answer_or_learns_the_bridge_stopped() {
-    // Answered.
-    let (client, calls) = DiagnosticsClient::new(TIMEOUT);
-    let pump = thread::spawn(move || {
-        let call = calls.recv().expect("a call");
-        check!(call.request == HEALTH);
-        call.answer
-            .send(Ok(health_reply()))
-            .expect("the client waits");
-    });
-    check!(client.ask(HEALTH) == Ok(health_reply()));
-    pump.join().expect("pump thread");
-
-    // The pump is gone.
-    let (client, calls) = DiagnosticsClient::new(TIMEOUT);
-    drop(calls);
-    check!(client.ask(HEALTH) == Err(DiagnosticsError::BridgeStopped));
-
-    // The pump takes the call but never answers within the wait.
-    let (client, _calls) = DiagnosticsClient::new(Duration::from_millis(10));
-    check!(client.ask(HEALTH) == Err(DiagnosticsError::BridgeStopped));
 }
 
 #[test]
