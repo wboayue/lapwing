@@ -175,9 +175,9 @@ The axes are the hover view's:
 - **Angle cap:** keep it modest. The transition ramps fly past it, so it doesn't limit
   transitions.
 - **Righting rate:** past 60° of both view tilt error and view tilt, the angle loop turns
-  at up to 220°/s, to right a hover knocked over. A transition ramp's setpoint moves with the
-  nose, so its error stays well short of it; a stick reversal between the 30° caps tilts well
-  short of 60°.
+  at up to 220°/s, to right a hover knocked over. A stick reversal between the 30° caps tilts
+  well short of 60°. `STAB_ATT_RERR` must be at least the tilt the angle caps combine to, so
+  raising the caps past 45° raises it too.
 
 ## 4. Hover thrust limits
 

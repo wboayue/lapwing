@@ -304,9 +304,14 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   it flies anyway, not a stage of its own. The attitude loop caps its rates at 220°/s (PX4's
   `MC_ROLLRATE_MAX`) instead of its everyday cap while both the tilt error and the measured
   tilt are past 60° (`AttitudeControllerConfig::righting_rate_radps`, `righting_error_rad`).
-  The error gates it so a tailsitter's transition, whose setpoint moves with the nose, doesn't
-  trip it; the tilt, so a full stick reversal doesn't (a 90° error between two 45° rolls: the
-  error alone flew it at 220°/s against a 115°/s cap, `lapwing-sim` `tests/righting.rs`).
+  The tilt gates it so a full stick reversal doesn't trip it (a 90° error between two 45° rolls:
+  the error alone flew it at 220°/s against a 115°/s cap, `lapwing-sim` `tests/righting.rs`),
+  and `validate` holds the threshold at or above the tilt the angle caps combine to (60° for
+  45° caps), so a full diagonal reversal can't reach it either: with 50° caps under the
+  default 60° it flew at 1.18× the cap, at 60° caps 1.81×. The error keeps a vehicle that
+  tracks a setpoint far from level at the everyday cap; only a unit row of
+  `rate_limits_radps` shows it, since a gate on the tilt alone passes every sim flight,
+  tailsitter transitions included.
   ArduPilot's copter turns at no fixed cap (`ATC_RATE_R_MAX` 0) on a square-root law of the
   error (`AC_AttitudeControl::update_ang_vel_target_from_att_error`).
 
@@ -314,9 +319,12 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   does: drag acting above its center of mass turns it upright faster than either cap
   ([quadcopterx-fall-rights](../findings/quadcopterx-fall-rights.md)). On `lapwing-sim`'s
   `quadcopter_x()`, fitted to it, a hold taking over past 110° of a 170, 360, or 720°/s roll
-  streamed up to 1 s loses at worst 11.6 m and levels within 1.92 s, against 11.7 m and
-  1.93 s without the righting rate (`tests/quadcopter_x.rs`); swept at 0.05 s steps, one
-  handover (126°) loses 2.3 m less with it but comes level 0.5 s later. On `quad_x`, whose drag acts through its center and whose
+  streamed up to 1 s (the issue's range) loses at worst 11.6 m and levels within 1.92 s,
+  against 11.7 m and 1.93 s without the righting rate (`tests/quadcopter_x.rs`). Swept at
+  0.05 s steps, one handover (126°) loses 2.3 m less with it but comes level 0.5 s later. A
+  longer stream, past a full turn, loses more: at 360°/s for 1.25 s, handed over at 115°,
+  18.0 m with the righting rate and 20.6 m without. On `quad_x`, whose drag acts through its
+  center and whose
   everyday cap is 115°/s, the attitude loop alone turns it upright: a 170°/s roll handed over
   at 105–173° comes level in 1.2–2.6 s and loses 17–21 m, against 2.1–3.1 s and 23–25 m
   (#892).
