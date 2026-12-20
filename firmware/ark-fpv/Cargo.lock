@@ -47,7 +47,6 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embedded-hal-bus",
- "embedded-sdmmc",
  "heapless 0.9.4",
  "lapwing",
  "lapwing-drivers",
