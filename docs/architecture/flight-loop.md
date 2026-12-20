@@ -443,7 +443,10 @@ frames: the card slowed for minutes at a time, a 4 KB append took up to 216 ms, 
 filled ([finding](../findings/ark-fpv-sd-card.md)). Each log is instead a file in a run of
 contiguous clusters reserved when it opens and written in 16 KB multi-block writes, which the
 same card held at 200 KB/s with a tenth of the writer's time; the FAT keeps the card readable
-on a computer. Rejected too:
+on a computer. The run is found by the disarmed probe, scanning the FAT, and the create on
+arming only checks the run's own FAT entries are still free: a scan at arming grows with the
+card's fill, up to 0.5–1.5 s on a full card, near or past the 1.4 s the ring holds
+([finding](../findings/ark-fpv-sd-card.md#creating-a-log)). Rejected too:
 raw blocks with no file system, which would need a host tool to read the card; and an async
 FAT library (`embedded-fatfs`), unreleased (a git dependency) when chosen. An async task at
 priority 1 instead of the blocking one at 0 would share its level with the sensor tasks, which

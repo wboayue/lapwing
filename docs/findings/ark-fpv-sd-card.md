@@ -35,18 +35,42 @@ Scratch and bench firmwares on the same card, the flight loop running at 250 Hz 
 | Multi-block, forced on, the stream (300 s) | 19.6 MB in 293 s of reads, 66.9 KB/s; busy 2.7–3.8% (5.6% in the first 5 s window after the create); longest write 55 ms; longest poll 109 ms through the create, 127 ms with the close; 0 frames dropped while logging; FlightLoop longest run 2,191 µs, 0 overruns |
 | Multi-block, forced on, three times the stream (300 s) | 60.0 MB at 200 KB/s; busy 7.9–12.5%; longest write 60 ms; longest poll 110 ms (probe, create, and close as at `5428a44b`); 0 frames dropped while logging; FlightLoop longest run 2,318 µs (the flight task queues each frame three times), 0 overruns |
 | Multi-block reads (throwaway edit at `e1909cfa`: 4 MB from block 2048 in 32-block `CMD18` reads, timed by DWT, disarmed) | 514 ms, 8.2 MB/s; 0 errors |
+| Create, on the probe's run (throwaway edit at `8994dcfc`: forced on 3–13 s and 16–26 s, two logs, each created after a probe) | longest create 102 ms (`longest_create_ms`), on a card with little used ahead of the run |
 | Files | each closed padded to 512 B; a reboot's probe numbers the next one past them |
 
 In the multi-block runs the ring filled once, before the first write: the throwaway edits queue
 frames from the first probe, about a second before the forced arming creates the file, where an
 armed board queues none; and after the close, with the ring closed, every frame the edits queue
-counts as dropped. Those drops (none before the file at 67 KB/s, 217 at 200 KB/s) are the
-edits'; every count above is from while the file was open. Armed, the stream ran at about 66 KB/s; 92 KB/s is
-its most, a 343 B record every tick plus the link's other frames.
+counts as dropped. Those drops (none before the file at 67 KB/s, 217 at 200 KB/s) are the edits';
+every count above is from while the file was open. Armed, the stream ran at about 66 KB/s; 92 KB/s
+is its most, a 343 B record every tick plus the link's other frames.
 
 The single-block runs' raw logs and patches:
 [#408](https://github.com/wboayue/lapwing/issues/408#issuecomment-7891278154); the bench's, and the
 multi-block runs' logs and patch, in the PR that landed `fat_log`.
+
+## Creating a log
+
+A log's run is found by scanning the FAT from its start to the first free run long enough
+(`lapwing_drivers::fat_log`), at the 8.2 MB/s read rate above. The FAT has 4 bytes a cluster,
+so the scan grows with the space used ahead of the first free run:
+
+| Card | FAT | Scan |
+|---|---:|---:|
+| 32 GB, 32 KB clusters (974,000 clusters) | 3.9 MB | 0.48 s whole; X% used ahead: X × 4.8 ms |
+| 32 GB, 16 KB clusters | 7.8 MB | 0.95 s whole |
+| 100 GB used ahead of the run, 32 KB clusters | 12.2 MB ahead | about 1.5 s |
+
+A scan at arming would hold the writer that long while the ring fills: 1.5 s is past the 1.4 s the
+ring holds at 92 KB/s. So the disarmed probe, every 2 s, does the scan and keeps the run; the create
+on arming reads only that run's FAT entries (128 blocks, 64 KB, for a 512 MiB run at 32 KB clusters:
+8 ms at that rate) to check them still free, then chains it. Its 102 ms above doesn't grow with the
+card's fill. The scan runs at create only when the run was taken since the probe (the new directory
+entry grew `/LOGS` into it) or no probe has run since the last create. A disarmed board probes as
+soon as a log closes if 2 s have passed since the last probe, so that takes an arming, disarm, and
+arming again all within 2 s; the create then costs the scan above on top. A log a power cut ends
+keeps its whole run until a disk check frees it; trimming it at the next probe is planned
+([#921](https://github.com/wboayue/lapwing/issues/921)).
 
 ## What follows
 
