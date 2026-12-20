@@ -55,9 +55,9 @@ cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no pilot runnin
 | [`log_to_csv`](src/bin/log_to_csv.rs) | Turns a flight log (`link_pilot --log`, the pilot's `--log`) into a recorder CSV, the estimation columns included (the estimate and its health, the truth NaN), and reports records, interval, losses, bad frames, and each message kind's count and rate |
 | [`check_frames`](src/bin/check_frames.rs) | Checks a simulator capture against the `VehicleState` frame contract: body rates, gravity at rest, velocity, vertical drift |
 
-`lap_stats`, `flip_stats`, and `estimator_stats` print a markdown table to paste on an issue or PR, or data
-with `--format csv|json`. `watch_run` exits with a status per ending, so a script can tell a
-landing from a limit:
+`lap_stats`, `flip_stats`, and `estimator_stats` print a markdown table to paste on an issue or
+PR, or data with `--format csv|json`. `watch_run` exits with a status per ending, so a script
+can tell a landing from a limit:
 
 | Status | Ending |
 |---|---|
