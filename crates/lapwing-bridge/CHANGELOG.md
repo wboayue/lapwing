@@ -32,8 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flight controller's first listing runs, QGC's `COMPONENT_METADATA` request waits for it,
   up to `BridgeConfig::metadata_wait` (1 s; QGC resends).
 - QGC's "Reset all to firmware's defaults" (`MAV_CMD_PREFLIGHT_STORAGE`, param1 2) sets each
-  param off its default back to it, 8 sets in flight at a time, then saves them as a
-  `PARAM_SET` is (#229); `DENIED`
+  param off its default back to it, 8 sets in flight at a time, sending unanswered ones again
+  (`BridgeConfig::reset_resend_after`, `reset_resends`) and stopping if the flight controller
+  arms, then saves them as a `PARAM_SET` is (#229); `DENIED`
   while armed, `TEMPORARILY_REJECTED` before the listing completes, `UNSUPPORTED` from a
   flight controller that reports no defaults.
 
@@ -43,7 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it.
 - **Breaking:** `BridgeConfig::metadata` and `ComponentMetadata` are gone (#229): the bridge
   builds the metadata from `BridgeArgs::start` and rebuilds it with the flight controller's
-  defaults. The metadata paths carry the CRC as 8 hex digits.
+  defaults. The metadata paths carry the CRC as 8 hex digits. `BridgeConfig` gains
+  `metadata_wait`, `reset_resend_after`, and `reset_resends`: a literal needs them, or
+  `..BridgeConfig::default()`.
 - **Breaking (behavior):** a plane flying an offboard `SET_POSITION_TARGET_LOCAL_NED` with a
   velocity loiters around the target once past it, instead of flying the line on, until the
   next target arrives (#658).

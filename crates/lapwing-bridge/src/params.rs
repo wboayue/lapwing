@@ -77,13 +77,36 @@ fn param_name(param_id: &CharArray<16>) -> Option<ParamName> {
 /// supplies them to the param metadata once a listing completes ([`on_param`](Self::on_param)),
 /// and resets every param to its default on the ground station's "Reset all to firmware's
 /// defaults" ([`on_command_long`](Self::on_command_long)).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ParamService {
     cache: ParamCache,
     reset: Reset,
+    /// How long a reset to defaults waits for an echo before sending its unanswered sets
+    /// again.
+    resend_after: Duration,
+    /// Times in a row a reset to defaults sends its unanswered sets again before giving up.
+    resends: u32,
+}
+
+impl Default for ParamService {
+    /// [`DEFAULT_RESET_RESEND_AFTER`] and [`DEFAULT_RESET_RESENDS`].
+    fn default() -> Self {
+        Self::new(DEFAULT_RESET_RESEND_AFTER, DEFAULT_RESET_RESENDS)
+    }
 }
 
 impl ParamService {
+    /// A service whose resets to defaults send their unanswered sets again after
+    /// `resend_after`, `resends` times in a row, before giving up.
+    pub(crate) fn new(resend_after: Duration, resends: u32) -> Self {
+        Self {
+            cache: ParamCache::default(),
+            reset: Reset::default(),
+            resend_after,
+            resends,
+        }
+    }
+
     /// The flight controller appeared (or came back) at `now`: its table may have changed, so
     /// forget the cache and list again.
     pub(crate) fn fc_appeared(&mut self, _now: Instant, out: &mut Outbox) {
@@ -201,11 +224,17 @@ impl ParamService {
         Some(count)
     }
 
-    /// Sends again, at `now`, the sets of a reset to defaults left unanswered
-    /// [`RESET_RESEND_AFTER`], up to [`RESET_RESENDS`] times in a row; then gives the reset up
-    /// and warns the ground station.
-    pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
-        self.reset.poll(now, out);
+    /// Moves a reset to defaults along at `now`, with the flight controller `armed` (`None`:
+    /// not alive): sends again the sets left unanswered for `resend_after`, up to `resends`
+    /// times in a row, then gives the reset up; stops it once the flight controller arms, as
+    /// a reset is refused while armed. Either warns the ground station. Returns whether sets
+    /// went out again.
+    pub(crate) fn poll(&mut self, now: Instant, armed: Option<bool>, out: &mut Outbox) -> bool {
+        if armed == Some(true) && self.reset.active() {
+            self.reset.stop("stopped on arming", out);
+            return false;
+        }
+        self.reset.poll(now, self.resend_after, self.resends, out)
     }
 
     /// Whether a reset to defaults has sets not yet echoed.
@@ -233,16 +262,17 @@ impl ParamService {
 /// Sets of a reset to defaults in flight at once. A flight controller decodes up to 8 uplink
 /// frames a poll (`FcLinkConfig::max_frames_per_poll`) into a param request queue as short as
 /// 32 (the board's `FcLink<32, 16>`) and drops what doesn't fit: a burst of 60 sets left 2
-/// params off their defaults. 8 leaves the queue room for the ground station's own requests.
+/// params off their defaults (#229). 8 leaves the queue room for the ground station's own
+/// requests.
 const RESET_WINDOW: usize = 8;
 
-/// How long a reset to defaults waits for an echo before sending its unanswered sets again: a
+/// [`BridgeConfig::reset_resend_after`](crate::BridgeConfig::reset_resend_after)'s default: a
 /// flight controller answers a set within a few ticks.
-const RESET_RESEND_AFTER: Duration = Duration::from_secs(1);
+pub(crate) const DEFAULT_RESET_RESEND_AFTER: Duration = Duration::from_secs(1);
 
-/// Times a reset to defaults sends its unanswered sets again before giving up: a set the
+/// [`BridgeConfig::reset_resends`](crate::BridgeConfig::reset_resends)'s default: a set the
 /// flight controller doesn't know gets no echo, ever.
-const RESET_RESENDS: u32 = 3;
+pub(crate) const DEFAULT_RESET_RESENDS: u32 = 3;
 
 /// A reset to defaults under way: each param's set to its default, sent [`RESET_WINDOW`] at a
 /// time, each echo (a param of that name from the flight controller) sending the next.
@@ -297,27 +327,39 @@ impl Reset {
         }
     }
 
-    /// Sends the unanswered sets again once nothing moved for [`RESET_RESEND_AFTER`]; after
-    /// [`RESET_RESENDS`] of those in a row, drops the reset and warns.
-    fn poll(&mut self, now: Instant, out: &mut Outbox) {
+    /// Sends the unanswered sets again once nothing moved for `resend_after`; after `resends`
+    /// of those in a row, drops the reset and warns. Returns whether sets went out again.
+    fn poll(
+        &mut self,
+        now: Instant,
+        resend_after: Duration,
+        resends: u32,
+        out: &mut Outbox,
+    ) -> bool {
         let stalled = self
             .last_progress
-            .is_some_and(|last| now.duration_since(last) >= RESET_RESEND_AFTER);
+            .is_some_and(|last| now.duration_since(last) >= resend_after);
         if self.in_flight.is_empty() || !stalled {
-            return;
+            return false;
         }
-        if self.resends == RESET_RESENDS {
-            let left = self.in_flight.len() + self.waiting.len();
-            log::warn!("reset to defaults: {left} params unanswered, giving up");
-            let text = format!("Reset to defaults: {left} params unanswered");
-            out.to_gcs
-                .push(MavMessage::STATUSTEXT(encode::statustext(&text)));
-            *self = Self::default();
-            return;
+        if self.resends == resends {
+            self.stop("unanswered", out);
+            return false;
         }
         self.resends += 1;
         self.last_progress = Some(now);
         out.to_fc.extend(self.in_flight.iter().map(set_request));
+        true
+    }
+
+    /// Drops the reset, warning the ground station how many params it left, and `why`.
+    fn stop(&mut self, why: &str, out: &mut Outbox) {
+        let left = self.in_flight.len() + self.waiting.len();
+        log::warn!("reset to defaults: {left} params {why}, giving up");
+        let text = format!("Reset to defaults: {left} params {why}");
+        out.to_gcs
+            .push(MavMessage::STATUSTEXT(encode::statustext(&text)));
+        *self = Self::default();
     }
 }
 

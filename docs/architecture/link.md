@@ -141,7 +141,8 @@ answered with the defaults. QGC's "Reset all to firmware's defaults" (`MAV_CMD_P
 param1 2, `ParameterManager::resetAllParametersToDefaults`) is the bridge's too: it sets each
 param off its default back to it, refused while armed, and saves them as it does any write.
 The sets go out 8 at a time, each echo sending the next, since the flight controller's request
-queue (32 on the board) drops a burst; one unanswered for 1 s goes out again, 3 times. The
+queue (32 on the board) drops a burst; one unanswered for 1 s goes out again, 3 times, and the
+save waits for the last echo. Arming stops a reset under way, as it refuses one to start. The
 flight controller needs nothing new: the sets are ordinary writes. Rejected: answering at once
 without defaults (that QGC session never gets them); holding the heartbeat until the listing
 completes (the vehicle appears late); and a reset on the flight controller (an erase plus a live
