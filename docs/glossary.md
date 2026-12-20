@@ -166,6 +166,13 @@ Code comments and docs link here instead of redefining a term.
   magnetometer's heading less the estimated heading). Noise averages out of it; what stays
   says the estimate is off, or the sensor is (`FusionNav` distrusts its heading while the
   magnetometer's innovation stays over 10°).
+- **Innovation gate:** a Kalman filter's test of each reading against the estimate: a reading
+  whose innovation is too large for the uncertainty of both is rejected, not fused. A
+  receiver the gate keeps rejecting disagrees with the estimate; `FusionNav` distrusts its
+  horizontal position once that has lasted 2 s.
+- **Stale solution:** a GNSS solution sent again unchanged, as by a receiver stuck on an old
+  one: its velocity and position still look plausible, so the innovation gate lets it pull the
+  estimate back. `FusionNav` drops a solution that exactly repeats the last.
 - **Alignment:** an estimator's start: from readings taken at rest it finds which way is down,
   the gyro bias, and the heading, before its estimate is trusted (`FusionNav`,
   `ComplementaryFilter`: 2 s). A start in motion is coarse, trusted only once the estimate

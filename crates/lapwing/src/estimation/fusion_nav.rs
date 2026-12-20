@@ -12,7 +12,7 @@ use nalgebra::{Quaternion, UnitQuaternion};
 
 use super::complementary::{DEFAULT_AIDING_TIMEOUT_S, DEFAULT_IMU_TIMEOUT_S};
 use super::{BaroSample, Estimator, EstimatorHealth, GnssSample, ImuSample, SensorFrame};
-use crate::controllers::{InvalidConfig, check, check_positive};
+use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
 use crate::math::all_finite;
 use crate::{GRAVITY, Vec3, VehicleState, euler_angles, wrap_angle};
 
@@ -107,6 +107,20 @@ pub const DEFAULT_GNSS_MAX_SPEED_ACCURACY_MPS: f32 = 0.5;
 /// Default [`FusionNavConfig::gnss_min_satellites`]: PX4's `GNSS_REQ_NSATS` (`GnssChecks`), and
 /// ArduPilot EKF3's satellite check (`NavEKF3_core::calcGpsGoodToAlign`).
 pub const DEFAULT_GNSS_MIN_SATELLITES: u8 = 6;
+
+/// Default [`FusionNavConfig::gnss_rejection_timeout_s`]: 2 s. A 1 s glitch on a 5 Hz receiver
+/// leaves 1.2 s between the last fix accepted before it and the first after, so 2 s rides it out
+/// by four fixes, and on a figure-eight flags a 50 m jump that lasts 1.82 s after it starts, the
+/// estimate still on the truth. It must also flag a lasting jump before fusion-nav adopts it
+/// (`recovery.gnss_position`, 7 s), with the failsafe's 1 s to spare (#812). Lower: an earlier
+/// flag, and a shorter glitch lands a waypoint flight (at 1 s, a 1 s jump lands it).
+pub const DEFAULT_GNSS_REJECTION_TIMEOUT_S: f32 = 2.0;
+
+/// Default [`FusionNavConfig::gnss_retrust_s`]: 10 s, ArduPilot EKF3's wait before it calls GNSS
+/// good for flight again (`NavEKF3_core::calcGpsGoodForFlight`). Lower: the position is trusted
+/// sooner after the gate rejected the receiver; at 0 a lasting jump reads healthy at the
+/// receiver's new position as soon as fusion-nav adopts it, 5 s after the flag (#812).
+pub const DEFAULT_GNSS_RETRUST_S: f32 = 10.0;
 
 /// Default [`FusionNavConfig::gnss_position_noise_m`]: the horizontal spread of an ARK SAM GPS
 /// (u-blox M10) held still under open sky, 1.56 m north and 1.87 m east, while it reported
@@ -256,6 +270,19 @@ pub struct FusionNavConfig {
     /// Where the GNSS antenna sits from the IMU, in m, along forward, right, down. Must be
     /// finite. Defaults to zero (on the IMU).
     pub gnss_antenna_m: Vec3,
+    /// How long, in s, the horizontal position and velocity stay healthy while the filter's
+    /// innovation gate rejects the GNSS position or velocity: the receiver and the estimate
+    /// disagree, and one of them is wrong. Counted from the last fix the gate accepted. Must be
+    /// positive, finite, and at most the filter's `recovery.gnss_position` and
+    /// `recovery.gnss_velocity` where set: past those the filter adopts the receiver's fix, and
+    /// the adoption ends the rejection. Defaults to [`DEFAULT_GNSS_REJECTION_TIMEOUT_S`].
+    pub gnss_rejection_timeout_s: f32,
+    /// How long, in s, the gate must go without rejecting a GNSS fix before a position it
+    /// rejected past [`gnss_rejection_timeout_s`](Self::gnss_rejection_timeout_s) is healthy
+    /// again. A fix adopted after a rejection is the receiver's word against the estimate's,
+    /// right or not; only fixes that agree with the estimate since show the two together. Must
+    /// be non-negative and finite. Defaults to [`DEFAULT_GNSS_RETRUST_S`].
+    pub gnss_retrust_s: f32,
 }
 
 impl Default for FusionNavConfig {
@@ -281,6 +308,8 @@ impl Default for FusionNavConfig {
             gnss_position_noise_m: DEFAULT_GNSS_POSITION_NOISE_M,
             gnss_velocity_noise_mps: DEFAULT_GNSS_VELOCITY_NOISE_MPS,
             gnss_antenna_m: Vec3::zeros(),
+            gnss_rejection_timeout_s: DEFAULT_GNSS_REJECTION_TIMEOUT_S,
+            gnss_retrust_s: DEFAULT_GNSS_RETRUST_S,
         }
     }
 }
@@ -354,7 +383,20 @@ impl FusionNavConfig {
         )?;
         check_positive("gnss_position_noise_m", self.gnss_position_noise_m)?;
         check_positive("gnss_velocity_noise_mps", self.gnss_velocity_noise_mps)?;
-        check("gnss_antenna_m", all_finite(&self.gnss_antenna_m), "finite")
+        check("gnss_antenna_m", all_finite(&self.gnss_antenna_m), "finite")?;
+        check_positive("gnss_rejection_timeout_s", self.gnss_rejection_timeout_s)?;
+        // Past recovery the filter adopts the fix, an acceptance that ends the rejection the
+        // timeout waits on: it would never flag.
+        let recovery = &self.filter.recovery;
+        check(
+            "gnss_rejection_timeout_s",
+            [recovery.gnss_position, recovery.gnss_velocity]
+                .into_iter()
+                .flatten()
+                .all(|after| self.gnss_rejection_timeout_s <= after.as_secs()),
+            "at most filter.recovery.gnss_position and gnss_velocity",
+        )?;
+        check_limit("gnss_retrust_s", self.gnss_retrust_s)
     }
 }
 
@@ -389,9 +431,21 @@ impl FusionNavConfig {
 ///   the filter started. Without accepted solutions the position and velocity go invalid once
 ///   their uncertainty passes the filter's `accuracy` bars (5 m, 1 m/s: under 2 s on a
 ///   figure-eight), and at the latest after its `timeouts.dead_reckoning_after` (5 s, PX4's
-///   `EKF2_NOAID_TOUT`). A fix the filter's innovation gate keeps rejecting is adopted after its
-///   `recovery.gnss_position` (7 s, PX4's `reset_timeout_max`), right or not: a receiver stuck on
-///   an old solution, or a lasting glitch, moves the position with it.
+///   `EKF2_NOAID_TOUT`).
+/// - **GNSS faults.** A solution that exactly repeats the last one, position and velocity, is a
+///   receiver stuck on an old solution, and isn't fused: the receiver counts as silent, and the
+///   position goes invalid as above. A receiver's noise moves some digit of each new solution;
+///   one held still may still repeat one, which then costs that fix (how often the ARK SAM GPS
+///   does is open, `docs/hardware/ark-sam-gps.md`). A fix the filter's innovation gate rejects
+///   disagrees with the estimate: once the gate has rejected the GNSS position or velocity for
+///   [`gnss_rejection_timeout_s`](FusionNavConfig::gnss_rejection_timeout_s), the horizontal
+///   position and velocity are untrusted (read NaN), until the gate has gone
+///   [`gnss_retrust_s`](FusionNavConfig::gnss_retrust_s) without a rejection. fusion-nav adopts
+///   a fix the gate keeps rejecting after its `recovery.gnss_position` (7 s, PX4's
+///   `reset_timeout_max`), right or not, so a lasting jump becomes the position: the
+///   estimator failsafe is landing by then, and the position is trusted again only once the
+///   receiver has agreed with it for the retrust time. An IMU restart keeps both verdicts: a
+///   stuck receiver stays stuck.
 /// - **Altitude** is the barometer's (the filter's estimate of the barometer's reading at the
 ///   start, less the height gained since), so it matches [`ComplementaryFilter`]'s.
 /// - A reading that isn't finite counts as missing. An IMU reading stands for the time since the
@@ -456,6 +510,10 @@ pub struct FusionNav {
     baro_rejected: bool,
     /// How far the magnetometer's heading disagrees with the filter's, on average.
     heading_innovation: HeadingInnovation,
+    /// The last GNSS solution that passed the fix-quality gate, to tell a repeat by.
+    last_gnss: Option<GnssSolution>,
+    /// Whether the gate's rejections leave the GNSS trusted.
+    gnss_trust: GnssTrust,
 }
 
 impl Default for FusionNav {
@@ -502,6 +560,8 @@ impl FusionNav {
             window_baro_m: None,
             baro_rejected: false,
             heading_innovation: HeadingInnovation::default(),
+            last_gnss: None,
+            gnss_trust: GnssTrust::default(),
         }
     }
 
@@ -700,10 +760,11 @@ impl FusionNav {
     /// The filter's validity, narrowed to what the state can carry. A static start establishes
     /// position (the vehicle is where it started), and the filter holds it valid until its
     /// covariance grows; but without GNSS the filter is dead reckoning, and a position it
-    /// reckons is no position to fly to. The height is the barometer's, so it is valid while the
-    /// filter accepts barometer readings, and briefly while it rejects them: after a start that
-    /// moved, the filter counts its position, height included, as unestablished until GNSS,
-    /// though the barometer measures the height all along.
+    /// reckons is no position to fly to, nor is one held by GNSS it distrusts. The height is the
+    /// barometer's, so it is valid while the filter accepts barometer readings, and briefly
+    /// while it rejects them: after a start that moved, the filter counts its position, height
+    /// included, as unestablished until GNSS, though the barometer measures the height all
+    /// along.
     fn usable_validity(&self) -> Validity {
         if !self.is_aligned() {
             return Validity::NONE;
@@ -718,6 +779,7 @@ impl FusionNav {
             self.config.baro_timeout_s
         };
         let measured_height = self.baro_age_s <= timeout_s;
+        let aided = aided && self.gnss_trust.trusted;
         Validity {
             horizontal_position: validity.horizontal_position && aided,
             horizontal_velocity: validity.horizontal_velocity && aided,
@@ -737,6 +799,22 @@ impl FusionNav {
             && gnss.vertical_accuracy_m <= config.gnss_max_vertical_accuracy_m
             && gnss.speed_accuracy_mps <= config.gnss_max_speed_accuracy_mps
             && gnss.satellites >= config.gnss_min_satellites
+    }
+
+    /// How long, in s, the innovation gate has been rejecting the GNSS position or velocity:
+    /// since the last fix it accepted, of whichever has been rejected longer, and infinite for
+    /// one never accepted. `None` while neither is being rejected.
+    fn gnss_rejecting_for_s(&self) -> Option<f32> {
+        let diagnostics = self.filter.diagnostics();
+        [&diagnostics.gnss_position, &diagnostics.gnss_velocity]
+            .into_iter()
+            .filter(|source| source.consecutive_rejections > 0)
+            .map(|source| {
+                source
+                    .time_since_accepted
+                    .map_or(f32::INFINITY, |since| since.as_secs())
+            })
+            .reduce(f32::max)
     }
 
     /// Fuses a gated GNSS solution's position and velocity, at the time it was measured. Each
@@ -769,9 +847,6 @@ impl FusionNav {
         );
         let [north_mps, east_mps, down_mps] = gnss.velocity_ned_mps.into();
         let velocity = Velocity::ned(north_mps, east_mps, down_mps);
-        // TODO(#812): a fix the innovation gate keeps rejecting is adopted after
-        // `recovery.gnss_position` with the health still good: a stuck receiver moves the
-        // position with it.
         let _ = self
             .filter
             .fuse_gnss_geodetic(measured, fix, position_noise, antenna);
@@ -904,8 +979,17 @@ impl Estimator for FusionNav {
         if self.is_aligned()
             && let Some(gnss) = frame.gnss.filter(|gnss| self.passes_gnss_gate(gnss))
         {
-            self.fuse_gnss(&gnss);
+            // A repeat is stale: fused, its velocity passes the gate and pulls the estimate back
+            // toward where the receiver was (74 m on a figure-eight, #812).
+            let solution = GnssSolution::of(&gnss);
+            if self.last_gnss != Some(solution) {
+                self.fuse_gnss(&gnss);
+            }
+            self.last_gnss = Some(solution);
         }
+        // Before the filter starts nothing has been judged, so nothing is being rejected.
+        let rejecting_for_s = self.gnss_rejecting_for_s();
+        self.gnss_trust.update(dt_s, rejecting_for_s, &self.config);
         self.validity = self.usable_validity();
         self.tilt_valid_s = if self.validity.tilt {
             self.tilt_valid_s + dt_s
@@ -925,7 +1009,10 @@ impl Estimator for FusionNav {
     /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s) of the last when they stop and
     /// [`baro_rejection_timeout_s`](FusionNavConfig::baro_rejection_timeout_s) when it rejects
     /// them; `horizontal` (position and velocity) from its validity when it isn't dead reckoning,
-    /// so never without GNSS. Nothing before the filter starts.
+    /// so never without GNSS, nor on a receiver stuck on one solution, nor once the gate has
+    /// rejected GNSS for [`gnss_rejection_timeout_s`](FusionNavConfig::gnss_rejection_timeout_s)
+    /// until it has accepted it for [`gnss_retrust_s`](FusionNavConfig::gnss_retrust_s).
+    /// Nothing before the filter starts.
     fn health(&self) -> EstimatorHealth {
         if !self.imu_is_fresh() {
             return EstimatorHealth::default();
@@ -987,6 +1074,70 @@ impl HeadingInnovation {
             self.consistent = false;
         } else if disagreement_rad < limit_rad * HEADING_RECOVERY_FRACTION {
             self.consistent = true;
+        }
+    }
+}
+
+/// What a receiver solved for in one GNSS solution, compared whole: a receiver's noise moves
+/// some digit of each new solution, so an exact repeat is an old one sent again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct GnssSolution {
+    latitude_deg: f64,
+    longitude_deg: f64,
+    height_m: f32,
+    velocity_ned_mps: Vec3,
+}
+
+impl GnssSolution {
+    fn of(gnss: &GnssSample) -> Self {
+        GnssSolution {
+            latitude_deg: gnss.latitude_deg,
+            longitude_deg: gnss.longitude_deg,
+            height_m: gnss.height_m,
+            velocity_ned_mps: gnss.velocity_ned_mps,
+        }
+    }
+}
+
+/// Whether GNSS is trusted, from how long the innovation gate has been rejecting it. Lost once
+/// the gate has rejected it past
+/// [`gnss_rejection_timeout_s`](FusionNavConfig::gnss_rejection_timeout_s); back once it has
+/// gone [`gnss_retrust_s`](FusionNavConfig::gnss_retrust_s) without a rejection, as ArduPilot
+/// EKF3 holds GNSS bad for flight (`NavEKF3_core::calcGpsGoodForFlight`).
+#[derive(Debug, Clone, Copy)]
+struct GnssTrust {
+    trusted: bool,
+    /// Seconds since the gate was last rejecting GNSS.
+    clean_s: f32,
+}
+
+impl Default for GnssTrust {
+    fn default() -> Self {
+        GnssTrust {
+            trusted: true,
+            clean_s: 0.0,
+        }
+    }
+}
+
+impl GnssTrust {
+    /// Steps it by `dt_s`, with how long the gate has been rejecting GNSS (`None` while it
+    /// isn't). A rejection of unknown length (NaN) holds the trust as it is and restarts the
+    /// clean clock.
+    fn update(&mut self, dt_s: f32, rejecting_for_s: Option<f32>, config: &FusionNavConfig) {
+        match rejecting_for_s {
+            None => {
+                self.clean_s += dt_s;
+                if self.clean_s >= config.gnss_retrust_s {
+                    self.trusted = true;
+                }
+            }
+            Some(rejecting_for_s) => {
+                self.clean_s = 0.0;
+                if rejecting_for_s > config.gnss_rejection_timeout_s {
+                    self.trusted = false;
+                }
+            }
         }
     }
 }

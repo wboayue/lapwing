@@ -49,7 +49,29 @@ supplies pacing.
   14° off read valid (#729). The heading innovation through a 5 s low-pass must stay within 10°,
   as PX4's `ekf2` holds its heading and its low-passed innovation within `EKF2_HEAD_NOISE` before
   it calls the magnetometer consistent (`Ekf::checkMagHeadingConsistency`); PX4 acts on that in
-  its magnetometer fusion, not in its health.
+  its magnetometer fusion, not in its health. Horizontal also goes once the innovation gate has
+  rejected the GNSS position or velocity for 2 s (`gnss_rejection_timeout_s`), and comes back
+  only after 10 s with no rejection (`gnss_retrust_s`, ArduPilot EKF3's pass time in
+  `NavEKF3_core::calcGpsGoodForFlight`); and a solution that exactly repeats the last is
+  dropped, so a receiver stuck on one reads as a silent one. fusion-nav adopts a fix its gate
+  has rejected for 7 s (`recovery.gnss_position`, PX4's `reset_timeout_max`), as PX4's EKF2
+  does, and with velocity still accepted its validity never drops through that: on `main` a
+  50 m jump lasting 15 s became the position with horizontal healthy throughout, and a stuck
+  receiver's velocity, passing the gate, dragged the estimate 74 m before the position was
+  rejected, the height 15 m with it (#812). Now a lasting jump is flagged 1.82 s in and a
+  stuck receiver 1.55 s in, the estimate still on the truth, and the failsafe lands before the
+  adoption; a 1 s glitch of either is flown through. A lasting jump is still the receiver's
+  new truth once adopted: the flag says the estimate and the receiver disagreed, not which was
+  right, and the retrust time is the receiver's to show it agrees again. Neither PX4 nor
+  ArduPilot detects a frozen solution in flight. Rejected: the rejection timeout alone (a
+  stuck receiver still dragged the estimate 20 m before it, as its stale velocity passes the
+  gate); GNSS recovery off (a jump stays rejected and the estimate right, but a stuck receiver
+  went 83–321 m off, and a real lockout, #874's, would never recover in flight); PX4's
+  kinematic consistency check (`GNSS_REQ_HKIN`) in flight (a 1 s jump tripped it, and a
+  receiver frozen in hover, reporting no velocity, flew 356 m off unflagged); and exempting a
+  repeat that reports zero velocity (a receiver frozen at rest before takeoff was then never
+  dropped, 42 m off while healthy). A 1 s timeout (ArduPilot's fail time) landed every waypoint
+  flight through a 1 s jump.
   Rejected: 0 for an unknown position (on the sim, a waypoint 10 m away flew the copter 489 m off in
   30 s, tilted up to 39°, as the 0 never moved); a single health level (it can't say which fallback
   still works); `health` with a healthy default (an estimator that forgot it would pass an arming
