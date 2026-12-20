@@ -364,6 +364,77 @@ fn the_default_passes_every_reading_through_unchanged() {
     }
 }
 
+/// Under a rotation, a NaN reading stays NaN on its new axis, and an infinity stays infinite,
+/// its sign flipped where the axis is negated; finite companions land where the rotation puts
+/// them, and the barometer and GNSS pass through bit for bit.
+#[test]
+fn non_finite_readings_move_with_the_rotation() {
+    // (rotation, value, expected gyro, specific force, mag): `frame_of(value)`'s gyro
+    // (value, 0.2, -0.3), specific force (0.1, value, -9.8), and mag (21, -3.5, value).
+    let rows = |v: f32| {
+        [
+            (
+                BoardRotation::Yaw90, // (−y, x, z)
+                [-0.2, v, -0.3],
+                [-v, 0.1, -9.8],
+                [3.5, 21.0, v],
+            ),
+            (
+                BoardRotation::Roll180, // (x, −y, −z)
+                [v, -0.2, 0.3],
+                [0.1, -v, 9.8],
+                [21.0, 3.5, -v],
+            ),
+            (
+                BoardRotation::Roll90Yaw270, // (−z, −x, y)
+                [0.3, -v, 0.2],
+                [9.8, -0.1, v],
+                [-v, -21.0, -3.5],
+            ),
+        ]
+    };
+    // Same value, NaN or not, with the same sign of infinity.
+    let same =
+        |actual: f32, expected: f32| (actual.is_nan() && expected.is_nan()) || actual == expected;
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for (rotation, gyro, force, field) in rows(value) {
+            let frame = frame_of(value);
+            let mut mounted = Mounted::new(Fixed(frame), mount(rotation)).expect("valid");
+            let out = mounted.sample(Duration::ZERO);
+            let imu = out.imu.expect("imu");
+            let mag = out.mag.expect("mag").field_ut;
+            for axis in 0..3 {
+                check!(
+                    same(imu.gyro_radps[axis], gyro[axis]),
+                    "{rotation:?} {value} gyro {axis}"
+                );
+                check!(
+                    same(imu.specific_force_mps2[axis], force[axis]),
+                    "{rotation:?} {value} force {axis}"
+                );
+                check!(
+                    same(mag[axis], field[axis]),
+                    "{rotation:?} {value} mag {axis}"
+                );
+            }
+            let passed = SensorFrame {
+                imu: None,
+                mag: None,
+                ..out
+            };
+            let sent = SensorFrame {
+                imu: None,
+                mag: None,
+                ..frame
+            };
+            check!(
+                frame_bits(&passed) == frame_bits(&sent),
+                "{rotation:?} {value}"
+            );
+        }
+    }
+}
+
 fn mount(rotation: BoardRotation) -> MountConfig {
     MountConfig {
         board_rotation: f32::from(rotation.code()),

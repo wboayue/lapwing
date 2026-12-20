@@ -403,8 +403,8 @@ impl ParamMetadata for MountConfig {
 /// Rotates the gyro's rates, the accelerometer's specific force, and the magnetometer's field.
 /// The barometer's altitude and a GNSS fix don't lie along the board, so they pass through. The
 /// inner sensors have already applied each sensor's own mounting and calibration (the
-/// [module](self)'s order). A NaN or infinite reading moves to its new axis unchanged, for the
-/// estimator to refuse.
+/// [module](self)'s order). A NaN reading stays NaN on its new axis and an infinity stays
+/// infinite (its sign flipped on a negated axis), for the estimator to refuse.
 ///
 /// **The rotation is read once, at the first [`sample`](Sensors::sample)** (the flight loop's
 /// `prime`, after a board has loaded its saved params). A rotation set later is kept and
@@ -448,8 +448,9 @@ pub struct Mounted<S> {
     config: MountConfig,
     /// What `config` names: validated, so always a rotation.
     configured: BoardRotation,
-    /// The rotation flown, from the first sample on.
-    flown: Option<BoardRotation>,
+    /// The rotation flown and its axis map, from the first sample on: the map is worked out once,
+    /// not each tick.
+    flown: Option<(BoardRotation, AxisMap)>,
 }
 
 impl<S> Mounted<S> {
@@ -470,7 +471,7 @@ impl<S> Mounted<S> {
 
     /// The rotation the readings are turned by, latched at the first sample; `None` before it.
     pub fn rotation(&self) -> Option<BoardRotation> {
-        self.flown
+        self.flown.map(|(rotation, _)| rotation)
     }
 
     /// The inner sensors.
@@ -481,7 +482,9 @@ impl<S> Mounted<S> {
 
 impl<S: Sensors> Sensors for Mounted<S> {
     fn sample(&mut self, dt: Duration) -> SensorFrame {
-        let to_airframe = self.flown.get_or_insert(self.configured).axis_map();
+        let (_, to_airframe) = *self
+            .flown
+            .get_or_insert_with(|| (self.configured, self.configured.axis_map()));
         let mut frame = self.sensors.sample(dt);
         if let Some(imu) = frame.imu.as_mut() {
             imu.gyro_radps = to_airframe.to_body(&imu.gyro_radps);
