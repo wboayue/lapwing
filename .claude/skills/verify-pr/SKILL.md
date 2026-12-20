@@ -55,7 +55,7 @@ only.
 4. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
    the figures from the recorder CSV. Evidence the builder didn't supply is a finding. A follow-up
    that changes code a flight ran: replay the flight's logged inputs through the new code, and say
-   whether the flight still stands (#911).
+   whether the flight still stands (#911). A flight on the final head stays under not verified.
 5. **Gaps:** try the boundary and error cases the tests skip (NaN, saturation, link loss, mode
    changes mid-maneuver).
 6. **Review:** the lenses in step 1 of AGENTS.md's **Workflow**.

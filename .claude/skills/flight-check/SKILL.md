@@ -58,8 +58,8 @@ Read the file for the simulator before a run:
    environment (without `RUST_LOG` the examples print nothing: no mode changes, no exit
    summary):
    `RUST_LOG=info ./target/release/examples/<example> <script> --end land --record <scratch>/run-N.csv > <scratch>/run-N.log 2>&1 &`.
-   Don't put an `&&` chain (`cd`, `mkdir`, a check) before the `&`: `$!` becomes a subshell and
-   SIGTERM misses the example. Run setup as its own command first (#907).
+   Background only the binary: a chain or group before the `&` (`cd … &&`, `mkdir … &&`, `( … )`)
+   makes `$!` a subshell, and SIGTERM misses the example. Run setup as its own command first.
 3. **Watchdog** in the same command as the launch, so `$!` is the example:
    `./target/release/watch_run --pid $! --csv <scratch>/run-N.csv --floor-m … --radius-m … --timeout-s … --json > <scratch>/run-N.watch 2>&1`.
    It SIGTERMs the example on landing (disarmed after arming), drift past the radius, plane
