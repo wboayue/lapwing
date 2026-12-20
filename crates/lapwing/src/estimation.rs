@@ -18,6 +18,9 @@
 //! [`synthetic`] makes up the readings from a simulator's true state, so an estimator flies
 //! there too.
 //!
+//! [`mount`] turns the board's readings into the airframe's axes: each sensor's mounting on the
+//! board, and the board's rotation in the airframe ([`Mounted`](mount::Mounted)).
+//!
 //! [`wind`] estimates the wind from the state.
 
 pub mod complementary;

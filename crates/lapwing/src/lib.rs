@@ -1375,8 +1375,8 @@ pub trait StateSource {
     }
 
     /// The source's tunable params, for one that has them (a [`Fused`](estimation::Fused)
-    /// whose [`Sensors`](estimation::Sensors) have some, such as a board's rotation in the
-    /// airframe). [`FlightLoop`] serves them last, after its
+    /// whose [`Sensors`](estimation::Sensors) have some, such as the board rotation of
+    /// [`Mounted`](estimation::mount::Mounted)). [`FlightLoop`] serves them last, after its
     /// commander's, so adding them moves no other param's index. The default has none, so a
     /// source that wraps another (as [`ComposedVehicle`] does) forwards this, and
     /// [`params_mut`](Self::params_mut), to serve the inner one's.

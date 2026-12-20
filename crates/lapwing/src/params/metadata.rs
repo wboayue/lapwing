@@ -72,6 +72,8 @@ pub struct ParamMeta {
     group: &'static str,
     min: Option<Bound>,
     max: Option<Bound>,
+    values: &'static [(f32, &'static str)],
+    reboot_required: bool,
 }
 
 impl ParamMeta {
@@ -87,6 +89,8 @@ impl ParamMeta {
             group,
             min: None,
             max: None,
+            values: &[],
+            reboot_required: false,
         }
     }
 
@@ -123,6 +127,21 @@ impl ParamMeta {
     /// Valid below `value`, `value` excluded.
     pub const fn below(self, value: f32) -> Self {
         self.with_max(value, false)
+    }
+
+    /// Valid only at the listed values, each with the label a ground station shows for it (a
+    /// rotation's name, a mode's), in place of a range.
+    pub const fn with_values(self, values: &'static [(f32, &'static str)]) -> Self {
+        Self { values, ..self }
+    }
+
+    /// A new value flies only from the flight controller's next boot: a ground station says to
+    /// restart it.
+    pub const fn reboot_required(self) -> Self {
+        Self {
+            reboot_required: true,
+            ..self
+        }
     }
 
     const fn with_min(self, value: f32, inclusive: bool) -> Self {
@@ -172,6 +191,16 @@ impl ParamMeta {
     /// The upper end of the valid range; `None` when unbounded above.
     pub const fn max(&self) -> Option<Bound> {
         self.max
+    }
+
+    /// The only valid values and their labels; empty when a range (or nothing) bounds it.
+    pub const fn values(&self) -> &'static [(f32, &'static str)] {
+        self.values
+    }
+
+    /// Whether a new value flies only from the next boot.
+    pub const fn is_reboot_required(&self) -> bool {
+        self.reboot_required
     }
 }
 
