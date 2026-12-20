@@ -321,7 +321,8 @@ fn route(method: &str, path: &str, query: &str, body: &[u8], served: &Served<'_>
         if method != takes {
             return method_not_allowed(takes);
         }
-        return diagnostics_response(client.ask(request));
+        let answer = client.ask(request);
+        return diagnostics_response(answer.unwrap_or(Err(DiagnosticsError::BridgeStopped)));
     }
     if method != "GET" {
         return method_not_allowed("GET");

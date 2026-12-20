@@ -19,6 +19,7 @@
 mod args;
 mod autotune;
 mod bridge;
+mod call;
 mod cli;
 mod commands;
 mod connect;

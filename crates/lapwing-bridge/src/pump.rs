@@ -2,9 +2,10 @@
 
 use std::fmt;
 use std::io::ErrorKind;
-use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use lapwing_link::diagnostics::DiagnosticsRequest;
 use lapwing_link::{Downlink, Uplink};
 use log::{debug, warn};
 use mavlink::common::MavMessage;
@@ -12,6 +13,7 @@ use mavlink::error::MessageReadError;
 use mavlink::{MavConnection, MavHeader};
 
 use crate::bridge::{Bridge, BridgeConfig};
+use crate::call::CallPort;
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsCall};
 use crate::http::ServedFiles;
 use crate::metadata::MetadataService;
@@ -77,16 +79,9 @@ pub struct Pump {
     bridge: Bridge,
     out: Outbox,
     gcs_errors: ErrorReport,
-    diagnostics: Option<DiagnosticsPort>,
+    diagnostics: Option<CallPort<DiagnosticsRequest, DiagnosticsAnswer>>,
     /// Where the param metadata is served from, when the bridge serves it.
     metadata: Option<ServedFiles>,
-}
-
-/// The pump's end of the HTTP server's diagnostics channel.
-struct DiagnosticsPort {
-    calls: Receiver<DiagnosticsCall>,
-    /// Where the answer to the request in flight goes.
-    waiting: Option<SyncSender<DiagnosticsAnswer>>,
 }
 
 impl Pump {
@@ -108,10 +103,7 @@ impl Pump {
     /// [`DiagnosticsClient`](crate::diagnostics::DiagnosticsClient)).
     pub(crate) fn with_diagnostics(self, calls: Receiver<DiagnosticsCall>) -> Self {
         Self {
-            diagnostics: Some(DiagnosticsPort {
-                calls,
-                waiting: None,
-            }),
+            diagnostics: Some(CallPort::new(calls)),
             ..self
         }
     }
@@ -143,7 +135,7 @@ impl Pump {
     pub fn step(&mut self, now: Instant, to_fc: &mut Vec<Uplink>) -> Activity {
         let mut activity = Activity::default();
         self.read_gcs(now, &mut activity);
-        self.take_diagnostics(now);
+        self.take_calls(now);
         self.bridge.poll(now, &mut self.out);
         self.flush(now, &mut activity);
         to_fc.append(&mut self.out.to_fc);
@@ -177,35 +169,28 @@ impl Pump {
         }
     }
 
-    fn take_diagnostics(&mut self, now: Instant) {
-        let Some(port) = &mut self.diagnostics else {
-            return;
-        };
-        while let Ok(call) = port.calls.try_recv() {
-            match self
-                .bridge
-                .request_diagnostics(call.request, now, &mut self.out)
-            {
-                Ok(()) => port.waiting = Some(call.answer),
-                // The asker may have given up: nothing to do if it has.
-                Err(e) => {
-                    let _ = call.answer.try_send(Err(e));
-                }
+    /// Starts the calls waiting from the HTTP server, once the last pass's answers are out.
+    fn take_calls(&mut self, now: Instant) {
+        self.answer_calls();
+        if let Some(port) = &mut self.diagnostics {
+            port.take(|request| {
+                let started = self.bridge.request_diagnostics(request, now, &mut self.out);
+                started.err().map(Err)
+            });
+        }
+    }
+
+    /// Sends the HTTP server the answers that came.
+    fn answer_calls(&mut self) {
+        for answer in self.out.diagnostics.drain(..) {
+            if let Some(port) = &mut self.diagnostics {
+                port.answer(answer);
             }
         }
     }
 
     fn flush(&mut self, now: Instant, activity: &mut Activity) {
-        for answer in self.out.diagnostics.drain(..) {
-            let waiting = self
-                .diagnostics
-                .as_mut()
-                .and_then(|port| port.waiting.take());
-            if let Some(waiting) = waiting {
-                // The asker may have given up: nothing to do if it has.
-                let _ = waiting.try_send(answer);
-            }
-        }
+        self.answer_calls();
         for files in self.out.metadata.drain(..) {
             if let Some(served) = &self.metadata {
                 served.publish(files.served());
