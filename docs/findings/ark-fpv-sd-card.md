@@ -16,10 +16,11 @@ Scratch and bench firmwares on the same card, the flight loop running at 250 Hz 
   every tick and the link's other frames, through the 128 KB ring and `log_store`); then the
   bench, armed from QGC for 10 and 35 minutes, read with `fc_diag log` and `health`, the
   35-minute file decoded with `log_to_csv`.
-- **Multi-block writer** (the #408 firmware at `5428a44b`: each log a file in a run of clusters
-  reserved at create, written 16 KB at a time with `CMD25`, `lapwing_drivers::fat_log`): two
-  disarmed runs of 300 s forced on as above, one with the stream as it is and one with every
-  logged frame queued three times, read with `fc_diag log` every 3 s. Another throwaway edit
+- **Multi-block writer** (the #408 firmware: each log a file in a run of clusters reserved at
+  create, written 16 KB at a time with `CMD25`, `lapwing_drivers::fat_log`): disarmed runs of
+  300 s forced on as above, read with `fc_diag log` every 3 s: the stream as it is at
+  `e1909cfa`, and every logged frame queued three times at `5428a44b` (its appends and syncs
+  the same; its probe, create, and close since changed). Another throwaway edit
   reported the writer's busy share (DWT cycles in polls that worked, over 5 s windows) and its
   longest poll (probes, creates, and closes included).
 
@@ -30,15 +31,17 @@ Scratch and bench firmwares on the same card, the flight loop running at 250 Hz 
 | Spike: flat out, 4 KB single-block writes | 267 KB/s sustained; longest 4 KB write 78 ms; 0 errors |
 | Single-block, forced on (3 runs, 89–125 s, about 67 KB/s) | busy 20–34%; longest write 65–153 ms; 0 drops in two runs, 342 in the third, in one stretch of about 13 s at 50 KB/s |
 | Single-block, armed 10 min (bench) | 40,067,098 B, 770 frames dropped, ring high water 131,071 of 131,071 B, longest write 215 ms; FlightLoop longest run 2,225 µs against `main`'s 2,154, 0 overruns |
-| Single-block, armed 35 min (bench) | 139,115,520 B (66 KB/s), 3,663 frames dropped, 0 write errors, longest write 216 ms, closed cleanly; `log_to_csv`: 527,656 records at 249.76 Hz, 0 bad frames, 3,180 records lost in 451 gaps of 5–18 records (longest 76 ms), clustered in slow minutes |
-| Multi-block, forced on, the stream (300 s) | 19.6 MB at 66.7 KB/s; busy 2.7–3.8%; longest write 44 ms; longest poll 111 ms; 0 frames dropped while logging; FlightLoop longest run 2,100 µs, 0 overruns |
-| Multi-block, forced on, three times the stream (300 s) | 60.0 MB at 200 KB/s; busy 7.9–12.5%; longest write 60 ms; longest poll 110 ms; 0 frames dropped while logging; FlightLoop longest run 2,318 µs (the flight task queues each frame three times), 0 overruns |
+| Single-block, armed 35 min (bench) | 139,115,520 B (66 KB/s), 3,663 frames dropped, 0 write errors, longest write 216 ms, closed cleanly; `log_to_csv`: 527,656 records at 249.76 Hz, 0 bad frames, 3,180 records lost in 451 gaps of 1–18 records, 114 of them under 5 (longest 76 ms), clustered in slow minutes |
+| Multi-block, forced on, the stream (300 s) | 19.6 MB at 66.9 KB/s; busy 2.7–3.8% (5.6% in the first two windows after the create); longest write 55 ms; longest poll 109 ms through the create, 127 ms with the close; 0 frames dropped while logging; FlightLoop longest run 2,191 µs, 0 overruns |
+| Multi-block, forced on, three times the stream (300 s) | 60.0 MB at 200 KB/s; busy 7.9–12.5%; longest write 60 ms; longest poll 110 ms (probe, create, and close as at `5428a44b`); 0 frames dropped while logging; FlightLoop longest run 2,318 µs (the flight task queues each frame three times), 0 overruns |
+| Multi-block reads (throwaway edit at `e1909cfa`: 4 MB from block 2048 in 32-block `CMD18` reads, timed by DWT, disarmed) | 514 ms, 8.2 MB/s; 0 errors |
 | Files | each closed padded to 512 B; a reboot's probe numbers the next one past them |
 
 In the multi-block runs the ring filled once, before the first write: the throwaway edits queue
 frames from the first probe, about a second before the forced arming creates the file, where an
-armed board queues none. Those drops (none at 67 KB/s, 217 at 200 KB/s) are the edits'; every
-count above is from after the file opened. Armed, the stream ran at about 66 KB/s; 92 KB/s is
+armed board queues none; and after the close, with the ring closed, every frame the edits queue
+counts as dropped. Those drops (none before the file at 67 KB/s, 217 at 200 KB/s) are the
+edits'; every count above is from while the file was open. Armed, the stream ran at about 66 KB/s; 92 KB/s is
 its most, a 343 B record every tick plus the link's other frames.
 
 The single-block runs' raw logs and patches:
@@ -53,7 +56,7 @@ multi-block runs' logs and patch, in the PR that landed `fat_log`.
 - The same card takes 16 KB multi-block writes at a busy share of about 4% per 67 KB/s, about
   1.7 MB/s of capacity, and held 200 KB/s for 5 minutes with nothing dropped: 2.2 times the
   92 KB/s worst case, its longest write (60 ms) well inside the 1.4 s the ring holds at 92 KB/s.
-- The longest poll, a probe, create, or close, took 110 ms, which the ring also holds (10 KB at
+- The longest poll, a probe, create, or close, took 127 ms, which the ring also holds (12 KB at
   92 KB/s).
 - 5 minutes is not 35: whether multi-block writes ride out the card's slow minutes is the armed
   bench's to show.
