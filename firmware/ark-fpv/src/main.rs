@@ -33,8 +33,9 @@
 //! | `usb_link`      | USB interrupt, 1 ms           | 1    | the link's frames over USB (`link-native`)      |
 //! | `restart_board` | spawned by a reboot request   | 1    | the restart, once the reply is out ([`reboot`]) |
 //! | `param_save`    | spawned by a save or erase    | 1    | the params' flash record ([`param_store`])      |
+//! | `log_writer`    | runs whenever nothing else does | 0  | the flight log onto the microSD card, blocking (`link-native`, not `hil`; `sd_log`) |
 //!
-//! Driver interrupts (DMA, I2C, USART1, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
+//! Driver interrupts (DMA, I2C, USART1, SDMMC2, embassy-time's TIM12, OTG_FS) run at [`DRIVER_IRQ_PRIORITY`], the
 //! same level as `imu_ready` and above the other tasks: their handlers are short and only wake
 //! whoever awaits them.
 //!
@@ -60,6 +61,11 @@ mod imu;
 mod mag;
 mod param_store;
 mod reboot;
+#[cfg(all(feature = "link-native", not(feature = "hil")))]
+mod sd_log;
+// `link-native` brings the flight log's FAT library, which `hil`, keeping no log, leaves unused.
+#[cfg(feature = "hil")]
+use embedded_sdmmc as _;
 mod sensors;
 mod stub;
 #[cfg(feature = "link-native")]
@@ -204,7 +210,10 @@ type Commander = EstimatorFailsafe<FailsafeCommander<LinkCommander<'static>, Hol
 #[cfg(not(feature = "link-native"))]
 type Commander = stub::HoldCommander;
 
-#[cfg(feature = "link-native")]
+#[cfg(all(feature = "link-native", not(feature = "hil")))]
+type Telemetry =
+    LinkPublisher<'static, QueueTx<'static>, lapwing_link::flight_log::LogProducer<'static>>;
+#[cfg(feature = "hil")]
 type Telemetry = LinkPublisher<'static, QueueTx<'static>>;
 #[cfg(not(feature = "link-native"))]
 type Telemetry = ();
@@ -250,6 +259,9 @@ struct LinkStorage {
     queues: usb::LinkQueues,
     #[cfg(feature = "hil")]
     hil: HilLink,
+    /// The flight log's ring and buffers: no log under `hil`.
+    #[cfg(not(feature = "hil"))]
+    log: sd_log::Storage,
 }
 #[cfg(not(feature = "link-native"))]
 struct LinkStorage;
@@ -262,6 +274,8 @@ impl LinkStorage {
             queues: usb::LinkQueues::new(),
             #[cfg(feature = "hil")]
             hil: HilLink::new(),
+            #[cfg(not(feature = "hil"))]
+            log: sd_log::Storage::new(),
         };
         #[cfg(not(feature = "link-native"))]
         return Self;
@@ -276,6 +290,20 @@ struct UsbLink;
 #[cfg(not(feature = "link-native"))]
 impl UsbLink {
     async fn serve(&mut self) {}
+}
+
+/// The flight log's writer: the microSD card's (`link-native`, not `hil`).
+#[cfg(all(feature = "link-native", not(feature = "hil")))]
+type LogWriter = sd_log::SdLog;
+
+/// No log without the link's publisher, or under `hil`. RTIC builds every task whatever its
+/// `cfg`, so the writer's task needs this to compile; it's never spawned.
+#[cfg(not(all(feature = "link-native", not(feature = "hil"))))]
+struct LogWriter;
+
+#[cfg(not(all(feature = "link-native", not(feature = "hil"))))]
+impl LogWriter {
+    async fn run(self) {}
 }
 
 /// How often a `Downlink::Record` goes out: 10 Hz, the target for #155.
@@ -320,6 +348,8 @@ mod app {
         /// two sectors read.
         record: &'static mut param_store::Record,
         scratch: &'static mut param_store::Record,
+        /// The flight log's writer, taken by its task; `None` with no log to write.
+        log_writer: Option<LogWriter>,
     }
 
     #[init(local = [
@@ -364,6 +394,7 @@ mod app {
             pac::Interrupt::I2C4_EV,
             pac::Interrupt::I2C4_ER,
             pac::Interrupt::USART1,
+            pac::Interrupt::SDMMC2,
         ] {
             interrupt.set_priority(DRIVER_IRQ_PRIORITY);
         }
@@ -377,12 +408,14 @@ mod app {
         ];
 
         #[cfg(feature = "link-native")]
-        let (commander, telemetry, mut poller, usb_link, hil_source) = {
+        let (commander, telemetry, mut poller, usb_link, hil_source, log_writer) = {
             let LinkStorage {
                 fc_link,
                 queues,
                 #[cfg(feature = "hil")]
                 hil,
+                #[cfg(not(feature = "hil"))]
+                log,
             } = cx.local.link_storage;
             pac::Interrupt::OTG_FS.set_priority(DRIVER_IRQ_PRIORITY);
             let (rx, tx, stream_in, stream_out) = queues.split();
@@ -396,8 +429,24 @@ mod app {
             let (poller, publisher, link_commander) = fc_link.wire_linked(rx, tx, config);
             #[cfg(feature = "hil")]
             let (poller, publisher, hil_source) = hil.wire(poller, publisher);
+            #[cfg(feature = "hil")]
+            let log_writer = None;
+            // Every frame of an armed tick to the card, a record every tick.
             #[cfg(not(feature = "hil"))]
-            let hil_source = ();
+            let (publisher, hil_source, log_writer) = {
+                let pins = sd_log::SdPins {
+                    sdmmc: p.SDMMC2,
+                    ck: p.PD6,
+                    cmd: p.PD7,
+                    d0: p.PB14,
+                    d1: p.PB15,
+                    d2: p.PG11,
+                    d3: p.PB4,
+                    power: p.PC13,
+                };
+                let (log, writer) = log.split(pins);
+                (publisher.with_log(log, Duration::ZERO), (), Some(writer))
+            };
             let failsafe = FailsafeCommander::new(
                 link_commander,
                 HoldCommander::default(),
@@ -418,12 +467,14 @@ mod app {
                 output: stream_out,
             };
             usb_link::spawn().ok();
-            (commander, publisher, poller, usb_link, hil_source)
+            (
+                commander, publisher, poller, usb_link, hil_source, log_writer,
+            )
         };
         #[cfg(not(feature = "link-native"))]
-        let (commander, telemetry, mut poller, usb_link, hil_source) = {
+        let (commander, telemetry, mut poller, usb_link, hil_source, log_writer) = {
             let LinkStorage = cx.local.link_storage;
-            (stub::HoldCommander, (), (), UsbLink, ())
+            (stub::HoldCommander, (), (), UsbLink, (), None)
         };
 
         let imu_pins = ImuPins {
@@ -510,6 +561,9 @@ mod app {
         mag_task::spawn().ok();
         gnss_task::spawn().ok();
         imu_watchdog::spawn().ok();
+        if log_writer.is_some() {
+            log_writer::spawn().ok();
+        }
 
         (
             Shared { store },
@@ -531,6 +585,7 @@ mod app {
                 param_flash,
                 record,
                 scratch,
+                log_writer,
             },
         )
     }
@@ -623,6 +678,8 @@ mod app {
             None => TICK,
         };
         cx.local.flight.step_timed(dt, elapsed);
+        #[cfg(all(feature = "link-native", not(feature = "hil")))]
+        sd_log::set_armed(cx.local.flight.armed());
         TICKS.fetch_add(1, Ordering::Relaxed);
         #[cfg(not(feature = "hil"))]
         let tick_start = TICK_SAMPLE_CYCLES.load(Ordering::Relaxed);
@@ -743,6 +800,16 @@ mod app {
     #[task(priority = 1, local = [usb_link])]
     async fn usb_link(cx: usb_link::Context) {
         cx.local.usb_link.serve().await
+    }
+
+    /// Writes the flight log to the microSD card for as long as the board runs ([`sd_log`]).
+    /// Priority 0, below every other task: its card I/O blocks (the FAT library is
+    /// synchronous), so it runs only in time nothing else wants, and never delays a tick.
+    #[task(priority = 0, local = [log_writer])]
+    async fn log_writer(cx: log_writer::Context) {
+        if let Some(writer) = cx.local.log_writer.take() {
+            writer.run().await
+        }
     }
 
     /// Saves the params or erases the kept ones, as the link asked ([`param_store::run`]).
@@ -869,6 +936,9 @@ fn guard_estimate(_flight: &mut Flight) {}
 /// - PLL1_Q: VCO / 8 = 100 MHz, SPI1's kernel clock (embassy's default SPI1-3 mux) for the IMU
 ///   (#130).
 /// - HSI48 trimmed from USB start-of-frame (CRS), the USB kernel clock (#155).
+/// - PLL1_Q also clocks SDMMC2's kernel (100 MHz), which divides it to the card's 25 MHz bus
+///   (`sd_log`): the mux's reset value (RM0433, `RCC_D1CCIPR.SDMMCSEL`), named so the card's
+///   clock can't move with a default.
 fn embassy_config() -> embassy_stm32::Config {
     use embassy_stm32::rcc::{
         AHBPrescaler, APBPrescaler, HSIPrescaler, Hsi48Config, Pll, PllDiv, PllMul, PllPreDiv,
@@ -901,6 +971,7 @@ fn embassy_config() -> embassy_stm32::Config {
     rcc.voltage_scale = VoltageScale::Scale1;
     rcc.mux.spi123sel = mux::Saisel::PLL1_Q;
     rcc.mux.usbsel = mux::Usbsel::HSI48;
+    rcc.mux.sdmmcsel = mux::Sdmmcsel::PLL1_Q;
 
     config.bdma_interrupt_priority = DRIVER_IRQ_PRIORITY;
     config.dma_interrupt_priority = DRIVER_IRQ_PRIORITY;

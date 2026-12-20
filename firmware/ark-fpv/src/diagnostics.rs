@@ -3,8 +3,8 @@
 //! crash record ([`crash`](crate::crash)); the raw sensor readings; a reboot (into the ROM
 //! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed; and the param
 //! store's state, a save, and an erase ([`param_store`](crate::param_store)), the last two
-//! refused while armed. Under `hil` the board keeps no params: no store, and a save or erase
-//! unsupported.
+//! refused while armed; and the flight log's state. Under `hil` the board keeps no params and no
+//! log: no store, a save or erase unsupported, and the log unsupported.
 
 use core::sync::atomic::Ordering;
 
@@ -52,11 +52,18 @@ pub fn answer(
         DiagnosticsRequest::EraseParams => {
             DiagnosticsReply::EraseParams(store_job(Job::Erase, flight, store))
         }
-        // TODO(#408): the SD card's log task answers once it is wired.
-        DiagnosticsRequest::FlightLog => {
-            DiagnosticsReply::FlightLog(FlightLogStatus::unsupported())
-        }
+        DiagnosticsRequest::FlightLog => DiagnosticsReply::FlightLog(flight_log()),
     }
+}
+
+/// The microSD card's flight log ([`sd_log`](crate::sd_log)); under `hil`, none.
+#[cfg(not(feature = "hil"))]
+fn flight_log() -> FlightLogStatus {
+    crate::sd_log::status()
+}
+#[cfg(feature = "hil")]
+fn flight_log() -> FlightLogStatus {
+    FlightLogStatus::unsupported()
 }
 
 /// Starts a save or an erase ([`ParamStore::start`](lapwing_drivers::param_store::ParamStore::start))

@@ -154,12 +154,12 @@ jobs:
       env:
         # The firmware has bank 1's 1 MB of flash (bank 2 holds the param store) and the linker
         # fails past it; this budget catches unexpected growth (formatting, dynamic math, a stray
-        # dependency) long before that. 298 KiB leaves about 14 KB over the 290,484 B release
+        # dependency) long before that. 328 KiB leaves about 14 KB over the 321,680 B release
         # build with the link, the sensors, the crash record (whose panic locations alone take
-        # about 33 KB, #805), and the param store (#148); a PR that grows the firmware on purpose
-        # raises it with the size this job measures (`just fw-size` locally differs by the checkout's
-        # path).
-        FLASH_BUDGET_BYTES: 305152
+        # about 33 KB, #805), the param store (#148), and the SD card flight log (FAT32 and the
+        # SDMMC driver, 28.6 KB, #408); a PR that grows the firmware on purpose raises it with the
+        # size this job measures (`just fw-size` locally differs by the checkout's path).
+        FLASH_BUDGET_BYTES: 335872
         # The stack's room after its largest frame (RTIC's `init`, the boot peak); the rest serves
         # task call chains and interrupts, which the check doesn't sum. `just fw-size` prints it.
         STACK_HEADROOM_BYTES: 32768

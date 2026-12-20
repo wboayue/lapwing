@@ -23,7 +23,7 @@ bench = false
 # The companion link over USB-CDC: a link-fed commander with a hold fallback, and telemetry over
 # the link. Off: `HoldCommander` alone and no telemetry, as the stub without USB.
 default = ["link-native"]
-link-native = ["dep:embassy-usb", "dep:embassy-futures"]
+link-native = ["dep:embassy-usb", "dep:embassy-futures", "dep:embedded-sdmmc"]
 # Arms `HoldCommander` so every tick runs guidance, the stabilizer, and the mixer: for bench
 # timing checks (blue LED) only. Never combine with real ESC output (#135).
 bench-armed = []
@@ -82,8 +82,12 @@ embassy-time = { version = "0.5", features = ["generic-queue-8"] }
 # 0.5 is the line on embassy-stm32 0.6's `embassy-usb-driver` 0.2; no default features (HID).
 embassy-usb = { version = "0.5", default-features = false, optional = true }
 # Runs the USB device and both directions of the link concurrently in one RTIC task: the USB
-# stack's halves share state that isn't `Send`, so they can't be split across tasks.
+# stack's halves share state that isn't `Send`, so they can't be split across tasks. Its
+# `block_on` runs the SD card's driver calls for the flight log's blocking FAT library.
 embassy-futures = { version = "0.1", optional = true }
+# The flight log's FAT32 volume on the microSD card (`link-native`, #408). No default features:
+# `log`'s formatting costs flash.
+embedded-sdmmc = { version = "0.10", default-features = false, optional = true }
 
 # The link protocol and its stream transport (`link-native`), and the crash record's words,
 # which every build keeps.
