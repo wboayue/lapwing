@@ -28,12 +28,15 @@ const SPI_FREQUENCY: Hertz = Hertz(12_500_000);
 /// lying flat reads gravity along +Z down (#130).
 const MOUNT: AxisMap = AxisMap::new(SignedAxis::PosY, SignedAxis::NegX, SignedAxis::PosZ);
 
-/// The accelerometer's offset, in m/s² along forward, right, and down, taken off each reading.
+/// The accelerometer's offset, in m/s² along the board's forward, right, and down, taken off
+/// each reading before the board's rotation in the airframe.
 /// TODO(#827): measured by a six-position calibration; zero until then.
 const ACCEL_OFFSET_MPS2: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 
-/// The newest reading's specific force in the body frame, before [`ACCEL_OFFSET_MPS2`], for
-/// the six-position calibration (#827).
+/// The newest reading's specific force in the board's axes (forward, right, and down along its
+/// arrow, component side up), before [`ACCEL_OFFSET_MPS2`] and the board's rotation in the
+/// airframe (`SENS_BOARD_ROT`), for the six-position calibration (#827). The offset is the
+/// board's, so it holds however the board is mounted.
 pub static RAW_SPECIFIC_FORCE: RawReading<Vec3> = RawReading::new();
 
 /// Data ready's EXTI line: PF2 is line 2.

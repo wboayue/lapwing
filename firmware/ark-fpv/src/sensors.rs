@@ -39,7 +39,9 @@ pub fn now_ms() -> u32 {
 }
 
 /// The IMU's tick samples from its interrupt, and the barometer's, magnetometer's, and GNSS
-/// receiver's readings from their tasks, on the tick after each arrives.
+/// receiver's readings from their tasks, on the tick after each arrives. The IMU and
+/// magnetometer read in the board's axes (forward along its arrow, component side up);
+/// `Mounted` turns them into the airframe's.
 pub struct BoardSensors {
     imu: Consumer<'static, ImuSample>,
     baro: Consumer<'static, BaroSample>,

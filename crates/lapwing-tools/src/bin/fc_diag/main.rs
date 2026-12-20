@@ -11,8 +11,8 @@
 //!   reports them while healthy.
 //! - `crash`: why the flight controller last reset, and where it panicked; none from a simulator.
 //! - `raw`: the sensors' newest readings before calibration (the magnetometer in its own axes,
-//!   the accelerometer before its offset, the barometer's height above boot); none from a
-//!   simulator.
+//!   the accelerometer in the board's before its offset and the board's rotation, the
+//!   barometer's height above boot); none from a simulator.
 //! - `mag-cal`: reads the magnetometer for `--duration-s` (60) while someone turns the vehicle
 //!   through every orientation, then fits its hard- and soft-iron calibration
 //!   ([`lapwing_tools::mag_fit`]) and prints it as a `MagCalibration` to paste
@@ -910,7 +910,7 @@ fn raw_text(raw: &RawSensors) -> String {
         .baro_altitude_m
         .map_or_else(|| "none".to_owned(), |m| format!("{m:.2}"));
     format!(
-        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², forward right down, no offset): {}\nbaro (m above boot, up): {}\ngnss: {}",
+        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², board forward right down, no offset): {}\nbaro (m above boot, up): {}\ngnss: {}",
         vector(raw.mag_ut),
         vector(raw.specific_force_mps2),
         baro,
