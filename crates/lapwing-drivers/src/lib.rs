@@ -41,7 +41,6 @@
 extern crate std;
 
 pub mod average;
-pub mod axis_map;
 pub mod bmp3xx;
 pub mod card_layout;
 pub mod fat_log;
@@ -61,7 +60,7 @@ pub mod ublox_m10;
 pub mod ubx;
 
 pub use average::ImuAverage;
-pub use axis_map::{AxisMap, SignedAxis};
+pub use lapwing::estimation::mount::{AxisMap, SignedAxis};
 pub use mag_calibration::MagCalibration;
 pub use pressure_altitude::PressureAltitude;
 pub use sample_period::SamplePeriod;
