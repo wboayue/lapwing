@@ -498,6 +498,10 @@ and releases**), not worked around.
    surfaces. The RealFlight models' RFX files are available (ArduPilot
    [SITL_Models](https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models)
    for the Titan Cobra; the eXplora and QuadCopterX from the maintainer).
+9. Work on a normal branch in the main checkout. Use a worktree only to keep clear of
+   other work in the repo at the same time: another agent (a peer session, a builder or
+   verifier beside you; check `git worktree list` and the running sessions), a checkout
+   holding changes you didn't make, or a throwaway build of `main` to compare against (step 6).
 
 ### Builder and verifier
 
