@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Every RealFlight example on the link reports its airframe's values as the params' defaults
   (#229), which QGC offers to reset to.
+- `copter-companion-realflight --gnss-fault <no-fix|stuck|jump>` (#812): the fault
+  `--gnss-loss-at-s` starts, a receiver stuck on its last solution or jumped 50 m east as well
+  as one that loses its fix (the default).
 - `hil-realflight` example (#243): QuadCopterX flown by a board's `hil` firmware over USB, the
   companion relayed, the board restarted at start and disarmed at stop (`just fly-hil`).
 
