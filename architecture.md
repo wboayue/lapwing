@@ -207,6 +207,9 @@ state: [`config.md`](docs/architecture/config.md).
 MAVLink's `param_id`, in degrees at the edge, indexed, and validated through `set_config`. A
 board keeps the params changed from its defaults, by name, in an A/B pair of flash sectors,
 saved on the companion's request: the bridge saves after a ground station's writes go quiet.
+How the board sits in the airframe is one (`SENS_BOARD_ROT`), read at boot and applied to the
+readings after each sensor's calibration
+([`config.md#board-rotation`](docs/architecture/config.md#board-rotation)).
 Details: [`config.md#params`](docs/architecture/config.md#params).
 
 ## Flight Regimes

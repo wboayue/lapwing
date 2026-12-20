@@ -73,11 +73,12 @@ table gets `Params`, whose `set_param` writes a copy of the config and commits i
 `set_config`, so validation and the integrator policy above apply to a param write too, and an
 invalid value leaves the config unchanged. `FlightLoop` combines its guidance's and
 stabilizer's params, then its commander's if it has any (`Commander::params`: the link
-failsafe's `FS_` params, served through any commander wrapping it). A hook on the commander,
+failsafe's `FS_` params, served through any commander wrapping it), then its vehicle's
+(`StateSource::params`: a board's [rotation](#board-rotation)). A hook on the commander,
 not a `Params` bound on `FlightLoop`'s commander, keeps every commander without params (a
 joystick, a script) usable as it is.
 
-* **Names** fit MAVLink's 16-byte `param_id`: uppercase, component prefix (`STAB_`, `GUID_`, `FS_`),
+* **Names** fit MAVLink's 16-byte `param_id`: uppercase, component prefix (`STAB_`, `GUID_`, `FS_`, `SENS_`),
   then loop (`RATE_`, `ATT_`, `YAW_`, `ALT_`, `LAT_`). Vector components end in `_X`/`_Y`/`_Z`,
   which can't be confused with a `_P` gain. The full list with units is in the `params`
   rustdoc.
@@ -145,3 +146,30 @@ update, where names survive one; an autosave policy on the flight controller (PX
 needs compaction and its own recovery for a cut at any point, more code to keep correct for a
 few saves a session; and storing every param, which pins the defaults of the build that saved
 them.
+
+#### Board rotation
+
+How a board sits in its airframe is a param, `SENS_BOARD_ROT` (#843), not a constant compiled
+into the firmware, so a board mounted yawed or upside down to fit a frame flies with no rebuild.
+Its codes are PX4's `Rotation` enum, which ArduPilot's `AHRS_ORIENTATION` shares, limited to the
+26 right angles: each is a signed permutation of the axes (`lapwing::estimation::mount`'s
+`BoardRotation`, an `AxisMap`), applied with no trig.
+
+* **Where:** core's `Mounted` wraps a board's `Sensors` and turns the gyro, the
+  accelerometer, and the magnetometer; the barometer and GNSS don't lie along the board. A
+  `Sensors` and a `StateSource` serve params through a hook (`Sensors::params`, forwarded by
+  `Fused` and `ComposedVehicle`), as a commander does, and `FlightLoop` serves the vehicle's
+  last, so adding them moves no other param's index. A simulator's vehicle serves none.
+* **Order:** each sensor's mounting on the board (its chip's `AxisMap`, a board fact), then its
+  calibration, then the board rotation, as PX4's `calibration::Magnetometer::Correct` takes the
+  offset and scale off before rotating. A calibration is fitted in the board's axes, so a new
+  rotation doesn't spoil it, and calibrating needs no rotation set first.
+* **When:** read once, at the first sample (`FlightLoop::prime`, after the param store loads),
+  so a new value flies from the next boot; the value is kept and saved at once. Turning every
+  reading mid-flight would read to the estimator as the vehicle turning. PX4 marks
+  `SENS_BOARD_ROT` as needing a reboot too, and the bridge tells QGC so (`rebootRequired`).
+
+Rejected: rotating in firmware with per-sensor locks, which puts the logic where no host test
+reaches; the 45° steps and arbitrary angles (ArduPilot's `CUST_ROT`), which need trig per
+reading and no board here needs; and leveling trims, which go with the accelerometer
+calibration (#827).
