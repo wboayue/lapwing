@@ -10,8 +10,9 @@
 //! default) a companion flies it over the USB port ([`usb`]): a `FailsafeCommander` flies the
 //! link's commands while they're fresh and holds otherwise, inside an `EstimatorFailsafe` that
 //! refuses an arm the estimate can't support and lands or descends on a lost position or
-//! height; telemetry goes out over the link, and params are served between ticks. Without
-//! it, the stub `HoldCommander` flies alone with no telemetry. With `hil` the board flies a
+//! height; telemetry goes out over the link, params are served between ticks, and every frame
+//! of an armed tick goes to a flight log on the microSD card too (`sd_log`, not under `hil`).
+//! Without it, the stub `HoldCommander` flies alone with no telemetry. With `hil` the board flies a
 //! simulated vehicle instead: a host sends each tick's sensor readings over the link and the
 //! board answers with its motor commands, stepping once per frame on the frame's `dt` (each IMU
 //! sample polls the link for one; [`lapwing_link::hil`]). RTIC schedules the tasks;

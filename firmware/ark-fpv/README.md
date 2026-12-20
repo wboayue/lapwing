@@ -25,7 +25,7 @@ wait for the tick); the motors are placeholders
 | Commander | `EstimatorFailsafe` around a `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise, armed only on an estimate that supports it, landing on a lost position and descending on a lost height. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
 | State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/lapwing/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
-| Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz. Without `link-native`, `()` | |
+| Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz; armed, every frame also to the [microSD card's flight log](#flight-log-on-the-microsd-card), a record every tick. Without `link-native`, `()` | |
 
 No motors are driven. The estimator is the one the board will fly on, so its flash and timing
 are real: it adds 64.3 KB of flash (46.6 KB to 110.9 KB) and 6 KB of RAM, and fusion-nav
@@ -70,7 +70,9 @@ checkout's path, which the panic locations hold) and 13,360 B of RAM (its buffer
 defaults' snapshot).
 The params' defaults the link reports (`FcPoller::snapshot_defaults`, the link's own copy of
 the airframe's values) add 968 B of flash and 1,156 B of RAM (293,032 B to 294,000 B, text +
-data, both built in one checkout).
+data, both built in one checkout). The microSD card's flight log adds 28,592 B of flash (to
+322,592 B, a local build: the FAT32 library and the SDMMC driver) and 137,488 B of RAM (its
+128 KB ring, a 4 KB chunk, and the card's transfer buffers).
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
@@ -136,6 +138,44 @@ doesn't slow the loop: the H743 erases bank 2 while it runs from bank 1
 a DFU mass erase clears them. Each sector takes 10,000 erases, about 20,000 saves. The `hil`
 build loads none and answers a save `Unsupported`.
 
+## Flight log on the microSD card
+
+With `link-native` (not `hil`), the board writes one log file per arming to a microSD card:
+every frame its publisher sends from arm to disarm, with a record every tick (250 Hz) where the
+link gets one every 100 ms. The file is a [flight log](../../crates/lapwing-link/README.md), the
+format `just pilot --log` writes, so the same tools read it.
+
+1. **Card:** FAT32, any size the FAT32 format takes (up to 2 TB; an SDXC card comes formatted
+   exFAT, so reformat it FAT32). A card PX4 formatted works as it is. The firmware makes
+   `/LOGS` if it's missing.
+2. **Insert** it with the board off or on: no card detect, so a disarmed board looks for a card
+   every 2 s. `just fc-diag log` reads `ready` once it is mounted (exit 0), `no card` without
+   one (exit 1).
+3. **Arm:** the log opens at `/LOGS/L0000001.LOG` on an empty card, else the highest number
+   there plus one, and fills at about 92 KB/s (330 MB an hour), synced every second, so a power
+   cut loses at most the last second. `fc-diag log` reads `logging`, the file, and its bytes.
+   **Disarm:** the writer drains what is queued, pads the file to a 512-byte block with zeros
+   (read as empty frames), and closes it.
+4. **Copy** `/LOGS` off the card (the files carry no date: 1980-01-01) and decode one:
+
+   ```bash
+   cargo run --release --bin log_to_csv -- /Volumes/<card>/LOGS/L0000001.LOG flight.csv --json
+   ```
+
+   Its summary counts the records (one per tick), `lost_records` (0 for a log with no gap), and
+   frames that failed to decode.
+
+`just fc-diag log` (`just fc-diag --json log` for the data) reports the state, the file, its bytes,
+and since boot the frames dropped, the card writes that failed, the ring's high-water mark against
+its 128 KB, and the longest write. It exits 0 when every log since boot is whole (`ready` or
+`logging`, nothing dropped, no write failed), 1 otherwise: no card, a full card (no room, or every
+file number taken), a card error (which closes the log until the next disarmed look), or a frame
+dropped. The writer runs below every other task, so none of this touches the loop: a card that
+stalls longer than the ring holds (about 1.4 s at the armed rate) drops frames, counted, and the
+records show the gap ([finding](../../docs/findings/ark-fpv-sd-card.md)). Nothing is looked for
+while armed: a card inserted then waits for the next disarm. The wiring, clocks, and card formats:
+the [spec sheet](../../docs/hardware/ark-fpv.md#microsd-card).
+
 ## Hardware in the loop
 
 `hil` flies the board's firmware against RealFlight, the board's own estimator included
@@ -156,8 +196,8 @@ frame's `dt`: the host's frames clock it, at up to 250 Hz. The board's sensor dr
 so its CPU and bus load stay as in flight, but their readings go unused; its `FusionNav` is told
 the simulated barometer's noise. It sends a full record every tick, beside each tick's answer.
 Between hosts it doesn't step, so it sends nothing (no heartbeat, no diagnostics replies) and
-keeps its estimate: the host restarts the board at start and disarms it when it stops. The
-build is 279.5 KB of flash (text + data) and 34.3 KB of RAM: `cargo size --release
+keeps its estimate: the host restarts the board at start and disarms it when it stops. It
+keeps no flight log (`fc-diag log` reads `unsupported`). The build is 279.5 KB of flash (text + data) and 34.3 KB of RAM: `cargo size --release
 --no-default-features --features hil` here.
 
 ## Flash
@@ -247,6 +287,16 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     save (mid-erase, after the erase, mid-payload, before the header, the header unreadable), with
     `just fc-diag crash` showing a software reset and no fault; the sixth saves. Reflash the
     default build after.
+11. Flight log, with a FAT32 card: `just fc-diag log` reads `ready` within 3 s of boot. Arm from
+    QGC, wait 10 minutes, disarm: `log` reads `ready`, the new file's bytes, 0 frames dropped,
+    0 write errors, and `just fc-diag health` shows 0 overruns and a FlightLoop longest run
+    within 100 µs of a build without the log on the same board (`main`'s, armed as long). Copy
+    the file to the computer: `log_to_csv --json` counts about 250 records a second and
+    `lost_records` 0. Arm again and pull the board's power a minute in: back on the card, the
+    file decodes up to its last sync (a second before the cut), and the next arming numbers the
+    file after it. With no card: `log` reads `no card` and exits 1, and an armed minute shows no
+    overruns. With a card that has no room left: `log` reads `full` and exits 1, and the loop
+    runs on.
 
 ### Magnetometer calibration
 
