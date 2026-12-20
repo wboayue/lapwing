@@ -20,7 +20,8 @@
 //!   when the hold row is already within 10°, none ("—") when the window's last row is still
 //!   past it (a crash, or the recording ended). A row with a NaN attitude counts as tilted.
 //! - **Peak roll and pitch rate:** the largest |`roll_rate`| and |`pitch_rate`| in the 3 s
-//!   from the hold, in deg/s: how hard the hold fights the flip's momentum.
+//!   from the hold, in deg/s: how hard the hold fights the flip's momentum. The table shows the
+//!   flip's axis (the rate's); CSV and JSON carry both.
 //! - **Slowest second:** the fewest rows in any 1 s span that starts on a row from the stream's
 //!   first to the hold and ends within the recording: the tick-rate screen
 //!   (`.claude/skills/flight-check`; a run under ~245 isn't comparable). None ("—") when no
@@ -121,15 +122,18 @@ fn read(path: &Path) -> Result<FlipStats, FlipError> {
 }
 
 /// The markdown table's header and separator, one column per [`table_row`] cell.
-const TABLE_HEADER: &str = "| Run | Rate | Stream to hold | Tilt at hold | Lost | Level < 10° after hold | Peak roll rate after hold | Slowest second |
+const TABLE_HEADER: &str = "| Run | Rate | Stream to hold | Tilt at hold | Lost | Level < 10° after hold | Peak rate after hold | Slowest second |
 |---|---|---|---|---|---|---|---|";
 
 /// One markdown table row, in [`TABLE_HEADER`]'s order.
 fn table_row(name: &str, stats: &FlipStats) -> String {
-    let rate = if stats.stream_pitch_degps.abs() > stats.stream_roll_degps.abs() {
-        format!("pitch {:.0}°/s", stats.stream_pitch_degps)
+    // The flip's axis: its rate and the peak on it after the hold.
+    let (rate, peak_degps) = if stats.stream_pitch_degps.abs() > stats.stream_roll_degps.abs() {
+        let rate = format!("pitch {:.0}°/s", stats.stream_pitch_degps);
+        (rate, stats.peak_pitch_rate_degps)
     } else {
-        format!("roll {:.0}°/s", stats.stream_roll_degps)
+        let rate = format!("roll {:.0}°/s", stats.stream_roll_degps);
+        (rate, stats.peak_roll_rate_degps)
     };
     let level = stats
         .level_s
@@ -138,11 +142,8 @@ fn table_row(name: &str, stats: &FlipStats) -> String {
         .slowest_second_rows
         .map_or_else(|| "—".to_owned(), |rows| rows.to_string());
     format!(
-        "| {name} | {rate} | {:.2} s | {:.0}° | {:.1} m | {level} | {:.0}°/s | {slowest} |",
-        stats.stream_to_hold_s,
-        stats.tilt_at_hold_deg,
-        stats.height_lost_m,
-        stats.peak_roll_rate_degps,
+        "| {name} | {rate} | {:.2} s | {:.0}° | {:.1} m | {level} | {peak_degps:.0}°/s | {slowest} |",
+        stats.stream_to_hold_s, stats.tilt_at_hold_deg, stats.height_lost_m,
     )
 }
 

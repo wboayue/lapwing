@@ -166,6 +166,8 @@ fn reads_a_pitch_flip() {
     let stats = stats(&recording);
     assert_relative_eq!(stats.stream_pitch_degps, -300.0, epsilon = 1e-3);
     check!(table_row("pitch", &stats).starts_with("| pitch | pitch -300°/s | 0.62 s |"));
+    // The peak column is the flip's axis: the pitch rate's 29°/s, not the roll's 401°/s.
+    check!(table_row("pitch", &stats).ends_with("| 29°/s | 256 |"));
 }
 
 /// Level is none while the last row is still past 10° (a crash, or a recording that ended),
