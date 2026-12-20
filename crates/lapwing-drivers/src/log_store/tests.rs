@@ -771,3 +771,32 @@ fn reads_only_log_file_names() {
         check!(parse_file_name(name) == number, "{case}");
     }
 }
+
+/// A source that reports more bytes than it was given room for: held to the chunk.
+struct Overreporting;
+
+impl LogSource for Overreporting {
+    fn read(&mut self, out: &mut [u8]) -> usize {
+        out.fill(9);
+        out.len() + 10
+    }
+
+    fn set_open(&mut self, _open: bool) {}
+}
+
+/// A source that reports reading more than the chunk holds appends the chunk, not a panic.
+#[test]
+fn a_source_overreporting_its_read_is_held_to_the_chunk() {
+    let clock = Rc::new(Cell::new(0));
+    let mut card = Card::new(&clock);
+    let mut source = Overreporting;
+    let mut chunk = chunk();
+    let mut store = LogStore::new(HEADER, &mut chunk);
+    store.poll(false, &mut card, &mut source, || 0);
+    store.poll(true, &mut card, &mut source, || 0);
+
+    check!(store.poll(true, &mut card, &mut source, || 0) == Step::Worked);
+
+    check!(card.count(Call::Append(CHUNK_BYTES)) == 1);
+    check!(store.status().bytes_written as usize == HEADER.len() + CHUNK_BYTES);
+}

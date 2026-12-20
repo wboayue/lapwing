@@ -335,7 +335,8 @@ impl<'a> LogStore<'a> {
             }
             return Step::Worked;
         }
-        let read = source.read(&mut self.chunk[..]);
+        // A source reporting more than it was given room for is held to the chunk.
+        let read = source.read(&mut self.chunk[..]).min(CHUNK_BYTES);
         if read > 0 {
             if let Err(error) = self.append_chunk(media, read, now_ms) {
                 self.abandon(error, Fault::Write, media, source);
