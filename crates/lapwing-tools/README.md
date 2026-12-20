@@ -30,7 +30,7 @@ cargo run --bin plot_flight -- --record lap.csv lap.png --from 30 --to 120
 | [`fc_diag`](src/bin/fc_diag/main.rs) | Asks the flight controller, through a running pilot (or `--serial <port>`: the board directly), for `health`, `crash`, `raw` readings, a `mag-cal` fit, `reboot`, `dfu`, the param store (`params`, `params-save`, `params-erase`), or the on-board flight `log`; `--json` prints one object |
 
 `fc_diag` exits 0 on an answer, 1 on an answer of no (unhealthy, refused, no fit, a flight log
-not ready or one that dropped frames), 2 on a usage error, and 3 on no answer. `link_pilot` flies
+not ready, one that dropped frames, or a failed card write), 2 on a usage error, and 3 on no answer. `link_pilot` flies
 until stopped; it exits 1 on a failure (the link, the log, a flip's full-scale rate refused), 2 on
 a usage error, and 3 when the flip's full-scale rate gets no answer.
 

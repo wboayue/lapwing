@@ -41,8 +41,8 @@
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted, the param store's state, params saved or erased, the flight log ready or logging with no frame dropped |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported) or a frame dropped |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted, the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, or a card write failed |
 //! | 2 | usage error |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
 //!
@@ -137,7 +137,8 @@ enum Request {
     /// Forget the kept params (the next boot flies the defaults), waiting for the erase to
     /// end; exits 1 unless it erased.
     ParamsErase,
-    /// The on-board flight log; exits 1 unless it is ready or logging with no frame dropped.
+    /// The on-board flight log; exits 1 unless it is ready or logging with no frame dropped and
+    /// no card write failed since boot.
     Log,
 }
 
@@ -686,9 +687,13 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
     }
 }
 
-/// Whether the flight log is whole: ready or logging, with no frame dropped since boot.
+/// Whether every log since boot is whole: ready or logging, with no frame dropped and no card
+/// write failed since boot. A log a failed write cut short reads ready again after the next
+/// disarmed probe; its write error still counts.
 fn log_ok(status: &FlightLogStatus) -> bool {
-    matches!(status.state, LogState::Ready | LogState::Logging) && status.frames_dropped == 0
+    matches!(status.state, LogState::Ready | LogState::Logging)
+        && status.frames_dropped == 0
+        && status.write_errors == 0
 }
 
 /// The flight log's status as text: the state and file, the counters, then the verdict.

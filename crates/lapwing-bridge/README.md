@@ -82,7 +82,7 @@ just fc-diag --json health   # {"healthy": ..., "unhealthy": [...], "report": {.
 just fc-diag mag-cal         # turn the vehicle through every orientation for 60 s; prints its MagCalibration
 just fc-diag params          # what the param store loaded at boot, and its last save or erase
 just fc-diag params-save     # save now and wait for the end; exits 0 saved, 1 refused or failed
-just fc-diag log             # the on-board flight log; exits 0 ready or logging with no frame dropped
+just fc-diag log             # the on-board flight log; exits 0 ready or logging, no frame dropped, no write failed
 curl -s http://127.0.0.1:14580/diagnostics/health
 curl -s -X POST http://127.0.0.1:14580/diagnostics/reboot
 ```
