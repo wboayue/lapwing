@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solution while held still loses that fix.
 - **Breaking:** `FusionNavConfig` has new fields (`gnss_rejection_timeout_s`,
   `gnss_retrust_s`): struct literals add them or `..Default::default()` (#812).
+- **Breaking:** `FlightLoop`'s `Params` impl requires `V: StateSource`, to serve the vehicle's
+  params: generic code bounding `FlightLoop<C, V, …>: Params` adds `V: StateSource` (#843).
 - **Breaking (behavior):** the copter attitude loop caps roll and pitch rates at
   `righting_rate_radps` (220°/s, PX4's `MC_ROLLRATE_MAX`) instead of `max_rate_radps` while the
   tilt error and the measured tilt are both past `righting_error_rad` (60°), so an overturned
