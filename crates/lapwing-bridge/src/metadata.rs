@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use crc::{CRC_32_ISO_HDLC, Crc};
 use lapwing::commanders::FailsafeConfig;
+use lapwing::estimation::mount::MountConfig;
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::params::metadata::{ParamMeta, ParamMetadata};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
@@ -35,13 +36,16 @@ const COMP_METADATA_TYPE_PARAMETER: u32 = 1;
 /// Longest URI `COMPONENT_METADATA` carries (its `uri` field).
 pub(crate) const MAX_URI_LEN: usize = 100;
 
-/// Every param a copter flight controller serves: its stabilizer's, its guidance's, then its
-/// link failsafe's (`FS_`). A second airframe will pick its components' tables here.
+/// Every param a copter flight controller serves: its stabilizer's, its guidance's, its link
+/// failsafe's (`FS_`), then a board's rotation (`SENS_BOARD_ROT`), which a simulator doesn't
+/// serve: QGC describes only the params a flight controller lists. A second airframe will pick
+/// its components' tables here.
 pub(crate) fn copter_params() -> impl Iterator<Item = &'static ParamMeta> {
     CopterStabilizerConfig::METADATA
         .iter()
         .chain(CopterGuidanceConfig::METADATA)
         .chain(FailsafeConfig::METADATA)
+        .chain(MountConfig::METADATA)
 }
 
 /// Each param's airframe default by name, as the flight controller reports it
@@ -78,7 +82,11 @@ impl MetadataFile {
 ///
 /// Only the keys QGC's parameter schema accepts are written (it drops a param's metadata on any
 /// other): `name`, `type` (`"Float"`: every param is `REAL32` on the wire), `shortDesc`,
-/// `category`, `group`, and when present `units`, `min`, `max`, and `default`. An exclusive
+/// `category`, `group`, and when present `units`, `min`, `max`, `values`, `rebootRequired`,
+/// and `default`. `values` lists a param's only valid values, `{"value", "description"}` each,
+/// which QGC shows as a list to pick from, for a `Float` param too: `createFromJsonObject`
+/// (`FactMetaData`) reads them as doubles and converts each to the param's type.
+/// `rebootRequired` makes QGC say a changed value needs a restart. An exclusive
 /// bound is sent as its value; the flight controller still rejects the value itself. The
 /// `default` is the airframe's value, which QGC's "Reset To Default" sets
 /// (`ParameterEditorDialog`) and its param list compares each value to, exactly
@@ -292,6 +300,17 @@ fn param_json(meta: &ParamMeta, default: Option<f32>) -> Value {
     }
     if let Some(max) = meta.max() {
         param.insert("max".into(), max.value().into());
+    }
+    if !meta.values().is_empty() {
+        let values: Vec<Value> = meta
+            .values()
+            .iter()
+            .map(|&(value, label)| json!({ "value": value, "description": label }))
+            .collect();
+        param.insert("values".into(), values.into());
+    }
+    if meta.is_reboot_required() {
+        param.insert("rebootRequired".into(), true.into());
     }
     if let Some(default) = default.filter(|default| default.is_finite()) {
         param.insert("default".into(), default.into());
