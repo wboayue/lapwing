@@ -38,8 +38,8 @@ on Opus. Main spawns you with `model: opus`, and hands you the plan when it has 
    `git rebase -x 'cargo fmt --all --check && just lint' "$(git merge-base origin/main HEAD)"`
    (keeps the base) and squash a failing unpushed commit into the one that fixes it. A failing
    commit already pushed: report it, and main settles the squash at merge (a commit that
-   failed lint alone cost a squash and force-push at merge, #903). If `main` moved and the PR conflicts, rebase and
-   say so: the verifier rechecks with a range-diff.
+   failed lint alone cost a squash and force-push at merge, #903). If `main` moved and the PR
+   conflicts, rebase and say so: the verifier rechecks with a range-diff.
 
 ## Sharing the machine
 
