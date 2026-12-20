@@ -282,7 +282,7 @@ reports go.
 * **The companion asks over HTTP, through the bridge.** The pilot owns the link's companion port,
   so a client beside it (QGC flying, an agent checking health) can't speak the link itself. Its HTTP
   server, already serving QGC's metadata, sends each request and waits for the reply (2 s, one in
-  flight): `GET /diagnostics/health`, `/crash`, `/raw-sensors`, and `/params`, `POST
+  flight): `GET /diagnostics/health`, `/crash`, `/raw-sensors`, `/params`, and `/log`, `POST
   /diagnostics/reboot`, `/dfu`, `/params/save`, and `/params/erase`, the reply as JSON, and a missing flight controller, a busy request, or a timeout as an
   HTTP error. A reply carries no request id, only its kind, so after a timeout a request of that
   kind waits one more timeout, or for the late reply, which is dropped; an id would need a protocol
