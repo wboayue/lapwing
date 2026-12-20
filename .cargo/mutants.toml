@@ -16,4 +16,7 @@ exclude_re = [
     # The hairpin guard differs only when the legs' unit sum has a squared length of exactly
     # 1e-6, a turn no f32 directions land on.
     'horizon\.rs:.*replace < with <= in outgoing_leg',
+    # At an axis cosine of exactly 0 both branches agree: with the other cosine non-negative,
+    # their min and their product are both 0; with it negative, the branch is taken anyway.
+    'attitude\.rs:.*replace < with <= in AttitudeControllerConfig::steepest_tilt_cosine',
 ]
