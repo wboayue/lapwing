@@ -168,7 +168,7 @@ mod metadata {
             ATTITUDE
                 .param(
                     "STAB_ATT_RERR",
-                    "Tilt error and tilt past which the angle loop rights at STAB_ATT_RRATE",
+                    "Tilt error and tilt past which the angle loop rights at STAB_ATT_RRATE; at least the tilt STAB_ATT_AMAX_X and _Y combine to",
                 )
                 .with_units("deg")
                 .at_least(0.0),

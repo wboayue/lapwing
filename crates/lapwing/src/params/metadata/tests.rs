@@ -127,8 +127,14 @@ fn check_ranges<P: Params>(metadata: &[ParamMeta], fresh: impl Fn() -> P) {
 
 #[test]
 fn ranges_match_what_validation_accepts() {
+    // The righting angle must be at least the tilt the angle caps combine to
+    // (`AttitudeControllerConfig::validate`'s own rows): with no caps and the righting angle at
+    // π, neither bounds the other, so each param's own range shows.
     check_ranges(CopterStabilizerConfig::METADATA, || {
-        CopterStabilizer::new(CopterStabilizerConfig::default())
+        let mut config = CopterStabilizerConfig::default();
+        config.attitude.max_angles_rad = crate::Vec2::zeros();
+        config.attitude.righting_error_rad = core::f32::consts::PI;
+        CopterStabilizer::new(config)
     });
     check_ranges(CopterGuidanceConfig::METADATA, || {
         CopterGuidance::new(CopterGuidanceConfig::default())

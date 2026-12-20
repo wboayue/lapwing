@@ -274,7 +274,9 @@ let attitude_config = AttitudeControllerConfig {
     max_angles_rad: Vec2::new(PI/3.0, PI/3.0), // 60 degrees max
     max_integral: 10.0,
     max_rate_radps: Vec2::new(3.0, 3.0), // rad/s
-    ..Default::default() // righting at 220°/s past 60° of error and tilt
+    // Righting past 80° of error and tilt: at least the 75.5° the 60° caps combine to.
+    righting_error_rad: 80f32.to_radians(),
+    ..Default::default() // righting at 220°/s
 };
 
 assert!(body_rate_config.validate().is_ok());

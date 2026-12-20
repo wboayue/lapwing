@@ -1055,6 +1055,8 @@ fn zero_thrust_in_flight_keeps_the_yaw_trim() {
 fn holds_and_corrects_pitch_far_over_without_cross_coupling() {
     let mut config = CopterStabilizerConfig::default();
     config.attitude.max_angles_rad = Vec2::new(PI / 4.0, 85f32.to_radians());
+    // At least the 86.5° those caps combine to.
+    config.attitude.righting_error_rad = 87f32.to_radians();
     let heading = 0.7;
     let at = |pitch_deg: f32| VehicleState {
         attitude: UnitQuaternion::from_euler_angles(0.0, pitch_deg.to_radians(), heading),

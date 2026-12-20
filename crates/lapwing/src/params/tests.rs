@@ -466,8 +466,10 @@ fn successful_writes_read_back_the_value_given() {
     let mut flight_loop = flight_loop();
     for i in 0..flight_loop.param_count() {
         let name = flight_loop.param_name(i).unwrap();
-        // 90% of each default is in range: no default sits at a lower bound
-        let value = flight_loop.param_at(i).unwrap() * 0.9;
+        // 90% of each default is in range: no default sits at a lower bound but the righting
+        // angle's, the tilt the angle caps combine to
+        let scale = if name == "STAB_ATT_RERR" { 1.1 } else { 0.9 };
+        let value = flight_loop.param_at(i).unwrap() * scale;
         flight_loop
             .set_param_at(i, value)
             .unwrap_or_else(|e| panic!("{name} = {value}: {e}"));
