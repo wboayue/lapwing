@@ -151,6 +151,9 @@ cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- --
 # On fusion-nav, the GNSS fix lost 60 s after the start: `just fc-diag health` reads healthy
 # before, then exits 1 naming gnss; a waypoint flown on the estimate lands
 cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- --estimator fusion-nav --gnss-loss-at-s 60 --record gnss-loss.csv
+# The same, the receiver stuck on its last solution (or --gnss-fault jump: 50 m east) with its fix
+# still good: fusion-nav's position goes untrusted and the waypoint lands, the gnss row healthy (#812)
+cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- --estimator fusion-nav --gnss-loss-at-s 60 --gnss-fault stuck --record gnss-stuck.csv
 # The same, autotuned from the link: link_pilot starts the copter design search after its hover
 # and lands when it ends (or QGC through the bridge's MAVLink Actions, its README)
 cargo run --bin link_pilot -- --autotune

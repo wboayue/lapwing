@@ -43,7 +43,11 @@
 //! `fc_diag health`'s verdict. `--gnss-loss-at-s <s>` makes the receiver lose its fix that long
 //! after the start, for good (`GnssFaultKind::NoFix`): the row reads unhealthy from its next
 //! solution (`fc_diag health` exits 1), and fusion-nav's position goes untrusted, which lands a
-//! waypoint flown on it.
+//! waypoint flown on it. `--gnss-fault` picks another fault from then on: `stuck` repeats the
+//! last solution (fusion-nav drops the repeats, and the position goes untrusted as on a lost
+//! fix), `jump` moves every solution 50 m east (the gate rejects them, and the position goes
+//! untrusted after `gnss_rejection_timeout_s`, 2 s). Either keeps the GNSS row healthy: the
+//! receiver reports a good fix (#812).
 //!
 //! `--drop-baro-after-s <s>` stops the barometer readings that long after arming, so a flight on
 //! an estimate (`--estimator complementary`) loses its height in the air: the estimator failsafe
@@ -54,6 +58,7 @@
 //! cargo run --bin link_pilot   # in a second terminal
 //! cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- --estimator complementary --record flight.csv
 //! cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- --estimator fusion-nav --gnss-loss-at-s 60
+//! cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- --estimator fusion-nav --gnss-loss-at-s 60 --gnss-fault stuck
 //! ```
 
 use std::cell::Cell;
@@ -78,7 +83,9 @@ use lapwing::estimation::{
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::tuning::autotune::{Autotune, Envelope, StagePlan};
-use lapwing::{Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed, VehicleState};
+use lapwing::{
+    Commander, Configurable, FailsafeState, FlightLoop, FlyOn, Sensed, Vec3, VehicleState,
+};
 use lapwing_link::autotune::{self, AutotuneProgress};
 use lapwing_link::diagnostics::LinkHealth;
 use lapwing_link::fc::{FcLink, FcLinkConfig};
@@ -130,9 +137,36 @@ struct Args {
     /// the air (needs an `--estimator` other than `truth`).
     #[arg(long)]
     drop_baro_after_s: Option<f32>,
-    /// Lose the GNSS fix this many seconds after the start, for the rest of the run.
+    /// Lose the GNSS fix this many seconds after the start, for the rest of the run (the fault
+    /// `--gnss-fault` names).
     #[arg(long)]
     gnss_loss_at_s: Option<f32>,
+    /// What the receiver does from `--gnss-loss-at-s` on.
+    #[arg(long, value_enum, default_value_t = GnssFaultArg::NoFix, requires = "gnss_loss_at_s")]
+    gnss_fault: GnssFaultArg,
+}
+
+/// `--gnss-fault`: how the receiver fails.
+#[derive(Clone, Copy, ValueEnum)]
+enum GnssFaultArg {
+    /// Reports no fix.
+    NoFix,
+    /// Repeats its last solution, as a receiver stuck on it.
+    Stuck,
+    /// Reports every solution 50 m east of the truth.
+    Jump,
+}
+
+impl From<GnssFaultArg> for GnssFaultKind {
+    fn from(fault: GnssFaultArg) -> Self {
+        match fault {
+            GnssFaultArg::NoFix => GnssFaultKind::NoFix,
+            GnssFaultArg::Stuck => GnssFaultKind::Stuck,
+            GnssFaultArg::Jump => GnssFaultKind::Jump {
+                offset_ned_m: Vec3::new(0.0, 50.0, 0.0),
+            },
+        }
+    }
 }
 
 /// `--estimator`: the state the flight loop gets.
@@ -188,14 +222,14 @@ impl From<EstimatorKind> for FlyOn {
     }
 }
 
-/// The default synthesized sensors, the receiver losing its fix from `gnss_loss_at` on.
-fn sensors(gnss_loss_at: Option<Duration>) -> SensorModelConfig {
+/// The default synthesized sensors, the receiver failing as `fault` from `gnss_loss_at` on.
+fn sensors(gnss_loss_at: Option<Duration>, fault: GnssFaultKind) -> SensorModelConfig {
     let mut sensors = SensorModelConfig::default();
     if let (Some(start), Some(gnss)) = (gnss_loss_at, sensors.gnss.as_mut()) {
         gnss.faults = GnssFaults::NONE.with(GnssFault {
             start,
             end: Duration::MAX,
-            kind: GnssFaultKind::NoFix,
+            kind: fault,
         });
     }
     sensors.validate().expect("valid sensor config");
@@ -235,7 +269,7 @@ fn main() {
     ))
     .with_reconnect(connect);
 
-    let sensors = sensors(gnss_loss_at);
+    let sensors = sensors(gnss_loss_at, args.gnss_fault.into());
     // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
     // state `--estimator` picks.
     let baro_dropped = Rc::new(Cell::new(false));
