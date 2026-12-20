@@ -52,7 +52,8 @@ Read the file for the simulator before a run:
 
 1. **Build release once** in the worktree under test:
    `cargo build --release -p lapwing-sitl-<sim> --example <example>` and
-   `cargo build --release --bin watch_run --bin lap_stats --bin estimator_stats`.
+   `cargo build --release --bin watch_run --bin lap_stats --bin estimator_stats` (link flights:
+   add `--bin link_pilot`; flips, `--bin flip_stats`).
 2. **Launch the binary itself in the background**, one run per command, logging from the
    environment (without `RUST_LOG` the examples print nothing: no mode changes, no exit
    summary):
