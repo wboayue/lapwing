@@ -19,10 +19,12 @@
 
 ## Sim against flight
 
-Compare a sim number with a flight's at the same case: rate, stream length, and the tilt where
-the hold took over, named beside each number. A gap between different cases isn't a sim gap:
-#892's "25–30 m on the sim, 6 m on RealFlight" set the sim's worst case against flights at
-other rates and handover tilts; at the flights' own cases the sim roughly agreed.
+Compare a sim number with a flight's at the same case, and name what sets the case beside each
+number (#892: roll rate, stream length, the tilt where the hold took over). A sweep's worst case
+against single flights overstates the gap: #892 set the sim's 25–30 m worst case against a 6 m
+flight (360°/s, handed over at 113°). At the flights' own cases the sim without the fall's
+torque lost 6–8 m against 5–6 m at 360°/s, and 18–20 m against 10–12 m at 170°/s: the gap was
+at 170°/s ([finding](../../../docs/findings/quadcopterx-fall-rights.md)).
 
 ## Tick rate
 

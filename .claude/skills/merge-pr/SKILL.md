@@ -40,8 +40,9 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
    check is the maintainer's explicit call.
 4. Remove any local worktree that has the PR branch checked out (`git worktree list`):
    otherwise `--delete-branch` can't delete the local branch. Then merge:
-   `gh pr merge <n> --squash --delete-branch` for a single change (subject
-   `<PR title> (#id)`), `--rebase` when the PR has follow-up commits. GitHub deletes the remote
+   `gh pr merge <n> --squash --delete-branch` (subject `<PR title> (#id)`) or `--rebase`, as
+   AGENTS.md's rule picks (follow-up commits rebase, unless one doesn't build and pass on its own
+   or carries a design the PR later drops). GitHub deletes the remote
    branch on merge.
 5. Pull `main` and report the merge commit.
 
