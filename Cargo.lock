@@ -894,6 +894,7 @@ dependencies = [
  "heapless 0.9.4",
  "lapwing",
  "lapwing-link",
+ "log",
  "postcard",
  "serde",
  "serde_json",
