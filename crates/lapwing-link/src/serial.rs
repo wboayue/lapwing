@@ -65,8 +65,8 @@ const JOIN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 /// it's back. Each reopen starts a fresh writer thread and queue on the new port and retires
 /// the old writer, which writes nothing more: frames sent while the port was away, or still
 /// queued for it, are dropped. A retired writer stuck in a call on the lost port (on macOS, the
-/// close of a USB-CDC port that rebooted, #905) is left to return on its own; sends go to the
-/// new port meanwhile. A queue that fills (the other side stopped reading) drops frames:
+/// close of a USB-CDC port that rebooted, #905) is left to return on its own, holding its thread
+/// and descriptor until then or the process exits; sends go to the new port meanwhile. A queue that fills (the other side stopped reading) drops frames:
 /// received ones silently, sent ones with a [`WouldBlock`](ErrorKind::WouldBlock) error.
 ///
 /// Dropping a half returns once its thread has stopped and closed its port, or after 1 s,

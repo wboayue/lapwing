@@ -28,4 +28,7 @@ the first write blocks past 1.5 s.
 
 - A thread that closes, or writes, a lost USB-CDC port can stay in the kernel for minutes:
   `SerialLink` runs a writer per port and bounds its drops
-  ([link design](../architecture/link.md#link)).
+  ([link design](../architecture/link.md#link)). Each such stall leaves one retired thread
+  and its descriptor until the process exits.
+- Which kernel wait holds the close is open, so non-blocking descriptors (which skip only
+  `ttylclose`'s drain) aren't known to help.
