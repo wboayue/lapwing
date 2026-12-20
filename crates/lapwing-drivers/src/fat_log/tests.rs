@@ -24,6 +24,10 @@ const RUN_CLUSTERS: u32 = 2048;
 /// The root directory holds cluster 2 and `/LOGS` cluster 3, so the first log's run starts here.
 const FIRST_RUN: u32 = 4;
 
+/// The most writes one test card takes: far past any test's (a power-cut row's log is about
+/// 200), so only a broken writer reaches it.
+const MAX_WRITES: usize = 100_000;
+
 type Blocks = Rc<RefCell<BTreeMap<u32, [u8; BLOCK_BYTES]>>>;
 
 /// A card in RAM, its blocks shared so a test can mount it again; unwritten blocks read zero.
@@ -112,8 +116,14 @@ impl BlockDevice for RamCard {
         if self.out() {
             return Err(RamError::Gone);
         }
+        // Bounded, so a broken writer fails fast instead of filling the host's memory.
+        assert!(self.writes.borrow().len() < MAX_WRITES, "runaway writes");
         self.writes.borrow_mut().push((start.0, blocks.len()));
         for (index, block) in (start.0..).zip(blocks) {
+            assert!(
+                index < self.layout.num_blocks(),
+                "a write past the card: {index}"
+            );
             if let Some(left) = self.budget.get() {
                 if left == 0 {
                     return Err(RamError::Cut);
@@ -251,7 +261,7 @@ fn stream(count: usize) -> Vec<u8> {
 
 /// Mounts `card` afresh, as a computer would, and reads `/LOGS/<name>`; `None` if it isn't
 /// there.
-fn read_back(card: &RamCard, name: &str) -> Option<Vec<u8>> {
+fn read_back(card: &RamCard, name: &str) -> Option<Bytes> {
     let mut card = card.clone();
     card.budget.set(None);
     card.start().expect("starts");
@@ -264,9 +274,32 @@ fn read_back(card: &RamCard, name: &str) -> Option<Vec<u8>> {
     let mut bytes = vec![0; length];
     let mut read = 0;
     while read < length {
-        read += volumes.read(file, &mut bytes[read..]).expect("reads");
+        let count = volumes.read(file, &mut bytes[read..]).expect("reads");
+        assert!(count > 0, "a read stalled at {read} of {length} bytes");
+        read += count;
     }
-    Some(bytes)
+    Some(Bytes(bytes))
+}
+
+/// A file's bytes, compared whole but shown as their length and a checksum: `check!` diffs what
+/// it shows, and a diff of two logs' bytes printed one per line takes gigabytes.
+#[derive(PartialEq, Eq)]
+struct Bytes(Vec<u8>);
+
+impl Bytes {
+    fn of(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+}
+
+impl core::fmt::Debug for Bytes {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // FNV-1a.
+        let sum = self.0.iter().fold(0xcbf2_9ce4_8422_2325_u64, |sum, &byte| {
+            (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        write!(f, "{} bytes, FNV-1a {sum:016x}", self.0.len())
+    }
 }
 
 /// FAT entry `cluster` in FAT copy `copy`.
@@ -309,7 +342,7 @@ fn a_log_reads_back_whole_from_a_card_with_or_without_a_partition_table() {
         let data = stream(41 + 50 * 4096 + 300);
         write_log(&mut media, 1, &data).expect("logs");
         check!(
-            read_back(&card, "L0000001.LOG") == Some(data),
+            read_back(&card, "L0000001.LOG") == Some(Bytes(data)),
             "{volume_start}"
         );
     }
@@ -363,12 +396,15 @@ fn a_sync_writes_the_part_block_and_the_next_rewrites_it_whole() {
             synced += count;
             let read = read_back(&card, "L0000001.LOG");
             check!(
-                read.as_deref() == Some(&data[..synced]),
+                read == Some(Bytes::of(&data[..synced])),
                 "{name}: {synced} bytes"
             );
         }
         media.close().expect("closes");
-        check!(read_back(&card, "L0000001.LOG") == Some(data), "{name}");
+        check!(
+            read_back(&card, "L0000001.LOG") == Some(Bytes(data)),
+            "{name}"
+        );
     }
 }
 
@@ -397,8 +433,8 @@ fn a_closed_log_holds_only_the_clusters_it_uses() {
     check!(media.probe() == Ok(Some(1)));
     write_log(&mut media, 2, &stream(100)).expect("logs");
     check!(fat_entry(&card, FORMAT, 0, last + 1) == END_OF_CHAIN);
-    check!(read_back(&card, "L0000001.LOG") == Some(data));
-    check!(read_back(&card, "L0000002.LOG") == Some(stream(100)));
+    check!(read_back(&card, "L0000001.LOG") == Some(Bytes(data)));
+    check!(read_back(&card, "L0000002.LOG") == Some(Bytes(stream(100))));
 }
 
 #[test]
@@ -409,7 +445,7 @@ fn an_empty_log_holds_no_cluster() {
     media.probe().expect("probes");
     media.create(1).expect("creates");
     media.close().expect("closes");
-    check!(read_back(&card, "L0000001.LOG") == Some(vec![]));
+    check!(read_back(&card, "L0000001.LOG") == Some(Bytes(vec![])));
     for copy in 0..2 {
         check!(fat_entry(&card, FORMAT, copy, FIRST_RUN) == 0);
         check!(fat_entry(&card, FORMAT, copy, FIRST_RUN + RUN_CLUSTERS - 1) == 0);
@@ -469,19 +505,22 @@ fn a_power_cut_anywhere_leaves_the_log_as_its_last_sync() {
         card.budget.set(Some(budget));
         check!(write_log(&mut media, 1, &data).is_err(), "cut at {budget}");
         card.budget.set(None);
-        if let Some(read) = read_back(&card, "L0000001.LOG") {
+        if let Some(Bytes(read)) = read_back(&card, "L0000001.LOG") {
             check!(
                 synced.contains(&read.len()),
                 "cut at {budget}: {} bytes",
                 read.len()
             );
-            check!(read[..] == data[..read.len()], "cut at {budget}");
+            check!(
+                Bytes::of(&read) == Bytes::of(&data[..read.len()]),
+                "cut at {budget}"
+            );
         }
         let mut stage = self::stage();
         let mut media = self::media(&card, &mut stage);
         check!(media.probe().is_ok(), "cut at {budget}");
         write_log(&mut media, 2, &data[..5000]).expect("the next log");
-        check!(read_back(&card, "L0000002.LOG").as_deref() == Some(&data[..5000]));
+        check!(read_back(&card, "L0000002.LOG") == Some(Bytes::of(&data[..5000])));
     }
 }
 
@@ -522,7 +561,7 @@ fn a_log_that_outgrows_its_run_is_full() {
     }
     check!(media.append(&[1]) == Err(MediaError::Full));
     media.close().expect("closes");
-    check!(read_back(&card, "L0000001.LOG") == Some(stream(run_bytes)));
+    check!(read_back(&card, "L0000001.LOG") == Some(Bytes(stream(run_bytes))));
 }
 
 #[test]
@@ -555,7 +594,7 @@ fn a_log_takes_a_run_past_the_cluster_its_entry_grows_logs_into() {
         let name = log_store::file_name(number);
         let name = core::str::from_utf8(&name).expect("ASCII");
         check!(
-            read_back(&card, name) == Some(stream(number as usize)),
+            read_back(&card, name) == Some(Bytes(stream(number as usize))),
             "{name}"
         );
     }
@@ -716,7 +755,7 @@ fn a_card_that_doesnt_start_is_no_card_until_it_does() {
 #[test]
 fn a_card_pulled_out_anywhere_is_no_card() {
     let mut transfers = None;
-    for pull_after in 0.. {
+    for pull_after in 0..10_000 {
         let card = card(FORMAT);
         card.pull_after.set(Some(pull_after));
         let mut stage = stage();
