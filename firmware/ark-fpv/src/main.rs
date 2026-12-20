@@ -64,9 +64,6 @@ mod param_store;
 mod reboot;
 #[cfg(all(feature = "link-native", not(feature = "hil")))]
 mod sd_log;
-// `link-native` brings the flight log's FAT library, which `hil`, keeping no log, leaves unused.
-#[cfg(feature = "hil")]
-use embedded_sdmmc as _;
 mod sensors;
 mod stub;
 #[cfg(feature = "link-native")]
