@@ -38,6 +38,8 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             max_integral: 100.0,
             max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
             max_rate_radps: Vec2::new(3.0, 3.0),
+            righting_rate_radps: 220.0_f32.to_radians(),
+            righting_error_rad: 60.0_f32.to_radians(),
         },
         yaw: YawControllerConfig {
             gains: gains(2.5, 0.0, 0.06),
@@ -372,6 +374,8 @@ fn titan_cobra_hover_gains_are_the_flown_set() {
             max_integral: 100.0,
             max_angles_rad: Vec2::new(PI / 4.0, PI / 4.0),
             max_rate_radps: Vec2::new(3.0, 3.0),
+            righting_rate_radps: 220.0_f32.to_radians(),
+            righting_error_rad: 60.0_f32.to_radians(),
         },
         yaw: YawControllerConfig {
             gains: gains(2.5, 0.0, 0.06),

@@ -6,87 +6,10 @@
 mod common;
 
 use assert2::check;
-use lapwing::commanders::{Fallback, HoldCommander};
-use lapwing::{AbsoluteRateCommand, Command, Commander, ControlInput, VehicleState};
 use lapwing_sim::airframes;
 
-use common::{Plant, TICK};
-
-/// Where the roll starts, in m: RealFlight's runs flew from 70 m.
-const ALTITUDE_M: f32 = 70.0;
-
-/// Seconds the climb to [`ALTITUDE_M`] and the hover there get to settle.
-const SETTLE_S: f32 = 40.0;
-
-/// How long the last rates fly after the stream stops, before the hold takes over, in s:
-/// RealFlight's runs handed over 0.18–0.20 s after the stream's last message.
-const LAST_RATES_S: f32 = 0.2;
-
-/// Seconds flown after the handover: every RealFlight run had come level within 3.2 s.
-const RECOVERY_S: f32 = 8.0;
-
-/// Tilt past which the vehicle isn't level, in degrees (the runs' time to level).
-const LEVEL_DEG: f32 = 10.0;
-
-/// Climbs to [`ALTITUDE_M`], streams a roll at `rate_radps` for `stream_s`, flies those rates
-/// on for [`LAST_RATES_S`], then hands over to the hold, as the failsafe does.
-struct RollThenHold {
-    elapsed_s: f32,
-    rate_radps: f32,
-    stream_s: f32,
-    hover_thrust: f32,
-    hold: HoldCommander,
-    engaged: bool,
-    last: Command,
-}
-
-impl Commander for RollThenHold {
-    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
-        self.elapsed_s += dt;
-        let rolling_s = self.elapsed_s - SETTLE_S;
-        let command = if rolling_s < 0.0 {
-            Command::new(
-                true,
-                ControlInput::Waypoint(common::waypoint(0.0, 0.0, ALTITUDE_M)),
-            )
-        } else if rolling_s < self.stream_s + LAST_RATES_S {
-            Command::new(
-                true,
-                ControlInput::AbsoluteRate(AbsoluteRateCommand {
-                    roll_radps: self.rate_radps,
-                    thrust: self.hover_thrust,
-                    ..Default::default()
-                }),
-            )
-        } else {
-            if !self.engaged {
-                self.hold.engage(state, &self.last);
-                self.engaged = true;
-            }
-            self.hold.next_command(dt, state)
-        };
-        self.last = command;
-        command
-    }
-}
-
-/// What one roll and recovery did.
-#[derive(Debug)]
-struct Recovery {
-    /// Tilt from level when the hold took over, in degrees.
-    handover_tilt_deg: f32,
-    /// Height lost below where the roll started, in m.
-    lost_m: f32,
-    /// Seconds after the handover until the tilt stays within [`LEVEL_DEG`].
-    level_s: f32,
-}
-
-/// Tilt from level (the body's z axis from the vertical), in degrees.
-fn tilt_deg(state: &VehicleState) -> f32 {
-    let q = &state.attitude;
-    let up_cosine = 1.0 - 2.0 * (q.i * q.i + q.j * q.j);
-    up_cosine.clamp(-1.0, 1.0).acos().to_degrees()
-}
+use common::Plant;
+use common::roll::roll_then_hold;
 
 /// `quadcopter_x()` as RealFlight's QuadCopterX flew: under the steady yaw torque its hovers
 /// hold with their yaw trim (`common::yaw`), which takes mixer headroom from the recovery too.
@@ -94,43 +17,6 @@ fn realflight_plant() -> Plant {
     let mut plant = common::yaw::yaw_trimmed(airframes::quadcopter_x());
     plant.airframe.stabilizer.body_rate.yaw_trim = common::yaw::QUADCOPTER_X_YAW_TRIM;
     plant
-}
-
-/// Flies `plant` through a roll at `rate_degps` streamed for `stream_s` and the hold's recovery.
-fn roll_then_hold(plant: &Plant, rate_degps: f32, stream_s: f32) -> Recovery {
-    // The runs raised the full-scale roll rate 10°/s past the roll's, so it flew unclipped.
-    let mut stabilizer = plant.airframe.stabilizer;
-    stabilizer.full_scale_rates_radps.x = (rate_degps + 10.0).to_radians();
-    let plant = plant.with_config(stabilizer);
-    let commander = RollThenHold {
-        elapsed_s: 0.0,
-        rate_radps: rate_degps.to_radians(),
-        stream_s,
-        hover_thrust: plant.airframe.guidance.altitude.hover_thrust,
-        hold: HoldCommander::default(),
-        engaged: false,
-        last: Command::default(),
-    };
-    let mut flight_loop = common::sim_loop_with(&plant, commander);
-    common::fly(&mut flight_loop, SETTLE_S, |_, _| {});
-    let start_m = flight_loop.state().position_m.z;
-    assert!((start_m - ALTITUDE_M).abs() < 0.5, "settled at {start_m} m");
-    common::fly(&mut flight_loop, stream_s + LAST_RATES_S, |_, _| {});
-    let handover_tilt_deg = tilt_deg(flight_loop.state());
-    let mut lowest_m = start_m;
-    let mut level_s = 0.0;
-    common::fly(&mut flight_loop, RECOVERY_S, |flight_loop, t_s| {
-        let state = flight_loop.state();
-        lowest_m = lowest_m.min(state.position_m.z);
-        if tilt_deg(state) > LEVEL_DEG {
-            level_s = t_s + TICK.as_secs_f32();
-        }
-    });
-    Recovery {
-        handover_tilt_deg,
-        lost_m: start_m - lowest_m,
-        level_s,
-    }
 }
 
 /// The RealFlight runs on main that the hold took over upside down (past 110°) and that pass
@@ -168,4 +54,46 @@ fn hold_recovers_from_a_roll_as_realflight_does() {
             "{run}: {recovery:?}"
         );
     }
+}
+
+/// Most height a hold may lose righting the QuadCopterX from upside down, in m: RealFlight's
+/// worst among the screened runs on main handed over past 110° (m170b, 11.6 m), plus the 1.0 m
+/// [`hold_recovers_from_a_roll_as_realflight_does`] holds the sim to RealFlight within
+/// (`docs/findings/quadcopterx-fall-rights.md`, #892's run table). Measured 11.6 m (170°/s, a
+/// 1.0 s stream, handed over at 171°).
+const UPSIDE_DOWN_MAX_LOST_M: f32 = 12.6;
+
+/// Longest a hold may take to bring the QuadCopterX level from upside down, in s: RealFlight's
+/// slowest among the same runs (m170a, 1.60 s), plus the 0.75 s the sim is held to it within.
+/// Measured 1.92 s (170°/s, a 0.6 s stream, handed over at 117°).
+const UPSIDE_DOWN_MAX_LEVEL_S: f32 = 2.35;
+
+/// Least tilt at the handover for a row to count as upside down, in degrees: past 110° the sim
+/// matches RealFlight's height lost and time to level (the finding's closed-loop table).
+const UPSIDE_DOWN_DEG: f32 = 110.0;
+
+/// A hold taking over the QuadCopterX upside down, at any point of a 170, 360, or 720°/s roll
+/// streamed for up to 1 s, rights it within [`UPSIDE_DOWN_MAX_LOST_M`] and
+/// [`UPSIDE_DOWN_MAX_LEVEL_S`]. The attitude loop's righting rate barely changes these:
+/// without it the worst rows read 11.7 m and 1.93 s, since its fall turns the QuadCopterX
+/// upright faster than either rate cap (#892).
+#[test]
+fn a_hold_rights_the_quadcopter_x_from_upside_down() {
+    let plant = realflight_plant();
+    let mut upside_down = 0;
+    for rate_degps in [170.0, 360.0, 720.0] {
+        for tenths in 1..=10 {
+            let stream_s = tenths as f32 * 0.1;
+            let recovery = roll_then_hold(&plant, rate_degps, stream_s);
+            if recovery.handover_tilt_deg < UPSIDE_DOWN_DEG {
+                continue;
+            }
+            upside_down += 1;
+            let row = format!("{rate_degps}°/s for {stream_s:.1} s: {recovery:?}");
+            check!(recovery.lost_m <= UPSIDE_DOWN_MAX_LOST_M, "{row}");
+            check!(recovery.level_s <= UPSIDE_DOWN_MAX_LEVEL_S, "{row}");
+        }
+    }
+    // 5 rows at 170°/s, 4 at 360°/s, 4 at 720°/s.
+    check!(upside_down == 13);
 }

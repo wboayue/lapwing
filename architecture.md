@@ -236,7 +236,8 @@ when the horizon runs out. Details: [`link.md`](docs/architecture/link.md); the 
 `FailsafeCommander` flies a fallback (a hold) when the link goes stale, sooner for a body-rate
 stream, which keeps turning the vehicle until then, and hands back only after it has been fresh
 for a while; the fallback never arms the vehicle, and after a hold a stick
-takes over only once it moves. Details:
+takes over only once it moves. A hold that takes over an overturned copter rights it on the
+copter loops: the attitude loop turns faster past a large tilt and tilt error. Details:
 [`link.md#link-failsafe`](docs/architecture/link.md#link-failsafe).
 
 ## Simulator Backends

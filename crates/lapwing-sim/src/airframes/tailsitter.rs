@@ -136,6 +136,7 @@ pub fn tailsitter() -> TailsitterAirframe {
             // 30° of view roll and pitch; the forward ramp flies past it.
             max_angles_rad: Vec2::new(PI / 6.0, PI / 6.0),
             max_rate_radps: Vec2::new(2.0, 2.0),
+            ..AttitudeControllerConfig::default()
         },
         thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
         ..CopterStabilizerConfig::default()

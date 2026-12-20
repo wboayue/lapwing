@@ -41,6 +41,8 @@ impl ParamTable for CopterStabilizerConfig {
         param!("STAB_NTCH_HZ", gyro_notch.center_hz),
         param!("STAB_NTCH_BW", gyro_notch.bandwidth_hz),
         param!("STAB_NTCH_ATT", gyro_notch.attenuation_db),
+        param!(deg "STAB_ATT_RRATE", attitude.righting_rate_radps),
+        param!(deg "STAB_ATT_RERR", attitude.righting_error_rad),
     ];
 }
 
@@ -92,11 +94,11 @@ mod metadata {
             ATTITUDE.param("STAB_ATT_PIT_I", "Pitch angle loop integral gain"),
             ATTITUDE.param("STAB_ATT_PIT_D", "Pitch angle loop derivative gain"),
             ATTITUDE
-                .param("STAB_ATT_AMAX_X", "Largest roll angle")
+                .param("STAB_ATT_AMAX_X", "Largest roll angle; with _Y, at most STAB_ATT_RERR combined (raise it first)")
                 .with_units("deg")
                 .at_least(0.0),
             ATTITUDE
-                .param("STAB_ATT_AMAX_Y", "Largest pitch angle")
+                .param("STAB_ATT_AMAX_Y", "Largest pitch angle; with _X, at most STAB_ATT_RERR combined (raise it first)")
                 .with_units("deg")
                 .at_least(0.0),
             ATTITUDE
@@ -156,6 +158,20 @@ mod metadata {
             GYRO.param("STAB_NTCH_ATT", "Body rate notch depth at its center")
                 .with_units("dB")
                 .above(0.0),
+            ATTITUDE
+                .param(
+                    "STAB_ATT_RRATE",
+                    "Roll and pitch rate cap while righting (0: off)",
+                )
+                .with_units("deg/s")
+                .at_least(0.0),
+            ATTITUDE
+                .param(
+                    "STAB_ATT_RERR",
+                    "Tilt error and tilt past which the angle loop rights at STAB_ATT_RRATE; at least the tilt STAB_ATT_AMAX_X and _Y combine to",
+                )
+                .with_units("deg")
+                .at_least(0.0),
         ];
     }
 }

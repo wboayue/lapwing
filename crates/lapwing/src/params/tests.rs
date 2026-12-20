@@ -54,6 +54,8 @@ fn tables_cover_every_config_field() {
                 max_angles_rad: _,
                 max_integral: _,
                 max_rate_radps: _,
+                righting_rate_radps: _,
+                righting_error_rad: _,
             },
         yaw:
             YawControllerConfig {
@@ -154,7 +156,7 @@ fn tables_cover_every_config_field() {
             },
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
-    check!(names::<CopterStabilizerConfig>().len() == 36);
+    check!(names::<CopterStabilizerConfig>().len() == 38);
     check!(names::<CopterGuidanceConfig>().len() == 63);
 }
 
@@ -464,8 +466,10 @@ fn successful_writes_read_back_the_value_given() {
     let mut flight_loop = flight_loop();
     for i in 0..flight_loop.param_count() {
         let name = flight_loop.param_name(i).unwrap();
-        // 90% of each default is in range: no default sits at a lower bound
-        let value = flight_loop.param_at(i).unwrap() * 0.9;
+        // 90% of each default is in range: no default sits at a lower bound but the righting
+        // angle's, the tilt the angle caps combine to
+        let scale = if name == "STAB_ATT_RERR" { 1.1 } else { 0.9 };
+        let value = flight_loop.param_at(i).unwrap() * scale;
         flight_loop
             .set_param_at(i, value)
             .unwrap_or_else(|e| panic!("{name} = {value}: {e}"));

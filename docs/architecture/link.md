@@ -320,11 +320,51 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   against 352° and 364°, and less height lost at 360°/s, 21 m against 30 m, but 26 m against
   11 m at 720°/s, with no altitude loop in the gap and a third control law beside the two
   commanders), and flying the last rates for 0.2 s, then leveling until the hold takes over
-  at 0.5 or 1 s (worst height lost over the three rates 31 m, against 30 m). How long the hold
-  takes to right an inverted vehicle is
-  [#892](https://github.com/wboayue/lapwing/issues/892). Rate sticks keep `timeout_s`: they
-  are capped at the stabilizer's full-scale rates, and a ground station's joystick stream is
-  slower and less regular than an offboard app's.
+  at 0.5 or 1 s (worst height lost over the three rates 31 m, against 30 m). Rate sticks keep
+  `timeout_s`: they are capped at the stabilizer's full-scale rates, and a ground station's
+  joystick stream is slower and less regular than an offboard app's.
+* **Righting:** a hold that takes over an overturned vehicle rights it with the copter loops
+  it flies anyway, not a stage of its own. The attitude loop caps its rates at 220°/s (PX4's
+  `MC_ROLLRATE_MAX`) instead of its everyday cap while both the tilt error and the measured
+  tilt are past 60° (`AttitudeControllerConfig::righting_rate_radps`, `righting_error_rad`).
+  The tilt gates it so a full stick reversal doesn't trip it (a 90° error between two 45° rolls:
+  the error alone flew it at 220°/s against a 115°/s cap, `lapwing-sim` `tests/righting.rs`),
+  and `validate` holds the threshold at or above the tilt the angle caps combine to (60° for
+  45° caps), so a full diagonal reversal can't reach it either: with 50° caps under the
+  default 60° it flew at 1.18× the cap, at 60° caps 1.81×. The error keeps a vehicle that
+  tracks a setpoint far from level at the everyday cap; only a unit row of
+  `rate_limits_radps` shows it, since a gate on the tilt alone passes every sim flight,
+  tailsitter transitions included.
+  ArduPilot's copter turns at no fixed cap (`ATC_RATE_R_MAX` 0) on a square-root law of the
+  error (`AC_AttitudeControl::update_ang_vel_target_from_att_error`).
+
+  How much it gains depends on what else turns the vehicle upright. The QuadCopterX's own fall
+  does: drag acting above its center of mass turns it upright faster than either cap
+  ([quadcopterx-fall-rights](../findings/quadcopterx-fall-rights.md)). On `lapwing-sim`'s
+  `quadcopter_x()`, fitted to it, a hold taking over past 110° of a 170, 360, or 720°/s roll
+  streamed up to 1 s (the issue's range) loses at worst 11.6 m and levels within 1.92 s,
+  against 11.7 m and 1.93 s without the righting rate (`tests/quadcopter_x.rs`). Swept at
+  0.05 s steps, one handover (126°) loses 2.3 m less with it but comes level 0.5 s later. A
+  longer stream, past a full turn, loses more: at 360°/s for 1.25 s, handed over at 115°,
+  18.0 m with the righting rate and 20.6 m without. On `quad_x`, whose drag acts through its
+  center and whose
+  everyday cap is 115°/s, the attitude loop alone turns it upright: a 170°/s roll handed over
+  at 105–173° comes level in 1.2–2.6 s and loses 17–21 m, against 2.1–3.1 s and 23–25 m
+  (#892).
+
+  Rejected:
+  - A least thrust past where the tilt boost fades (0.12, PX4's `MPC_THR_MIN`), to keep the
+    mixer a motor spread to turn with upside down. On the unfitted sim it cut the worst loss
+    from 28.5 to 19.9 m, but in RealFlight the QuadCopterX lost more with it: inverted it adds
+    about 1.9 m/s² downward, 7.4 m and 1.83 s against main's 6.0 m and 1.00 s at 360°/s
+    handed over near 113° ([#892's run table](https://github.com/wboayue/lapwing/issues/892#issuecomment-7875010793)).
+    On a first fit of the sim to those runs (eight of them, before the tick-rate screen) it
+    cost height in every variant swept: worst 13.2 m against 12.3 m for the rate alone.
+  - A righting stage in `HoldCommander` (a third control law, and only the hold would right),
+    airmode raising the motors at zero collective (it acts at any tilt), and the rate cap
+    raised at any error (every large stick input turns at 220°/s).
+  - Leveling in the 0.2 s gap before the hold: on the unfitted sim it lost more at every rate
+    (22.8, 13.7, 19.2 m against 20.2, 10.1, 14.7 m for the hold at 0.2 s).
 * **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
   `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`). `FailsafeCommander` serves them through
   `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists them after

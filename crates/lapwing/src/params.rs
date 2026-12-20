@@ -37,6 +37,8 @@
 //! | `STAB_ATT_AMAX_X`, `_Y` | `attitude.max_angles_rad` |
 //! | `STAB_ATT_IMAX` | `attitude.max_integral` |
 //! | `STAB_ATT_RMAX_X`, `_Y` | `attitude.max_rate_radps` |
+//! | `STAB_ATT_RRATE` | `attitude.righting_rate_radps` |
+//! | `STAB_ATT_RERR` | `attitude.righting_error_rad` |
 //! | `STAB_YAW_P`, `_I`, `_D` | `yaw.gains` |
 //! | `STAB_YAW_IMAX` | `yaw.max_integral` |
 //! | `STAB_YAW_RMAX` | `yaw.max_rate_radps` |
@@ -204,7 +206,7 @@
 //!
 //! let mut count = 0;
 //! stabilizer.visit_params(&mut |_name, _value| count += 1);
-//! assert_eq!(count, 36);
+//! assert_eq!(count, 38);
 //! ```
 
 use core::fmt;

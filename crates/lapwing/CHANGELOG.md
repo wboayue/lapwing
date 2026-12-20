@@ -34,9 +34,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AutotuneHold` forward them, and `FlightLoop` serves them after its guidance's and
   stabilizer's.
 - `testing::ConstantCommander` is a `LinkedCommander`, always fresh (#779).
+- Righting an overturned copter (#892): `AttitudeControllerConfig::righting_rate_radps` and
+  `righting_error_rad` (`STAB_ATT_RRATE`, `STAB_ATT_RERR`, `DEFAULT_RIGHTING_RATE_RADPS`,
+  `DEFAULT_RIGHTING_ERROR_RAD`), and `AttitudeControllerConfig::rate_limits_radps`, the rate
+  cap in force for an error and a tilt.
 
 ### Changed
 
+- **Breaking (behavior):** the copter attitude loop caps roll and pitch rates at
+  `righting_rate_radps` (220°/s, PX4's `MC_ROLLRATE_MAX`) instead of `max_rate_radps` while the
+  tilt error and the measured tilt are both past `righting_error_rad` (60°), so an overturned
+  vehicle turns back faster; an everyday cap above it is kept. A stick reversal (a large error
+  between two tilts short of 60°) keeps the everyday cap. On the sim, a hold taking over
+  `quad_x` upside down levels in 1.2–2.6 s instead of 2.1–3.1 s; the QuadCopterX, which its
+  fall turns upright, gains little (#892). Set `righting_rate_radps` to 0 for the old
+  behavior.
+- **Breaking:** `AttitudeControllerConfig` has new fields (`righting_rate_radps`,
+  `righting_error_rad`): struct literals add them or `..Default::default()` (#892).
+- **Breaking:** `AttitudeControllerConfig::validate` (and so the copter stabilizer's
+  `set_config` and `STAB_ATT_AMAX_X`/`_Y` writes) rejects a `righting_error_rad` under the tilt
+  `max_angles_rad` combine to: angle caps past 45° need the righting angle raised with them
+  (75.5° for 60° caps), or a full diagonal stick reversal would right at 220°/s. Params
+  written one at a time in table order put the caps first, so raise `STAB_ATT_RERR` before
+  them (#892).
 - **Breaking:** `WaypointCommand` has a new public field, `next_position_m`: struct literals
   add it (`None` keeps the old meaning) (#658).
 - **Breaking (behavior):** plane guidance turns onto the next leg within the turn distance of

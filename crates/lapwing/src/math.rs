@@ -1,7 +1,8 @@
 //! Small numeric helpers shared by guidance, stabilizers, controllers, commanders, and mixers:
 //! [`saturate_unit`], [`saturate_symmetric`], [`saturate_throttle`], [`desaturate`],
 //! [`cap_magnitude`], [`clamp_symmetric`] and its per-component [`clamp_symmetric_each`],
-//! [`limit_or_zero`], [`all_finite`], [`neu_to_ned`], [`assert_dt`], [`tilt_boost`], [`guard_sink`],
+//! [`limit_or_zero`], [`all_finite`], [`neu_to_ned`], [`assert_dt`], [`tilt_cosine`],
+//! [`tilt_boost`], [`guard_sink`],
 //! [`shaped_closing_speed`], [`twist_angle_rad`], and
 //! [`wrap_angle`], [`euler_angles`], and [`SplitMix64`] (public at the crate root).
 //!
@@ -213,19 +214,24 @@ const MIN_TILT_COSINE: f32 = 0.5;
 /// inverted vehicle gets no thrust from the boost, as ArduPilot's angle boost does.
 const INVERTED_FADE_COSINE: f32 = 0.1;
 
+/// The cosine of the tilt from level: `1` level, `0` on its side, `−1` upside down, whatever
+/// the heading (`cos(roll) · cos(pitch)`). Read from the quaternion directly
+/// (`1 − 2(x² + y²)`, the rotation matrix's `(2, 2)` entry): no trig, no matrix. Non-finite
+/// when the quaternion's `x` or `y` is.
+pub(crate) fn tilt_cosine(attitude: &UnitQuaternion<f32>) -> f32 {
+    let (x, y) = (attitude.i, attitude.j);
+    1.0 - 2.0 * (x * x + y * y)
+}
+
 /// Thrust multiplier that keeps a level thrust's vertical component while tilted:
 /// `1 / cos(tilt)`, with `cos(tilt) = cos(roll) · cos(pitch)` (yaw doesn't change it).
 ///
 /// Floored at [`MIN_TILT_COSINE`] (at most 2× past 60°), and faded linearly to 0 as the
 /// cosine falls from [`INVERTED_FADE_COSINE`] to 0: at 90° and beyond (inverted) the
 /// multiplier is 0, so thrust never pushes an upside-down vehicle toward the ground. A
-/// non-finite attitude counts as level (1, no boost).
-///
-/// The cosine is read from the quaternion directly (`1 − 2(x² + y²)`, the rotation matrix's
-/// `(2, 2)` entry): no trig, no matrix.
+/// non-finite attitude counts as level (1, no boost). The cosine is [`tilt_cosine`].
 pub(crate) fn tilt_boost(attitude: &UnitQuaternion<f32>) -> f32 {
-    let (x, y) = (attitude.i, attitude.j);
-    let cosine = 1.0 - 2.0 * (x * x + y * y);
+    let cosine = tilt_cosine(attitude);
     if !cosine.is_finite() {
         return 1.0;
     }
