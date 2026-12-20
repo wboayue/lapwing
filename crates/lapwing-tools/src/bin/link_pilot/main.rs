@@ -114,8 +114,8 @@ struct Args {
     /// The flip's axis.
     #[arg(long, value_enum, default_value_t = Axis::Roll, requires = "flip_degps")]
     flip_axis: Axis,
-    /// How long the flip's stream lasts from its first command, in s. The hold takes over
-    /// `FS_RATE_TIMEOUT` (0.2 s by default) after the last.
+    /// How long the flip's stream lasts from its first command, in s, as whole 10 ms commands
+    /// (0.42: 42). The hold takes over `FS_RATE_TIMEOUT` (0.2 s by default) after the last.
     #[arg(
         long,
         default_value_t = 0.5,

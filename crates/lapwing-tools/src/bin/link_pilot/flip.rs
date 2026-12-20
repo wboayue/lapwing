@@ -5,7 +5,7 @@
 //! the flip's rate, since `CopterStabilizer` saturates a body-rate setpoint there (172°/s by
 //! default), and waits for the flight controller's echo of the value sent. It then streams
 //! `ControlInput::AbsoluteRate` every [`STREAM_PERIOD`] for `--flip-s`, timed from the stream's
-//! first command, and goes quiet: heartbeats only, no command and no arm. The flight controller
+//! first command as a count of periods (`--flip-s 0.42`: 42 commands), and goes quiet: heartbeats only, no command and no arm. The flight controller
 //! flies the last rate for `FS_RATE_TIMEOUT` (0.2 s by default) more, then holds, so the hold
 //! starts about `--flip-s - 0.01 + FS_RATE_TIMEOUT` after the stream's first command.
 //!
@@ -52,7 +52,8 @@ pub struct Flip {
     pub axis: Axis,
     /// The body rate, in deg/s, signed as [`Axis`] says.
     pub rate_degps: f32,
-    /// How long the stream lasts from its first command, in s.
+    /// How long the stream lasts from its first command, in s, rounded to whole
+    /// [`STREAM_PERIOD`]s.
     pub stream_s: f32,
     /// Collective thrust during the stream, 0 to 1.
     pub thrust: f32,
@@ -69,6 +70,13 @@ impl Flip {
     pub fn full_scale_param(&self) -> Result<ParamName, FlipError> {
         let name = self.axis.full_scale_param();
         ParamName::try_from(name).map_err(|_| FlipError::Name(name))
+    }
+
+    /// How many commands the stream sends: `stream_s` in whole [`STREAM_PERIOD`]s. A count, not
+    /// a time compared each pass, so a pass landing on the stream's end can't add one.
+    pub fn commands(&self) -> u32 {
+        // Saturates on a huge `stream_s`; `parse_stream_s` keeps it finite and at least 1.
+        (self.stream_s / STREAM_PERIOD.as_secs_f32()).round() as u32
     }
 
     /// The command each pass of the stream sends: the rate on its axis, none on the others.
@@ -173,8 +181,8 @@ impl FlipRun {
     }
 
     /// What to send on the pass at `now_s` (s, any clock that only moves forward), with the
-    /// hover over or not. The stream lasts `stream_s` from its own first command, whenever the
-    /// hover ended and however long the echo took.
+    /// hover over or not. The stream sends [`Flip::commands`] from its own first command,
+    /// whenever the hover ended and however long the echo took.
     pub fn step(&mut self, now_s: f32, hover_over: bool) -> Result<Step, FlipError> {
         match self.phase {
             Phase::Hover if !hover_over => Ok(Step::Fly),
@@ -197,7 +205,7 @@ impl FlipRun {
                 last_s,
                 commands,
             } => {
-                if now_s - first_s < self.flip.stream_s {
+                if commands < self.flip.commands() {
                     return Ok(self.send(now_s, first_s, commands));
                 }
                 self.phase = Phase::Cut;

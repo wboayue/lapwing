@@ -59,9 +59,7 @@ fn fly(
 /// count of commands every row (box 3 of #907).
 #[test]
 fn stream_length_runs_from_its_first_command() {
-    // 0.405 s sits between the 41st command (0.40 s) and the 42nd (0.41 s), clear of both by
-    // more than `late_s`.
-    let flip = roll(0.405);
+    let flip = roll(0.41);
     // (hover_end_s, echo_delay_s, interval_s, late_s)
     let rows = [
         (45.0, 0.0, 0.2, 0.0),
@@ -90,7 +88,6 @@ fn stream_length_runs_from_its_first_command() {
                 (now_s - due_s).abs() <= late_s + 1e-4,
                 "{row:?}: on the grid"
             );
-            check!(now_s - first_s < flip.stream_s, "{row:?}");
         }
         let cut = passes
             .iter()
@@ -107,7 +104,7 @@ fn stream_length_runs_from_its_first_command() {
                 },
             "{row:?}"
         );
-        check!(passes[cut].0 - first_s >= flip.stream_s, "{row:?}");
+        check!(passes[cut].0 > streamed[40], "{row:?}");
         check!(
             passes[cut + 1..]
                 .iter()
@@ -173,7 +170,7 @@ fn refused_rate_ends_the_flip() {
 /// Once cut, the flip stays quiet for good: a link that comes back can't resume it.
 #[test]
 fn stays_quiet_after_the_cut() {
-    let mut run = FlipRun::new(roll(0.015));
+    let mut run = FlipRun::new(roll(0.02));
     check!(run.step(0.0, true) == Ok(Step::RaiseRate));
     check!(run.rate_echo(370.0) == Ok(true));
     check!(run.step(0.2, true) == Ok(Step::Stream));
@@ -282,5 +279,28 @@ fn parses_the_flip_flags_in_range() {
     ];
     for (parse, arg, ok) in rows {
         check!(parse(arg).is_ok() == ok, "{arg}");
+    }
+}
+
+/// A stream whose length is a whole count of periods sends that count, even with passes
+/// exactly on time: the 43rd pass of a 0.42 s stream lands on its end, and isn't a command.
+#[test]
+fn stream_sends_its_length_in_whole_periods() {
+    // (stream_s, hover_end_s, commands)
+    let rows = [
+        (0.42, 45.0, 42),
+        (0.42, 120.0, 42),
+        (0.3, 300.0, 30),
+        (0.01, 45.0, 1),
+        (0.414, 45.0, 41),
+        (0.416, 45.0, 42),
+    ];
+    for row @ (stream_s, hover_end_s, commands) in rows {
+        let passes = fly(roll(stream_s), hover_end_s, 0.0, 0.2, 0.0);
+        let streamed = passes
+            .iter()
+            .filter(|(_, step)| *step == Step::Stream)
+            .count();
+        check!(streamed == commands, "{row:?}");
     }
 }
