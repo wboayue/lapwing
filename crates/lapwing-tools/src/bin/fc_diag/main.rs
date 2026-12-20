@@ -717,13 +717,14 @@ fn log_text(status: &FlightLogStatus, ok: bool) -> String {
         "log: {state}
 {file}
 since boot: {} frames dropped, {} write errors, ring high water {} of \
-         {} bytes, longest write {} ms
+         {} bytes, longest write {} ms, longest create {} ms
 {}",
         status.frames_dropped,
         status.write_errors,
         status.ring_high_water_bytes,
         status.ring_capacity_bytes,
         status.longest_write_ms,
+        status.longest_create_ms,
         if ok { "ok" } else { "NOT OK" }
     )
 }

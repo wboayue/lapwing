@@ -12,12 +12,15 @@
 //!   an error, never a panic or a write past the volume), then reads the FAT for the first run
 //!   of free, contiguous clusters [`FatLogConfig::extent_bytes`] long, or else the longest; a run
 //!   shorter than [`FatLogConfig::min_extent_bytes`] means [`MediaError::Full`].
-//! - **Create:** checks the card is the one probed (its volume's layout unchanged), and the
-//!   library makes the file's directory entry; this module then finds the run again (the entry
-//!   may have taken a cluster of it to grow `/LOGS`), links its clusters into one chain in every
-//!   FAT copy, and points the entry at it, size 0. It marks the volume's free cluster count
-//!   unknown (FSInfo), which a computer recounts. Between a close and the next create, no probe
-//!   is needed: the mount holds.
+//! - **Create** (on arming): checks the card is the one probed (its volume's layout
+//!   unchanged), and the library makes the file's directory entry. This module then takes the
+//!   probe's run, after reading only that run's FAT entries to check they are still free, so a
+//!   create costs the same however full the card is. If the entry grew `/LOGS` into the run, or
+//!   no probe has run since the last create, it scans the FAT for a run as a probe does: up to
+//!   the first free run, which on a full card is the whole FAT. It links the run's clusters into
+//!   one chain in every FAT copy and points the entry at it, size 0, then marks the volume's
+//!   free cluster count unknown (FSInfo), which a computer recounts. Between a close and the
+//!   next create, no probe is needed: the mount holds.
 //! - **Append:** bytes gather in the stage; each full stage is written to the file's next blocks
 //!   in one multi-block write. A file that would outgrow its run fails [`MediaError::Full`].
 //! - **Sync:** writes what is staged, the last block zero-padded (rewritten whole by a later
@@ -152,11 +155,14 @@ pub struct FatLog<'a, C: Card, T: TimeSource> {
     file: Option<OpenFile>,
 }
 
-/// What a probe found: `/LOGS` and the volume's layout.
+/// What a probe found: `/LOGS`, the volume's layout, and the free run the next log takes.
 #[derive(Clone, Copy, Debug)]
 struct Mounted {
     logs: RawDirectory,
     volume: Geometry,
+    /// The run the probe found, until a create takes it; `None` after, so a create with no
+    /// probe between finds one by scanning the FAT.
+    run: Option<Run>,
 }
 
 /// The open log: where its entry is, its run, and what is written and staged.
@@ -213,6 +219,7 @@ impl<'a, C: Card, T: TimeSource> FatLog<'a, C, T> {
 
 impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
     fn probe(&mut self) -> Result<Option<u32>, MediaError> {
+        // TODO(#921): trim a log a power cut left holding its whole run.
         // A rebuilt volume manager drops whatever was open.
         self.mounted = None;
         self.file = None;
@@ -229,13 +236,17 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
         let config = self.config;
         let stage = &mut *self.stage;
         // A card with no run long enough reads full before a log starts.
-        volumes.device(|card| find_extent(card, &volume, stage, config))?;
-        self.mounted = Some(Mounted { logs, volume });
+        let run = volumes.device(|card| find_extent(card, &volume, stage, config))?;
+        self.mounted = Some(Mounted {
+            logs,
+            volume,
+            run: Some(run),
+        });
         Ok(highest)
     }
 
     fn create(&mut self, number: u32) -> Result<(), MediaError> {
-        let Mounted { logs, volume } = self.mounted.ok_or(MediaError::Io)?;
+        let Mounted { logs, volume, run } = self.mounted.ok_or(MediaError::Io)?;
         let name = log_store::file_name(number);
         // ASCII: `file_name` writes only letters, digits, and a dot.
         let name = core::str::from_utf8(&name).map_err(|_| MediaError::Io)?;
@@ -254,8 +265,19 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
             .map_err(media_error::<C>)?;
         let config = self.config;
         let (stage, scratch) = (&mut *self.stage, &mut self.scratch);
-        // Found again: the entry may have grown `/LOGS` into the run the probe found.
-        let extent = volumes.device(|card| find_extent(card, &volume, stage, config))?;
+        // The probe's run, read to be still free: the entry may have grown `/LOGS` into it.
+        // Only that run's FAT blocks are read, however full the card; a run taken, or none
+        // (no probe since the last create), costs a scan of the FAT up to the first free run.
+        let extent = volumes.device(|card| match run {
+            Some(run) if run_is_free(card, &volume, stage, run)? => Ok(run),
+            _ => find_extent(card, &volume, stage, config),
+        })?;
+        // Taken: the next create without a probe between scans.
+        self.mounted = Some(Mounted {
+            logs,
+            volume,
+            run: None,
+        });
         let file = OpenFile {
             entry_block: entry.entry_block.0,
             entry_offset: entry.entry_offset as usize,
@@ -547,6 +569,32 @@ fn find_extent<C: Card>(
         .found()
         .filter(|run| run.clusters >= min_clusters)
         .ok_or(MediaError::Full)
+}
+
+/// Whether every cluster of `run` is still free in the first FAT (the copy the library reads),
+/// reading only the FAT blocks that hold its entries, a stage at a time.
+fn run_is_free<C: Card>(
+    card: &C,
+    volume: &Geometry,
+    stage: &mut [Block; STAGE_BLOCKS],
+    run: Run,
+) -> Result<bool, MediaError> {
+    let run_end = run.first + run.clusters;
+    let first = run.first / ENTRIES_PER_BLOCK;
+    let end = run_end.div_ceil(ENTRIES_PER_BLOCK);
+    for batch in (first..end).step_by(STAGE_BLOCKS) {
+        let count = (end - batch).min(STAGE_BLOCKS as u32) as usize;
+        read(card, &mut stage[..count], volume.fat_start + batch)?;
+        let taken = (batch * ENTRIES_PER_BLOCK..)
+            .zip(entries(&stage[..count]))
+            .any(|(cluster, entry)| {
+                (run.first..run_end).contains(&cluster) && entry & ENTRY_MASK != 0
+            });
+        if taken {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The FAT32 entries in `blocks`, in order.

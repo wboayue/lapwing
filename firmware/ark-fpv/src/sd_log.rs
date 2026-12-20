@@ -228,6 +228,7 @@ fn publish(store: &LogStore<'_>, ring: &LogConsumer<'_>) {
         ring_high_water_bytes: ring.high_water_bytes,
         ring_capacity_bytes: ring.capacity_bytes,
         longest_write_ms: log.longest_write_ms,
+        longest_create_ms: log.longest_create_ms,
     };
     critical_section::with(|cs| STATUS.borrow(cs).set(status));
 }

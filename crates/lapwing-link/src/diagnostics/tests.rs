@@ -262,6 +262,7 @@ fn largest_log_status() -> FlightLogStatus {
         ring_high_water_bytes: u32::MAX,
         ring_capacity_bytes: u32::MAX,
         longest_write_ms: u32::MAX,
+        longest_create_ms: u32::MAX,
     }
 }
 

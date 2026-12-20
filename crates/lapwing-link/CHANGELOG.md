@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DiagnosticsRequest::FlightLog` (#408), answered with `FlightLogStatus`: the log's `LogState`
   (`Unsupported`, `NoCard`, `Ready`, `Logging`, `Full`, or `Error` with a `LogFault`), its file
   number and bytes, frames dropped, write errors, the ring's high-water mark and capacity, and
-  the longest write.
+  the longest write and the longest create.
 
 - `ParamServer::snapshot_defaults` and `FcPoller::snapshot_defaults` (#229): copy the params'
   values when the flight loop is built from its airframe, before saved params load over it;
@@ -66,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `PROTOCOL_VERSION` 27 (#229): `ParamValue` carries `default: Option<f32>`, the
   airframe's value, `None` from a flight controller that took no snapshot. Both ends must be
   rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 28 (#408): `FlightLogStatus` carries `longest_create_ms`,
+  the longest start of a log file. Both ends must be rebuilt.
 
 ### Fixed
 
