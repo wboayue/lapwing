@@ -20,6 +20,26 @@
 //! the flight controller's failsafe holds position. Started again, it takes the vehicle's
 //! position at that moment as home and flies the script from there.
 //!
+//! With `--flip-degps` it flies no leg north either: after the hover it flips (the [`flip`]
+//! module: the full-scale rate raised, a body-rate stream for `--flip-s` from its first
+//! command, then quiet), and the flight controller's rate-stream failsafe hands over to its
+//! hold mid-flip. Quiet means heartbeats only, no command and no arm, until stopped. It prints
+//! one line at each step, times in seconds since home (link_pilot's clock, about 3 s behind the
+//! recorder's `wall_s`: analyze the recording, with `flip_stats`):
+//!
+//! ```text
+//! flip: STAB_FS_RATE_X raised to 370 deg/s at 45.31 s
+//! flip: stream start at 45.471 s (roll 360 deg/s, thrust 0.453)
+//! flip: stream cut at 45.881 s (42 commands over 0.410 s)
+//! ```
+//!
+//! The cut's time is its last command's; the `vehicle: armed=true link_ok=false` line after it
+//! marks the handover. The raised full-scale rate stays raised: restart the example per flip.
+//!
+//! Exit status: 1 on a failure (the link, the log, or a refused full-scale rate, since a flip
+//! clipped to the old one flies wrong), 2 on a usage error, 3 when setting the full-scale rate
+//! gets no answer. Exiting goes quiet as Ctrl-C does.
+//!
 //! `--log <path>` saves everything the flight controller sends as a flight log
 //! (`lapwing_link::flight_log`), which `log_to_csv` turns into a CSV. The records in it
 //! come at the flight controller's record interval (`--record-interval-ms` on the companion
@@ -33,11 +53,13 @@
 //! cargo run --bin link_pilot -- --altitude 8 --distance 20
 //! cargo run --bin link_pilot -- --autotune
 //! cargo run --bin link_pilot -- --log flight.log
+//! cargo run --bin link_pilot -- --altitude 70 --hover-s 45 --flip-degps 360 --flip-s 0.42
 //! ```
 
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -46,7 +68,13 @@ use lapwing::{Command, ControlInput, LandCommand, Vec2, Vec3, WaypointCommand};
 use lapwing_link::autotune::{AutotuneProgress, AutotuneRequest};
 use lapwing_link::flight_log::{LogHeader, LogWriter};
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
-use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
+use lapwing_link::{
+    Control, Downlink, MAX_FRAME_LEN, ParamRequest, RecvMessage, SendMessage, Uplink,
+};
+
+use flip::{Axis, Flip, FlipError, FlipRun, Step};
+
+mod flip;
 
 /// Time between sends: heartbeat, arm, and the current waypoint.
 const SEND_INTERVAL: Duration = Duration::from_millis(200);
@@ -74,10 +102,52 @@ struct Args {
     /// After the hover, autotune there instead of flying north, then land.
     #[arg(long)]
     autotune: bool,
+    /// After the hover, flip at this body rate instead of flying north, in deg/s (roll right,
+    /// pitch nose up positive), then cut the stream.
+    #[arg(
+        long,
+        allow_negative_numbers = true,
+        conflicts_with = "autotune",
+        value_parser = flip::parse_rate_degps
+    )]
+    flip_degps: Option<f32>,
+    /// The flip's axis.
+    #[arg(long, value_enum, default_value_t = Axis::Roll, requires = "flip_degps")]
+    flip_axis: Axis,
+    /// How long the flip's stream lasts from its first command, in s. The hold takes over
+    /// `FS_RATE_TIMEOUT` (0.2 s by default) after the last.
+    #[arg(
+        long,
+        default_value_t = 0.5,
+        requires = "flip_degps",
+        value_parser = flip::parse_stream_s
+    )]
+    flip_s: f32,
+    /// Collective thrust during the flip, 0 to 1; the default is the QuadCopterX's hover thrust
+    /// (`airframes`' `hover_thrust`).
+    #[arg(
+        long,
+        default_value_t = 0.453,
+        requires = "flip_degps",
+        value_parser = flip::parse_thrust
+    )]
+    flip_thrust: f32,
     /// Save everything the flight controller sends to this flight log
     /// (`lapwing_link::flight_log`; `log_to_csv` reads it).
     #[arg(long)]
     log: Option<PathBuf>,
+}
+
+impl Args {
+    /// The flip asked for, if any.
+    fn flip(&self) -> Option<Flip> {
+        self.flip_degps.map(|rate_degps| Flip {
+            axis: self.flip_axis,
+            rate_degps,
+            stream_s: self.flip_s,
+            thrust: self.flip_thrust,
+        })
+    }
 }
 
 /// Where an `--autotune` flight stands.
@@ -129,14 +199,36 @@ impl Script {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = Args::parse();
+fn main() -> ExitCode {
+    match run(&Args::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            exit_status(error.as_ref())
+        }
+    }
+}
+
+/// The exit status for `error`: 3 when the flight controller didn't answer, 1 otherwise.
+fn exit_status(error: &(dyn std::error::Error + 'static)) -> ExitCode {
+    match error.downcast_ref::<FlipError>() {
+        Some(FlipError::NoAnswer { .. }) => ExitCode::from(NO_ANSWER),
+        _ => ExitCode::FAILURE,
+    }
+}
+
+/// Exit status: the flight controller didn't answer (`fc_diag`'s).
+const NO_ANSWER: u8 = 3;
+
+/// Flies the script until stopped or a failure.
+fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let script = Script {
         altitude_m: args.altitude,
         distance_m: args.distance,
         hover_s: args.hover_s,
     };
-    let script = if args.autotune {
+    // A leg north would move the hold's point under a flip.
+    let script = if args.autotune || args.flip_degps.is_some() {
         Script {
             distance_m: 0.0,
             ..script
@@ -171,7 +263,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut buf = [0u8; MAX_FRAME_LEN];
     let mut home: Option<(Vec3, Instant)> = None;
     let mut last_report = None;
+    let mut flip_run = args.flip().map(FlipRun::new);
+    let flip_param = flip_run
+        .as_ref()
+        .map(|run| run.flip().full_scale_param())
+        .transpose()?;
+    let mut last_step = None;
     loop {
+        let pass = Instant::now();
         // Read everything waiting; note home from the first state.
         let mut latest = None;
         while let Some(msg) = link.recv_message::<Downlink>(&mut buf)? {
@@ -199,6 +298,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     tune = next;
                 }
+                Downlink::Param(param) if Some(&param.name) == flip_param.as_ref() => {
+                    if let Some(run) = &mut flip_run
+                        && run.rate_echo(param.value)?
+                        && let Some((_, start)) = home
+                    {
+                        println!(
+                            "flip: {} raised to {} deg/s at {:.2} s",
+                            param.name,
+                            param.value,
+                            start.elapsed().as_secs_f32()
+                        );
+                    }
+                }
                 _ => {}
             }
         }
@@ -222,28 +334,84 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Heartbeat always; arm and the current waypoint once home is known. Repeating them
         // each round covers a flight controller started after the pilot.
         link.send_message(&Uplink::Control(Control::Heartbeat), &mut buf)?;
+        let mut next_pass = pass + SEND_INTERVAL;
         if let Some((home_m, start)) = home {
             let elapsed_s = start.elapsed().as_secs_f32();
             let waypoint = script.waypoint(home_m, elapsed_s);
-            // `arm` is ignored on a command: arming is `Control::Arm`'s. A landing stops arming,
-            // so the touchdown's disarm holds.
-            let input = if tune == Tune::Landing {
-                ControlInput::Land(LandCommand {
-                    position_m: waypoint.position_m,
-                })
-            } else {
-                link.send_message(&Uplink::Control(Control::Arm(true)), &mut buf)?;
-                ControlInput::Waypoint(waypoint)
+            let step = match &mut flip_run {
+                Some(run) => {
+                    let step = run.step(elapsed_s, elapsed_s >= script.hover_s)?;
+                    if let Some(line) = flip_line(run.flip(), last_step, step, elapsed_s) {
+                        println!("{line}");
+                    }
+                    // The stream's passes go on its own grid, from home's clock.
+                    let next_s = run.next_pass_s(elapsed_s, SEND_INTERVAL);
+                    next_pass = start + Duration::from_secs_f32(next_s.max(0.0));
+                    step
+                }
+                None => Step::Fly,
             };
-            let command = Command::new(false, input);
-            link.send_message(&Uplink::Control(Control::Command(command)), &mut buf)?;
+            last_step = Some(step);
+            // `arm` is ignored on a command: arming is `Control::Arm`'s. A landing stops arming,
+            // so the touchdown's disarm holds. A flip's cut stops both, leaving the heartbeat,
+            // so the rate-stream failsafe takes over.
+            let input = match (step, &flip_run) {
+                (Step::Cut { .. } | Step::Quiet, _) => None,
+                (Step::Stream, Some(run)) => Some(ControlInput::AbsoluteRate(run.flip().command())),
+                _ if tune == Tune::Landing => Some(ControlInput::Land(LandCommand {
+                    position_m: waypoint.position_m,
+                })),
+                _ => Some(ControlInput::Waypoint(waypoint)),
+            };
+            if let Some(input) = input {
+                if !matches!(input, ControlInput::Land(_)) {
+                    link.send_message(&Uplink::Control(Control::Arm(true)), &mut buf)?;
+                }
+                let command = Command::new(false, input);
+                link.send_message(&Uplink::Control(Control::Command(command)), &mut buf)?;
+            }
+            if step == Step::RaiseRate
+                && let (Some(run), Some(name)) = (&flip_run, &flip_param)
+            {
+                let set = ParamRequest::Set {
+                    name: name.clone(),
+                    value: run.flip().full_scale_degps(),
+                };
+                link.send_message(&Uplink::Param(set), &mut buf)?;
+            }
             if args.autotune && tune == Tune::Hovering && elapsed_s >= script.hover_s {
                 println!("starting the autotune");
                 link.send_message(&Uplink::Autotune(AutotuneRequest::Start), &mut buf)?;
                 tune = Tune::Running;
             }
         }
-        thread::sleep(SEND_INTERVAL);
+        thread::sleep(next_pass.saturating_duration_since(Instant::now()));
+    }
+}
+
+/// The line a flip prints on reaching `step` at `now_s` from `last` (the step before), if any:
+/// the stream's first command and its cut.
+fn flip_line(flip: &Flip, last: Option<Step>, step: Step, now_s: f32) -> Option<String> {
+    match step {
+        Step::Stream if last != Some(Step::Stream) => {
+            let axis = match flip.axis {
+                Axis::Roll => "roll",
+                Axis::Pitch => "pitch",
+            };
+            Some(format!(
+                "flip: stream start at {now_s:.3} s ({axis} {} deg/s, thrust {})",
+                flip.rate_degps, flip.thrust
+            ))
+        }
+        Step::Cut {
+            commands,
+            first_s,
+            last_s,
+        } => Some(format!(
+            "flip: stream cut at {last_s:.3} s ({commands} commands over {:.3} s)",
+            last_s - first_s
+        )),
+        _ => None,
     }
 }
 
