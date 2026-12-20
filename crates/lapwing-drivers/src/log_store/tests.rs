@@ -228,8 +228,8 @@ fn chunk() -> Box<[u8; CHUNK_BYTES]> {
     Box::new([0; CHUNK_BYTES])
 }
 
-/// A probe numbers the next log from the highest on the card; a card whose numbers run out
-/// reads as full when the vehicle arms.
+/// A probe numbers the next log from the highest on the card; a card whose numbers have run out
+/// reads as full from the probe on, and arming creates nothing.
 #[test]
 fn numbers_the_next_log_from_the_highest_on_the_card() {
     // (case, highest number the probe reports, the state after arming, the file created)
@@ -263,10 +263,17 @@ fn numbers_the_next_log_from_the_highest_on_the_card() {
         let mut chunk = chunk();
         let mut store = LogStore::new(HEADER, &mut chunk);
 
+        let ready = created.is_some();
         check!(rig.poll(&mut store, false) == Step::Worked, "{case}");
-        check!(store.status().state == LogState::Ready, "{case}");
-        check!(rig.is_open(), "{case}: ready takes frames");
-        check!(rig.poll(&mut store, true) == Step::Worked, "{case}");
+        let probed = if ready {
+            LogState::Ready
+        } else {
+            LogState::Full
+        };
+        check!(store.status().state == probed, "{case}");
+        check!(rig.is_open() == ready, "{case}: only ready takes frames");
+        let armed = if ready { Step::Worked } else { Step::Idle };
+        check!(rig.poll(&mut store, true) == armed, "{case}");
 
         check!(store.status().state == state, "{case}");
         check!(store.status().file == created, "{case}");

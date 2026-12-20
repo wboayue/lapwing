@@ -282,8 +282,14 @@ impl<'a> LogStore<'a> {
         source.set_open(true);
         match media.probe() {
             Ok(highest) => {
-                self.next_number = highest.map_or(1, |number| number.saturating_add(1));
-                self.state = LogState::Ready;
+                let next = highest.map_or(1, |number| number.saturating_add(1));
+                if next > MAX_FILE_NUMBER {
+                    // Every number taken: no room for another log, as for a card with no space.
+                    self.fail(MediaError::Full, Fault::Mount, source);
+                } else {
+                    self.next_number = next;
+                    self.state = LogState::Ready;
+                }
             }
             Err(error) => self.fail(error, Fault::Mount, source),
         }
