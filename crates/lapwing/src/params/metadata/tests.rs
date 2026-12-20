@@ -3,6 +3,8 @@ use assert2::check;
 use super::*;
 use crate::Command;
 use crate::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
+use crate::estimation::mount::{MountConfig, Mounted};
+use crate::estimation::{SensorFrame, Sensors};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
 use crate::guidance::vtol::{
@@ -26,7 +28,7 @@ fn names<T: ParamMetadata>() -> (Vec<&'static str>, Vec<&'static str>) {
 fn describes_every_param_in_table_order() {
     // (table, (metadata names, param names), metadata). Every `ParamMetadata` impl gets a row
     // here and in `ranges_match_what_validation_accepts`.
-    let cases: [(&str, _, &[ParamMeta]); 9] = [
+    let cases: [(&str, _, &[ParamMeta]); 10] = [
         (
             "stabilizer",
             names::<CopterStabilizerConfig>(),
@@ -72,6 +74,7 @@ fn describes_every_param_in_table_order() {
             names::<FailsafeConfig>(),
             FailsafeConfig::METADATA,
         ),
+        ("mount", names::<MountConfig>(), MountConfig::METADATA),
     ];
     for (table, (described, params), metadata) in cases {
         check!(described == params, "{table}");
@@ -100,6 +103,10 @@ fn check_ranges<P: Params>(metadata: &[ParamMeta], fresh: impl Fn() -> P) {
     let accepts = |name: &str, value: f32| fresh().set_param(name, value).is_ok();
     for meta in metadata {
         let name = meta.name();
+        if !meta.values().is_empty() {
+            check_values(meta, accepts);
+            continue;
+        }
         match meta.min() {
             Some(min) => {
                 let v = min.value();
@@ -122,6 +129,30 @@ fn check_ranges<P: Params>(metadata: &[ParamMeta], fresh: impl Fn() -> P) {
                 check!(accepts(name, FAR), "{name} unbounded above");
             }
         }
+    }
+}
+
+/// Checks a param valid only at listed values: each listed value is accepted, and every other
+/// whole number from two below the lowest to two above the highest, and each listed value plus
+/// a half, is rejected.
+fn check_values(meta: &ParamMeta, accepts: impl Fn(&str, f32) -> bool) {
+    let name = meta.name();
+    let listed: Vec<f32> = meta.values().iter().map(|&(value, _)| value).collect();
+    let lowest = listed.iter().copied().fold(f32::INFINITY, f32::min);
+    let highest = listed.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut whole = lowest - 2.0;
+    while whole <= highest + 2.0 {
+        check!(
+            accepts(name, whole) == listed.contains(&whole),
+            "{name} at {whole}"
+        );
+        whole += 1.0;
+    }
+    for value in &listed {
+        check!(!accepts(name, value + 0.5), "{name} at {value} + 0.5");
+    }
+    for (_, label) in meta.values() {
+        check!(!label.is_empty(), "{name}");
     }
 }
 
@@ -157,6 +188,9 @@ fn ranges_match_what_validation_accepts() {
     check_ranges(OffNoseSpeedConfig::METADATA, || {
         OffNoseSpeed::new(OffNoseSpeedConfig::default())
     });
+    check_ranges(MountConfig::METADATA, || {
+        Mounted::new(Quiet, MountConfig::default()).expect("default")
+    });
     check_ranges(FailsafeConfig::METADATA, || {
         FailsafeCommander::new(
             ConstantCommander::new(Command::default()),
@@ -165,4 +199,38 @@ fn ranges_match_what_validation_accepts() {
         )
         .expect("valid")
     });
+}
+
+/// Sensors with nothing to report, to mount.
+struct Quiet;
+
+impl Sensors for Quiet {
+    fn sample(&mut self, _dt: core::time::Duration) -> SensorFrame {
+        SensorFrame::default()
+    }
+}
+
+/// The board rotation lists its rotations for a ground station, and needs a reboot; a ranged
+/// param lists none and doesn't.
+#[test]
+fn the_board_rotation_lists_its_values_and_needs_a_reboot() {
+    let [rotation] = MountConfig::METADATA else {
+        panic!("one param")
+    };
+    check!(rotation.values().len() == 26);
+    check!(rotation.values()[1] == (2.0, "Yaw 90°"));
+    check!(rotation.is_reboot_required());
+    check!(rotation.min().is_none() && rotation.max().is_none());
+    let gain = &CopterStabilizerConfig::METADATA[0];
+    check!(gain.values().is_empty());
+    check!(!gain.is_reboot_required());
+
+    // Built at run time, not in a const.
+    let built = ParamMeta::in_group("Sensors", "Mounting")
+        .param("TEST_MODE", "a mode")
+        .with_values(&[(0.0, "Off"), (1.0, "On")])
+        .reboot_required();
+    check!(built.values() == &[(0.0, "Off"), (1.0, "On")]);
+    check!(built.is_reboot_required());
+    check!(built.min().is_none());
 }

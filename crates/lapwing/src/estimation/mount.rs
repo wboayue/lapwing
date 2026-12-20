@@ -1,6 +1,26 @@
-//! How a sensor is mounted on the board: which of its axes points forward, right, and down.
+//! How the sensors are mounted: each sensor on the board ([`AxisMap`], fixed when the board is
+//! built), and the board in the airframe ([`BoardRotation`], a param, applied by [`Mounted`]).
+//!
+//! A reading turns into the airframe's body frame in three steps, in this order:
+//!
+//! 1. the sensor's mounting on the board ([`AxisMap`]), and
+//! 2. its calibration (a magnetometer's hard and soft iron, an accelerometer's offset), both in
+//!    the board's [`Sensors`]; then
+//! 3. the board's rotation in the airframe ([`Mounted`]).
+//!
+//! A calibration is fitted in the board's axes, so turning the board in a new airframe doesn't
+//! spoil it. PX4 orders it the same way: `calibration::Magnetometer::Correct` takes the offset and
+//! scale off first, then rotates by `SENS_BOARD_ROT` for a sensor on the board.
 
+use core::time::Duration;
+
+use super::{SensorFrame, Sensors};
+use crate::Configurable;
 use crate::Vec3;
+use crate::controllers::InvalidConfig;
+#[cfg(feature = "param-metadata")]
+use crate::params::metadata::{ParamMeta, ParamMetadata};
+use crate::params::{Param, ParamTable, Params, param};
 
 #[cfg(test)]
 mod tests;
@@ -54,7 +74,7 @@ impl SignedAxis {
 }
 
 /// A sensor's mounting as the sensor axis that points along each body axis: forward, right,
-/// and down (FRD, the [`SensorFrame`](super::SensorFrame) frame).
+/// and down (FRD, the [`SensorFrame`] frame).
 ///
 /// Covers any mounting square to the board (multiples of 90° about each axis), which is how
 /// boards place their sensors. It's a rotation, so a mirror image is refused: a sensor's axes
@@ -115,5 +135,385 @@ impl AxisMap {
             self.right.of(sensor),
             self.down.of(sensor),
         )
+    }
+}
+
+/// How the board sits in the airframe, as one of the right-angle rotations PX4 and ArduPilot
+/// number alike: PX4's `SENS_BOARD_ROT` and ArduPilot's `AHRS_ORIENTATION` (both from the
+/// `Rotation` enum, PX4's `rotation.h`, ArduPilot's `AP_Math/rotations.h`). Each is a roll, then
+/// a pitch, then a yaw of the board's axes into the airframe's (PX4's `rot_lookup`), so a vector
+/// along the board's axes, rotated, lies along the airframe's: [`Yaw90`](Self::Yaw90) is a board
+/// whose arrow points to the airframe's right.
+///
+/// The 45° steps and PX4's 38–40 (68°, 315°) are left out: every rotation here is a signed
+/// permutation of the axes ([`AxisMap`]), applied with no trig. Codes 26 and 27 repeat 14 and 10,
+/// as both stacks list them.
+///
+/// ```
+/// use lapwing::Vec3;
+/// use lapwing::estimation::mount::BoardRotation;
+///
+/// let rotation = BoardRotation::from_code(2.0).expect("yaw 90");
+/// assert_eq!(rotation, BoardRotation::Yaw90);
+/// // The board's forward (its arrow) is the airframe's right.
+/// let board_forward = Vec3::new(1.0, 0.0, 0.0);
+/// assert_eq!(rotation.axis_map().to_body(&board_forward), Vec3::new(0.0, 1.0, 0.0));
+/// assert_eq!(BoardRotation::from_code(1.0), None); // yaw 45: not a right angle
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum BoardRotation {
+    /// Arrow forward, component side up.
+    #[default]
+    None = 0,
+    /// Yaw 90°: arrow to the right.
+    Yaw90 = 2,
+    /// Yaw 180°: arrow back.
+    Yaw180 = 4,
+    /// Yaw 270°: arrow to the left.
+    Yaw270 = 6,
+    /// Roll 180°: upside down, arrow forward.
+    Roll180 = 8,
+    /// Roll 180°, yaw 90°.
+    Roll180Yaw90 = 10,
+    /// Pitch 180°: upside down, arrow back.
+    Pitch180 = 12,
+    /// Roll 180°, yaw 270°.
+    Roll180Yaw270 = 14,
+    /// Roll 90°.
+    Roll90 = 16,
+    /// Roll 90°, yaw 90°.
+    Roll90Yaw90 = 18,
+    /// Roll 270°.
+    Roll270 = 20,
+    /// Roll 270°, yaw 90°.
+    Roll270Yaw90 = 22,
+    /// Pitch 90°.
+    Pitch90 = 24,
+    /// Pitch 270°.
+    Pitch270 = 25,
+    /// Pitch 180°, yaw 90°: the same as [`Roll180Yaw270`](Self::Roll180Yaw270).
+    Pitch180Yaw90 = 26,
+    /// Pitch 180°, yaw 270°: the same as [`Roll180Yaw90`](Self::Roll180Yaw90).
+    Pitch180Yaw270 = 27,
+    /// Roll 90°, pitch 90°.
+    Roll90Pitch90 = 28,
+    /// Roll 180°, pitch 90°.
+    Roll180Pitch90 = 29,
+    /// Roll 270°, pitch 90°.
+    Roll270Pitch90 = 30,
+    /// Roll 90°, pitch 180°.
+    Roll90Pitch180 = 31,
+    /// Roll 270°, pitch 180°.
+    Roll270Pitch180 = 32,
+    /// Roll 90°, pitch 270°.
+    Roll90Pitch270 = 33,
+    /// Roll 180°, pitch 270°.
+    Roll180Pitch270 = 34,
+    /// Roll 270°, pitch 270°.
+    Roll270Pitch270 = 35,
+    /// Roll 90°, pitch 180°, yaw 90°.
+    Roll90Pitch180Yaw90 = 36,
+    /// Roll 90°, yaw 270°.
+    Roll90Yaw270 = 37,
+}
+
+impl BoardRotation {
+    /// Every rotation, in code order.
+    pub const ALL: [Self; 26] = [
+        Self::None,
+        Self::Yaw90,
+        Self::Yaw180,
+        Self::Yaw270,
+        Self::Roll180,
+        Self::Roll180Yaw90,
+        Self::Pitch180,
+        Self::Roll180Yaw270,
+        Self::Roll90,
+        Self::Roll90Yaw90,
+        Self::Roll270,
+        Self::Roll270Yaw90,
+        Self::Pitch90,
+        Self::Pitch270,
+        Self::Pitch180Yaw90,
+        Self::Pitch180Yaw270,
+        Self::Roll90Pitch90,
+        Self::Roll180Pitch90,
+        Self::Roll270Pitch90,
+        Self::Roll90Pitch180,
+        Self::Roll270Pitch180,
+        Self::Roll90Pitch270,
+        Self::Roll180Pitch270,
+        Self::Roll270Pitch270,
+        Self::Roll90Pitch180Yaw90,
+        Self::Roll90Yaw270,
+    ];
+
+    /// The rotation PX4 and ArduPilot number `code`, if it is one of these; `None` for any other
+    /// value, a fraction, NaN, or an infinity.
+    pub fn from_code(code: f32) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|rotation| f32::from(rotation.code()) == code)
+    }
+
+    /// Its number in PX4's and ArduPilot's `Rotation` enum.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// What a ground station lists it as.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "No rotation",
+            Self::Yaw90 => "Yaw 90°",
+            Self::Yaw180 => "Yaw 180°",
+            Self::Yaw270 => "Yaw 270°",
+            Self::Roll180 => "Roll 180°",
+            Self::Roll180Yaw90 => "Roll 180°, Yaw 90°",
+            Self::Pitch180 => "Pitch 180°",
+            Self::Roll180Yaw270 => "Roll 180°, Yaw 270°",
+            Self::Roll90 => "Roll 90°",
+            Self::Roll90Yaw90 => "Roll 90°, Yaw 90°",
+            Self::Roll270 => "Roll 270°",
+            Self::Roll270Yaw90 => "Roll 270°, Yaw 90°",
+            Self::Pitch90 => "Pitch 90°",
+            Self::Pitch270 => "Pitch 270°",
+            Self::Pitch180Yaw90 => "Pitch 180°, Yaw 90°",
+            Self::Pitch180Yaw270 => "Pitch 180°, Yaw 270°",
+            Self::Roll90Pitch90 => "Roll 90°, Pitch 90°",
+            Self::Roll180Pitch90 => "Roll 180°, Pitch 90°",
+            Self::Roll270Pitch90 => "Roll 270°, Pitch 90°",
+            Self::Roll90Pitch180 => "Roll 90°, Pitch 180°",
+            Self::Roll270Pitch180 => "Roll 270°, Pitch 180°",
+            Self::Roll90Pitch270 => "Roll 90°, Pitch 270°",
+            Self::Roll180Pitch270 => "Roll 180°, Pitch 270°",
+            Self::Roll270Pitch270 => "Roll 270°, Pitch 270°",
+            Self::Roll90Pitch180Yaw90 => "Roll 90°, Pitch 180°, Yaw 90°",
+            Self::Roll90Yaw270 => "Roll 90°, Yaw 270°",
+        }
+    }
+
+    /// The rotation as the board axis along each airframe axis: forward, right, and down.
+    pub const fn axis_map(self) -> AxisMap {
+        use SignedAxis::{NegX, NegY, NegZ, PosX, PosY, PosZ};
+        let (forward, right, down) = match self {
+            Self::None => (PosX, PosY, PosZ),
+            Self::Yaw90 => (NegY, PosX, PosZ),
+            Self::Yaw180 => (NegX, NegY, PosZ),
+            Self::Yaw270 => (PosY, NegX, PosZ),
+            Self::Roll180 => (PosX, NegY, NegZ),
+            Self::Roll180Yaw90 | Self::Pitch180Yaw270 => (PosY, PosX, NegZ),
+            Self::Pitch180 => (NegX, PosY, NegZ),
+            Self::Roll180Yaw270 | Self::Pitch180Yaw90 => (NegY, NegX, NegZ),
+            Self::Roll90 => (PosX, NegZ, PosY),
+            Self::Roll90Yaw90 => (PosZ, PosX, PosY),
+            Self::Roll270 => (PosX, PosZ, NegY),
+            Self::Roll270Yaw90 => (NegZ, PosX, NegY),
+            Self::Pitch90 => (PosZ, PosY, NegX),
+            Self::Pitch270 => (NegZ, PosY, PosX),
+            Self::Roll90Pitch90 => (PosY, NegZ, NegX),
+            Self::Roll180Pitch90 => (NegZ, NegY, NegX),
+            Self::Roll270Pitch90 => (NegY, PosZ, NegX),
+            Self::Roll90Pitch180 => (NegX, NegZ, NegY),
+            Self::Roll270Pitch180 => (NegX, PosZ, PosY),
+            Self::Roll90Pitch270 => (NegY, NegZ, PosX),
+            Self::Roll180Pitch270 => (PosZ, NegY, PosX),
+            Self::Roll270Pitch270 => (PosY, PosZ, PosX),
+            Self::Roll90Pitch180Yaw90 => (PosZ, NegX, NegY),
+            Self::Roll90Yaw270 => (NegZ, NegX, PosY),
+        };
+        AxisMap::new(forward, right, down)
+    }
+}
+
+/// The board's rotation in the airframe when none is set: arrow forward, component side up.
+pub const DEFAULT_BOARD_ROTATION: BoardRotation = BoardRotation::None;
+
+/// [`Mounted`]'s config: the board's rotation in the airframe.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MountConfig {
+    /// The board's rotation as its [`BoardRotation`] code (PX4's `SENS_BOARD_ROT`). Kept as the
+    /// param's `f32`, so [`validate`](Self::validate) can refuse a value that names no rotation
+    /// (1, 2.5) rather than round it to one.
+    pub board_rotation: f32,
+}
+
+impl Default for MountConfig {
+    fn default() -> Self {
+        Self {
+            board_rotation: f32::from(DEFAULT_BOARD_ROTATION.code()),
+        }
+    }
+}
+
+impl MountConfig {
+    /// The rotation [`board_rotation`](Self::board_rotation) names; `None` if it names none.
+    pub fn rotation(&self) -> Option<BoardRotation> {
+        BoardRotation::from_code(self.board_rotation)
+    }
+
+    /// Checks that [`board_rotation`](Self::board_rotation) is one of [`BoardRotation`]'s codes.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] when it isn't.
+    pub fn validate(&self) -> Result<(), InvalidConfig> {
+        self.checked_rotation().map(|_| ())
+    }
+
+    /// The rotation [`board_rotation`](Self::board_rotation) names, or why it names none.
+    fn checked_rotation(&self) -> Result<BoardRotation, InvalidConfig> {
+        self.rotation()
+            .ok_or_else(|| InvalidConfig::new("board_rotation", "one of BoardRotation's codes"))
+    }
+}
+
+impl ParamTable for MountConfig {
+    const PARAMS: &'static [Param<Self>] = &[param!("SENS_BOARD_ROT", board_rotation)];
+}
+
+/// Each rotation's code and label, for a ground station's list.
+#[cfg(feature = "param-metadata")]
+const BOARD_ROTATION_VALUES: [(f32, &str); BoardRotation::ALL.len()] = {
+    let mut values = [(0.0, ""); BoardRotation::ALL.len()];
+    let mut i = 0;
+    while i < values.len() {
+        let rotation = BoardRotation::ALL[i];
+        values[i] = (rotation.code() as f32, rotation.label());
+        i += 1;
+    }
+    values
+};
+
+#[cfg(feature = "param-metadata")]
+impl ParamMetadata for MountConfig {
+    const METADATA: &'static [ParamMeta] = &[ParamMeta::in_group("Sensors", "Mounting")
+        .param(
+            "SENS_BOARD_ROT",
+            "The board's rotation in the airframe (PX4's numbers); flies from the next boot",
+        )
+        .with_values(&BOARD_ROTATION_VALUES)
+        .reboot_required()];
+}
+
+/// The board's [`Sensors`], their readings turned from the board's axes into the airframe's by
+/// the board's rotation ([`MountConfig`], the `SENS_BOARD_ROT` param).
+///
+/// Rotates the gyro's rates, the accelerometer's specific force, and the magnetometer's field.
+/// The barometer's altitude and a GNSS fix don't lie along the board, so they pass through. The
+/// inner sensors have already applied each sensor's own mounting and calibration (the
+/// [module](self)'s order). A NaN or infinite reading moves to its new axis unchanged, for the
+/// estimator to refuse.
+///
+/// **The rotation is read once, at the first [`sample`](Sensors::sample)** (the flight loop's
+/// `prime`, after a board has loaded its saved params). A rotation set later is kept and
+/// served, so it can be saved, but the board flies on the first one until it restarts: turning
+/// every reading in flight would read as the vehicle itself turning. PX4 marks its
+/// `SENS_BOARD_ROT` as needing a reboot too.
+///
+/// Serves its [`MountConfig`] as its [`params`](Sensors::params), and only those: the inner
+/// sensors' own params, if any, aren't forwarded.
+///
+/// ```
+/// use std::time::Duration;
+/// use lapwing::Vec3;
+/// use lapwing::estimation::mount::{BoardRotation, MountConfig, Mounted};
+/// use lapwing::estimation::{ImuSample, SensorFrame, Sensors};
+///
+/// /// A board at rest, level, arrow forward.
+/// struct Board;
+/// impl Sensors for Board {
+///     fn sample(&mut self, _dt: Duration) -> SensorFrame {
+///         SensorFrame {
+///             imu: Some(ImuSample {
+///                 gyro_radps: Vec3::new(0.1, 0.0, 0.0), // rolling about its arrow
+///                 specific_force_mps2: Vec3::new(0.0, 0.0, -9.8),
+///             }),
+///             ..Default::default()
+///         }
+///     }
+/// }
+///
+/// // The board mounted with its arrow to the airframe's right.
+/// let config = MountConfig { board_rotation: f32::from(BoardRotation::Yaw90.code()) };
+/// let mut mounted = Mounted::new(Board, config).expect("a rotation's code");
+/// let imu = mounted.sample(Duration::ZERO).imu.expect("read");
+/// assert_eq!(imu.gyro_radps, Vec3::new(0.0, 0.1, 0.0)); // the airframe pitching
+/// assert_eq!(mounted.rotation(), Some(BoardRotation::Yaw90));
+/// ```
+#[derive(Debug, Clone)]
+pub struct Mounted<S> {
+    sensors: S,
+    config: MountConfig,
+    /// What `config` names: validated, so always a rotation.
+    configured: BoardRotation,
+    /// The rotation flown, from the first sample on.
+    flown: Option<BoardRotation>,
+}
+
+impl<S> Mounted<S> {
+    /// `sensors`, turned by `config`'s rotation from the first sample.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] when `config` names no rotation ([`MountConfig::validate`]).
+    pub fn new(sensors: S, config: MountConfig) -> Result<Self, InvalidConfig> {
+        let configured = config.checked_rotation()?;
+        Ok(Self {
+            sensors,
+            config,
+            configured,
+            flown: None,
+        })
+    }
+
+    /// The rotation the readings are turned by, latched at the first sample; `None` before it.
+    pub fn rotation(&self) -> Option<BoardRotation> {
+        self.flown
+    }
+
+    /// The inner sensors.
+    pub fn sensors(&self) -> &S {
+        &self.sensors
+    }
+}
+
+impl<S: Sensors> Sensors for Mounted<S> {
+    fn sample(&mut self, dt: Duration) -> SensorFrame {
+        let to_airframe = self.flown.get_or_insert(self.configured).axis_map();
+        let mut frame = self.sensors.sample(dt);
+        if let Some(imu) = frame.imu.as_mut() {
+            imu.gyro_radps = to_airframe.to_body(&imu.gyro_radps);
+            imu.specific_force_mps2 = to_airframe.to_body(&imu.specific_force_mps2);
+        }
+        if let Some(mag) = frame.mag.as_mut() {
+            mag.field_ut = to_airframe.to_body(&mag.field_ut);
+        }
+        frame
+    }
+
+    fn params(&self) -> Option<&dyn Params> {
+        Some(self)
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        Some(self)
+    }
+}
+
+impl<S> Configurable for Mounted<S> {
+    type Config = MountConfig;
+
+    fn config(&self) -> &MountConfig {
+        &self.config
+    }
+
+    /// Keeps a valid config, to fly from the next [`Mounted`] built with it (the next boot);
+    /// the rotation flown doesn't change once sampling has started.
+    fn set_config(&mut self, config: MountConfig) -> Result<(), InvalidConfig> {
+        self.configured = config.checked_rotation()?;
+        self.config = config;
+        Ok(())
     }
 }

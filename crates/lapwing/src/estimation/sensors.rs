@@ -281,7 +281,7 @@ pub trait Sensors {
     fn sample(&mut self, dt: Duration) -> SensorFrame;
 
     /// The sensors' tunable params, for sensors that have them
-    /// (a board's rotation in the airframe). [`Fused`](super::Fused) serves
+    /// ([`Mounted`](super::mount::Mounted)'s board rotation). [`Fused`](super::Fused) serves
     /// them as its [`StateSource::params`](crate::StateSource::params). The default has none,
     /// so sensors that wrap others forward this, and [`params_mut`](Self::params_mut), to serve
     /// the inner ones'.

@@ -2,8 +2,9 @@ use assert2::{assert, check};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use lapwing::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
+use lapwing::estimation::mount::MountConfig;
 use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
-use lapwing::params::{ParamError, Params};
+use lapwing::params::{ParamError, ParamTable, Params};
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use lapwing::testing::ConstantCommander;
 use lapwing::{Command, Commander};
@@ -895,8 +896,9 @@ fn a_power_cut_mid_erase_boots_the_record_left_or_none() {
     }
 }
 
-/// The ARK FPV's params: copter guidance and stabilizer and the link failsafe, each param one
-/// entry of the defaults' snapshot. Past [`MAX_ENTRIES`] the board would refuse every save.
+/// The ARK FPV's params: copter guidance and stabilizer, the link failsafe, and the board
+/// rotation, each param one entry of the defaults' snapshot. Past [`MAX_ENTRIES`] the board
+/// would refuse every save.
 #[test]
 fn the_boards_params_fit_the_defaults_snapshot() {
     let guidance = CopterGuidance::new(CopterGuidanceConfig::default());
@@ -908,7 +910,9 @@ fn the_boards_params_fit_the_defaults_snapshot() {
     )
     .unwrap();
     let failsafe_params = failsafe.params().map_or(0, |params| params.param_count());
-    let total = guidance.param_count() + stabilizer.param_count() + failsafe_params;
+    let mount = MountConfig::PARAMS.len();
+    let total = guidance.param_count() + stabilizer.param_count() + failsafe_params + mount;
     check!(failsafe_params > 0);
+    check!(mount == 1);
     check!(total <= MAX_ENTRIES, "{total} params");
 }

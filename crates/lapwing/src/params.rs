@@ -10,7 +10,7 @@
 //! ([`StateSource::params`](crate::StateSource::params)).
 //!
 //! Names are uppercase ASCII of at most [`MAX_NAME_LEN`] bytes (MAVLink's `param_id`),
-//! prefixed by component (`STAB_`, `GUID_`, `PSTAB_`, `PGUID_`, `TRAN_`, `FS_`) and loop. Vector components end in `_X`/`_Y`/`_Z`
+//! prefixed by component (`STAB_`, `GUID_`, `PSTAB_`, `PGUID_`, `TRAN_`, `FS_`, `SENS_`) and loop. Vector components end in `_X`/`_Y`/`_Z`
 //! (roll/pitch/yaw for angles and rates). Angles and angular rates are in degrees and deg/s,
 //! as ground stations show them, and convert to the config's radians at this boundary;
 //! everything else is in the config field's own unit.
@@ -185,6 +185,15 @@
 //! | `FS_STICK_DELTA` | `takeover_stick_delta` |
 //! | `FS_TD_SPD` | `touchdown.stopped_mps` (m/s) |
 //! | `FS_TD_HOLD` | `touchdown.hold_s` (s) |
+//!
+//! # Board rotation ([`MountConfig`](crate::estimation::mount::MountConfig))
+//!
+//! Served by [`Mounted`](crate::estimation::mount::Mounted) sensors, a board's, after the
+//! commander's; read once, at the first sample, so a new value flies from the next boot.
+//!
+//! | Name | Field |
+//! |---|---|
+//! | `SENS_BOARD_ROT` | `board_rotation` (a [`BoardRotation`](crate::estimation::mount::BoardRotation) code, PX4's numbers) |
 //!
 //! # Examples
 //!
