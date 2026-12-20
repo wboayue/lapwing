@@ -27,6 +27,8 @@
 //! Flight logging, as pure logic over a card the board reaches:
 //!
 //! - [`log_store`]: one log file per arming on a FAT card, written below the flight loop.
+//! - [`fat_log`]: the log's files on a FAT32 card, each in a run of clusters reserved ahead and
+//!   written in multi-block writes.
 //! - [`card_layout`]: a card formatted with no partition table, shown to a FAT library as one
 //!   with a partition table.
 //!
@@ -42,6 +44,7 @@ pub mod average;
 pub mod axis_map;
 pub mod bmp3xx;
 pub mod card_layout;
+pub mod fat_log;
 pub mod flash_store;
 mod i2c;
 pub mod iim42653;

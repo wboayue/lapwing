@@ -23,6 +23,9 @@ crc.workspace = true
 # `powf` for pressure to altitude.
 libm.workspace = true
 thiserror.workspace = true
+# The flight log's FAT32 volume: mounting, `/LOGS`, and each log's directory entry
+# (`fat_log`). No default features: `log`'s formatting costs a board's flash.
+embedded-sdmmc = { version = "0.10", default-features = false }
 
 [dev-dependencies]
 # `testing`: a `LinkedCommander` to build the board's commander params from.
