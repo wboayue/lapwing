@@ -4,8 +4,6 @@
 from 233ef065 (`serialport` 4.10.1), its FC rebooted through it every 9–10 s while `fc_diag raw`
 asked through it every 20 ms. **Data:** #905.
 
-## What was measured
-
 At the fourth reboot the pilot's uplink stopped: the link failsafe went active and never
 cleared, and sends were refused as a full queue from then on, while the reader kept receiving
 the reopened port (1.4 MB more). `sample` showed the writer thread, at the hang, 3 min later,
@@ -24,11 +22,8 @@ On a macOS pseudo-terminal with nobody reading, through `serialport`'s write (wa
 then a blocking write): writes up to 1024 B never block (the wait times out), and from 2048 B
 the first write blocks past 1.5 s.
 
-## What follows
-
-- A thread that closes, or writes, a lost USB-CDC port can stay in the kernel for minutes:
-  `SerialLink` runs a writer per port and bounds its drops
-  ([link design](../architecture/link.md#link)). Each such stall leaves one retired thread
-  and its descriptor until the process exits.
-- Which kernel wait holds the close is open, so non-blocking descriptors (which skip only
-  `ttylclose`'s drain) aren't known to help.
+**So:** a thread that closes, or writes, a lost USB-CDC port can stay in the kernel for minutes,
+so `SerialLink` runs a writer per port and bounds its drops, each stall leaving one retired
+thread and its descriptor until the process exits; which kernel wait holds the close is open, so
+non-blocking descriptors (which skip only `ttylclose`'s drain) aren't known to help
+([link design](../architecture/link.md#link)).
