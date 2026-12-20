@@ -319,7 +319,7 @@ fn raw_readings_print_or_say_none() {
     let (text, status) = answer(&DiagnosticsReply::RawSensors(full), false);
     check!(status == ANSWERED);
     check!(text.contains("mag (µT, sensor X Y Z, uncalibrated): 21.50, -3.25, 44.00"));
-    check!(text.contains("accel (m/s², forward right down, no offset): 0.10, 0.00, -9.81"));
+    check!(text.contains("accel (m/s², board forward right down, no offset): 0.10, 0.00, -9.81"));
     check!(text.contains("baro (m above boot, up): -0.46"));
     check!(text.contains(
         "gnss: 3D, 14 sats, 47.3977420° 8.5455940°, 488.12 m ellipsoid (± 0.95 m horizontal, \

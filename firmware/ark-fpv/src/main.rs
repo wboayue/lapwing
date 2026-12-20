@@ -41,7 +41,10 @@
 //! whoever awaits them.
 //!
 //! At boot, before the first tick, the params kept in flash replace the defaults; a save
-//! requested over the link writes them there ([`param_store`]).
+//! requested over the link writes them there ([`param_store`]). The board's rotation in the
+//! airframe, `SENS_BOARD_ROT`, turns every IMU and magnetometer reading from the board's axes
+//! into the airframe's; it is read at the first tick, so a new value flies from the next boot
+//! (`lapwing::estimation::mount::Mounted`).
 //!
 //! A panic or a processor fault is recorded for the next boot's crash report, then restarts the
 //! board; within [`crash::SETTLE_S`] of boot (an IMU that doesn't start) it stops with red lit
@@ -98,6 +101,8 @@ use lapwing::commanders::{
 use lapwing::estimation::Estimator;
 #[cfg(feature = "hil")]
 use lapwing::estimation::fusion_nav::FusionNavConfig;
+#[cfg(not(feature = "hil"))]
+use lapwing::estimation::mount::{MountConfig, Mounted};
 #[cfg(feature = "hil")]
 use lapwing::estimation::synthetic::DEFAULT_BARO_NOISE_M;
 #[cfg(feature = "link-native")]
@@ -222,10 +227,11 @@ type Poller = FcPoller<'static, QueueRx<'static>>;
 #[cfg(not(feature = "link-native"))]
 type Poller = ();
 
-/// Where the estimator's readings come from: the board's sensors, or under `hil` the host's
-/// frames over the link.
+/// Where the estimator's readings come from: the board's sensors, turned by the board's
+/// rotation in the airframe (`SENS_BOARD_ROT`), or under `hil` the host's frames over the link,
+/// already in the simulated airframe's axes.
 #[cfg(not(feature = "hil"))]
-type Source = BoardSensors;
+type Source = Mounted<BoardSensors>;
 #[cfg(feature = "hil")]
 type Source = LinkSensors<'static>;
 
@@ -849,7 +855,9 @@ fn stepping(ticks: u32) -> bool {
 /// sensors then left unread.
 #[cfg(not(feature = "hil"))]
 fn source(board: BoardSensors, _hil: HilSource) -> Source {
-    board
+    // The saved params load over the default before the first tick reads it.
+    Mounted::new(board, MountConfig::default())
+        .unwrap_or_else(|_| unreachable!("the default mount config is valid"))
 }
 #[cfg(feature = "hil")]
 fn source(_board: BoardSensors, hil: HilSource) -> Source {

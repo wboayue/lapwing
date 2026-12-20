@@ -44,7 +44,8 @@ const BUS_SETTLE_MS: u32 = 20;
 const MOUNT: AxisMap = AxisMap::IDENTITY;
 
 /// The bare board's hard and soft iron, in the driver's axes, fitted by `fc_diag mag-cal` on
-/// the bench: two runs put the hard iron within 1.1 µT of each other on every axis (#132). A board mounted
+/// the bench; applied before the board's rotation in the airframe (`SENS_BOARD_ROT`), so a fit
+/// holds however the board is mounted: two runs put the hard iron within 1.1 µT of each other on every axis (#132). A board mounted
 /// in a vehicle, near its motors and battery leads, needs its own fit.
 const CALIBRATION: MagCalibration = MagCalibration {
     hard_iron_ut: Vec3::new(-27.365, -55.823, -11.705),

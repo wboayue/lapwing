@@ -236,8 +236,9 @@ pub struct RawSensors {
     /// The magnetometer's field, in µT along its driver's axes, before hard- and soft-iron
     /// calibration and its mounting rotation; `None` without a magnetometer.
     pub mag_ut: Option<Vec3>,
-    /// What the accelerometer feels, in m/s² along forward, right, and down, before its
-    /// offset is taken off; `None` without an IMU.
+    /// What the accelerometer feels, in m/s² along the board's forward, right, and down, before
+    /// its offset is taken off and the board's rotation in the airframe turns it; `None`
+    /// without an IMU.
     pub specific_force_mps2: Option<Vec3>,
     /// The barometer's height above where the board booted, in meters (up positive), before
     /// the estimator blends it with the accelerometer; `None` without a barometer or before it
