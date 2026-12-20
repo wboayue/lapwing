@@ -1,5 +1,5 @@
-//! A minimal HTTP server for the metadata QGC downloads, the flight controller's diagnostics,
-//! and the host's own routes: see `serve` and [`Routes`].
+//! A minimal HTTP server for the metadata QGC downloads, the flight controller's diagnostics
+//! and params, and the host's own routes: see `serve` and [`Routes`].
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -9,8 +9,10 @@ use std::time::Duration;
 
 use lapwing_link::diagnostics::DiagnosticsRequest;
 use log::{debug, warn};
+use serde::Serialize;
 
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsClient, DiagnosticsError};
+use crate::param_calls::{Outcomes, ParamAnswer, ParamCall, ParamCallError, ParamClient, SetCall};
 
 #[cfg(test)]
 mod tests;
@@ -136,8 +138,15 @@ pub trait Routes: Send + 'static {
     fn route(&self, method: &str, path: &str, query: &str, body: &[u8]) -> Option<Response>;
 }
 
-/// Serves `files` and, with `diagnostics`, the flight controller's diagnostics on `listener`
-/// from a thread of its own, one connection at a time, until the process exits. Every response
+/// The server's ends of its channels to the pump, which reaches the flight controller.
+#[derive(Debug)]
+pub(crate) struct Clients {
+    pub(crate) diagnostics: DiagnosticsClient,
+    pub(crate) params: ParamClient,
+}
+
+/// Serves `files` and, with `clients`, the flight controller's diagnostics and params on
+/// `listener` from a thread of its own, one connection at a time, until the process exits. Every response
 /// is JSON and closes its connection.
 ///
 /// - `GET` of a served file is `200` with the body. QGC fetches a file once per CRC.
@@ -151,6 +160,13 @@ pub trait Routes: Send + 'static {
 ///   timed out (its late reply could answer this one); `504` when the flight
 ///   controller doesn't reply in time. Serving one connection at a time keeps one request in
 ///   flight from here.
+/// - `GET /params` is every param the bridge holds, `{"complete": true, "params": {"<name>":
+///   {"value", "default", "index"}}}`. `POST /params`, a JSON object of param values, sets them
+///   on the flight controller, without saving: `200` with `{"<name>": {"sent", "echo",
+///   "accepted"}}`, a rejected value included; `400` for a body or query it can't take; `409`
+///   with another call setting params, or with `?require=disarmed` while armed; `503` with no
+///   flight controller or a stalled bridge; `504`, with `"unanswered"` and `"params"` beside the error,
+///   when the flight controller didn't answer for every param.
 /// - `routes`, the host's, answer before any of these, with the request's body: as many bytes
 ///   as its `Content-Length` says, `400` for one that isn't a number or a body cut short, `413`
 ///   past [`MAX_REQUEST_BODY`], and `411` for a chunked body, which isn't read.
@@ -163,7 +179,7 @@ pub trait Routes: Send + 'static {
 pub(crate) fn serve(
     listener: TcpListener,
     files: ServedFiles,
-    diagnostics: Option<DiagnosticsClient>,
+    clients: Option<Clients>,
     routes: Option<Box<dyn Routes>>,
 ) -> io::Result<JoinHandle<()>> {
     thread::Builder::new()
@@ -174,7 +190,7 @@ pub(crate) fn serve(
                     Ok(stream) => {
                         let served = Served {
                             files: &files,
-                            diagnostics: diagnostics.as_ref(),
+                            clients: clients.as_ref(),
                             routes: routes.as_deref(),
                         };
                         if let Err(e) = respond(stream, &served) {
@@ -190,7 +206,7 @@ pub(crate) fn serve(
 /// What the server answers from.
 struct Served<'a> {
     files: &'a ServedFiles,
-    diagnostics: Option<&'a DiagnosticsClient>,
+    clients: Option<&'a Clients>,
     routes: Option<&'a dyn Routes>,
 }
 
@@ -315,13 +331,18 @@ fn route(method: &str, path: &str, query: &str, body: &[u8], served: &Served<'_>
     {
         return response;
     }
-    if let Some(client) = served.diagnostics
+    if let Some(clients) = served.clients
+        && path == "/params"
+    {
+        return route_params(method, query, body, &clients.params);
+    }
+    if let Some(clients) = served.clients
         && let Some(&(_, takes, request)) = DIAGNOSTICS_ROUTES.iter().find(|r| r.0 == path)
     {
         if method != takes {
             return method_not_allowed(takes);
         }
-        let answer = client.ask(request);
+        let answer = clients.diagnostics.ask(request);
         return diagnostics_response(answer.unwrap_or(Err(DiagnosticsError::BridgeStopped)));
     }
     if method != "GET" {
@@ -331,6 +352,23 @@ fn route(method: &str, path: &str, query: &str, body: &[u8], served: &Served<'_>
         Some(body) => ("200 OK", body),
         None => ("404 Not Found", error_body(&format!("no {path} here"))),
     }
+}
+
+/// The response to `method` on `/params`.
+fn route_params(method: &str, query: &str, body: &[u8], client: &ParamClient) -> Response {
+    let call = match method {
+        "GET" => ParamCall::List,
+        "POST" => match SetCall::parse(query, body) {
+            Ok(call) => ParamCall::Set(call),
+            Err(why) => return ("400 Bad Request", error_body(&why)),
+        },
+        _ => return method_not_allowed("GET or POST"),
+    };
+    params_response(
+        client
+            .ask(call)
+            .unwrap_or(Err(ParamCallError::BridgeStopped)),
+    )
 }
 
 /// `405`, saying which method the path takes.
@@ -359,4 +397,37 @@ fn diagnostics_response(answer: DiagnosticsAnswer) -> Response {
         DiagnosticsError::Timeout(_) => "504 Gateway Timeout",
     };
     (status, error_body(&error.to_string()))
+}
+
+/// The status line and JSON body for a param call's answer.
+fn params_response(answer: ParamAnswer) -> Response {
+    let error = match answer {
+        // String keys and plain numbers: it always serializes.
+        Ok(reply) => return ("200 OK", serde_json::to_vec(&reply).unwrap_or_default()),
+        Err(error) => error,
+    };
+    let why = error.to_string();
+    match error {
+        ParamCallError::NoFlightController | ParamCallError::BridgeStopped => {
+            ("503 Service Unavailable", error_body(&why))
+        }
+        ParamCallError::Busy | ParamCallError::Armed => ("409 Conflict", error_body(&why)),
+        ParamCallError::Timeout(_, partial) | ParamCallError::FcReappeared(partial) => {
+            let body = PartialBody {
+                error: &why,
+                unanswered: &partial.unanswered,
+                params: &partial.outcomes,
+            };
+            let body = serde_json::to_vec(&body).unwrap_or_default();
+            ("504 Gateway Timeout", body)
+        }
+    }
+}
+
+/// A `504`'s body: the params unanswered, and what became of the others.
+#[derive(Serialize)]
+struct PartialBody<'a> {
+    error: &'a str,
+    unanswered: &'a [String],
+    params: &'a Outcomes,
 }

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `GET /params` and `POST /params` (#844): the flight controller's params as JSON, and setting up
+  to 16 in one call, each with its echo and whether it was accepted; `?require=disarmed` refuses
+  the call while armed. Nothing is saved until `POST /diagnostics/params/save`.
+  `BridgeConfig::param_set_timeout` (2 s) bounds the wait for the echoes.
 - QGC's param metadata covers the link failsafe's `FS_` params (#779).
 - QGC's param metadata covers the righting params `STAB_ATT_RRATE` and `STAB_ATT_RERR`
   (#892).

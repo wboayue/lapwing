@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `GET /params` and `POST /params` on the HTTP server (#844), the bridge's: read and set the flight
+  controller's params from a script.
+
 ### Changed
 
 - **Breaking (behavior):** a mission's plane legs fly through their waypoints, turning onto the

@@ -1,6 +1,7 @@
 use assert2::check;
 
 use super::*;
+use crate::param_calls::Partial;
 
 /// A server on an ephemeral localhost port with one file at `/1/a.json`; returns its address.
 fn server() -> String {
@@ -76,7 +77,12 @@ fn serves_listed_paths_and_refuses_everything_else() {
 fn diagnostics_server(
     answer: impl Fn(DiagnosticsRequest) -> DiagnosticsAnswer + Send + 'static,
 ) -> String {
-    let (client, calls) = DiagnosticsClient::new(Duration::from_secs(2));
+    let (diagnostics, calls) = DiagnosticsClient::new(Duration::from_secs(2));
+    let (params, _) = ParamClient::new(Duration::from_secs(2));
+    let clients = Clients {
+        diagnostics,
+        params,
+    };
     thread::spawn(move || {
         for call in calls {
             let _ = call.answer.send(answer(call.request));
@@ -84,7 +90,7 @@ fn diagnostics_server(
     });
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    serve(listener, ServedFiles::default(), Some(client), None).expect("spawns");
+    serve(listener, ServedFiles::default(), Some(clients), None).expect("spawns");
     addr
 }
 
@@ -241,10 +247,140 @@ fn diagnostics_errors_are_http_errors_with_why() {
 }
 
 #[test]
-fn without_diagnostics_their_paths_are_not_found() {
+fn without_clients_their_paths_are_not_found() {
     let addr = server();
-    let (status, _) = status_and_body(&addr, "GET /diagnostics/health HTTP/1.1\r\n\r\n");
-    check!(status == "HTTP/1.1 404 Not Found");
+    for path in ["/diagnostics/health", "/params"] {
+        let (status, _) = status_and_body(&addr, &format!("GET {path} HTTP/1.1\r\n\r\n"));
+        check!(status == "HTTP/1.1 404 Not Found", "{path}");
+    }
+}
+
+/// A server whose pump answers each param call with `answer`; returns its address.
+fn params_server(answer: impl Fn(ParamCall) -> ParamAnswer + Send + 'static) -> String {
+    let (diagnostics, _) = DiagnosticsClient::new(Duration::from_secs(2));
+    let (params, calls) = ParamClient::new(Duration::from_secs(2));
+    thread::spawn(move || {
+        for call in calls {
+            let _ = call.answer.send(answer(call.request));
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    let clients = Clients {
+        diagnostics,
+        params,
+    };
+    serve(listener, ServedFiles::default(), Some(clients), None).expect("spawns");
+    addr
+}
+
+#[test]
+fn param_routes_refuse_what_they_cant_take_before_asking() {
+    let addr = params_server(|call| panic!("asked {call:?}"));
+    let past_cap = MAX_REQUEST_BODY + 1;
+    // (case, request, expected status line)
+    let cases = [
+        (
+            "no body",
+            "POST /params HTTP/1.1\r\n\r\n".to_owned(),
+            "HTTP/1.1 400 Bad Request",
+        ),
+        (
+            "a mistyped condition",
+            "POST /params?require=disarm HTTP/1.1\r\nContent-Length: 7\r\n\r\n{\"A\":1}".to_owned(),
+            "HTTP/1.1 400 Bad Request",
+        ),
+        (
+            "an oversized body",
+            format!("POST /params HTTP/1.1\r\nContent-Length: {past_cap}\r\n\r\n"),
+            "HTTP/1.1 413 Content Too Large",
+        ),
+        (
+            "a web page's",
+            "POST /params HTTP/1.1\r\nOrigin: http://evil.example\r\nContent-Length: 7\r\n\r\n{\"A\":1}"
+                .to_owned(),
+            "HTTP/1.1 403 Forbidden",
+        ),
+        (
+            "another method",
+            "DELETE /params HTTP/1.1\r\n\r\n".to_owned(),
+            "HTTP/1.1 405 Method Not Allowed",
+        ),
+    ];
+    for (case, request, status) in cases {
+        let response = exchange_half_closed(&addr, &request);
+        check!(response.starts_with(status), "{case}: {response}");
+    }
+}
+
+#[test]
+fn param_errors_are_http_errors_with_why() {
+    let partial = || Partial {
+        outcomes: Outcomes::new(),
+        unanswered: vec!["A".into(), "B".into()],
+    };
+    let timeout = Duration::from_secs(2);
+    // (error, expected status line, expected error)
+    let cases = [
+        (
+            ParamCallError::NoFlightController,
+            "HTTP/1.1 503 Service Unavailable",
+            "no flight controller on the link",
+        ),
+        (
+            ParamCallError::BridgeStopped,
+            "HTTP/1.1 503 Service Unavailable",
+            "the bridge didn't answer; GET /params shows what was set",
+        ),
+        (
+            ParamCallError::Busy,
+            "HTTP/1.1 409 Conflict",
+            "another call is setting params",
+        ),
+        (
+            ParamCallError::Armed,
+            "HTTP/1.1 409 Conflict",
+            "the vehicle is armed",
+        ),
+        (
+            ParamCallError::Timeout(timeout, partial()),
+            "HTTP/1.1 504 Gateway Timeout",
+            "no echo within 2000 ms for A, B",
+        ),
+        (
+            ParamCallError::FcReappeared(partial()),
+            "HTTP/1.1 504 Gateway Timeout",
+            "the flight controller came back mid-call; unknown: A, B",
+        ),
+    ];
+    for (error, status, why) in cases {
+        let is_partial = status.contains("504");
+        let case = format!("{error:?}");
+        let addr = params_server(move |_| Err(error.clone()));
+        let (got_status, body) = status_and_body(&addr, "GET /params HTTP/1.1\r\n\r\n");
+        check!(got_status == status, "{case}");
+        let json: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        check!(json["error"] == why, "{case}");
+        check!(
+            (json["unanswered"] == serde_json::json!(["A", "B"])) == is_partial,
+            "{case}"
+        );
+    }
+
+    // The pump is gone.
+    let (diagnostics, _) = DiagnosticsClient::new(timeout);
+    let (params, _) = ParamClient::new(timeout);
+    let clients = Clients {
+        diagnostics,
+        params,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    serve(listener, ServedFiles::default(), Some(clients), None).expect("spawns");
+    for path in ["/params", "/diagnostics/health"] {
+        let (status, _) = status_and_body(&addr, &format!("GET {path} HTTP/1.1\r\n\r\n"));
+        check!(status == "HTTP/1.1 503 Service Unavailable", "{path}");
+    }
 }
 
 /// A host's routes: `/echo` answers with the query and body it got.

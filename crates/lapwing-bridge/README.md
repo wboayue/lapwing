@@ -87,9 +87,37 @@ curl -s http://127.0.0.1:14580/diagnostics/health
 curl -s -X POST http://127.0.0.1:14580/diagnostics/reboot
 ```
 
+## Params over HTTP
+
+Scripts and agents read and set params on the same server, beside QGC:
+
+| Route | `200` body |
+|---|---|
+| `GET /params` | `{"complete": true, "params": {"STAB_RATE_RLL_P": {"value": 0.5, "default": 0.5, "index": 42}, ...}}`: every param the bridge holds, as the flight controller last sent it. `complete` is `false` while its listing runs; `default`, the airframe's value, is `null` when it reports none |
+| `POST /params`, body `{"STAB_RATE_RLL_P": 0.6, ...}` | `{"STAB_RATE_RLL_P": {"sent": 0.6, "echo": 0.6, "accepted": true}, ...}`: 1 to 16 params, sent in the body's order. A value the flight controller refuses is `accepted: false`, with `echo` the value it kept |
+
+`POST /params?require=disarmed` is refused while armed, as of the flight controller's latest heartbeat (5 Hz) when the call starts; without it, params change in flight too, as QGC's do.
+
+- **Nothing is saved.** A `POST` doesn't start the [autosave](#param-autosave): keep what it set with `POST /diagnostics/params/save` (`just fc-diag params-save`). Any save writes every changed param, so a later edit in QGC keeps these too.
+- **Values are exact.** A number becomes the nearest `f32`, and an accepted one is echoed bit for bit, so `echo` can be compared with the value sent. The value in a later listing may differ in its last digits (angles are stored in radians).
+- **A rejected value takes 2 s.** A param from the flight controller doesn't say what caused it, so another value may be a listing's or a QGC write's, ahead of this call's echo; it counts as a rejection once no match has come by the timeout. A call whose values are all taken returns as soon as they are echoed. When QGC sets the same param at the same time, the last write wins.
+
+| Status | When | Set on the flight controller |
+|---|---|---|
+| `400` | an empty or malformed body, no params or over 16, a name repeated or not 1 to 16 bytes, a value that isn't a number or is past `f32`, a query other than `require=disarmed` (`413`: a body over 1 MiB) | nothing |
+| `409` | armed with `require=disarmed`, or another call is setting params | nothing |
+| `503` | no flight controller heard within 3 s | nothing |
+| `503`, "the bridge didn't answer" | the pilot stalled for 3 s | unknown: `GET /params` |
+| `504` | no echo within 2 s for some params (a name the flight controller doesn't know, a lost frame, a flight controller gone), or the flight controller came back after a silence mid-call | `{"error": ..., "unanswered": ["NAME", ...], "params": {...}}`: `params` as in `200`; `unanswered` may be set or not |
+
+```bash
+curl -s http://127.0.0.1:14580/params
+curl -s -X POST 'http://127.0.0.1:14580/params?require=disarmed' -d '{"STAB_RATE_RLL_P": 0.6}'
+```
+
 ## Param autosave
 
-QGC has no save action: its param editor sends only `PARAM_SET` (`ParameterManager::_factRawValueUpdated`), so the bridge decides when the flight controller writes its params to flash, as PX4's `ParamAutosave` does on its own flight controller. After a forwarded `PARAM_SET`, once the params have gone unchanged for 1 s (a burst of edits takes one save), at most once every 2 s (each save erases a flash sector), and only while disarmed, it sends `DiagnosticsRequest::SaveParams`, then asks `ParamStore` every 250 ms until the save ends, and tells QGC in a `STATUSTEXT`: "Params saved" (`INFO`) or "Param save failed: <why>" (`WARNING`). A save the flight controller refuses (armed, or one already running) waits and goes again; edits while armed are saved after disarm. A save that fails (the flash, or params that can't be laid out as a record) is reported once and not retried until a param changes again. Only a `PARAM_SET` starts a save: gains an autotune on the flight controller commits are kept only after the next edit or a `POST /diagnostics/params/save` (`fc_diag params-save`). A flight controller that keeps no params (SITL) answers `Unsupported`, and the bridge stops asking until it reconnects. The autosave's requests share the one diagnostics request in flight with HTTP clients: one briefly answers `409`, and its answers never reach an HTTP client.
+QGC has no save action: its param editor sends only `PARAM_SET` (`ParameterManager::_factRawValueUpdated`), so the bridge decides when the flight controller writes its params to flash, as PX4's `ParamAutosave` does on its own flight controller. After a forwarded `PARAM_SET`, once the params have gone unchanged for 1 s (a burst of edits takes one save), at most once every 2 s (each save erases a flash sector), and only while disarmed, it sends `DiagnosticsRequest::SaveParams`, then asks `ParamStore` every 250 ms until the save ends, and tells QGC in a `STATUSTEXT`: "Params saved" (`INFO`) or "Param save failed: <why>" (`WARNING`). A save the flight controller refuses (armed, or one already running) waits and goes again; edits while armed are saved after disarm. A save that fails (the flash, or params that can't be laid out as a record) is reported once and not retried until a param changes again. Only a ground station's `PARAM_SET` or "Reset all" starts a save: gains an autotune on the flight controller commits, and params set [over HTTP](#params-over-http), are kept only after the next edit or a `POST /diagnostics/params/save` (`fc_diag params-save`). A flight controller that keeps no params (SITL) answers `Unsupported`, and the bridge stops asking until it reconnects. The autosave's requests share the one diagnostics request in flight with HTTP clients: one briefly answers `409`, and its answers never reach an HTTP client.
 
 ## Running
 

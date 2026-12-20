@@ -371,3 +371,47 @@ fn serves_the_metadata_a_listing_rebuilt() {
         check!(served.get(&path) == Some(body), "{path}");
     }
 }
+
+/// An answer still waiting to go out goes to the call it answers, not to one taken since.
+#[test]
+fn answers_a_settled_param_call_before_taking_the_next() {
+    use std::sync::mpsc;
+
+    use crate::param_calls::{ParamCallError, ParamReply, QueuedParamCall, SetCall};
+
+    let (calls_tx, calls) = mpsc::channel();
+    let mut pump = pump(&MockConnection::default()).with_params(calls);
+    let call = || {
+        let (answer, answered) = mpsc::sync_channel(1);
+        let set = SetCall::parse("", br#"{"A": 1}"#).expect("valid");
+        let request = ParamCall::Set(set);
+        calls_tx
+            .send(QueuedParamCall { request, answer })
+            .expect("pump listens");
+        answered
+    };
+
+    let refused = call();
+    step(&mut pump);
+    check!(refused.try_recv() == Ok(Err(ParamCallError::NoFlightController)));
+
+    pump.on_downlink(&heartbeat(false), Instant::now());
+    let first = call();
+    step(&mut pump);
+    check!(first.try_recv().is_err(), "waiting for the echo");
+    pump.on_downlink(&Downlink::Param(param("A", 1.0, 0, 1)), Instant::now());
+    let second = call();
+    step(&mut pump);
+    check!(matches!(first.try_recv(), Ok(Ok(ParamReply::Set(_)))));
+    check!(second.try_recv().is_err(), "still waiting for its own echo");
+}
+
+/// A param answer with no asker is dropped.
+#[test]
+fn drops_a_param_answer_nobody_waits_for() {
+    let mut pump = pump(&MockConnection::default());
+    let error = crate::param_calls::ParamCallError::Busy;
+    pump.out.params.push(Err(error));
+    step(&mut pump);
+    check!(pump.out.params.is_empty());
+}

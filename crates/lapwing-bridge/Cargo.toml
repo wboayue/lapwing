@@ -20,6 +20,7 @@ mavlink.workspace = true
 clap.workspace = true
 log.workspace = true
 crc.workspace = true
+serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 thiserror.workspace = true
 
