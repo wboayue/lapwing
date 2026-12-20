@@ -76,6 +76,11 @@ while reporting 0.23 m.
 ## Open
 
 - Velocity error and output lag in flight: a waypoint leg on the board (#856).
+- Repeated solutions: `FusionNav` drops a solution that exactly repeats the last as a stuck
+  receiver's (#812). Not verified: how often a held-still board repeats one (count in a
+  `fc_diag raw` log held still; the velocity's 30–57 mm/s spread at NAV-PVT's 1 mm/s
+  resolution suggests rarely), and the M10's static hold default (`CFG-MOT-GNSSSPEED_THRS`,
+  interface description), which would freeze the position at rest.
 - A wrong baud: more than 100 framing errors disable the M10's UART receiver for 1 s
   (integration manual, "UART"); the driver never changes baud, so it doesn't probe.
 - IIS2MDC I2C address: ST datasheet (0x1E for the onboard part of the same family, [ARK FPV](ark-fpv.md)).

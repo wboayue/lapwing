@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FusionNavConfig::gnss_rejection_timeout_s` (`DEFAULT_GNSS_REJECTION_TIMEOUT_S`, 2 s) and
+  `gnss_retrust_s` (`DEFAULT_GNSS_RETRUST_S`, 10 s, ArduPilot's
+  `NavEKF3_core::calcGpsGoodForFlight`): how long GNSS the innovation gate rejects keeps the
+  horizontal position healthy, and how long without a rejection it takes to be healthy again
+  (#812).
 - Target horizon (#658): `WaypointCommand::next_position_m`, the target after this one, and
   `guidance::horizon` (`outgoing_leg`, `passed_waypoint`: a corner's finish line along its
   bisector). `PlaneGuidanceConfig::max_turn_distance_m` (`PGUID_TURN_MAX`,
@@ -41,6 +46,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `FusionNav` reads `horizontal` false (position and velocity NaN)
+  once its innovation gate has rejected the GNSS position or velocity for 2 s, until 10 s pass
+  without a rejection, and doesn't fuse a GNSS solution that exactly repeats the last one (a
+  stuck receiver's). On a figure-eight a 50 m jump lasting 15 s, which fusion-nav adopted after
+  7 s with the health good, is flagged 1.82 s in, and a stuck receiver, which dragged the
+  estimate 74 m while healthy, 1.55 s in, the estimate still on the truth; the estimator
+  failsafe lands a waypoint flight before the adoption (#812). A receiver that repeats a
+  solution while held still loses that fix.
+- **Breaking:** `FusionNavConfig` has new fields (`gnss_rejection_timeout_s`,
+  `gnss_retrust_s`): struct literals add them or `..Default::default()` (#812).
 - **Breaking (behavior):** the copter attitude loop caps roll and pitch rates at
   `righting_rate_radps` (220°/s, PX4's `MC_ROLLRATE_MAX`) instead of `max_rate_radps` while the
   tilt error and the measured tilt are both past `righting_error_rad` (60°), so an overturned

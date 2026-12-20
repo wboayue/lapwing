@@ -946,17 +946,24 @@ fn still_with(gnss: Option<GnssSample>) -> SensorFrame {
 }
 
 /// Aligned at rest, then `seconds` more with `gnss` every 50 ticks (5 Hz): the health and the
-/// estimate at the end.
+/// estimate at the end. Each fix sits [`NOT_A_REPEAT_DEG`] north of the last, so none is a repeat.
 fn still_on(gnss: GnssSample, seconds: f32) -> (EstimatorHealth, VehicleState) {
     let mut filter = FusionNav::default();
     hold(&mut filter, &still_with(None), ALIGN_S);
     let mut state = VehicleState::default();
     for tick in 0..ticks(seconds) {
-        let sample = (tick % 50 == 0).then_some(gnss);
+        let sample = (tick % 50 == 0).then_some(GnssSample {
+            latitude_deg: gnss.latitude_deg + (tick / 50) as f64 * NOT_A_REPEAT_DEG,
+            ..gnss
+        });
         state = filter.estimate(TICK, &still_with(sample));
     }
     (filter.health(), state)
 }
+
+/// A step in latitude, in degrees (about 0.1 mm), that keeps a fix from repeating the last one:
+/// [`FusionNav`] drops an exact repeat as a stuck receiver's.
+const NOT_A_REPEAT_DEG: f64 = 1e-9;
 
 #[test]
 fn fuses_a_fix_only_through_the_gate() {
@@ -1198,6 +1205,10 @@ fn gnss_innovation_variances(sample: GnssSample) -> (f32, [f32; 3]) {
     for _ in 0..49 {
         filter.estimate(TICK, &still_with(None));
     }
+    let sample = GnssSample {
+        latitude_deg: sample.latitude_deg + NOT_A_REPEAT_DEG,
+        ..sample
+    };
     filter.estimate(TICK, &still_with(Some(sample)));
     let diagnostics = filter.filter().diagnostics();
     let variances = |source: &::fusion_nav::prelude::SourceHealth| {
@@ -1415,13 +1426,27 @@ fn horizontal_sigma_covers_the_error_on_the_noisy_receiver() {
 const FAULT_START_S: f32 = 30.0;
 const FAULT_END_S: f32 = 45.0;
 
+/// ArduPilot's waypoint radius (`AC_WPNav`, `WPNAV_RADIUS_M`, 2 m): a position further off
+/// than it while healthy flies the copter off its waypoint unflagged.
+const WPNAV_RADIUS_M: f32 = 2.0;
+
 /// A figure-eight on noise-free IMU, barometer, and magnetometer, and `gnss` with `fault` from
-/// `FAULT_START_S` until `end_s`: when the horizontal health first went and came back, and the
-/// worst horizontal error while it was healthy.
+/// `FAULT_START_S` until `end_s`, flown 5 s past it: when the horizontal health first went and
+/// came back, and the worst horizontal error while it was healthy.
 fn figure_eight_through(
     gnss: GnssModelConfig,
     fault: GnssFaultKind,
     end_s: f32,
+) -> (Option<f32>, Option<f32>, f32) {
+    figure_eight_through_until(gnss, fault, end_s, end_s + 5.0)
+}
+
+/// [`figure_eight_through`], flown until `seconds`.
+fn figure_eight_through_until(
+    gnss: GnssModelConfig,
+    fault: GnssFaultKind,
+    end_s: f32,
+    seconds: f32,
 ) -> (Option<f32>, Option<f32>, f32) {
     let gnss = GnssModelConfig {
         faults: GnssFaults::NONE.with(GnssFault {
@@ -1438,7 +1463,7 @@ fn figure_eight_through(
     let mut lost_s = None;
     let mut back_s = None;
     let mut worst_healthy_m: f32 = 0.0;
-    fly_figure_eight_on(sensors, FAULT_END_S + 5.0, |t_s, filter, state, truth| {
+    fly_figure_eight_on(sensors, seconds, |t_s, filter, state, truth| {
         if t_s < FIGURE_EIGHT_SETTLED_S {
             return;
         }
@@ -1475,10 +1500,11 @@ fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
     let jump = GnssFaultKind::Jump {
         offset_ned_m: Vec3::new(50.0, 0.0, 0.0),
     };
-    // (what, receiver, fault, its end, flagged): a fix lost, or reporting past the gate
-    // (0.12 m/s by 5 is 0.6 m/s, past the 0.5 m/s), is flagged; one within the gate (by 1.2:
-    // 0.32 m, 0.56 m, 0.14 m/s against 3 m, 5 m, 0.5 m/s) and a jump the innovation gate
-    // rejects for 1 s aren't.
+    // (what, receiver, fault, its end, flagged): a fix lost, stuck on one solution (dropped as
+    // a repeat, so lost), or reporting past the gate (0.12 m/s by 5 is 0.6 m/s, past the
+    // 0.5 m/s), is flagged; one within the gate (by 1.2: 0.32 m, 0.56 m, 0.14 m/s against 3 m,
+    // 5 m, 0.5 m/s), a jump the innovation gate rejects for 1 s, and a receiver stuck for 1 s
+    // aren't.
     let rows = [
         (
             "silent",
@@ -1509,9 +1535,23 @@ fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
             false,
         ),
         (
+            "stuck (#812)",
+            noise_free,
+            GnssFaultKind::Stuck,
+            FAULT_END_S,
+            true,
+        ),
+        (
             "a 50 m jump for 1 s",
             noise_free,
             jump,
+            FAULT_START_S + 1.0,
+            false,
+        ),
+        (
+            "stuck for 1 s",
+            noise_free,
+            GnssFaultKind::Stuck,
             FAULT_START_S + 1.0,
             false,
         ),
@@ -1519,11 +1559,13 @@ fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
     for (what, gnss, fault, end_s, flagged) in rows {
         let (lost_s, back_s, worst_m) = figure_eight_through(gnss, fault, end_s);
         let row = format!("{what}: lost {lost_s:?}, back {back_s:?}, worst {worst_m:.2} m");
+        if gnss == noise_free {
+            // The receiver is right but for the fault, so what is left is the filter's error:
+            // a stuck receiver dragged it 74 m before it was dropped as a repeat (#812).
+            check!(worst_m < THROUGH_A_JUMP_M, "{row}");
+        }
         if !flagged {
             check!(lost_s.is_none(), "{row}");
-            if gnss == noise_free {
-                check!(worst_m < THROUGH_A_JUMP_M, "{row}");
-            }
             continue;
         }
         check!(
@@ -1532,6 +1574,291 @@ fn flags_the_position_a_lost_or_poor_fix_leaves_unmeasured() {
         );
         check!(
             back_s.is_some_and(|s| s >= end_s && s <= end_s + BACK_WITHIN_S),
+            "{row}"
+        );
+    }
+}
+
+#[test]
+fn distrusts_a_fix_the_gate_keeps_rejecting_before_it_moves_the_estimate() {
+    /// Latest the health may go after the fault starts, in s: the rejection timeout, counted
+    /// from the last fix accepted, so at most it; and the fix's lag and a tick.
+    const LOST_WITHIN_S: f32 = DEFAULT_GNSS_REJECTION_TIMEOUT_S + 0.2;
+
+    let jump = |north_m| GnssFaultKind::Jump {
+        offset_ned_m: Vec3::new(north_m, 0.0, 0.0),
+    };
+    let retrust_s = DEFAULT_GNSS_RETRUST_S;
+    let recovery_s = FusionNavConfig::default()
+        .filter
+        .recovery
+        .gnss_position
+        .map_or(f32::NAN, |after| after.as_secs());
+    // (what, fault, its end, when the health may come back). A 3 s jump is rejected throughout,
+    // so the health is back once the retrust time has passed without a rejection. A 15 s jump
+    // is adopted 7 s after the last fix accepted, so the estimate then sits on the jumped
+    // receiver; when the jump ends the receiver is rejected again, and adopted again, and the
+    // health is back the retrust time after that, with the estimate on the truth.
+    let rows = [
+        ("a 50 m jump for 15 s", jump(50.0), FAULT_END_S, recovery_s),
+        ("a 12 m jump for 15 s", jump(12.0), FAULT_END_S, recovery_s),
+        ("a 50 m jump for 3 s", jump(50.0), FAULT_START_S + 3.0, 0.0),
+    ];
+    for (what, fault, end_s, readopted_within_s) in rows {
+        let (lost_s, back_s, worst_m) = figure_eight_through_until(
+            GnssModelConfig::noise_free(),
+            fault,
+            end_s,
+            end_s + readopted_within_s + retrust_s + 2.0,
+        );
+        let row = format!("{what}: lost {lost_s:?}, back {back_s:?}, worst {worst_m:.2} m");
+        check!(
+            lost_s.is_some_and(|s| s > FAULT_START_S && s <= FAULT_START_S + LOST_WITHIN_S),
+            "{row}"
+        );
+        // Measured 0.00 m: the flag comes before any adoption moves the estimate.
+        check!(worst_m < WPNAV_RADIUS_M, "{row}");
+        check!(
+            back_s.is_some_and(
+                |s| s >= end_s + retrust_s && s <= end_s + readopted_within_s + retrust_s + 0.2
+            ),
+            "{row}"
+        );
+    }
+}
+
+/// Aligned at rest, then each of `fixes` 50 ticks (0.2 s) apart: whether the gate judged the
+/// last, accepted or rejected.
+fn judges_the_last_of(fixes: &[Option<GnssSample>]) -> bool {
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    let judged = |filter: &FusionNav| {
+        let position = &filter.filter().diagnostics().gnss_position;
+        position.accepted + position.rejected
+    };
+    let mut before = 0;
+    for &fix in fixes {
+        before = judged(&filter);
+        filter.estimate(TICK, &still_with(fix));
+        hold_on(&mut filter, &still_with(None), 0.2 - DT);
+    }
+    judged(&filter) > before
+}
+
+#[test]
+fn drops_a_solution_that_repeats_the_last() {
+    let first = gnss_fix();
+    let moving = GnssSample {
+        velocity_ned_mps: Vec3::new(3.0, -1.0, 0.5),
+        ..first
+    };
+    let unusable = GnssSample {
+        latitude_deg: f64::NAN,
+        ..first
+    };
+    let poor = GnssSample {
+        horizontal_accuracy_m: 10.0,
+        latitude_deg: first.latitude_deg + 1e-5,
+        ..first
+    };
+    let negative_zero = GnssSample {
+        velocity_ned_mps: Vec3::new(-0.0, -0.0, -0.0),
+        ..first
+    };
+    let changed = |change: fn(&mut GnssSample)| {
+        let mut fix = first;
+        change(&mut fix);
+        fix
+    };
+    // (what, the fixes, the last fused): an exact repeat is a stuck receiver's, whatever came
+    // between; a change in any one field, however small, is a new solution.
+    let rows = [
+        ("the first", vec![Some(first)], true),
+        ("an exact repeat", vec![Some(first), Some(first)], false),
+        ("a repeat at speed", vec![Some(moving), Some(moving)], false),
+        (
+            "-0 velocity after 0",
+            vec![Some(first), Some(negative_zero)],
+            false,
+        ),
+        (
+            "a repeat after a gap",
+            vec![Some(first), None, None, None, Some(first)],
+            false,
+        ),
+        (
+            "a repeat after a fix the quality gate refused",
+            vec![Some(first), Some(poor), Some(first)],
+            false,
+        ),
+        (
+            "a repeat after an unusable fix",
+            vec![Some(first), Some(unusable), Some(first)],
+            false,
+        ),
+        (
+            "latitude a bit apart",
+            vec![
+                Some(first),
+                Some(changed(|fix| fix.latitude_deg = fix.latitude_deg.next_up())),
+            ],
+            true,
+        ),
+        (
+            "longitude a bit apart",
+            vec![
+                Some(first),
+                Some(changed(|fix| {
+                    fix.longitude_deg = fix.longitude_deg.next_down()
+                })),
+            ],
+            true,
+        ),
+        (
+            "height a bit apart",
+            vec![
+                Some(first),
+                Some(changed(|fix| fix.height_m = fix.height_m.next_up())),
+            ],
+            true,
+        ),
+        (
+            "east velocity apart",
+            vec![
+                Some(first),
+                Some(changed(|fix| fix.velocity_ned_mps.y = 0.001)),
+            ],
+            true,
+        ),
+        (
+            "only the accuracy apart",
+            vec![
+                Some(first),
+                Some(changed(|fix| fix.horizontal_accuracy_m = 0.5)),
+            ],
+            false,
+        ),
+        (
+            "the one before last again",
+            vec![Some(first), Some(moving), Some(first)],
+            true,
+        ),
+    ];
+    for (what, fixes, fused) in rows {
+        check!(judges_the_last_of(&fixes) == fused, "{what}");
+    }
+}
+
+/// Aligned at rest on fixes 0.2 s apart, then `seconds` of `fix` (the n-th
+/// [`NOT_A_REPEAT_DEG`] north of the start, so none repeats) and then good fixes again, each
+/// tick's time from the fault's start and horizontal health.
+fn still_through(fault: GnssSample, fault_s: f32, after_s: f32) -> Vec<(f32, bool)> {
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    let good = gnss_fix();
+    let before_s = 5.0;
+    let mut health = Vec::new();
+    for tick in 0..ticks(before_s + fault_s + after_s) {
+        let t_s = tick as f32 * DT - before_s;
+        let base = if (0.0..fault_s).contains(&t_s) {
+            fault
+        } else {
+            good
+        };
+        let fix = (tick % 50 == 0).then_some(GnssSample {
+            latitude_deg: base.latitude_deg + (tick / 50) as f64 * NOT_A_REPEAT_DEG,
+            ..base
+        });
+        filter.estimate(TICK, &still_with(fix));
+        health.push((t_s, filter.health().horizontal));
+    }
+    health
+}
+
+/// When the health first went at or after 0 s, and when it came back after that.
+fn lost_and_back(health: &[(f32, bool)]) -> (Option<f32>, Option<f32>) {
+    let lost_s = health
+        .iter()
+        .find(|(t_s, healthy)| *t_s >= 0.0 && !healthy)
+        .map(|(t_s, _)| *t_s);
+    let back_s = lost_s.and_then(|lost_s| {
+        health
+            .iter()
+            .find(|(t_s, healthy)| *t_s > lost_s && *healthy)
+            .map(|(t_s, _)| *t_s)
+    });
+    (lost_s, back_s)
+}
+
+#[test]
+fn distrusts_gnss_once_rejected_past_the_timeout_and_trusts_it_after_the_retrust_time() {
+    let timeout_s = DEFAULT_GNSS_REJECTION_TIMEOUT_S;
+    let retrust_s = DEFAULT_GNSS_RETRUST_S;
+    let good = gnss_fix();
+    // 50 m/s north while still: the velocity alone is rejected, the position agrees.
+    let fast = GnssSample {
+        velocity_ned_mps: Vec3::new(50.0, 0.0, 0.0),
+        ..good
+    };
+    // 0.001° north, 111 m: the position alone is rejected.
+    let jumped = GnssSample {
+        latitude_deg: good.latitude_deg + 0.001,
+        ..good
+    };
+    // A velocity left unfused goes invalid once its uncertainty passes its bar (1 m/s), 1.35 s
+    // after the fault starts here, ahead of the timeout; a position rejected keeps its
+    // validity, and the timeout flags it.
+    let velocity_lost_from_s = 1.0;
+    let position_lost_from_s = timeout_s - 0.2;
+    // (what, fault, how long, flagged from, re-adopted after the fault ends): rejected for
+    // under the timeout and under the velocity's bar keeps the health; past it the health goes,
+    // and is back the retrust time after the last rejection, where the filter's validity alone
+    // would be back at the first fix accepted. A jump lasting past fusion-nav's 7 s recovery is
+    // adopted, and when it ends the true fix is adopted 7 s later: back the retrust time after
+    // that.
+    let rows = [
+        ("velocity for 1 s", fast, 1.0, None, 0.0),
+        ("position for 1.5 s", jumped, 1.5, None, 0.0),
+        (
+            "velocity for 3 s",
+            fast,
+            3.0,
+            Some(velocity_lost_from_s),
+            0.0,
+        ),
+        (
+            "position for 3 s",
+            jumped,
+            3.0,
+            Some(position_lost_from_s),
+            0.0,
+        ),
+        (
+            "position for 12 s",
+            jumped,
+            12.0,
+            Some(position_lost_from_s),
+            7.0,
+        ),
+    ];
+    for (what, fault, fault_s, lost_from_s, readopted_s) in rows {
+        let health = still_through(fault, fault_s, readopted_s + retrust_s + 1.0);
+        let (lost_s, back_s) = lost_and_back(&health);
+        let row = format!("{what}: lost {lost_s:?}, back {back_s:?}");
+        let Some(lost_from_s) = lost_from_s else {
+            check!(lost_s.is_none(), "{row}");
+            continue;
+        };
+        // The timeout counts from the last fix accepted, up to 0.2 s before the fault.
+        check!(
+            lost_s.is_some_and(|s| s > lost_from_s && s <= timeout_s + 0.01),
+            "{row}"
+        );
+        // Within a fix's interval (0.2 s) and a tick either side: the last rejection comes at
+        // the fault's end, or the re-adoption 7 s after the last fix accepted before it.
+        let back_from_s = fault_s + readopted_s + retrust_s;
+        check!(
+            back_s.is_some_and(|s| s >= back_from_s - 0.21 && s <= back_from_s + 0.21),
             "{row}"
         );
     }
@@ -1643,10 +1970,105 @@ fn rejects_an_invalid_config() {
             },
             "baro_rejection_timeout_s",
         ),
+        (
+            FusionNavConfig {
+                gnss_rejection_timeout_s: 0.0,
+                ..default
+            },
+            "gnss_rejection_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_rejection_timeout_s: f32::NAN,
+                ..default
+            },
+            "gnss_rejection_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_rejection_timeout_s: f32::INFINITY,
+                ..default
+            },
+            "gnss_rejection_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_rejection_timeout_s: 7.1, // past the filter's GNSS recovery, 7 s
+                ..default
+            },
+            "gnss_rejection_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_rejection_timeout_s: 7.1,
+                filter: without_gnss_recovery(true, false),
+                ..default
+            },
+            "gnss_rejection_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_rejection_timeout_s: 7.1,
+                filter: without_gnss_recovery(false, true),
+                ..default
+            },
+            "gnss_rejection_timeout_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_retrust_s: -0.1,
+                ..default
+            },
+            "gnss_retrust_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_retrust_s: f32::NAN,
+                ..default
+            },
+            "gnss_retrust_s",
+        ),
+        (
+            FusionNavConfig {
+                gnss_retrust_s: f32::INFINITY,
+                ..default
+            },
+            "gnss_retrust_s",
+        ),
     ] {
         check!(config.validate().map_err(|e| e.field) == Err(field));
     }
     check!(default.validate().is_ok());
+    // On the limits: the timeout at the recovery, past it with recovery off, no retrust wait.
+    for config in [
+        FusionNavConfig {
+            gnss_rejection_timeout_s: 7.0,
+            ..default
+        },
+        FusionNavConfig {
+            gnss_rejection_timeout_s: 100.0,
+            filter: without_gnss_recovery(true, true),
+            ..default
+        },
+        FusionNavConfig {
+            gnss_retrust_s: 0.0,
+            ..default
+        },
+    ] {
+        check!(config.validate().is_ok(), "{config:?}");
+    }
+}
+
+/// The default filter, its GNSS position's or velocity's recovery turned off.
+fn without_gnss_recovery(position: bool, velocity: bool) -> Config {
+    let mut filter = FusionNavConfig::default().filter;
+    if position {
+        filter.recovery.gnss_position = None;
+    }
+    if velocity {
+        filter.recovery.gnss_velocity = None;
+    }
+    filter
 }
 
 #[test]
@@ -1656,4 +2078,187 @@ fn panics_on_an_invalid_config() {
         baro_noise_m: -1.0,
         ..Default::default()
     });
+}
+
+#[test]
+fn gnss_trust_follows_the_rejections_with_hysteresis() {
+    let config = FusionNavConfig::default();
+    let timeout_s = config.gnss_rejection_timeout_s;
+    let retrust_s = config.gnss_retrust_s;
+    let tick_s = DT;
+    // (what, trusted, clean s, retrust s, dt, rejecting for s; trusted after, clean s after).
+    let rows = [
+        (
+            "never rejected",
+            true,
+            0.0,
+            retrust_s,
+            tick_s,
+            None,
+            true,
+            tick_s,
+        ),
+        (
+            "rejecting under the timeout",
+            true,
+            5.0,
+            retrust_s,
+            tick_s,
+            Some(timeout_s - 0.05),
+            true,
+            0.0,
+        ),
+        (
+            "rejecting for exactly the timeout",
+            true,
+            5.0,
+            retrust_s,
+            tick_s,
+            Some(timeout_s),
+            true,
+            0.0,
+        ),
+        (
+            "rejecting past it",
+            true,
+            5.0,
+            retrust_s,
+            tick_s,
+            Some(timeout_s + 0.05),
+            false,
+            0.0,
+        ),
+        (
+            "rejecting from the start",
+            true,
+            0.0,
+            retrust_s,
+            tick_s,
+            Some(0.0),
+            true,
+            0.0,
+        ),
+        (
+            "never accepted",
+            true,
+            5.0,
+            retrust_s,
+            tick_s,
+            Some(f32::INFINITY),
+            false,
+            0.0,
+        ),
+        (
+            "a rejection of unknown length, trusted",
+            true,
+            5.0,
+            retrust_s,
+            tick_s,
+            Some(f32::NAN),
+            true,
+            0.0,
+        ),
+        (
+            "a rejection of unknown length, distrusted",
+            false,
+            9.0,
+            retrust_s,
+            tick_s,
+            Some(f32::NAN),
+            false,
+            0.0,
+        ),
+        (
+            "clean, short of the retrust time",
+            false,
+            retrust_s - 0.15,
+            retrust_s,
+            0.1,
+            None,
+            false,
+            retrust_s - 0.05,
+        ),
+        (
+            "clean, past it",
+            false,
+            retrust_s - 0.05,
+            retrust_s,
+            0.1,
+            None,
+            true,
+            retrust_s + 0.05,
+        ),
+        (
+            "exactly the retrust time",
+            false,
+            retrust_s,
+            retrust_s,
+            0.0,
+            None,
+            true,
+            retrust_s,
+        ),
+        (
+            "a rejection restarts the clock",
+            false,
+            retrust_s - 0.05,
+            retrust_s,
+            0.1,
+            Some(0.5),
+            false,
+            0.0,
+        ),
+        (
+            "still rejected",
+            false,
+            0.0,
+            retrust_s,
+            tick_s,
+            Some(timeout_s + 3.0),
+            false,
+            0.0,
+        ),
+        (
+            "a dt of 0",
+            false,
+            retrust_s - 0.05,
+            retrust_s,
+            0.0,
+            None,
+            false,
+            retrust_s - 0.05,
+        ),
+        (
+            "a long dt",
+            false,
+            0.0,
+            retrust_s,
+            1000.0,
+            None,
+            true,
+            1000.0,
+        ),
+        (
+            "no retrust wait",
+            false,
+            0.0,
+            0.0,
+            tick_s,
+            None,
+            true,
+            tick_s,
+        ),
+    ];
+    for (what, trusted, clean_s, retrust_s, dt_s, rejecting_for_s, trusted_after, clean_after_s) in
+        rows
+    {
+        let config = FusionNavConfig {
+            gnss_retrust_s: retrust_s,
+            ..config
+        };
+        let mut trust = GnssTrust { trusted, clean_s };
+        trust.update(dt_s, rejecting_for_s, &config);
+        check!(trust.trusted == trusted_after, "{what}");
+        assert_relative_eq!(trust.clean_s, clean_after_s, max_relative = 1e-5);
+    }
 }
