@@ -70,9 +70,9 @@ checkout's path, which the panic locations hold) and 13,360 B of RAM (its buffer
 defaults' snapshot).
 The params' defaults the link reports (`FcPoller::snapshot_defaults`, the link's own copy of
 the airframe's values) add 968 B of flash and 1,156 B of RAM (293,032 B to 294,000 B, text +
-data, both built in one checkout). The microSD card's flight log adds 31,888 B of flash (294,056 B
-to 325,944 B, local builds: the FAT32 library, the SDMMC driver, and the log's own writes) and
-170,316 B of RAM (its 128 KB ring, a 4 KB chunk, a 16 KB stage, and the card's 16 KB of
+data, both built in one checkout). The microSD card's flight log adds 32,288 B of flash (294,056 B
+to 326,344 B, local builds: the FAT32 library, the SDMMC driver, and the log's own writes) and
+170,324 B of RAM (its 128 KB ring, a 4 KB chunk, a 16 KB stage, and the card's 16 KB of
 transfer buffers).
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
