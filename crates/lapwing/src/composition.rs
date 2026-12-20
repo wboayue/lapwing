@@ -38,6 +38,7 @@ use core::time::Duration;
 
 use crate::estimation::synthetic::SensorModel;
 use crate::estimation::{Estimator, EstimatorHealth, SensorStats};
+use crate::params::Params;
 use crate::{
     Actuator, ActuatorCommand, StateSource, TelemetryPublisher, TelemetryRecord, VehicleState,
 };
@@ -119,6 +120,14 @@ impl<S: StateSource, A> StateSource for ComposedVehicle<S, A> {
 
     fn estimator_health(&self) -> Option<EstimatorHealth> {
         self.source.estimator_health()
+    }
+
+    fn params(&self) -> Option<&dyn Params> {
+        self.source.params()
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        self.source.params_mut()
     }
 }
 

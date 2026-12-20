@@ -1019,3 +1019,13 @@ fn record_carries_guidances_ground_reading_while_armed() {
         check!(tick.landed == expected, "{arms:?} {input:?}");
     }
 }
+
+/// The place of a commander or vehicle without params: nothing to name, read, or write.
+#[test]
+fn an_empty_part_serves_no_params() {
+    let mut empty = NoParams;
+    check!(empty.param_count() == 0);
+    check!(empty.param_name(0) == None);
+    check!(empty.param_at(0) == None);
+    check!(empty.set_param_at(0, 1.0) == Err(ParamError::Unknown));
+}
