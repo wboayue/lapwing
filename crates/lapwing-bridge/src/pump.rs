@@ -18,6 +18,7 @@ use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsCall};
 use crate::http::ServedFiles;
 use crate::metadata::MetadataService;
 use crate::outbox::Outbox;
+use crate::param_calls::{ParamAnswer, ParamCall, QueuedParamCall};
 
 #[cfg(test)]
 mod tests;
@@ -50,11 +51,11 @@ pub struct Activity {
 ///
 /// 1. reads up to 64 MAVLink messages: `WouldBlock` ends them, a message
 ///    that doesn't parse is skipped, another error ends them;
-/// 2. takes the diagnostics requests waiting from the HTTP server: each goes to the bridge, or
-///    is answered at once with why it can't;
+/// 2. takes the diagnostics requests and param calls waiting from the HTTP server: each goes to
+///    the bridge, or is answered at once, with why when it can't;
 /// 3. polls the bridge for what is due;
 /// 4. sends the MAVLink queued, as the flight controller (its MAVLink system and component), a
-///    failed send dropped; answers the diagnostics request waiting; and hands the host the
+///    failed send dropped; answers the HTTP calls waiting; and hands the host the
 ///    uplinks queued for the flight controller.
 ///
 /// Failures are logged at most once a second, counting the ones skipped.
@@ -80,6 +81,7 @@ pub struct Pump {
     out: Outbox,
     gcs_errors: ErrorReport,
     diagnostics: Option<CallPort<DiagnosticsRequest, DiagnosticsAnswer>>,
+    params: Option<CallPort<ParamCall, ParamAnswer>>,
     /// Where the param metadata is served from, when the bridge serves it.
     metadata: Option<ServedFiles>,
 }
@@ -95,6 +97,7 @@ impl Pump {
             out: Outbox::default(),
             gcs_errors: ErrorReport::default(),
             diagnostics: None,
+            params: None,
             metadata: None,
         }
     }
@@ -104,6 +107,15 @@ impl Pump {
     pub(crate) fn with_diagnostics(self, calls: Receiver<DiagnosticsCall>) -> Self {
         Self {
             diagnostics: Some(CallPort::new(calls)),
+            ..self
+        }
+    }
+
+    /// The same pump, also taking param calls from `calls` (the HTTP server's
+    /// [`ParamClient`](crate::param_calls::ParamClient)).
+    pub(crate) fn with_params(self, calls: Receiver<QueuedParamCall>) -> Self {
+        Self {
+            params: Some(CallPort::new(calls)),
             ..self
         }
     }
@@ -178,12 +190,20 @@ impl Pump {
                 started.err().map(Err)
             });
         }
+        if let Some(port) = &mut self.params {
+            port.take(|call| self.bridge.request_params(call, now));
+        }
     }
 
     /// Sends the HTTP server the answers that came.
     fn answer_calls(&mut self) {
         for answer in self.out.diagnostics.drain(..) {
             if let Some(port) = &mut self.diagnostics {
+                port.answer(answer);
+            }
+        }
+        for answer in self.out.params.drain(..) {
+            if let Some(port) = &mut self.params {
                 port.answer(answer);
             }
         }

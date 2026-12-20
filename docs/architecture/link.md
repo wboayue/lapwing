@@ -148,6 +148,18 @@ without defaults (that QGC session never gets them); holding the heartbeat until
 completes (the vehicle appears late); and a reset on the flight controller (an erase plus a live
 revert in firmware, for what writes and a save already do).
 
+Scripts set params over HTTP (`GET /params`, `POST /params`), through the bridge because the pilot
+owns the link. `ParamCalls` tracks the one set call in flight with no I/O, as `DiagnosticsService`
+does a request. A `ParamValue` says nothing of what caused it: this call's write, QGC's, a
+listing, or a late echo. What tells is its value, since the flight controller echoes one it takes
+bit for bit, so a match settles a param at once and any other value counts as a rejection only
+once the 2 s timeout passes with no match. Writes go out 2 ms apart, at most 16 a call: the ARK FPV
+takes uplink frames from a queue of 7 each 4 ms tick, which a burst would overflow. Each call says
+what it left unanswered, and saving stays the caller's act, so a script can check the echoes
+first. Rejected: taking the first value back as the echo (a listing running reports a false
+rejection); a request id in `ParamValue` (a protocol change to spare a rejection its 2 s); and
+resending unanswered writes (the caller can, since a write repeated changes nothing).
+
 Home is the flight controller's too: `LinkPublisher` keeps it from each arming (core
 `HomeTracker`) and sends it in every `Downlink::Heartbeat`, so a bridge restarted in flight
 reports the same takeoff point instead of wherever the vehicle was when it came back. PX4 and

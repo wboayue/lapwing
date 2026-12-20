@@ -21,6 +21,7 @@ use crate::interval::Interval;
 use crate::metadata::MetadataService;
 use crate::missions::{MissionList, MissionService, Missions};
 use crate::outbox::Outbox;
+use crate::param_calls::{ParamAnswer, ParamCall, ParamCallError, ParamCalls, ParamReply};
 use crate::param_save::ParamSaver;
 use crate::params::{DEFAULT_RESET_RESEND_AFTER, DEFAULT_RESET_RESENDS, ParamService};
 use crate::setpoints::{SetpointService, ThrottleMode};
@@ -86,6 +87,9 @@ pub struct BridgeConfig {
     /// Times in a row a reset to defaults sends its unanswered sets again before giving up and
     /// warning the ground station.
     pub reset_resends: u32,
+    /// How long a `POST /params` may wait for the flight controller's echoes; a call with a
+    /// rejected value always takes this long. The HTTP server gives up on either after 3 s.
+    pub param_set_timeout: Duration,
 }
 
 impl Default for BridgeConfig {
@@ -93,8 +97,9 @@ impl Default for BridgeConfig {
     /// timeout, 1 Hz heartbeats, no origin, state at 10 Hz, home and landed state at 1 Hz, a
     /// 1 s wait for a listing's param defaults, a 3 s ground-station timeout, 5 Hz link
     /// heartbeats, a 1 s arm ack timeout, position targets flown at most 5 m/s, a 2 s wait
-    /// for a diagnostics reply (a flight controller answers between ticks, within
-    /// milliseconds), and a reset to defaults' unanswered sets sent again after 1 s, 3 times.
+    /// for a diagnostics reply or a param's echo (a flight controller answers between ticks,
+    /// within milliseconds), and a reset to defaults' unanswered sets sent again after 1 s, 3
+    /// times.
     fn default() -> Self {
         Self {
             system_id: 1,
@@ -114,6 +119,7 @@ impl Default for BridgeConfig {
             diagnostics_timeout: Duration::from_secs(2),
             reset_resend_after: DEFAULT_RESET_RESEND_AFTER,
             reset_resends: DEFAULT_RESET_RESENDS,
+            param_set_timeout: Duration::from_secs(2),
         }
     }
 }
@@ -146,7 +152,8 @@ struct FcStatus {
 /// on to its service. A `COMMAND_LONG` no service handles is acked
 /// `UNSUPPORTED`, so the ground station moves on without retrying. Diagnostics requests come
 /// from the HTTP server instead ([`request_diagnostics`](Self::request_diagnostics)), through
-/// the [`DiagnosticsService`].
+/// the [`DiagnosticsService`], as do param calls ([`request_params`](Self::request_params)),
+/// through [`ParamCalls`].
 ///
 /// When the flight controller appears or comes back after a timeout, every service is told;
 /// state is taken, and the heartbeat and state are sent, only while it is alive, so the ground
@@ -171,6 +178,7 @@ pub(crate) struct Bridge {
     setpoints: SetpointService,
     state: StateService,
     diagnostics: DiagnosticsService,
+    param_calls: ParamCalls,
     param_save: ParamSaver,
     missions: MissionService,
     takeover: Takeover,
@@ -198,6 +206,7 @@ impl Bridge {
                 config.slow_interval,
             ),
             diagnostics: DiagnosticsService::new(config.diagnostics_timeout),
+            param_calls: ParamCalls::new(config.param_set_timeout),
             param_save: ParamSaver::default(),
             missions: MissionService::new(Box::new(MissionList::default())),
             takeover: Takeover::default(),
@@ -245,6 +254,7 @@ impl Bridge {
             } => {
                 if alive.is_none() {
                     self.params.fc_appeared(now, out);
+                    self.param_calls.fc_appeared(out);
                     self.param_save.fc_appeared();
                     self.connect.fc_appeared(now, out);
                     self.state.fc_appeared(now, out);
@@ -265,6 +275,7 @@ impl Bridge {
                     .on_fc_heartbeat(*armed, *mode, *flight_mode, out);
             }
             Downlink::Param(param) => {
+                self.param_calls.on_param(param, out);
                 // Sampled before the param: the last echo of a reset ends it, and restarts the
                 // save's wait as each echo before it did.
                 let resetting = self.params.resetting();
@@ -379,13 +390,15 @@ impl Bridge {
     /// and while the ground station is too, the link heartbeat; and fails an arm request, or a
     /// diagnostics request, the flight controller never answered, asks again for a mission item
     /// a ground station's upload didn't send, moves a reset to defaults along (sending again its
-    /// unanswered sets, stopping it on arming), and saves the params a ground station changed ([`ParamSaver`]).
+    /// unanswered sets, stopping it on arming), sends and times out an HTTP client's param
+    /// writes, and saves the params a ground station changed ([`ParamSaver`]).
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         self.commands.poll(now, out);
         if let Some(answer) = self.diagnostics.poll(now, out) {
             self.param_save.on_answer(answer, now, out);
         }
         self.missions.poll(now, out);
+        self.param_calls.poll(now, out);
         let fc_armed = self.alive_fc(now).map(|fc| fc.armed);
         if self.params.poll(now, fc_armed, out) {
             self.param_save.on_set(now);
@@ -422,6 +435,19 @@ impl Bridge {
             self.param_save.on_set(now);
         }
         true
+    }
+
+    /// Answers a param call from an HTTP client at `now`, or starts it and returns `None`: its
+    /// answer comes in [`Outbox::params`] on a later call. What it sets isn't saved: the
+    /// autosave follows only a ground station's writes.
+    pub(crate) fn request_params(&mut self, call: ParamCall, now: Instant) -> Option<ParamAnswer> {
+        let Some(fc) = self.alive_fc(now) else {
+            return Some(Err(ParamCallError::NoFlightController));
+        };
+        match call {
+            ParamCall::List => Some(Ok(ParamReply::Listing(self.params.listing()))),
+            ParamCall::Set(call) => self.param_calls.start(call, fc.armed, now).err().map(Err),
+        }
     }
 
     /// Sends a diagnostics request from an HTTP client at `now`; its answer comes in

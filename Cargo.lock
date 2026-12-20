@@ -865,6 +865,7 @@ dependencies = [
  "lapwing-mavlink",
  "log",
  "mavlink",
+ "serde",
  "serde_json",
  "thiserror",
 ]

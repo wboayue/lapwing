@@ -11,6 +11,7 @@ use mavlink::types::CharArray;
 use crate::encode;
 use crate::metadata::Defaults;
 use crate::outbox::Outbox;
+use crate::param_calls::{ListedParam, Listing};
 
 #[cfg(test)]
 mod tests;
@@ -127,6 +128,22 @@ impl ParamService {
         send_value(param, out);
         self.reset.on_echo(&param.name, now, out);
         self.cache.insert(param.clone()).then(|| self.defaults())
+    }
+
+    /// Every cached param, for an HTTP client.
+    pub(crate) fn listing(&self) -> Listing {
+        let params = self.cache.values.iter().flatten().map(|param| {
+            let listed = ListedParam {
+                value: param.value,
+                default: param.default,
+                index: param.index,
+            };
+            (param.name.to_string(), listed)
+        });
+        Listing {
+            complete: self.cache.complete(),
+            params: params.collect(),
+        }
     }
 
     /// Each cached param's default, by name; params with none are left out.
