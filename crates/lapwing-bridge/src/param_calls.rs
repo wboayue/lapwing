@@ -2,7 +2,7 @@
 //! controller over the link. [`ParamCalls`] tracks the one set call in flight with no I/O; its
 //! types are the routes' JSON.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
@@ -224,7 +224,8 @@ pub(crate) enum ParamCallError {
 struct Set {
     name: ParamName,
     sent: f32,
-    /// The flight controller's latest value since the call started, kept once it is the one sent.
+    /// The flight controller's latest value since this write went out, kept once it is the one
+    /// sent.
     echo: Option<f32>,
 }
 
@@ -239,10 +240,10 @@ impl Set {
 #[derive(Debug)]
 struct Pending {
     started: Instant,
-    /// Writes still to send.
-    unsent: VecDeque<(ParamName, f32)>,
     /// Every param of the call, in its order.
     sets: Vec<Set>,
+    /// How many of `sets`, from the first, have had their write sent.
+    written: usize,
 }
 
 impl Pending {
@@ -270,7 +271,9 @@ impl Pending {
 /// ground station's, a listing running, or a call that timed out. Only its value tells, since a
 /// value taken is echoed bit for bit. So:
 ///
-/// - a param at the value sent is accepted at once; the call is answered when every one is;
+/// - a report ahead of the param's own write says nothing of it, and is ignored;
+/// - after it, a param at the value sent is accepted at once; the call is answered when every
+///   one is;
 /// - a param at another value may be a rejection's echo, or may precede the real one. It
 ///   counts as a rejection only when no match comes within `timeout`, so a call with a
 ///   rejected value takes that long.
@@ -312,14 +315,14 @@ impl ParamCalls {
             started: now,
             sets: call
                 .sets
-                .iter()
-                .map(|(name, value)| Set {
-                    name: name.clone(),
-                    sent: *value,
+                .into_iter()
+                .map(|(name, sent)| Set {
+                    name,
+                    sent,
                     echo: None,
                 })
                 .collect(),
-            unsent: call.sets.into(),
+            written: 0,
         });
         Ok(())
     }
@@ -329,7 +332,7 @@ impl ParamCalls {
         let Some(pending) = &mut self.pending else {
             return;
         };
-        for set in &mut pending.sets {
+        for set in pending.sets.iter_mut().take(pending.written) {
             // Once accepted, a later value is another writer's.
             let accepted = set.outcome().is_some_and(|outcome| outcome.accepted());
             if set.name == param.name && !accepted {
@@ -366,8 +369,10 @@ impl ParamCalls {
                 Err(ParamCallError::Timeout(self.timeout, partial))
             });
         } else if self.pacing.due(now)
-            && let Some((name, value)) = pending.unsent.pop_front()
+            && let Some(set) = pending.sets.get(pending.written)
         {
+            let (name, value) = (set.name.clone(), set.sent);
+            pending.written += 1;
             out.to_fc
                 .push(Uplink::Param(ParamRequest::Set { name, value }));
         }
