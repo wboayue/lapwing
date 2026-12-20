@@ -19,13 +19,11 @@ use std::boxed::Box;
 use std::format;
 use std::io::{self, ErrorKind, Read, Write};
 use std::string::String;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{
-    self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError,
-};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::vec::Vec;
 
 use serialport::SerialPort;
@@ -38,8 +36,9 @@ use crate::{LinkRx, LinkTx};
 #[cfg(test)]
 mod tests;
 
-/// How long a blocking read or write waits before the I/O thread looks around: a read that
-/// times out checks whether the link was dropped, a write that times out drops its frame.
+/// How long a read waits for bytes, or a write for the port to take any, before the I/O thread
+/// looks around: a read that times out checks whether the link was dropped, a write that times
+/// out drops its frame. It doesn't bound a write the port has started taking, nor a close.
 const IO_TIMEOUT: Duration = Duration::from_millis(100);
 /// How often a lost port is reopened.
 const REOPEN_INTERVAL: Duration = Duration::from_millis(500);
@@ -49,30 +48,42 @@ const REOPEN_INTERVAL: Duration = Duration::from_millis(500);
 const QUEUE_FRAMES: usize = 128;
 /// Bytes per blocking read.
 const READ_CHUNK: usize = 1024;
+/// How long dropping a half waits for its thread to stop before leaving it running: past a
+/// read's or a write's wait (0.1 s) and a reopen's (0.5 s), and far short of a close stuck on a
+/// lost USB-CDC device, which outlasted 3 min on macOS (#905).
+const DROP_TIMEOUT: Duration = Duration::from_secs(1);
+/// How often a drop checks whether its thread has stopped.
+const JOIN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// A [`Link`] over a serial port, its blocking I/O in two threads so both halves stay
-/// non-blocking: a reader thread cuts the byte stream into frames ([`FrameReader`]) and queues
-/// them for [`SerialRx`], and a writer thread writes the frames [`SerialTx`] queues.
+/// A [`Link`] over a serial port, its blocking I/O in threads so both halves stay non-blocking:
+/// a reader thread cuts the byte stream into frames ([`FrameReader`]) and queues them for
+/// [`SerialRx`], and a writer thread writes the frames [`SerialTx`] queues.
 ///
 /// A port that goes away (the flight controller unplugged or rebooted) is reported once, as an
 /// error from [`SerialRx`]'s next receive, then reopened at the same path every 0.5 s until
-/// it's back; frames sent meanwhile are dropped. A queue that fills
-/// (the other side stopped reading) drops frames: received ones silently, sent ones with a
-/// [`WouldBlock`](ErrorKind::WouldBlock) error.
+/// it's back. Each reopen starts a fresh writer thread and queue on the new port and retires
+/// the old writer, which writes nothing more: frames sent while the port was away, or still
+/// queued for it, are dropped. A retired writer stuck in a call on the lost port (on macOS, the
+/// close of a USB-CDC port that rebooted, #905) is left to return on its own; sends go to the
+/// new port meanwhile. A queue that fills (the other side stopped reading) drops frames:
+/// received ones silently, sent ones with a [`WouldBlock`](ErrorKind::WouldBlock) error.
 ///
-/// Dropping a half returns once its thread has stopped and closed its port, so a program that
-/// drops the link before it exits never leaves the close to the exit. Dropping [`SerialRx`]
-/// takes up to 0.1 s (a read's wait), or, while the reader waits to reopen a lost port, up to
-/// 0.5 s, having opened the port once more if it came back meanwhile. Dropping [`SerialTx`]
-/// writes the frames already queued, stopping at the first write that fails, so it takes up to
-/// 0.1 s past those writes. On macOS, a process that exits with the port still open in its I/O
-/// threads can leave a USB-CDC port where every later open waits about 100 s for that close,
-/// and the device's replies stop arriving (#860).
+/// Dropping a half returns once its thread has stopped and closed its port, or after 1 s,
+/// leaving a thread stuck in the kernel running. So a program that drops the link before it
+/// exits leaves a close to the exit only when that close is stuck. Dropping [`SerialRx`] takes
+/// up to 0.1 s (a read's wait), or, while the reader waits to reopen a lost port, up to 0.5 s,
+/// having opened the port once more if it came back meanwhile. Dropping [`SerialTx`] writes the
+/// frames already queued, stopping at the first write that fails or at 1 s. On macOS, a process
+/// that exits with the port still open in its I/O threads can leave a USB-CDC port where every
+/// later open waits about 100 s for that close, and the device's replies stop arriving (#860).
 #[derive(Debug)]
 pub struct SerialLink {
     rx: SerialRx,
     tx: SerialTx,
 }
+
+/// Opens a port: [`open_port`], or a test's stand-in for a reopen.
+type OpenPort = fn(&str, u32) -> io::Result<Box<dyn SerialPort>>;
 
 impl SerialLink {
     /// Opens the serial port at `path` (8N1, no flow control) at `baud`, and starts its I/O
@@ -82,28 +93,28 @@ impl SerialLink {
     ///
     /// The port can't be opened or configured, or a thread can't be started.
     pub fn open(path: &str, baud: u32) -> io::Result<Self> {
+        Self::open_with(path, baud, open_port)
+    }
+
+    /// [`open`](Self::open), reopening a lost port with `reopen_port`.
+    fn open_with(path: &str, baud: u32, reopen_port: OpenPort) -> io::Result<Self> {
         let port = open_port(path, baud)?;
-        let writer_port = port.try_clone()?;
+        let transmit = Arc::new(Transmit::new(path));
+        transmit.install(port.try_clone()?)?;
         let open = Arc::new(AtomicBool::new(true));
         let (frames_in, received) = mpsc::sync_channel(QUEUE_FRAMES);
-        let (to_send, frames_out) = mpsc::sync_channel(QUEUE_FRAMES);
-        let (new_ports, ports) = mpsc::channel();
 
         let reader = Reader {
             path: path.to_owned(),
             baud,
+            reopen_port,
             frames: frames_in,
-            ports: new_ports,
+            transmit: Arc::clone(&transmit),
             open: Arc::clone(&open),
         };
         let reader = thread::Builder::new()
             .name(format!("serial-rx {path}"))
             .spawn(move || reader.run(port))?;
-        let closing = Arc::new(AtomicBool::new(false));
-        let writer_closing = Arc::clone(&closing);
-        let writer = thread::Builder::new()
-            .name(format!("serial-tx {path}"))
-            .spawn(move || write_frames(writer_port, &frames_out, &ports, &writer_closing))?;
 
         Ok(Self {
             rx: SerialRx {
@@ -112,11 +123,7 @@ impl SerialLink {
                 open,
                 reader: Some(reader),
             },
-            tx: SerialTx {
-                frames: Some(to_send),
-                closing,
-                writer: Some(writer),
-            },
+            tx: SerialTx { transmit },
         })
     }
 
@@ -145,19 +152,15 @@ pub struct SerialRx {
     waited: Option<io::Result<Vec<u8>>>,
     /// Cleared on drop, to stop the reader thread.
     open: Arc<AtomicBool>,
-    /// Joined on drop, so the port is closed when the drop returns.
+    /// Joined on drop (for up to [`DROP_TIMEOUT`]), so the port is closed when the drop returns.
     reader: Option<JoinHandle<()>>,
 }
 
 /// Sending half of a [`SerialLink`].
 #[derive(Debug)]
 pub struct SerialTx {
-    /// Dropped on drop (`None` only then), which ends the writer's queue.
-    frames: Option<SyncSender<Vec<u8>>>,
-    /// Set on drop: the writer stops at its first failed write.
-    closing: Arc<AtomicBool>,
-    /// Joined on drop, so the port is closed when the drop returns.
-    writer: Option<JoinHandle<()>>,
+    /// The current writer and its queue, which the reader replaces at each reopen.
+    transmit: Arc<Transmit>,
 }
 
 impl SerialRx {
@@ -189,19 +192,29 @@ impl Drop for SerialRx {
     fn drop(&mut self) {
         self.open.store(false, Ordering::Relaxed);
         if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
+            join_within(reader, DROP_TIMEOUT);
         }
     }
 }
 
 impl Drop for SerialTx {
     fn drop(&mut self) {
-        self.closing.store(true, Ordering::Release);
-        self.frames = None;
-        if let Some(writer) = self.writer.take() {
-            let _ = writer.join();
+        if let Some(writer) = self.transmit.close() {
+            join_within(writer, DROP_TIMEOUT);
         }
     }
+}
+
+/// Joins `thread` if it stops within `timeout`; otherwise leaves it running, detached.
+fn join_within(thread: JoinHandle<()>, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    while !thread.is_finished() {
+        if Instant::now() >= deadline {
+            return;
+        }
+        thread::sleep(JOIN_POLL_INTERVAL);
+    }
+    let _ = thread.join();
 }
 
 impl LinkRx for SerialRx {
@@ -234,21 +247,10 @@ impl LinkRx for SerialRx {
 impl LinkTx for SerialTx {
     type Error = io::Error;
 
-    /// Queues `frame` for the writer thread. A full queue drops it with
+    /// Queues `frame` for the current writer thread. A full queue drops it with
     /// [`WouldBlock`](ErrorKind::WouldBlock).
     fn send(&mut self, frame: &[u8]) -> Result<(), Self::Error> {
-        let frames = self
-            .frames
-            .as_ref()
-            .unwrap_or_else(|| unreachable!("frames is None only inside drop"));
-        match frames.try_send(frame.to_vec()) {
-            Ok(()) => Ok(()),
-            Err(TrySendError::Full(_)) => Err(io::Error::new(
-                ErrorKind::WouldBlock,
-                "serial transmit queue full",
-            )),
-            Err(TrySendError::Disconnected(_)) => Err(stopped("writer")),
-        }
+        self.transmit.send(frame)
     }
 }
 
@@ -273,14 +275,117 @@ impl LinkTx for SerialLink {
     }
 }
 
-/// The reader thread's state: where to reopen the port, and where its frames and reopened
-/// ports go.
+/// The writer side, shared by [`SerialTx`] and the reader thread: the current writer thread and
+/// its queue, which each reopen replaces.
+#[derive(Debug)]
+struct Transmit {
+    /// The port's path, naming the writer threads.
+    path: String,
+    /// Set by [`SerialTx`]'s drop: the writer stops at its first failed write.
+    closing: Arc<AtomicBool>,
+    state: Mutex<TransmitState>,
+}
+
+#[derive(Debug)]
+struct TransmitState {
+    /// The current writer's queue: `None` before the first writer starts.
+    frames: Option<SyncSender<Vec<u8>>>,
+    /// The current writer.
+    writer: Option<Writer>,
+    /// Set by [`SerialTx`]'s drop: a port reopened after it is closed, not written.
+    closed: bool,
+}
+
+/// A writer thread, and the flag that retires it.
+#[derive(Debug)]
+struct Writer {
+    thread: JoinHandle<()>,
+    retired: Arc<AtomicBool>,
+}
+
+impl Transmit {
+    fn new(path: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            closing: Arc::new(AtomicBool::new(false)),
+            state: Mutex::new(TransmitState {
+                frames: None,
+                writer: None,
+                closed: false,
+            }),
+        }
+    }
+
+    /// Queues `frame` for the current writer. A full queue drops it with
+    /// [`WouldBlock`](ErrorKind::WouldBlock).
+    fn send(&self, frame: &[u8]) -> io::Result<()> {
+        let state = self.lock();
+        let frames = state.frames.as_ref().unwrap_or_else(|| {
+            unreachable!("SerialLink::open starts a writer before it returns the SerialTx")
+        });
+        match frames.try_send(frame.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err(io::Error::new(
+                ErrorKind::WouldBlock,
+                "serial transmit queue full",
+            )),
+            Err(TrySendError::Disconnected(_)) => Err(stopped("writer")),
+        }
+    }
+
+    /// Starts a writer on `port` with a fresh queue, and retires the writer before it, dropping
+    /// the frames still in its queue: a writer stuck on a lost port never holds up the new one.
+    /// Once [`SerialTx`] is dropped, closes `port` instead.
+    ///
+    /// # Errors
+    ///
+    /// The writer thread can't be started; the current writer stays.
+    fn install(&self, port: Box<dyn SerialPort>) -> io::Result<()> {
+        let mut state = self.lock();
+        if state.closed {
+            drop(state);
+            drop(port);
+            return Ok(());
+        }
+        let (frames, queue) = mpsc::sync_channel(QUEUE_FRAMES);
+        let retired = Arc::new(AtomicBool::new(false));
+        let writer_retired = Arc::clone(&retired);
+        let closing = Arc::clone(&self.closing);
+        let thread = thread::Builder::new()
+            .name(format!("serial-tx {}", self.path))
+            .spawn(move || write_frames(port, &queue, &writer_retired, &closing))?;
+        state.frames = Some(frames);
+        if let Some(old) = state.writer.replace(Writer { thread, retired }) {
+            // Its queue's sender is gone, so an idle writer returns at once and a stuck one once
+            // its call does, writing nothing more. Its handle drops here: detached.
+            old.retired.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// Ends the current writer's queue, for [`SerialTx`]'s drop; the writer thread, to join.
+    fn close(&self) -> Option<JoinHandle<()>> {
+        let mut state = self.lock();
+        self.closing.store(true, Ordering::Release);
+        state.closed = true;
+        state.frames = None;
+        state.writer.take().map(|writer| writer.thread)
+    }
+
+    /// The state, even if a thread panicked holding it: no update leaves it half done.
+    fn lock(&self) -> MutexGuard<'_, TransmitState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The reader thread's state: where to reopen the port, where its frames go, and the writer side
+/// that gets each reopened port.
 struct Reader {
     path: String,
     baud: u32,
+    reopen_port: OpenPort,
     frames: SyncSender<io::Result<Vec<u8>>>,
-    /// Each reopened port's clone, for the writer thread.
-    ports: Sender<Box<dyn SerialPort>>,
+    transmit: Arc<Transmit>,
     open: Arc<AtomicBool>,
 }
 
@@ -298,6 +403,9 @@ impl Reader {
                     // A frame cut off by the loss can't complete; start the next one clean.
                     reader = FrameReader::new();
                     let _ = self.frames.try_send(Err(e));
+                    // Closed while the writer still holds its clone, so the last close, which
+                    // can wait on the lost device, falls to the writer the reopen retires.
+                    drop(port);
                     let Some(reopened) = self.reopen() else {
                         return;
                     };
@@ -316,38 +424,41 @@ impl Reader {
         }
     }
 
-    /// Reopens the port every [`REOPEN_INTERVAL`] and hands a clone to the writer, or `None`
-    /// once the link is dropped.
+    /// Reopens the port every [`REOPEN_INTERVAL`] and starts a writer on a clone of it, or
+    /// `None` once the link is dropped.
     fn reopen(&self) -> Option<Box<dyn SerialPort>> {
         while self.open.load(Ordering::Relaxed) {
             thread::sleep(REOPEN_INTERVAL);
-            let Ok(port) = open_port(&self.path, self.baud) else {
+            let Ok(port) = (self.reopen_port)(&self.path, self.baud) else {
                 continue;
             };
             let Ok(clone) = port.try_clone() else {
                 continue;
             };
-            let _ = self.ports.send(clone);
+            if self.transmit.install(clone).is_err() {
+                continue;
+            }
             return Some(port);
         }
         None
     }
 }
 
-/// The writer thread: writes each queued frame to the latest port until the link's
-/// [`SerialTx`] is dropped and the queue is empty. A write that fails drops its frame: it timed
-/// out (nobody is reading), or the port is gone until the reader reopens it and hands the writer
-/// the new one. Once `closing` is set, a failed write ends the thread, leaving the rest of the
-/// queue: each would wait out its own timeout.
+/// A writer thread: writes each queued frame to its one port until the queue ends (the writer
+/// retired, or [`SerialTx`] dropped and the queue empty), then closes the port. A write that
+/// fails drops its frame: it timed out (nobody is reading), or the port is gone until the reader
+/// reopens it and starts the next writer. A retired writer writes nothing more. Once `closing`
+/// is set, a failed write ends the thread, leaving the rest of the queue: each would wait out
+/// its own timeout.
 fn write_frames(
     mut port: Box<dyn SerialPort>,
     frames: &Receiver<Vec<u8>>,
-    ports: &Receiver<Box<dyn SerialPort>>,
+    retired: &AtomicBool,
     closing: &AtomicBool,
 ) {
     for frame in frames {
-        if let Some(reopened) = ports.try_iter().last() {
-            port = reopened;
+        if retired.load(Ordering::Acquire) {
+            return;
         }
         if port.write_all(&frame).is_err() && closing.load(Ordering::Acquire) {
             return;
