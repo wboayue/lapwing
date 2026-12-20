@@ -1012,13 +1012,18 @@ fn logging() -> FlightLogStatus {
     }
 }
 
-/// `log` exits 0 only for a log ready or logging with no frame dropped.
+/// `log` exits 0 only for a log ready or logging with no frame dropped and no write failed: a
+/// log cut short by a write error reads ready again after the next probe.
 #[test]
 fn log_exits_0_only_when_ready_or_logging_without_drops() {
     let with = |state, frames_dropped| FlightLogStatus {
         state,
         frames_dropped,
         ..logging()
+    };
+    let after_a_failed_write = FlightLogStatus {
+        write_errors: 1,
+        ..with(LogState::Ready, 0)
     };
     // (case, status, exit status)
     let rows = [
@@ -1042,6 +1047,11 @@ fn log_exits_0_only_when_ready_or_logging_without_drops() {
             ANSWERED_NO,
         ),
         ("unsupported", FlightLogStatus::unsupported(), ANSWERED_NO),
+        (
+            "ready after a log cut short",
+            after_a_failed_write,
+            ANSWERED_NO,
+        ),
     ];
     for (case, status, exit) in rows {
         let (_, got) = answer(&DiagnosticsReply::FlightLog(status), false);

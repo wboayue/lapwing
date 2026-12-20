@@ -109,8 +109,10 @@ pub enum DiagnosticsReply {
 /// disarm (as PX4's `SDLOG_MODE` 0 does), each a [`flight_log`](crate::flight_log) of the frames
 /// its publisher sends, records at the loop's rate.
 ///
-/// The counters run from boot. A log is whole when its state reads [`LogState::Ready`] or
-/// [`LogState::Logging`] and no frame was dropped.
+/// The counters run from boot. Every log since boot is whole when the state reads
+/// [`LogState::Ready`] or [`LogState::Logging`], no frame was dropped, and no card write failed:
+/// a log a failed write cut short leaves the state [`LogState::Ready`] again after the next
+/// disarmed probe, with only [`write_errors`](Self::write_errors) to show it.
 ///
 /// # Examples
 ///
