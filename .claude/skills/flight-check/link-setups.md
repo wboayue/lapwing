@@ -17,6 +17,17 @@ For flights through the companion link (QGC, `link_pilot`, offboard MAVLink).
   round trips in `hil-N.summary.json`; compare against `fly-companion --estimator fusion-nav`
   on the same script with `estimator_stats`. The board is one agent's at a time: reflash the
   default build after, and say so.
+- **Rate-stream cut (flip):** a body-rate flip cut mid-maneuver, the hold righting it (#892,
+  `docs/findings/quadcopterx-fall-rights.md`). QuadCopterX, no one at the sticks or QGC. Build
+  release first (`--example copter-companion-realflight`, `--bin link_pilot --bin watch_run
+  --bin flip_stats`), then from the repo root, one run per command:
+  `RUST_LOG=info ./target/release/examples/copter-companion-realflight --record <scratch>/flip-N.csv > <scratch>/flip-N.log 2>&1 & EX=$!; sleep 3; ./target/release/link_pilot --altitude 70 --hover-s 45 --flip-degps 360 --flip-s 0.42 --log <scratch>/flip-N.flog > <scratch>/flip-N.pilot 2>&1 & PI=$!; ./target/release/watch_run --pid $EX --csv <scratch>/flip-N.csv --radius-m 300 --timeout-s 85 --json > <scratch>/flip-N.watch; kill -TERM $PI`.
+  `--flip-s 0.42` is #892's p360 (0.62 s from the stream to the hold). The pilot exits 1 if the
+  full-scale rate is refused, 3 on no answer: no flip flew. It never restores
+  `STAB_FS_RATE_X`, so restart the example per run. `watch_run` ends on the timeout (exit 5),
+  holding at 70 m. Then `./target/release/flip_stats <scratch>/flip-*.csv`; drop a run whose
+  slowest second is under 245 ([comparable-runs.md](comparable-runs.md#tick-rate)). Rights it:
+  a level time, not "—".
 - **Flight logs:** start the companion example with `--record-interval-ms 100` (records at
   10 Hz) and `link_pilot` or the bridge with `--log <scratch>/run-N.log`, then
   `./target/release/log_to_csv <scratch>/run-N.log <scratch>/run-N-log.csv --json`. The summary

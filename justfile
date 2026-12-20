@@ -194,7 +194,7 @@ fly-tailsitter-companion *ARGS:
 fly-autotune *ARGS:
     cargo run -p lapwing-sitl-realflight --example copter-autotune-realflight -- {{ARGS}}
 
-# Plays the companion for `just fly-companion`: heartbeats, arm, a scripted waypoint flight (`--autotune`: an autotune after the hover, then land); Ctrl-C to go quiet
+# Plays the companion for `just fly-companion`: heartbeats, arm, a scripted waypoint flight (`--autotune`: an autotune after the hover, then land; `--flip-degps`: a body-rate flip, then the stream cut); Ctrl-C to go quiet
 link-pilot *ARGS:
     cargo run --bin link_pilot -- {{ARGS}}
 

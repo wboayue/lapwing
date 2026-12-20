@@ -88,7 +88,7 @@ releases are on crates.io as `stable-flight` and `stable-flight-*`.
 | [`lapwing-sitl-xplane`](crates/lapwing-sitl-xplane) | X-Plane backend: `XPlaneVehicle` over UDP datarefs, frame conversion, local-origin tracking, raw state captures, the tuned Alia 250, and the X-Plane examples |
 | [`lapwing-drivers`](crates/lapwing-drivers) | Sensor drivers (unpublished) over `embedded-hal`: the IIM-42653 IMU, BMP3xx barometer, LIS2MDL magnetometer, and u-blox M10 GNSS receiver; mounting into the body frame, IMU averaging, pressure altitude, mag calibration. `no_std` |
 | [`lapwing-sim`](crates/lapwing-sim) | Deterministic rigid-body multirotor, airplane, tailsitter, and quadplane simulator (unpublished) for closed-loop tests in `cargo test` and CI. `no_std` |
-| [`lapwing-tools`](crates/lapwing-tools) | Developer binaries (unpublished): `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag` (the flight controller's diagnostics through the bridge), `check_frames`, `log_to_csv` (a flight log to a recorder CSV), and the flight-check tools `watch_run`, `lap_stats`, and `estimator_stats` |
+| [`lapwing-tools`](crates/lapwing-tools) | Developer binaries (unpublished): `plot_flight`, `generate_figure_eight`, `link_pilot`, `fc_diag` (the flight controller's diagnostics through the bridge), `check_frames`, `log_to_csv` (a flight log to a recorder CSV), and the flight-check tools `watch_run`, `lap_stats`, `flip_stats`, and `estimator_stats` |
 
 Board firmware lives outside the workspace, one nested workspace per board:
 

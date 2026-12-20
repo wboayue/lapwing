@@ -71,8 +71,8 @@ program as well as a person:
   by a program, with stable names and units. Today the recorder CSV has named columns,
   `watch_run` reports how a run ended as an exit status and JSON, the run summary, the run's
   provenance (build, example, arguments, airframe, changed params), and an autotune's results
-  sit beside the recording as JSON (sitl's sidecars), and `lap_stats` and `estimator_stats`
-  print CSV or JSON (`--format`).
+  sit beside the recording as JSON (sitl's sidecars), and `lap_stats`, `flip_stats`, and
+  `estimator_stats` print CSV or JSON (`--format`).
 * **The in-repo simulator is deterministic,** so a sim experiment reruns to the same numbers.
 * **Automated tests are the proof;** simulator flights and the board confirm
   ([verification](#verification)).
