@@ -32,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flight controller's first listing runs, QGC's `COMPONENT_METADATA` request waits for it,
   up to `BridgeConfig::metadata_wait` (1 s; QGC resends).
 - QGC's "Reset all to firmware's defaults" (`MAV_CMD_PREFLIGHT_STORAGE`, param1 2) sets each
-  param off its default back to it, then saves them as a `PARAM_SET` is (#229); `DENIED`
+  param off its default back to it, 8 sets in flight at a time, then saves them as a
+  `PARAM_SET` is (#229); `DENIED`
   while armed, `TEMPORARILY_REJECTED` before the listing completes, `UNSUPPORTED` from a
   flight controller that reports no defaults.
 
