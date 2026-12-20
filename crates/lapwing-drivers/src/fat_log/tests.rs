@@ -1197,39 +1197,53 @@ fn a_create_after_a_probe_reads_only_its_runs_fat_blocks() {
 /// the log reads back whole.
 #[test]
 fn a_create_whose_run_was_taken_since_the_probe_scans_for_another() {
-    let format = FORMAT;
-    let card = card(format);
-    let mut stage = stage();
-    let mut media = media(&card, &mut stage);
-    media.probe().expect("probes");
-    // Cluster FIRST_RUN + 100 marked used, in both FATs, after the probe.
-    let taken = FIRST_RUN + 100;
-    for copy in 0..2 {
-        let fat = RESERVED + copy * fat_blocks(format);
-        put(
-            &card.blocks,
-            fat + taken / ENTRIES_PER_BLOCK,
-            (taken % ENTRIES_PER_BLOCK) as usize * 4,
-            &END_OF_CHAIN.to_le_bytes(),
+    // (case, clusters used ahead of the run): the run in the FAT's first block, and past it.
+    let rows = [
+        ("the run in the first FAT block", 0),
+        ("the run past it", 1000),
+    ];
+    for (name, used) in rows {
+        let format = Format {
+            used,
+            used_from: FIRST_RUN,
+            ..FORMAT
+        };
+        let card = card(format);
+        let mut stage = stage();
+        let mut media = media(&card, &mut stage);
+        media.probe().expect("probes");
+        // A cluster 100 into the probe's run marked used, in both FATs, after the probe.
+        let run = FIRST_RUN + used;
+        let taken = run + 100;
+        for copy in 0..2 {
+            let fat = RESERVED + copy * fat_blocks(format);
+            put(
+                &card.blocks,
+                fat + taken / ENTRIES_PER_BLOCK,
+                (taken % ENTRIES_PER_BLOCK) as usize * 4,
+                &END_OF_CHAIN.to_le_bytes(),
+            );
+        }
+        let data = stream(3 * 4096 + 1);
+        write_log(&mut media, 1, &data).expect("logs");
+        check!(
+            read_back(&card, "L0000001.LOG") == Some(Bytes::of(&data)),
+            "{name}"
+        );
+        check!(
+            fat_entry(&card, format, 0, taken) == END_OF_CHAIN,
+            "{name}: the taken cluster kept"
+        );
+        check!(
+            fat_entry(&card, format, 0, run) == 0,
+            "{name}: the run before it untouched"
+        );
+        // The first cluster past the taken one starts the log's run.
+        check!(
+            fat_entry(&card, format, 0, taken + 1) == taken + 2,
+            "{name}: the log in the run after it"
         );
     }
-    card.reads.borrow_mut().clear();
-    let data = stream(3 * 4096 + 1);
-    write_log(&mut media, 1, &data).expect("logs");
-    check!(read_back(&card, "L0000001.LOG") == Some(Bytes::of(&data)));
-    check!(
-        fat_entry(&card, format, 0, taken) == END_OF_CHAIN,
-        "the taken cluster kept"
-    );
-    // The first cluster past the taken one starts the log's run.
-    check!(
-        fat_entry(&card, format, 0, FIRST_RUN) == 0,
-        "the run before it untouched"
-    );
-    check!(
-        fat_entry(&card, format, 0, taken + 1) == taken + 2,
-        "the log in the run after it"
-    );
 }
 
 /// The run a create took is spent: the next create with no probe between scans for a run, past
