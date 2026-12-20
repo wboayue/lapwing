@@ -406,3 +406,123 @@ fn receive_for(rx: &mut SerialRx, wait: Duration) -> Vec<Vec<u8>> {
     }
     frames
 }
+
+/// A frame past what a pseudo-terminal holds with nobody reading its main end, so the write
+/// blocks in the kernel, past [`IO_TIMEOUT`]: on macOS any write from 2 KiB does (measured, #905),
+/// on Linux one past the pair's 8 KiB buffer and the main end's 4 KiB (`pty_common_install`,
+/// `N_TTY_BUF_SIZE`).
+const STUCK_FRAME_LEN: usize = 64 * 1024;
+
+/// Sends a frame the writer's write sticks on, nobody reading the main end, and waits until the
+/// writer is in that write.
+fn stick_writer(tx: &mut SerialTx) {
+    tx.send(&vec![1u8; STUCK_FRAME_LEN]).expect("queued");
+    thread::sleep(Duration::from_millis(300));
+}
+
+/// Whether `run`, on a thread of its own, returns within `limit`.
+fn returns_within(run: impl FnOnce() + Send + 'static, limit: Duration) -> bool {
+    let (done, finished) = mpsc::channel();
+    thread::spawn(move || {
+        run();
+        let _ = done.send(());
+    });
+    finished.recv_timeout(limit).is_ok()
+}
+
+/// A drop that hangs on its thread is seen within this; a bounded one returns in about 1 s.
+const DROP_LIMIT: Duration = Duration::from_secs(5);
+
+#[test]
+fn frames_reach_a_reopened_port_while_a_write_is_stuck_on_the_lost_one() {
+    let (_lost_main, lost_path) = pty();
+    let (_rx, mut tx) = open(&lost_path).into_halves();
+    stick_writer(&mut tx);
+
+    // The reader's reopen, onto another port.
+    let (mut main, path) = pty();
+    let port = open_port(&path, BAUD).expect("port opens");
+    tx.transmit.install(port).expect("writer starts");
+
+    let frame = status("to the reopened port");
+    tx.send(&frame).expect("queued");
+    check!(read_main(&mut main, frame.len()) == frame);
+}
+
+#[test]
+fn a_retired_writer_writes_nothing_more() {
+    let (mut lost_main, lost_path) = pty();
+    let (_rx, mut tx) = open(&lost_path).into_halves();
+    stick_writer(&mut tx);
+    let queued = status("queued for the lost port");
+    tx.send(&queued).expect("queued");
+
+    let (_main, path) = pty();
+    tx.transmit
+        .install(open_port(&path, BAUD).expect("port opens"))
+        .expect("writer starts");
+
+    // The stuck write completes once the main end reads; the frame queued behind it stays.
+    let mut written = read_main(&mut lost_main, STUCK_FRAME_LEN);
+    let quiet_until = Instant::now() + Duration::from_millis(500);
+    let mut chunk = [0u8; 512];
+    while Instant::now() < quiet_until {
+        if let Ok(n) = lost_main.read(&mut chunk) {
+            written.extend_from_slice(&chunk[..n]);
+        }
+    }
+    check!(written.len() == STUCK_FRAME_LEN);
+}
+
+#[test]
+fn dropping_the_sender_returns_while_a_write_is_stuck() {
+    let (_main, path) = pty();
+    let (_rx, mut tx) = open(&path).into_halves();
+    stick_writer(&mut tx);
+
+    check!(returns_within(move || drop(tx), DROP_LIMIT));
+}
+
+/// A reopen that hangs, as an open of a macOS USB-CDC port can for about 100 s (#860).
+fn hanging_open(_path: &str, _baud: u32) -> io::Result<Box<dyn SerialPort>> {
+    thread::sleep(Duration::from_secs(60));
+    Err(io::Error::other("hung open"))
+}
+
+#[test]
+fn dropping_the_receiver_returns_while_the_reader_is_stuck() {
+    let (main, path) = pty();
+    let (mut rx, _tx) = SerialLink::open_with(&path, BAUD, hanging_open)
+        .expect("port opens")
+        .into_halves();
+
+    // The port goes away; the reader's first reopen hangs.
+    drop(main);
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    let start = Instant::now();
+    let mut lost = false;
+    while !lost && start.elapsed() < DEADLINE {
+        lost = rx.try_recv(&mut buf).is_err();
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(lost);
+    thread::sleep(REOPEN_INTERVAL + Duration::from_millis(200));
+
+    check!(returns_within(move || drop(rx), DROP_LIMIT));
+}
+
+#[test]
+fn a_port_reopened_after_the_sender_dropped_is_closed() {
+    let (_main, path) = pty();
+    let (_rx, tx) = open(&path).into_halves();
+    let transmit = Arc::clone(&tx.transmit);
+    drop(tx);
+
+    let (_other_main, other_path) = pty();
+    transmit
+        .install(open_port(&other_path, BAUD).expect("port opens"))
+        .expect("installs");
+
+    // Opened exclusively, so it opens again only if the reopened port was closed.
+    check!(open_port(&other_path, BAUD).is_ok());
+}
