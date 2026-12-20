@@ -145,6 +145,9 @@ impl BlockDevice for RamCard {
     }
 
     fn num_blocks(&self) -> Result<BlockCount, RamError> {
+        if self.gone.get() {
+            return Err(RamError::Gone);
+        }
         Ok(BlockCount(self.layout.num_blocks()))
     }
 }
@@ -721,6 +724,13 @@ fn a_card_that_isnt_fat32_on_512_byte_blocks_is_an_error() {
             },
         ),
         (
+            "too few clusters for FAT32",
+            Format {
+                clusters: FAT32_MIN_CLUSTERS - 1,
+                ..FORMAT
+            },
+        ),
+        (
             "1024-byte blocks",
             Format {
                 bytes_per_block: 1024,
@@ -747,6 +757,181 @@ fn a_card_that_isnt_fat32_on_512_byte_blocks_is_an_error() {
         media(&blank, &mut stage).probe() == Err(MediaError::Io),
         "blank"
     );
+}
+
+/// Volumes at the edges of what a FAT32 boot sector may say mount.
+#[test]
+fn a_boot_sector_at_its_limits_mounts() {
+    // 70,014 clusters and the two reserved entries fill 547 FAT blocks exactly.
+    let exactly_full = 547 * ENTRIES_PER_BLOCK - FIRST_CLUSTER;
+    let rows = [
+        ("the fewest clusters FAT32 has", FAT32_MIN_CLUSTERS, 2),
+        ("a FAT exactly full", exactly_full, 2),
+        ("the root in the last cluster", CLUSTERS, CLUSTERS + 1),
+    ];
+    for (name, clusters, root) in rows {
+        let card = card(Format { clusters, ..FORMAT });
+        put(&card.blocks, 0, 44, &root.to_le_bytes());
+        let mut stage = stage();
+        check!(media(&card, &mut stage).probe() == Ok(None), "{name}");
+    }
+}
+
+/// A boot sector each row corrupts one way: the probe reads it as an error, before the FAT
+/// library divides by its blocks per cluster, and nothing is written past the card (the RAM
+/// card panics on that).
+#[test]
+fn a_corrupt_boot_sector_is_an_error_not_a_panic() {
+    let fat_blocks = fat_blocks(FORMAT);
+    let total = RESERVED + 2 * fat_blocks + CLUSTERS;
+    let rows: [(&str, usize, &[u8]); 21] = [
+        ("1024-byte blocks", 11, &[0x00, 0x04]),
+        ("0 blocks per cluster", 13, &[0]),
+        ("3 blocks per cluster", 13, &[3]),
+        ("a FAT16 root directory", 17, &[0x00, 0x02]),
+        ("a FAT16 block count", 19, &[0x00, 0x10]),
+        ("a FAT16 FAT size", 22, &[0x10, 0x00]),
+        ("0 FATs", 16, &[0]),
+        ("255 FATs", 16, &[255]),
+        ("FSInfo at block 0", 48, &[0, 0]),
+        (
+            "FSInfo past the reserved blocks",
+            48,
+            &(RESERVED as u16).to_le_bytes(),
+        ),
+        ("0 reserved blocks", 14, &[0, 0]),
+        ("0 blocks", 32, &[0, 0, 0, 0]),
+        ("one block past the card", 32, &(total + 1).to_le_bytes()),
+        ("past 32-bit block numbers", 32, &u32::MAX.to_le_bytes()),
+        ("a FAT of 0 blocks", 36, &[0, 0, 0, 0]),
+        ("a FAT a block short", 36, &(fat_blocks - 1).to_le_bytes()),
+        ("a FAT past the card", 36, &(total / 2).to_le_bytes()),
+        (
+            "a FAT past 32-bit block numbers",
+            36,
+            &u32::MAX.to_le_bytes(),
+        ),
+        ("the root in cluster 0", 44, &[0, 0, 0, 0]),
+        ("the root in cluster 1", 44, &[1, 0, 0, 0]),
+        (
+            "the root past the last cluster",
+            44,
+            &(CLUSTERS + 2).to_le_bytes(),
+        ),
+    ];
+    for (name, at, bytes) in rows {
+        let card = card(FORMAT);
+        put(&card.blocks, 0, at, bytes);
+        let mut stage = stage();
+        let mut media = media(&card, &mut stage);
+        check!(media.probe() == Err(MediaError::Io), "{name}");
+    }
+    // A FAT three entries short of its clusters: a volume of 70,015 clusters on 548 FAT blocks
+    // that says 547 (two blocks more for clusters, 70,019 entries in 70,016).
+    let card = card(Format {
+        clusters: 547 * ENTRIES_PER_BLOCK - 1,
+        ..FORMAT
+    });
+    put(&card.blocks, 0, 36, &547u32.to_le_bytes());
+    let mut stage = stage();
+    check!(
+        media(&card, &mut stage).probe() == Err(MediaError::Io),
+        "a FAT 3 entries short"
+    );
+}
+
+#[test]
+fn a_volume_whose_reserved_blocks_pass_32_bit_block_numbers_is_an_error() {
+    // The volume ends inside 32-bit block numbers, but its FAT would start past them.
+    let card = card(FORMAT);
+    put(&card.blocks, 0, 32, &10u32.to_le_bytes());
+    let start = u32::MAX - 20;
+    check!(Geometry::parse(start, u32::MAX, &card.block(0)) == Err(MediaError::Io));
+}
+
+#[test]
+fn logs_follow_one_another_without_a_probe_between() {
+    for blocks_per_cluster in [1, 8, 64] {
+        let format = Format {
+            blocks_per_cluster,
+            ..FORMAT
+        };
+        let card = card(format);
+        let mut stage = stage();
+        let mut media = media(&card, &mut stage);
+        media.probe().expect("probes");
+        let (first, second) = (stream(3 * 4096 + 77), stream(9 * 4096 + 5));
+        for (number, data) in [(1, &first), (2, &second), (3, &first)] {
+            write_log(&mut media, number, data).expect("logs");
+        }
+        for (name, data) in [
+            ("L0000001.LOG", &first),
+            ("L0000002.LOG", &second),
+            ("L0000003.LOG", &first),
+        ] {
+            check!(
+                read_back(&card, name) == Some(Bytes::of(data)),
+                "{blocks_per_cluster}: {name}"
+            );
+        }
+    }
+}
+
+/// The bytes a test's ring holds: `queued` of them, each 7.
+struct Queued(usize);
+
+impl crate::log_store::LogSource for Queued {
+    fn read(&mut self, out: &mut [u8]) -> usize {
+        let count = self.0.min(out.len());
+        out[..count].fill(7);
+        self.0 -= count;
+        count
+    }
+
+    fn set_open(&mut self, _open: bool) {}
+}
+
+/// `LogStore` probes only every 2 s while disarmed, so an arming soon after a disarm creates
+/// its log on the last probe's mount.
+#[test]
+fn a_log_store_rearmed_soon_after_a_disarm_logs_again() {
+    use crate::log_store::{CHUNK_BYTES, LogState, LogStore};
+    let card = card(FORMAT);
+    let mut stage = stage();
+    let mut media = media(&card, &mut stage);
+    let mut chunk = [0; CHUNK_BYTES];
+    let mut store = LogStore::new(b"header", &mut chunk);
+    let mut queued = Queued(0);
+    // Disarmed at 0 ms (a probe), armed 500 to 1,000 ms, disarmed, armed again from 1,500.
+    for now_ms in (0..4000u32).step_by(10) {
+        let armed = (500..1000).contains(&now_ms) || now_ms >= 1500;
+        if armed {
+            queued.0 += 900;
+        }
+        store.poll(armed, &mut media, &mut queued, || now_ms);
+    }
+    check!(store.status().state == LogState::Logging);
+    check!(store.status().write_errors == 0);
+    check!(store.status().file == Some(2));
+}
+
+#[test]
+fn a_card_swapped_since_the_probe_is_not_written() {
+    let card = card(FORMAT);
+    let mut stage = stage();
+    let mut media = media(&card, &mut stage);
+    media.probe().expect("probes");
+    write_log(&mut media, 1, b"x").expect("logs");
+    // Another card, formatted with fewer clusters, in its place.
+    let other = self::card(Format {
+        clusters: CLUSTERS - 1000,
+        ..FORMAT
+    });
+    let blocks = other.blocks.borrow().clone();
+    *card.blocks.borrow_mut() = blocks;
+    card.writes.borrow_mut().clear();
+    check!(media.create(2) == Err(MediaError::Io));
+    check!(card.writes.borrow().is_empty());
 }
 
 #[test]
@@ -815,11 +1000,6 @@ fn steps_out_of_order_are_errors() {
     check!(media.close() == Err(MediaError::Io));
     media.probe().expect("probes");
     write_log(&mut media, 1, b"x").expect("logs");
-    check!(
-        media.create(2) == Err(MediaError::Io),
-        "a second log without a probe"
-    );
-    media.probe().expect("probes");
     check!(media.create(1) == Err(MediaError::Io), "a name taken");
 }
 

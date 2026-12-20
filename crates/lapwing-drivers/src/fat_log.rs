@@ -2,18 +2,22 @@
 //! reserved before the first byte: a [`LogMedia`] for [`log_store`].
 //!
 //! A FAT library writes a file a block at a time, and an SD card takes single-block writes
-//! slowly: on the ARK FPV's card they fell behind the 92 KB/s log for seconds at a time, dropping
+//! slowly: on the ARK FPV's card they fell behind the 92 KB/s log for minutes at a time, dropping
 //! frames ([finding](https://github.com/wboayue/lapwing/blob/main/docs/findings/ark-fpv-sd-card.md)).
 //! So the FAT library (`embedded-sdmmc`) only mounts the volume and keeps the directory: it makes
 //! `/LOGS`, lists it, and creates each log file empty. The log's data goes to the card in
 //! multi-block writes of [`STAGE_BYTES`] into clusters this module reserves itself:
 //!
-//! - **Probe** (disarmed): mounts the card, then reads the FAT for the first run of free,
-//!   contiguous clusters [`FatLogConfig::extent_bytes`] long, or else the longest; a run shorter
-//!   than [`FatLogConfig::min_extent_bytes`] means [`MediaError::Full`].
-//! - **Create:** the library makes the file's directory entry; this module then finds the run
-//!   again (the entry may have taken a cluster of it to grow `/LOGS`), links its clusters into one chain in every FAT copy and points the entry at it, size 0. It marks the
-//!   volume's free cluster count unknown (FSInfo), which a computer recounts.
+//! - **Probe** (disarmed): mounts the card (its boot sector checked first, so a corrupt one is
+//!   an error, never a panic or a write past the volume), then reads the FAT for the first run
+//!   of free, contiguous clusters [`FatLogConfig::extent_bytes`] long, or else the longest; a run
+//!   shorter than [`FatLogConfig::min_extent_bytes`] means [`MediaError::Full`].
+//! - **Create:** checks the card is the one probed (its volume's layout unchanged), and the
+//!   library makes the file's directory entry; this module then finds the run again (the entry
+//!   may have taken a cluster of it to grow `/LOGS`), links its clusters into one chain in every
+//!   FAT copy, and points the entry at it, size 0. It marks the volume's free cluster count
+//!   unknown (FSInfo), which a computer recounts. Between a close and the next create, no probe
+//!   is needed: the mount holds.
 //! - **Append:** bytes gather in the stage; each full stage is written to the file's next blocks
 //!   in one multi-block write. A file that would outgrow its run fails [`MediaError::Full`].
 //! - **Sync:** writes what is staged, the last block zero-padded (rewritten whole by a later
@@ -40,7 +44,6 @@
 use core::ops::ControlFlow;
 
 pub use embedded_sdmmc;
-use embedded_sdmmc::fat::Bpb;
 use embedded_sdmmc::{
     Block, BlockDevice, BlockIdx, Mode, RawDirectory, RawVolume, ShortFileName, TimeSource,
     VolumeIdx, VolumeManager,
@@ -84,6 +87,22 @@ const FREE_COUNT_UNKNOWN: u32 = 0xFFFF_FFFF;
 /// Where the MBR's first partition entry keeps its first block.
 const PARTITION_FIRST_BLOCK: usize = 446 + 8;
 
+/// The boot sector's fields (Microsoft's FAT specification, "BPB"), by byte offset.
+const BPB_BYTES_PER_BLOCK: usize = 11;
+const BPB_BLOCKS_PER_CLUSTER: usize = 13;
+const BPB_RESERVED_BLOCKS: usize = 14;
+const BPB_FATS: usize = 16;
+const BPB_ROOT_ENTRIES: usize = 17;
+const BPB_TOTAL_BLOCKS_16: usize = 19;
+const BPB_FAT_BLOCKS_16: usize = 22;
+const BPB_TOTAL_BLOCKS_32: usize = 32;
+const BPB_FAT_BLOCKS_32: usize = 36;
+const BPB_ROOT_CLUSTER: usize = 44;
+const BPB_FS_INFO: usize = 48;
+/// The fewest clusters a FAT32 volume has: fewer make it FAT16 (the FAT specification, "FAT
+/// Type Determination").
+const FAT32_MIN_CLUSTERS: u32 = 65_525;
+
 /// The card under the volume: the FAT library's block device, and starting it.
 pub trait Card: BlockDevice {
     /// Starts the card (again), as after an insertion: [`MediaError::NoCard`] when nothing
@@ -116,7 +135,7 @@ impl Default for FatLogConfig {
 
 /// The volume manager: two directories (the root while `/LOGS` opens, then `/LOGS`), one file,
 /// one volume.
-pub type Volumes<C, T> = VolumeManager<C, T, 2, 1, 1>;
+type Volumes<C, T> = VolumeManager<C, T, 2, 1, 1>;
 
 /// The log's files on a FAT32 card: see the [module](self).
 pub struct FatLog<'a, C: Card, T: TimeSource> {
@@ -174,17 +193,21 @@ impl<'a, C: Card, T: TimeSource> FatLog<'a, C, T> {
         }
     }
 
-    /// Starts the card (again) and mounts its volume: the volume manager rebuilt.
-    fn mount(&mut self) -> Result<RawVolume, MediaError> {
+    /// Starts the card (again) and mounts its volume, the volume manager rebuilt: its layout
+    /// checked before the library reads it.
+    fn mount(&mut self) -> Result<(RawVolume, Geometry), MediaError> {
         let (mut card, clock) = self.volumes.take().ok_or(MediaError::Io)?.free();
         let started = card.start();
         let volumes = self
             .volumes
             .insert(VolumeManager::new_with_limits(card, clock, 0));
         started?;
-        volumes
+        let scratch = &mut self.scratch;
+        let volume = volumes.device(|card| read_geometry(card, scratch))?;
+        let raw = volumes
             .open_raw_volume(VolumeIdx(0))
-            .map_err(media_error::<C>)
+            .map_err(media_error::<C>)?;
+        Ok((raw, volume))
     }
 }
 
@@ -193,9 +216,9 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
         // A rebuilt volume manager drops whatever was open.
         self.mounted = None;
         self.file = None;
-        let volume = self.mount()?;
+        let (raw, volume) = self.mount()?;
         let volumes = mounted_volumes(&self.volumes)?;
-        let logs = open_log_dir(volumes, volume)?;
+        let logs = open_log_dir(volumes, raw)?;
         let mut highest = None;
         volumes
             .iterate_dir(logs, |entry| {
@@ -204,23 +227,24 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
             })
             .map_err(media_error::<C>)?;
         let config = self.config;
-        let (stage, scratch) = (&mut *self.stage, &mut self.scratch);
+        let stage = &mut *self.stage;
         // A card with no run long enough reads full before a log starts.
-        let volume = volumes.device(|card| {
-            let volume = read_geometry(card, scratch)?;
-            find_extent(card, &volume, stage, config)?;
-            Ok::<_, MediaError>(volume)
-        })?;
+        volumes.device(|card| find_extent(card, &volume, stage, config))?;
         self.mounted = Some(Mounted { logs, volume });
         Ok(highest)
     }
 
     fn create(&mut self, number: u32) -> Result<(), MediaError> {
-        let Mounted { logs, volume, .. } = self.mounted.take().ok_or(MediaError::Io)?;
+        let Mounted { logs, volume } = self.mounted.ok_or(MediaError::Io)?;
         let name = log_store::file_name(number);
         // ASCII: `file_name` writes only letters, digits, and a dot.
         let name = core::str::from_utf8(&name).map_err(|_| MediaError::Io)?;
         let volumes = mounted_volumes(&self.volumes)?;
+        // A card swapped since the probe, without one since, is not written to.
+        let scratch = &mut self.scratch;
+        if volumes.device(|card| read_geometry(card, scratch))? != volume {
+            return Err(MediaError::Io);
+        }
         let file = volumes
             .open_file_in_dir(logs, name, Mode::ReadWriteCreate)
             .map_err(media_error::<C>)?;
@@ -249,8 +273,6 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
             set_entry(card, scratch, &file, extent.first, 0)?;
             forget_free_count(card, scratch, &volume)
         })?;
-        // Kept for the trim at close.
-        self.mounted = Some(Mounted { logs, volume });
         self.file = Some(file);
         Ok(())
     }
@@ -292,7 +314,8 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
 
     fn close(&mut self) -> Result<(), MediaError> {
         let mut file = self.file.take().ok_or(MediaError::Io)?;
-        let Mounted { volume, .. } = self.mounted.take().ok_or(MediaError::Io)?;
+        // The mount holds for the next create.
+        let Mounted { volume, .. } = self.mounted.ok_or(MediaError::Io)?;
         let volumes = mounted_volumes(&self.volumes)?;
         let (stage, scratch) = (&mut *self.stage, &mut self.scratch);
         volumes.device(|card| {
@@ -365,29 +388,62 @@ struct Geometry {
 }
 
 impl Geometry {
-    /// The layout of the FAT32 volume starting at `volume_start`, whose boot sector reads
-    /// `boot`: [`MediaError::Io`] for anything but FAT32 on 512-byte blocks that fits the card's
-    /// 32-bit block numbers.
-    fn parse(volume_start: u32, boot: &[u8; BLOCK_BYTES]) -> Result<Self, MediaError> {
-        let bpb = Bpb::create_from_bytes(boot).map_err(|_| MediaError::Io)?;
-        // FAT16 has no FSInfo.
-        let fs_info = bpb.fs_info_block().ok_or(MediaError::Io)?.0;
-        if usize::from(bpb.bytes_per_block()) != BLOCK_BYTES {
+    /// The layout of the FAT32 volume starting at `volume_start` on a card of `card_blocks`,
+    /// whose boot sector reads `boot` (Microsoft's FAT specification, "BPB"): [`MediaError::Io`]
+    /// for anything but FAT32 on 512-byte blocks lying inside the card, so a corrupt boot sector
+    /// never reaches the FAT library (which divides by its blocks per cluster) or a write.
+    fn parse(
+        volume_start: u32,
+        card_blocks: u32,
+        boot: &[u8; BLOCK_BYTES],
+    ) -> Result<Self, MediaError> {
+        let field16 = |at: usize| u32::from(u16::from_le_bytes([boot[at], boot[at + 1]]));
+        let blocks_per_cluster = u32::from(boot[BPB_BLOCKS_PER_CLUSTER]);
+        let reserved = field16(BPB_RESERVED_BLOCKS);
+        let fats = u32::from(boot[BPB_FATS]);
+        let fs_info = field16(BPB_FS_INFO);
+        // FAT32 leaves FAT16's fixed root directory, block count, and FAT size zero.
+        let fat32_fields = field16(BPB_ROOT_ENTRIES) == 0
+            && field16(BPB_TOTAL_BLOCKS_16) == 0
+            && field16(BPB_FAT_BLOCKS_16) == 0;
+        let valid = field16(BPB_BYTES_PER_BLOCK) == BLOCK_BYTES as u32
+            && blocks_per_cluster.is_power_of_two()
+            && fat32_fields
+            && fats != 0
+            && (1..reserved).contains(&fs_info);
+        if !valid {
             return Err(MediaError::Io);
         }
-        // Every block the volume holds, and so every one computed below, fits a u32.
-        volume_start
-            .checked_add(bpb.total_blocks())
+        let fat_blocks = le32(boot, BPB_FAT_BLOCKS_32);
+        let end = volume_start
+            .checked_add(le32(boot, BPB_TOTAL_BLOCKS_32))
+            .filter(|&end| end <= card_blocks)
             .ok_or(MediaError::Io)?;
-        let fat_start = volume_start + u32::from(bpb.reserved_block_count());
-        let fats = u32::from(bpb.num_fats());
+        let fat_start = volume_start.checked_add(reserved).ok_or(MediaError::Io)?;
+        let data_start = fats
+            .checked_mul(fat_blocks)
+            .and_then(|blocks| blocks.checked_add(fat_start))
+            .ok_or(MediaError::Io)?;
+        let data_blocks = end.checked_sub(data_start).ok_or(MediaError::Io)?;
+        let clusters = data_blocks / blocks_per_cluster;
+        let cluster_end = clusters + FIRST_CLUSTER;
+        // FAT32 by its cluster count, as the library counts; a FAT with an entry for each
+        // cluster; the root directory in one.
+        let fat_entries = u64::from(fat_blocks) * u64::from(ENTRIES_PER_BLOCK);
+        let root = le32(boot, BPB_ROOT_CLUSTER);
+        if clusters < FAT32_MIN_CLUSTERS
+            || fat_entries < u64::from(cluster_end)
+            || !(FIRST_CLUSTER..cluster_end).contains(&root)
+        {
+            return Err(MediaError::Io);
+        }
         Ok(Self {
             fat_start,
-            fat_blocks: bpb.fat_size(),
+            fat_blocks,
             fats,
-            data_start: fat_start + fats * bpb.fat_size(),
-            blocks_per_cluster: u32::from(bpb.blocks_per_cluster()),
-            clusters: bpb.total_clusters(),
+            data_start,
+            blocks_per_cluster,
+            clusters,
             fs_info: volume_start + fs_info,
         })
     }
@@ -401,28 +457,29 @@ impl Geometry {
     }
 }
 
-/// Reads the volume's layout: the first partition's start from block 0's MBR (the library has
-/// already checked it), then its boot sector.
+/// Reads the volume's layout: the first partition's start from block 0's MBR (the library
+/// checks the MBR itself), then its boot sector.
 fn read_geometry<C: Card>(card: &C, scratch: &mut Block) -> Result<Geometry, MediaError> {
+    let card_blocks = card.num_blocks().map_err(|error| C::media_error(&error))?.0;
     read(card, core::slice::from_mut(scratch), 0)?;
     let start = le32(&scratch.contents, PARTITION_FIRST_BLOCK);
     read(card, core::slice::from_mut(scratch), start)?;
-    Geometry::parse(start, &scratch.contents)
+    Geometry::parse(start, card_blocks, &scratch.contents)
 }
 
 /// A run of contiguous clusters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Run {
+struct Run {
     /// Its first cluster.
-    pub first: u32,
+    first: u32,
     /// How many.
-    pub clusters: u32,
+    clusters: u32,
 }
 
 /// Finds a run of free clusters, fed the clusters in order: the first `want` long, or the
 /// longest.
 #[derive(Clone, Copy, Debug)]
-pub struct RunFinder {
+struct RunFinder {
     want: u32,
     current: Option<Run>,
     longest: Option<Run>,
@@ -430,7 +487,7 @@ pub struct RunFinder {
 
 impl RunFinder {
     /// Looking for `want` free clusters in a row.
-    pub fn new(want: u32) -> Self {
+    fn new(want: u32) -> Self {
         Self {
             want,
             current: None,
@@ -439,7 +496,7 @@ impl RunFinder {
     }
 
     /// Takes the next cluster, `free` or not; true once a run `want` long is found.
-    pub fn push(&mut self, cluster: u32, free: bool) -> bool {
+    fn push(&mut self, cluster: u32, free: bool) -> bool {
         if !free {
             self.current = None;
             return false;
@@ -459,7 +516,7 @@ impl RunFinder {
     }
 
     /// The first run `want` long, else the longest found; `None` when no cluster was free.
-    pub fn found(&self) -> Option<Run> {
+    fn found(&self) -> Option<Run> {
         self.longest
     }
 }
@@ -529,7 +586,7 @@ fn write_chain<C: Card>(
 /// Sets the entries in `fat` (FAT blocks whose first entry is cluster `first_entry`) of `run`'s
 /// clusters: the first `chain` linked in order, the last of them ending the chain, the rest
 /// free. Entries outside the run, and every entry's reserved top four bits, stay.
-pub fn set_chain(fat: &mut [Block], first_entry: u32, run: Run, chain: u32) {
+fn set_chain(fat: &mut [Block], first_entry: u32, run: Run, chain: u32) {
     let bytes = fat
         .iter_mut()
         .flat_map(|block| block.contents.as_chunks_mut::<4>().0);
