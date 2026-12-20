@@ -42,12 +42,13 @@ retires the old writer, dropping what was queued for the lost port: a call on a 
 stay in the kernel for minutes (on macOS, the close of a rebooted USB-CDC port outlasted 3 min,
 [measured](../findings/macos-usb-cdc-close-after-reboot.md)), and a writer that took the new
 port only between frames never reached it. Dropping a half waits at most 1 s for its thread,
-then leaves it running, so a stuck call can't hold up a program's exit on SIGTERM. Rejected:
-non-blocking writes with a per-frame deadline, which bound a write and skip xnu `ttylclose`'s
-output drain but not IOSerialFamily's waits in `IOSerialBSDClient::close`, and need platform
-code, an `unsafe` flag change, and handling for partial frames; a bounded drop alone, which
-exits but leaves the uplink dead after the reboot; closing lost ports on a detached thread,
-which the writer per port already does.
+then leaves it running, so a stuck call can't hold up a program's exit on SIGTERM. Each stall
+leaves one retired thread and its descriptor until the program exits. Rejected: non-blocking
+writes with a per-frame deadline, which bound a write and skip xnu `ttylclose`'s output drain
+but not IOSerialFamily's waits in `IOSerialBSDClient::close` (which of the two holds the close
+wasn't determined), and need platform code, an `unsafe` flag change, and handling for partial
+frames; a bounded drop alone, which exits but leaves the uplink dead after the reboot; closing
+lost ports on a detached thread, which the writer per port already does.
 
 On the flight controller, reading the link is separate from commanding: `UplinkRouter` drains
 `LinkRx` between ticks and routes each uplink to a bounded queue (params to the `ParamServer`,
