@@ -46,6 +46,17 @@ fn started(sets: &[(&str, f32)], now: Instant) -> ParamCalls {
     calls
 }
 
+/// A service with `sets` started at `now` and every write sent.
+fn written(sets: &[(&str, f32)], now: Instant) -> ParamCalls {
+    let mut calls = started(sets, now);
+    let mut out = Outbox::default();
+    for (i, _) in (0u32..).zip(sets) {
+        calls.poll(now + SEND_INTERVAL * i, &mut out);
+    }
+    check!(out.to_fc.len() == sets.len());
+    calls
+}
+
 /// The flight controller reports `name` at `value`.
 fn report(calls: &mut ParamCalls, name: &str, value: f32, out: &mut Outbox) {
     calls.on_param(&param(name, value, 0, 9), out);
@@ -156,7 +167,7 @@ fn json_text(value: &impl Serialize) -> String {
 #[test]
 fn answers_once_every_param_is_echoed_as_sent() {
     let now = Instant::now();
-    let mut calls = started(&[("A", 1.0), ("B", 2.0)], now);
+    let mut calls = written(&[("A", 1.0), ("B", 2.0)], now);
     let mut out = Outbox::default();
 
     report(&mut calls, "A", 1.0, &mut out);
@@ -177,7 +188,7 @@ fn answers_once_every_param_is_echoed_as_sent() {
 #[test]
 fn another_value_first_isnt_a_rejection() {
     let now = Instant::now();
-    let mut calls = started(&[("A", 1.0)], now);
+    let mut calls = written(&[("A", 1.0)], now);
     let mut out = Outbox::default();
 
     report(&mut calls, "A", 0.5, &mut out);
@@ -185,6 +196,39 @@ fn another_value_first_isnt_a_rejection() {
     check!(out.params.is_empty());
     report(&mut calls, "A", 1.0, &mut out);
     check!(out.params == [Ok(ParamReply::Set(outcomes(&[("A", 1.0, 1.0)])))]);
+}
+
+/// A listing or a ground station's write may report the very value a call is about to send: the
+/// write still goes out, and only a report after it counts.
+#[test]
+fn a_match_ahead_of_its_write_isnt_an_acceptance() {
+    let now = Instant::now();
+    let set = |name: &str, value| {
+        let name = name.try_into().expect("fits");
+        Uplink::Param(ParamRequest::Set { name, value })
+    };
+
+    // One param, reported before its write.
+    let mut calls = started(&[("A", 1.0)], now);
+    let mut out = Outbox::default();
+    report(&mut calls, "A", 1.0, &mut out);
+    check!(out.params.is_empty());
+    calls.poll(now, &mut out);
+    check!(out.to_fc == [set("A", 1.0)]);
+
+    // Two, the second reported between their writes.
+    let mut calls = started(&[("A", 1.0), ("B", 2.0)], now);
+    let mut out = Outbox::default();
+    calls.poll(now, &mut out);
+    report(&mut calls, "B", 2.0, &mut out);
+    report(&mut calls, "A", 1.0, &mut out);
+    check!(out.params.is_empty(), "B isn't written yet");
+    calls.poll(now + SEND_INTERVAL, &mut out);
+    check!(out.to_fc == [set("A", 1.0), set("B", 2.0)]);
+    check!(out.params.is_empty(), "B's echo is still to come");
+    report(&mut calls, "B", 2.0, &mut out);
+    let expected = outcomes(&[("A", 1.0, 1.0), ("B", 2.0, 2.0)]);
+    check!(out.params == [Ok(ParamReply::Set(expected))]);
 }
 
 #[test]
@@ -198,7 +242,7 @@ fn at_the_timeout_other_values_are_rejections_and_silence_fails_the_call() {
     ];
     for (case, reports, answered) in cases {
         let now = Instant::now();
-        let mut calls = started(&[("A", 1.0), ("B", 2.0)], now);
+        let mut calls = written(&[("A", 1.0), ("B", 2.0)], now);
         let mut out = Outbox::default();
         for &(name, value) in reports {
             report(&mut calls, name, value, &mut out);
@@ -334,6 +378,9 @@ fn a_flight_controller_back_mid_call_leaves_the_rest_unknown() {
             .request_params(ParamCall::Set(sets), called)
             .is_none()
     );
+    for i in 0..3 {
+        bridge.poll(called + SEND_INTERVAL * i, &mut out);
+    }
     for (name, value) in [("A", 2.0), ("B", 0.5)] {
         bridge.on_downlink(&Downlink::Param(param(name, value, 0, 3)), called, &mut out);
     }
