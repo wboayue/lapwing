@@ -287,6 +287,10 @@ A behavior only a simulator flight or the board has shown isn't verified.
 - Name tests after the behavior they protect (`maintains_pitch_hold`), not the function.
 - Table-driven tests are the default for control math, one row per scenario. Use `assert2`
   (`assert!`/`check!`) and `approx::assert_relative_eq!` for floats.
+- A failing `assert2` check diffs both sides' `Debug` output line by line: on two log files of
+  200 KB–1 MB, a mutant's failing tests took 4–9 GB each, several at once (#916). Compare large
+  buffers through a wrapper whose `Debug` prints the length and a checksum, and cap a test
+  double's growth (writes, loop passes) so a mutant fails fast instead of running away.
 - Doubles: core `testing` feature (`NullVehicle`, `ConstantCommander`, `RecordingTelemetry`,
   `conformance`), recovered with `FlightLoop::into_parts()`; no per-crate `Mock*` pipeline types.
   The FC side of the link is `FcLink`, in tests and examples alike. A MAVLink connection is
