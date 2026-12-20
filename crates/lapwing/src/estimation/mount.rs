@@ -1,6 +1,6 @@
 //! How a sensor is mounted on the board: which of its axes points forward, right, and down.
 
-use lapwing::Vec3;
+use crate::Vec3;
 
 #[cfg(test)]
 mod tests;
@@ -54,7 +54,7 @@ impl SignedAxis {
 }
 
 /// A sensor's mounting as the sensor axis that points along each body axis: forward, right,
-/// and down (FRD, the [`SensorFrame`](lapwing::estimation::SensorFrame) frame).
+/// and down (FRD, the [`SensorFrame`](super::SensorFrame) frame).
 ///
 /// Covers any mounting square to the board (multiples of 90° about each axis), which is how
 /// boards place their sensors. It's a rotation, so a mirror image is refused: a sensor's axes
@@ -62,7 +62,7 @@ impl SignedAxis {
 ///
 /// ```
 /// use lapwing::Vec3;
-/// use lapwing_drivers::{AxisMap, SignedAxis};
+/// use lapwing::estimation::mount::{AxisMap, SignedAxis};
 ///
 /// // A sensor with +X right, +Y forward, +Z up.
 /// const MOUNT: AxisMap = AxisMap::new(SignedAxis::PosY, SignedAxis::PosX, SignedAxis::NegZ);

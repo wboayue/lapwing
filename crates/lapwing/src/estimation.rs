@@ -24,6 +24,7 @@ pub mod complementary;
 mod fused;
 #[cfg(feature = "fusion-nav")]
 pub mod fusion_nav;
+pub mod mount;
 mod sensor_stats;
 mod sensors;
 pub mod synthetic;

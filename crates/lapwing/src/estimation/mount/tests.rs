@@ -1,10 +1,9 @@
-extern crate std;
-
 use std::panic::catch_unwind;
 use std::vec::Vec;
 
 use assert2::check;
-use lapwing::Vec3;
+
+use crate::Vec3;
 
 use super::*;
 
