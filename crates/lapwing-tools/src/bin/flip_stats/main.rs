@@ -18,7 +18,7 @@
 //!   after the hold, in m (a NaN altitude cell is skipped).
 //! - **Level:** the time from the hold to the last row in that window tilted past 10°, in s: 0
 //!   when the hold row is already within 10°, none ("—") when the window's last row is still
-//!   past it (a crash, or the recording ended).
+//!   past it (a crash, or the recording ended). A row with a NaN attitude counts as tilted.
 //! - **Peak roll and pitch rate:** the largest |`roll_rate`| and |`pitch_rate`| in the 3 s
 //!   from the hold, in deg/s: how hard the hold fights the flip's momentum.
 //! - **Slowest second:** the fewest rows in any 1 s span that starts on a row from the stream's
@@ -289,9 +289,13 @@ fn lowest_altitude_m(rows: &[&Sample]) -> f32 {
 }
 
 /// From the hold at `hold_s` to the last of `rows` tilted past [`LEVEL_TILT_DEG`], in s: 0 when
-/// none after the hold is, `None` when the last row still is.
+/// none after the hold is, `None` when the last row still is. A row with no attitude (NaN)
+/// counts as tilted: it doesn't show level.
 fn level_s(rows: &[&Sample], hold_s: f32) -> Option<f32> {
-    let tilted = |s: &Sample| s.tilt_deg() > LEVEL_TILT_DEG;
+    let tilted = |s: &Sample| {
+        let tilt_deg = s.tilt_deg();
+        tilt_deg.is_nan() || tilt_deg > LEVEL_TILT_DEG
+    };
     if rows.last().is_none_or(|last| tilted(last)) {
         return None;
     }

@@ -395,3 +395,29 @@ fn height_lost_counts_from_the_stream_start() {
         epsilon = 1e-4
     );
 }
+
+/// A NaN attitude isn't level: rows without one count as tilted, so they push level later or,
+/// to the end, leave none.
+#[test]
+fn nan_attitude_is_not_level() {
+    let nan_from = |from_s: f32, to_s: f32| {
+        recording(20.0, move |time_s| {
+            let tick = flip(time_s);
+            Some(if (from_s..to_s).contains(&time_s) {
+                Tick {
+                    roll_rad: f32::NAN,
+                    ..tick
+                }
+            } else {
+                tick
+            })
+        })
+    };
+    let never = stats(&nan_from(HOLD_S, 21.0));
+    check!(never.level_s.is_none());
+    check!(never.tilt_at_hold_deg.is_nan());
+    // NaN from 1 s after the hold for 0.5 s: level once it ends, 1.5 s after the hold less a
+    // tick.
+    let late = stats(&nan_from(HOLD_S + 1.0, HOLD_S + 1.5));
+    assert_relative_eq!(late.level_s.expect("level"), 1.5 - TICK_S, epsilon = 1e-6);
+}
