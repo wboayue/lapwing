@@ -379,8 +379,9 @@ file takes the level of its row; a new file takes its module's.
   same way (**Coding style**).
 - Squash-merge a single-change PR (`<PR title> (#id)`). Rebase-merge a PR with follow-up commits
   (fixes found during implementation or review) to keep that history: each commit a
-  self-contained step that builds and passes, subject referencing the issue. Merge commits only
-  for long-lived branches.
+  self-contained step that builds and passes, subject referencing the issue. Squash it instead
+  when a commit doesn't build alone on `main` or carries a design reworked in review (#902).
+  Merge commits only for long-lived branches.
 - The PR that completes an issue says `Closes #n`; GitHub closes on that phrase anywhere in the
   body, so don't use it for issues the PR doesn't finish.
 - Problems found during implementation or review get follow-up commits in the same PR, not new
@@ -397,7 +398,9 @@ file takes the level of its row; a new file takes its module's.
   (`gh workflow run <workflow> --ref <branch>`) and links the run in the PR: otherwise its first
   run is the merge.
 - Pass PR bodies to `gh pr create`/`edit` with `--body-file` (inline heredocs in `$(…)` break on
-  apostrophes).
+  apostrophes). Fetch a body to edit from the repo dir and check the file isn't empty
+  (`[ -s <file> ]`) first: `gh pr view` failing outside the repo left one empty, and the edit
+  blanked the PR (#902).
 - **Docs follow the code in the same PR.** Each fact has one home; others link to it:
   - crate `README.md`: that crate's purpose, usage, and features;
   - root `README.md`: overview, **Status**, crate index, boards, simulators, quick start;
@@ -481,7 +484,10 @@ and releases**), not worked around.
    `CARGO_TARGET_DIR`), not a `git stash` round-trip.
 7. Before planning a fix to flight behavior, measure the candidates (settings and designs) on
    the sim with a throwaway `#[ignore]` sweep test in a scratch worktree, and put the table in
-   the plan. Rejected designs go in the PR with their numbers.
+   the plan. Rejected designs go in the PR with their numbers. A behavior only the sim shows,
+   in a regime it isn't fitted to (inverted, tumbling), first gets `main` flown on RealFlight:
+   #892's 25 m fall came from the sim, and a built, verified fix was reworked once RealFlight
+   showed 5–12 m.
 8. Tune a new airframe's loops on a sim model sized from it (X-Plane's `.acf`, RealFlight's
    `.RFX`, or its measurements, plus probe flights), then confirm in RealFlight or X-Plane: trial
    there confounds coupled loops and ends in crashes (the Alia's hover from a model, #351; its

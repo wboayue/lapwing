@@ -17,6 +17,13 @@
 - `--end land` starts the landing inside the follower's 0.8 m altitude acceptance, so a dip
   below the last waypoint shows only with `--end hold` (#403).
 
+## Sim against flight
+
+Compare a sim number with a flight's at the same case: rate, stream length, and the tilt where
+the hold took over, named beside each number. A gap between different cases isn't a sim gap:
+#892's "25–30 m on the sim, 6 m on RealFlight" set the sim's worst case against flights at
+other rates and handover tilts; at the flights' own cases the sim roughly agreed.
+
 ## Tick rate
 
 - Screen each run from its summary, `run-N.summary.json` beside the CSV:
