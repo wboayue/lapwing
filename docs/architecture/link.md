@@ -25,7 +25,7 @@ translates to MAVLink in `std` code.
 |---|---|
 | Tests | `loopback::Loopback` (`testing` feature) |
 | SITL flight controller and bridge on one host | `udp::UdpLink` (`std` feature) |
-| Board (ARK FPV, USB) | `stream::QueueRx`/`QueueTx` over the board's USB-CDC port ([`firmware/ark-fpv`](../../firmware/ark-fpv/README.md); bench check pending, [#155](https://github.com/wboayue/lapwing/issues/155)) |
+| Board (ARK FPV, USB) | `stream::QueueRx`/`QueueTx` over the board's USB-CDC port ([`firmware/ark-fpv`](../../firmware/ark-fpv/README.md)) |
 | Bridge to a board | `serial::SerialLink` (`serial` feature), the board's USB port or a UART |
 
 A byte stream (USB-CDC, a UART, a serial port) carries frames back to back, so its receiver
