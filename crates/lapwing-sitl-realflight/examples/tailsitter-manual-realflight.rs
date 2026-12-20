@@ -146,6 +146,7 @@ fn fly(commander: impl Commander, args: &Args) {
         mixer,
         (link, (recorder, ModeLog::default())),
     );
+    poller.snapshot_defaults(&flight_loop);
 
     // What flew, beside the recording (`<stem>.meta.json`).
     RunMeta::new(

@@ -41,7 +41,7 @@ mod vehicle;
 
 pub use args::{BridgeArgs, StartError};
 pub use bridge::BridgeConfig;
-pub use metadata::{ComponentMetadata, UnreachableUrl, UriTooLong};
+pub use metadata::{UnreachableUrl, UriTooLong};
 pub use missions::{
     MissionBusy, MissionList, MissionProgress, MissionRefused, MissionState, Missions,
 };

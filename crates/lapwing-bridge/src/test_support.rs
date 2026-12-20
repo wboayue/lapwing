@@ -22,8 +22,23 @@ pub(crate) fn param(name: &str, value: f32, index: u16, count: u16) -> ParamValu
     ParamValue {
         name: name.try_into().unwrap(),
         value,
+        default: None,
         index,
         count,
+    }
+}
+
+/// A flight-controller param with its airframe `default`.
+pub(crate) fn param_with_default(
+    name: &str,
+    value: f32,
+    default: f32,
+    index: u16,
+    count: u16,
+) -> ParamValue {
+    ParamValue {
+        default: Some(default),
+        ..param(name, value, index, count)
     }
 }
 

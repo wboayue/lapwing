@@ -8,7 +8,7 @@ fn server() -> String {
     let addr = listener.local_addr().expect("bound").to_string();
     serve(
         listener,
-        vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())],
+        ServedFiles::new(vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())]),
         None,
         None,
     )
@@ -84,7 +84,7 @@ fn diagnostics_server(
     });
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    serve(listener, Vec::new(), Some(client), None).expect("spawns");
+    serve(listener, ServedFiles::default(), Some(client), None).expect("spawns");
     addr
 }
 
@@ -261,7 +261,7 @@ impl Routes for Echo {
 fn hosts_routes_answer_first_with_the_query_apart() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    let files = vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())];
+    let files = ServedFiles::new(vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())]);
     serve(listener, files, None, Some(Box::new(Echo))).expect("spawns");
     // (case, request, expected status line, expected body)
     let cases = [
@@ -301,7 +301,7 @@ fn hosts_routes_answer_first_with_the_query_apart() {
 fn hands_host_routes_the_body_its_content_length_says() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    serve(listener, Vec::new(), None, Some(Box::new(Echo))).expect("spawns");
+    serve(listener, ServedFiles::default(), None, Some(Box::new(Echo))).expect("spawns");
     let long = "x".repeat(20_000);
     let past_cap = MAX_REQUEST_BODY + 1;
     // (case, request, expected status line, expected body)
@@ -377,7 +377,7 @@ fn exchange_half_closed(addr: &str, request: &str) -> String {
 fn refuses_web_pages_chunked_bodies_and_short_ones() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    serve(listener, Vec::new(), None, Some(Box::new(Echo))).expect("spawns");
+    serve(listener, ServedFiles::default(), None, Some(Box::new(Echo))).expect("spawns");
     // (case, request, expected status line, expected body)
     let cases = [
         (
@@ -422,7 +422,7 @@ fn refuses_web_pages_chunked_bodies_and_short_ones() {
 fn a_refused_body_still_arriving_gets_the_refusal_not_a_reset() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();
-    serve(listener, Vec::new(), None, Some(Box::new(Echo))).expect("spawns");
+    serve(listener, ServedFiles::default(), None, Some(Box::new(Echo))).expect("spawns");
     let body = "z".repeat(300 * 1024);
     // (case, head, expected status line)
     let cases = [
@@ -462,4 +462,35 @@ fn a_refused_body_still_arriving_gets_the_refusal_not_a_reset() {
         check!(read.is_ok(), "{case}: the reply, not a reset: {read:?}");
         check!(response.starts_with(status), "{case}: {response}");
     }
+}
+
+#[test]
+fn serves_the_latest_files_and_the_set_before_them() {
+    let set = |n: u8| vec![(format!("/{n}/a.json"), vec![n])];
+    let served = ServedFiles::new(set(1));
+    served.publish(set(2));
+    served.publish(set(3));
+
+    // (path, body; None: not served)
+    let cases = [
+        ("/3/a.json", Some(vec![3])), // latest
+        ("/2/a.json", Some(vec![2])), // the set before, for a URI read just before
+        ("/1/a.json", None),          // older: gone
+    ];
+    for (path, body) in cases {
+        check!(served.get(path) == body, "{path}");
+    }
+}
+
+#[test]
+fn a_published_file_is_served_over_http() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    let served = ServedFiles::new(vec![("/1/a.json".into(), br#"{"a":1}"#.to_vec())]);
+    serve(listener, served.clone(), None, None).expect("spawns");
+
+    served.publish(vec![("/2/a.json".into(), br#"{"a":2}"#.to_vec())]);
+    let response = exchange(&addr, "GET /2/a.json HTTP/1.1\r\n\r\n");
+    check!(response.starts_with("HTTP/1.1 200 OK"));
+    check!(response.ends_with(r#"{"a":2}"#));
 }

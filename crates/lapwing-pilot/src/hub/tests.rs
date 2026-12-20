@@ -56,6 +56,7 @@ fn param() -> Downlink {
     Downlink::Param(ParamValue {
         name: "A".try_into().expect("short name"),
         value: 1.0,
+        default: None,
         index: 0,
         count: 1,
     })

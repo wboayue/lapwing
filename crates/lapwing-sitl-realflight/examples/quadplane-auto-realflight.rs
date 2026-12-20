@@ -167,6 +167,7 @@ fn main() {
         mixer,
         (telemetry, (recorder, ModeLog::default())),
     );
+    poller.snapshot_defaults(&flight_loop);
 
     let defaults = ParamSnapshot::of(&flight_loop);
     for (name, value) in &args.params {

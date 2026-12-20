@@ -100,6 +100,7 @@ fn names_each_downlink_kind() {
     let param = ParamValue {
         name: ParamName::try_from("ATC_RAT_RLL_P").expect("fits"),
         value: 0.1,
+        default: None,
         index: 0,
         count: 1,
     };

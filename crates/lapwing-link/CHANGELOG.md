@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   number and bytes, frames dropped, write errors, the ring's high-water mark and capacity, and
   the longest write.
 
+- `ParamServer::snapshot_defaults` and `FcPoller::snapshot_defaults` (#229): copy the params'
+  values when the flight loop is built from its airframe, before saved params load over it;
+  every `ParamValue` then carries them as its `default`. `params::MAX_DEFAULTS` (256) params
+  keep one.
+
 ### Changed
 
 - **Breaking:** `PROTOCOL_VERSION` 23: `Uplink::Sensors` and `Downlink::Actuators` are new
@@ -58,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replies are new variants. Both ends must be rebuilt.
 - **Breaking:** `PROTOCOL_VERSION` 26 (#408): the flight log's diagnostics request and reply
   are new variants. Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 27 (#229): `ParamValue` carries `default: Option<f32>`, the
+  airframe's value, `None` from a flight controller that took no snapshot. Both ends must be
+  rebuilt.
 
 ### Fixed
 

@@ -200,6 +200,9 @@ fn fly(commander: impl Commander, args: &Args) {
         mixer,
         (link, recorder),
     );
+    // The airframe's values, before anything changes them: the defaults the link reports, which
+    // a ground station's "reset to default" restores.
+    poller.snapshot_defaults(&flight_loop);
 
     // What flew, beside the recording (`<stem>.meta.json`).
     RunMeta::new(

@@ -130,6 +130,20 @@ controller saving on its own after each write, a timer and wear policy in firmwa
 companion can hold; and a save per write, as ArduPilot's `GCS_MAVLINK::handle_param_set` does
 into its log-structured store, where each of ours erases a sector.
 
+The params' [defaults](config.md#params) ride in every `ParamValue`, so the bridge's QGC
+metadata carries them once a listing completes, rebuilt (new content, new CRC-versioned paths)
+whenever a listing brings other defaults, as a restarted SITL example with another airframe
+does. QGC asks for the metadata once per connection, before listing params
+(`InitialConnectStateMachine`), so while the flight controller's first listing runs the bridge
+leaves that request unanswered, up to 1 s, and QGC's resend (`MavCommandQueue`, every 1.2 s) is
+answered with the defaults. QGC's "Reset all to firmware's defaults" (`MAV_CMD_PREFLIGHT_STORAGE`
+param1 2, `ParameterManager::resetAllParametersToDefaults`) is the bridge's too: it sets each
+param off its default back to it, refused while armed, and saves them as it does any write. The
+flight controller needs nothing new: the sets are ordinary writes. Rejected: answering at once
+without defaults (that QGC session never gets them); holding the heartbeat until the listing
+completes (the vehicle appears late); and a reset on the flight controller (an erase plus a live
+revert in firmware, for what writes and a save already do).
+
 Home is the flight controller's too: `LinkPublisher` keeps it from each arming (core
 `HomeTracker`) and sends it in every `Downlink::Heartbeat`, so a bridge restarted in flight
 reports the same takeoff point instead of wherever the vehicle was when it came back. PX4 and
@@ -272,7 +286,7 @@ reports go.
   no store (SITL, the ARK FPV's `hil` build) answers no status and `Unsupported`. Rejected:
   replying when the save ends, which outlasts the reply timeout and holds the one request in
   flight for 2 s; MAVLink's `MAV_CMD_PREFLIGHT_STORAGE`, which QGC sends only to reset params
-  to defaults, never to save.
+  to defaults, never to save (the bridge answers that reset with writes, [above](#the-bridge)).
 * **A SITL host fills the report from its runner.** `lapwing_sitl::diagnostics` gives the
   flight loop one task row from `RunStats`: the average rate since priming (at 250 Hz, one
   tick in or out of the runner's 0.5 s rate window moves its rate 0.8%, most of a 1% check),

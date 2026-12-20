@@ -353,7 +353,7 @@ where
         .expect("failed to open link socket")
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
-    let (poller, link) = fc_link.wire(link_rx, link_tx);
+    let (mut poller, link) = fc_link.wire(link_rx, link_tx);
     // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
     let sim_time = pipeline.vehicle.sim_time();
     let columns = SimTimeColumns::new(pipeline.columns, move || sim_time.seconds());
@@ -368,6 +368,7 @@ where
         pipeline.mixer,
         (link, (recorder, ModeLog::default())),
     );
+    poller.snapshot_defaults(&flight_loop);
     // Autotune runs here: lend its probes their buffer.
     flight_loop.lend_probe_buffer(Box::leak(Box::default()));
     let defaults = ParamSnapshot::of(&flight_loop);

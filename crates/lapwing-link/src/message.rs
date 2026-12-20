@@ -61,6 +61,12 @@ pub struct ParamValue {
     pub name: ParamName,
     /// Value, in the parameter's own units.
     pub value: f32,
+    /// The airframe's value, in the same units: what the parameter held when the flight loop
+    /// was built, before any saved params loaded over it
+    /// ([`ParamServer::snapshot_defaults`](crate::params::ParamServer::snapshot_defaults)).
+    /// `None` when the flight controller took no snapshot. A ground station offers it as the
+    /// value "reset to default" restores.
+    pub default: Option<f32>,
     /// Index of this parameter, `0..count`, stable across the flight controller's lifetime.
     pub index: u16,
     /// Number of parameters.

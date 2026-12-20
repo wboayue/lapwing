@@ -346,3 +346,28 @@ fn a_pump_can_move_to_another_thread() {
     fn send<T: Send>() {}
     send::<Pump>();
 }
+
+#[test]
+fn serves_the_metadata_a_listing_rebuilt() {
+    use crate::http::ServedFiles;
+    use crate::metadata::{MetadataFiles, MetadataService, copter_params};
+    use crate::test_support::param_with_default;
+
+    let gcs = MockConnection::default();
+    let metadata =
+        MetadataService::new("http://127.0.0.1:14580", Duration::from_secs(1)).expect("short URI");
+    let served = ServedFiles::new(metadata.files().served());
+    let mut pump = pump(&gcs).with_metadata(metadata, served.clone());
+
+    pump.on_downlink(&heartbeat(false), Instant::now());
+    let gain = param_with_default("STAB_RATE_RLL_P", 0.3, 0.15, 0, 1);
+    pump.on_downlink(&Downlink::Param(gain), Instant::now());
+    step(&mut pump);
+
+    let defaults = [("STAB_RATE_RLL_P".to_owned(), 0.15)].into_iter().collect();
+    let rebuilt = MetadataFiles::build("http://127.0.0.1:14580", copter_params(), &defaults)
+        .expect("short URI");
+    for (path, body) in rebuilt.served() {
+        check!(served.get(&path) == Some(body), "{path}");
+    }
+}

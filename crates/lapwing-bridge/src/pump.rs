@@ -13,6 +13,8 @@ use mavlink::{MavConnection, MavHeader};
 
 use crate::bridge::{Bridge, BridgeConfig};
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsCall};
+use crate::http::ServedFiles;
+use crate::metadata::MetadataService;
 use crate::outbox::Outbox;
 
 #[cfg(test)]
@@ -76,6 +78,8 @@ pub struct Pump {
     out: Outbox,
     gcs_errors: ErrorReport,
     diagnostics: Option<DiagnosticsPort>,
+    /// Where the param metadata is served from, when the bridge serves it.
+    metadata: Option<ServedFiles>,
 }
 
 /// The pump's end of the HTTP server's diagnostics channel.
@@ -96,6 +100,7 @@ impl Pump {
             out: Outbox::default(),
             gcs_errors: ErrorReport::default(),
             diagnostics: None,
+            metadata: None,
         }
     }
 
@@ -109,6 +114,14 @@ impl Pump {
             }),
             ..self
         }
+    }
+
+    /// The same pump, pointing QGC to `metadata`'s param metadata, which `served` serves (the
+    /// HTTP server's files): each time a listing brings other defaults, the new files go there.
+    pub(crate) fn with_metadata(mut self, metadata: MetadataService, served: ServedFiles) -> Self {
+        self.bridge.set_metadata(metadata);
+        self.metadata = Some(served);
+        self
     }
 
     /// The same pump, keeping the mission plan a ground station uploads in `plan` instead of the
@@ -191,6 +204,11 @@ impl Pump {
             if let Some(waiting) = waiting {
                 // The asker may have given up: nothing to do if it has.
                 let _ = waiting.try_send(answer);
+            }
+        }
+        for files in self.out.metadata.drain(..) {
+            if let Some(served) = &self.metadata {
+                served.publish(files.served());
             }
         }
         for msg in self.out.to_gcs.drain(..) {

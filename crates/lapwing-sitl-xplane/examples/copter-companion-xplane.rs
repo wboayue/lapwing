@@ -94,6 +94,7 @@ fn main() {
     .expect("valid failsafe config");
 
     let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, link);
+    poller.snapshot_defaults(&flight_loop);
 
     // Ctrl-C stops the loop cleanly (XPlaneVehicle hands control back on drop).
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");

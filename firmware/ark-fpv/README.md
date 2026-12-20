@@ -68,6 +68,9 @@ location for the crash record, about 33 KB of the flash; the param store adds 10
 (279,880 B to 290,484 B in CI's build; a local build differs by a few hundred bytes with its
 checkout's path, which the panic locations hold) and 13,360 B of RAM (its buffers and the
 defaults' snapshot).
+The params' defaults the link reports (`FcPoller::snapshot_defaults`, the link's own copy of
+the airframe's values) add 1,576 B of flash and 1,156 B of RAM (292,584 B to 294,160 B, text +
+data, in a local build).
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
@@ -114,7 +117,8 @@ README](../../crates/lapwing-pilot/README.md#on-a-raspberry-pi).
 The board keeps the params changed from its defaults in bank 2's sectors 5 and 6
 (`lapwing_drivers::param_store`, its flash in `src/param_store.rs`; the design:
 [config](../../docs/architecture/config.md#persistence)). At
-boot, before the first tick, it loads the newest valid record over the defaults. A save writes
+boot, before the first tick, it copies the defaults for the link to report (QGC's "Reset To
+Default"), then loads the newest valid record over them. A save writes
 the other sector, header last, so a power cut mid-save boots the record before. Through the
 pilot, QGC's param edits are saved on their own once they go quiet for a second, disarmed, and
 QGC shows "Params saved" ([bridge](../../crates/lapwing-bridge/README.md#param-autosave)); by
