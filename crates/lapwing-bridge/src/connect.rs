@@ -9,7 +9,6 @@ use mavlink::{MavHeader, MessageData};
 
 use crate::encode;
 use crate::interval::Interval;
-use crate::metadata::ComponentMetadata;
 use crate::outbox::Outbox;
 
 #[cfg(test)]
@@ -20,30 +19,23 @@ mod tests;
 ///
 /// - `HEARTBEAT` every `heartbeat_interval`, the first as soon as the flight controller
 ///   appears. The caller polls only while the flight controller is alive.
-/// - `COMMAND_LONG`: `REQUEST_MESSAGE` for `AUTOPILOT_VERSION`, or for `COMPONENT_METADATA` when
-///   the bridge serves param metadata, is acked, then answered. Any other request is left to
-///   the caller ([`on_command_long`](Self::on_command_long) returns `false`), which acks what
-///   no service handles `UNSUPPORTED`.
+/// - `COMMAND_LONG`: `REQUEST_MESSAGE` for `AUTOPILOT_VERSION` is acked, then answered. Any
+///   other request is left to the caller ([`on_command_long`](Self::on_command_long) returns
+///   `false`): `COMPONENT_METADATA` to the
+///   [`MetadataService`](crate::metadata::MetadataService) when the bridge serves param
+///   metadata, and what no service handles acked `UNSUPPORTED`.
 #[derive(Debug)]
 pub(crate) struct ConnectService {
     vehicle_type: MavType,
     heartbeat: Interval,
-    /// Where the param metadata is, if served.
-    metadata: Option<ComponentMetadata>,
 }
 
 impl ConnectService {
-    /// Reports `vehicle_type` in heartbeats sent every `heartbeat_interval`, and points to
-    /// `metadata` when asked for `COMPONENT_METADATA` (none: unsupported).
-    pub(crate) fn new(
-        vehicle_type: MavType,
-        heartbeat_interval: Duration,
-        metadata: Option<ComponentMetadata>,
-    ) -> Self {
+    /// Reports `vehicle_type` in heartbeats sent every `heartbeat_interval`.
+    pub(crate) fn new(vehicle_type: MavType, heartbeat_interval: Duration) -> Self {
         Self {
             vehicle_type,
             heartbeat: Interval::new(heartbeat_interval),
-            metadata,
         }
     }
 
@@ -88,14 +80,7 @@ impl ConnectService {
             return None;
         }
         // `param1` carries the message id as a float.
-        let id = data.param1;
-        if id == AUTOPILOT_VERSION_DATA::ID as f32 {
-            Some(MavMessage::AUTOPILOT_VERSION(encode::autopilot_version()))
-        } else if id == COMPONENT_METADATA_DATA::ID as f32 {
-            self.metadata
-                .map(|m| MavMessage::COMPONENT_METADATA(encode::component_metadata(&m)))
-        } else {
-            None
-        }
+        (data.param1 == AUTOPILOT_VERSION_DATA::ID as f32)
+            .then(|| MavMessage::AUTOPILOT_VERSION(encode::autopilot_version()))
     }
 }

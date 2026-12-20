@@ -1,7 +1,9 @@
 use assert2::check;
 
 use super::*;
-use crate::test_support::{param, param_value_of, read_index, read_name, set};
+use crate::test_support::{
+    GCS, param, param_value_of, param_with_default, read_index, read_name, set,
+};
 
 #[test]
 fn param_id_converts_to_a_name() {
@@ -234,4 +236,166 @@ fn flight_controller_appearing_clears_the_cache_and_lists() {
 
     service.on_request_read(&read_index(0), &mut out);
     check!(out.to_gcs.is_empty(), "cache cleared");
+}
+
+#[test]
+fn a_listing_reports_every_default_once_when_it_completes() {
+    let mut service = ParamService::default();
+    let mut out = Outbox::default();
+    // (case, param from the flight controller, defaults reported)
+    let rows = [
+        (
+            "first of three",
+            param_with_default("A", 1.0, 0.5, 0, 3),
+            None,
+        ),
+        ("no default", param("B", 2.0, 1, 3), None),
+        (
+            "last: complete",
+            param_with_default("C", 3.0, 3.0, 2, 3),
+            Some(vec![("A", 0.5), ("C", 3.0)]),
+        ),
+        (
+            "an echo after",
+            param_with_default("A", 0.7, 0.5, 0, 3),
+            None,
+        ),
+    ];
+    for (case, param, expected) in rows {
+        let reported = service.on_param(&param, &mut out);
+        let expected = expected.map(|pairs| {
+            pairs
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect::<Defaults>()
+        });
+        check!(reported == expected, "{case}");
+    }
+
+    // The flight controller comes back: its listing completes again.
+    service.fc_appeared(Instant::now(), &mut out);
+    check!(service.on_param(&param("A", 1.0, 0, 1), &mut out) == Some(Defaults::new()));
+}
+
+/// `MAV_CMD_PREFLIGHT_STORAGE` with `param1`.
+fn storage(param1: f32) -> COMMAND_LONG_DATA {
+    COMMAND_LONG_DATA {
+        command: MavCmd::MAV_CMD_PREFLIGHT_STORAGE,
+        param1,
+        param2: -1.0,
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    }
+}
+
+/// A service whose cache holds `params`.
+fn service_holding(params: &[ParamValue]) -> ParamService {
+    let mut service = ParamService::default();
+    for param in params {
+        service.on_param(param, &mut Outbox::default());
+    }
+    service
+}
+
+#[test]
+fn reset_all_sets_each_param_off_its_default_back_to_it() {
+    let listed = [
+        param_with_default("AT", 1.0, 1.0, 0, 4),
+        param_with_default("OFF", 2.0, 0.5, 1, 4),
+        param("NONE", 3.0, 2, 4),
+        param_with_default("OFF2", -1.0, 4.0, 3, 4),
+    ];
+    let incomplete = &listed[..3];
+    let no_defaults = [param("A", 1.0, 0, 2), param("B", 2.0, 1, 2)];
+    let at_defaults = [param_with_default("AT", 1.0, 1.0, 0, 1)];
+    let resets = vec![uplink_set("OFF", 0.5), uplink_set("OFF2", 4.0)];
+
+    // (case, params cached, armed (None: no flight controller), ack, sets)
+    let cases = [
+        (
+            "disarmed, listed",
+            &listed[..],
+            Some(false),
+            MavResult::MAV_RESULT_ACCEPTED,
+            resets,
+        ),
+        (
+            "armed",
+            &listed[..],
+            Some(true),
+            MavResult::MAV_RESULT_DENIED,
+            vec![],
+        ),
+        (
+            "no flight controller",
+            &listed[..],
+            None,
+            MavResult::MAV_RESULT_TEMPORARILY_REJECTED,
+            vec![],
+        ),
+        (
+            "listing incomplete",
+            incomplete,
+            Some(false),
+            MavResult::MAV_RESULT_TEMPORARILY_REJECTED,
+            vec![],
+        ),
+        (
+            "no defaults reported",
+            &no_defaults[..],
+            Some(false),
+            MavResult::MAV_RESULT_UNSUPPORTED,
+            vec![],
+        ),
+        (
+            "every param at its default",
+            &at_defaults[..],
+            Some(false),
+            MavResult::MAV_RESULT_ACCEPTED,
+            vec![],
+        ),
+    ];
+    for (case, params, armed, result, sets) in cases {
+        let service = service_holding(params);
+        let mut out = Outbox::default();
+
+        let handled = service.on_command_long(&GCS, &storage(2.0), armed, &mut out);
+
+        check!(handled == Some(sets.len()), "{case}");
+        check!(out.to_fc == sets, "{case}");
+        let [MavMessage::COMMAND_ACK(ack)] = out.to_gcs.as_slice() else {
+            panic!("{case}: expected one ack, got {:?}", out.to_gcs);
+        };
+        check!(ack.result == result, "{case}");
+        check!(ack.command == MavCmd::MAV_CMD_PREFLIGHT_STORAGE, "{case}");
+        check!((ack.target_system, ack.target_component) == (GCS.system_id, GCS.component_id));
+    }
+}
+
+#[test]
+fn leaves_other_storage_actions_and_commands_to_the_caller() {
+    let service = service_holding(&[param_with_default("OFF", 2.0, 0.5, 0, 1)]);
+    let reboot = COMMAND_LONG_DATA {
+        command: MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
+        param1: 2.0,
+        ..Default::default()
+    };
+    // (case, command)
+    let cases = [
+        ("read params", storage(0.0)),
+        ("write params", storage(1.0)),
+        ("reset sensor defaults", storage(3.0)),
+        ("another command", reboot),
+    ];
+    for (case, data) in cases {
+        let mut out = Outbox::default();
+        check!(
+            service
+                .on_command_long(&GCS, &data, Some(false), &mut out)
+                .is_none(),
+            "{case}"
+        );
+        check!(out.to_fc.is_empty() && out.to_gcs.is_empty(), "{case}");
+    }
 }

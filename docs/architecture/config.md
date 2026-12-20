@@ -93,6 +93,16 @@ joystick, a script) usable as it is.
   both run inside the tick, with no `&mut` to guidance or the stabilizer. So two bounded queues
   carry requests to `lapwing_link::params::ParamServer`, polled between ticks (sitl
   `RealTimeRunner::run_with`, or the firmware loop task), and its replies to the publisher.
+* **Defaults:** a param's default is its airframe's value: what it held when the flight loop
+  was built, before any saved params load over it. The host copies them then
+  (`ParamServer::snapshot_defaults`), and every `ParamValue` carries its default, so the bridge
+  puts them in QGC's param metadata and resets to them. The flight controller reports them
+  because only it knows its airframe (a SITL backend's `airframes`, a board's firmware); the
+  board's param store snapshots the same values the same way, so "reset" and "not stored" mean
+  one value. Rejected: core `Default` configs, which no airframe flies; a separate listing of
+  defaults, a new request and cursor for what fits in a reply's 5 bytes; and a per-airframe
+  generator writing metadata files for the bridge to serve, a setup step per airframe that can
+  drift from what flies.
 * Out of scope: non-`f32` params.
 
 #### Persistence

@@ -9,14 +9,7 @@ use crate::test_support::GCS;
 const INTERVAL: Duration = Duration::from_secs(1);
 
 fn service() -> ConnectService {
-    ConnectService::new(MavType::MAV_TYPE_QUADROTOR, INTERVAL, None)
-}
-
-/// Param metadata at a fixed URI and CRC.
-fn metadata() -> ComponentMetadata {
-    let mut uri = [0u8; 100];
-    uri[..17].copy_from_slice(b"http://h/1/g.json");
-    ComponentMetadata { uri, crc: 7 }
+    ConnectService::new(MavType::MAV_TYPE_QUADROTOR, INTERVAL)
 }
 
 fn request_message(id: u32) -> COMMAND_LONG_DATA {
@@ -38,8 +31,6 @@ fn answers_the_messages_it_serves_and_leaves_the_rest() {
         target_component: 1,
         ..Default::default()
     };
-    let with_metadata =
-        ConnectService::new(MavType::MAV_TYPE_QUADROTOR, INTERVAL, Some(metadata()));
     // (case, service, command, expected ack result (None: not handled), expected answer)
     let cases = [
         (
@@ -50,14 +41,7 @@ fn answers_the_messages_it_serves_and_leaves_the_rest() {
             Some("AUTOPILOT_VERSION"),
         ),
         (
-            "COMPONENT_METADATA request, metadata served",
-            with_metadata,
-            request_message(COMPONENT_METADATA_DATA::ID),
-            Some(MavResult::MAV_RESULT_ACCEPTED),
-            Some("COMPONENT_METADATA"),
-        ),
-        (
-            "COMPONENT_METADATA request, none served",
+            "COMPONENT_METADATA request: `MetadataService`'s",
             service(),
             request_message(COMPONENT_METADATA_DATA::ID),
             None,
@@ -95,21 +79,11 @@ fn answers_the_messages_it_serves_and_leaves_the_rest() {
             "{case}"
         );
         check!(out.to_gcs.len() <= 2, "{case}");
-        match out.to_gcs.get(1) {
-            Some(MavMessage::AUTOPILOT_VERSION(data)) => {
-                check!(data.capabilities.contains(
-                    MavProtocolCapability::MAV_PROTOCOL_CAPABILITY_MAVLINK2
-                        | MavProtocolCapability::MAV_PROTOCOL_CAPABILITY_PARAM_ENCODE_C_CAST
-                ));
-            }
-            Some(MavMessage::COMPONENT_METADATA(data)) => {
-                check!(data.file_crc == metadata().crc, "{case}");
-                check!(
-                    data.uri.to_str().ok() == Some("http://h/1/g.json"),
-                    "{case}"
-                );
-            }
-            _ => {}
+        if let Some(MavMessage::AUTOPILOT_VERSION(data)) = out.to_gcs.get(1) {
+            check!(data.capabilities.contains(
+                MavProtocolCapability::MAV_PROTOCOL_CAPABILITY_MAVLINK2
+                    | MavProtocolCapability::MAV_PROTOCOL_CAPABILITY_PARAM_ENCODE_C_CAST
+            ));
         }
         check!(out.to_fc.is_empty(), "{case}");
     }
@@ -127,7 +101,7 @@ fn heartbeat_reports_the_arm_state_mode_and_vehicle_type() {
     ];
     for (armed, mode) in cases {
         let now = Instant::now();
-        let mut connect = ConnectService::new(tailsitter, INTERVAL, None);
+        let mut connect = ConnectService::new(tailsitter, INTERVAL);
         let mut out = Outbox::default();
         connect.fc_appeared(now, &mut Outbox::default());
         connect.poll(now, armed, mode, &mut out);

@@ -18,7 +18,7 @@ use crate::connect::ConnectService;
 use crate::diagnostics::{DiagnosticsError, DiagnosticsService, Origin};
 use crate::encode;
 use crate::interval::Interval;
-use crate::metadata::ComponentMetadata;
+use crate::metadata::MetadataService;
 use crate::missions::{MissionList, MissionService, Missions};
 use crate::outbox::Outbox;
 use crate::param_save::ParamSaver;
@@ -60,8 +60,11 @@ pub struct BridgeConfig {
     pub state_interval: Duration,
     /// Interval between `HOME_POSITION`s and `EXTENDED_SYS_STATE`s, which also go out on change.
     pub slow_interval: Duration,
-    /// Where the param metadata is served, for `COMPONENT_METADATA`; `None` serves none.
-    pub metadata: Option<ComponentMetadata>,
+    /// How long QGC's `COMPONENT_METADATA` request may go unanswered while the flight
+    /// controller's first listing runs, so the param metadata it points to carries the
+    /// listing's defaults. A listing of a copter's ~100 params takes under 1 s at two per tick;
+    /// QGC resends the request after 1.2 s, three times.
+    pub metadata_wait: Duration,
     /// How long after its last message the ground station counts as gone.
     pub gcs_timeout: Duration,
     /// Interval between `Control::Heartbeat`s to the flight controller, which keep its link
@@ -80,10 +83,11 @@ pub struct BridgeConfig {
 
 impl Default for BridgeConfig {
     /// System and component id 1 (the autopilot, which QGC requires), a quadrotor, a 3 s
-    /// timeout, 1 Hz heartbeats, no origin, state at 10 Hz, home and landed state at 1 Hz, no
-    /// param metadata, a 3 s ground-station timeout, 5 Hz link heartbeats, a 1 s arm ack
-    /// timeout, position targets flown at most 5 m/s, and a 2 s wait for a diagnostics reply
-    /// (a flight controller answers between ticks, within milliseconds).
+    /// timeout, 1 Hz heartbeats, no origin, state at 10 Hz, home and landed state at 1 Hz, a
+    /// 1 s wait for a listing's param defaults, a 3 s ground-station timeout, 5 Hz link
+    /// heartbeats, a 1 s arm ack timeout, position targets flown at most 5 m/s, and a 2 s wait
+    /// for a diagnostics reply (a flight controller answers between ticks, within
+    /// milliseconds).
     fn default() -> Self {
         Self {
             system_id: 1,
@@ -94,7 +98,7 @@ impl Default for BridgeConfig {
             earth: None,
             state_interval: Duration::from_millis(100),
             slow_interval: Duration::from_secs(1),
-            metadata: None,
+            metadata_wait: DEFAULT_METADATA_WAIT,
             gcs_timeout: Duration::from_secs(3),
             link_heartbeat_interval: Duration::from_millis(200),
             arm_ack_timeout: Duration::from_secs(1),
@@ -104,6 +108,9 @@ impl Default for BridgeConfig {
         }
     }
 }
+
+/// [`BridgeConfig::metadata_wait`]'s default.
+pub(crate) const DEFAULT_METADATA_WAIT: Duration = Duration::from_secs(1);
 
 /// The flight controller's latest heartbeat.
 #[derive(Debug, Clone, Copy)]
@@ -123,7 +130,8 @@ struct FcStatus {
 /// whether the ground station is (any message within `gcs_timeout`), decides whether a MAVLink
 /// message is for the flight controller (its system and component, or broadcast), and routes
 /// each message to the service that handles it: [`ParamService`], [`ConnectService`],
-/// [`CommandService`], [`SetpointService`], [`StateService`], or [`MissionService`]. A deliberate
+/// [`MetadataService`], [`CommandService`], [`SetpointService`], [`StateService`], or
+/// [`MissionService`]. A deliberate
 /// act of the ground station ([`Takeover`]: a stick moved, an offboard setpoint, an arm, land, or
 /// transition command) takes control back from a mission flying, before the act itself goes
 /// on to its service. A `COMMAND_LONG` no service handles is acked
@@ -148,6 +156,8 @@ pub(crate) struct Bridge {
     link_heartbeat: Interval,
     params: ParamService,
     connect: ConnectService,
+    /// The param metadata QGC is pointed to, if served.
+    metadata: Option<MetadataService>,
     commands: CommandService,
     setpoints: SetpointService,
     state: StateService,
@@ -168,11 +178,8 @@ impl Bridge {
             gcs_last_seen: None,
             link_heartbeat: Interval::new(config.link_heartbeat_interval),
             params: ParamService::default(),
-            connect: ConnectService::new(
-                config.vehicle.mav_type(),
-                config.heartbeat_interval,
-                config.metadata,
-            ),
+            connect: ConnectService::new(config.vehicle.mav_type(), config.heartbeat_interval),
+            metadata: None,
             commands: CommandService::new(config.arm_ack_timeout, config.vehicle),
             setpoints: SetpointService::new(config.offboard_speed_mps, config.throttle),
             state: StateService::new(
@@ -186,6 +193,12 @@ impl Bridge {
             missions: MissionService::new(Box::new(MissionList::default())),
             takeover: Takeover::default(),
         }
+    }
+
+    /// Points QGC to `metadata` from now on, keeping it carrying the flight controller's
+    /// defaults.
+    pub(crate) fn set_metadata(&mut self, metadata: MetadataService) {
+        self.metadata = Some(metadata);
     }
 
     /// Keeps the mission plan in `plan` from now on.
@@ -226,6 +239,9 @@ impl Bridge {
                     self.param_save.fc_appeared();
                     self.connect.fc_appeared(now, out);
                     self.state.fc_appeared(now, out);
+                    if let Some(metadata) = &mut self.metadata {
+                        metadata.fc_appeared(now);
+                    }
                 }
                 self.fc = Some(FcStatus {
                     last_seen: now,
@@ -239,7 +255,12 @@ impl Bridge {
                 self.commands
                     .on_fc_heartbeat(*armed, *mode, *flight_mode, out);
             }
-            Downlink::Param(param) => self.params.on_param(param, out),
+            Downlink::Param(param) => {
+                let listed = self.params.on_param(param, out);
+                if let (Some(defaults), Some(metadata)) = (listed, &mut self.metadata) {
+                    metadata.on_listing(defaults, out);
+                }
+            }
             Downlink::State(state) => {
                 if let Some(fc) = alive {
                     self.state
@@ -317,6 +338,11 @@ impl Bridge {
                     position_m: self.state.position_m(),
                 });
                 let handled = self.connect.on_command_long(header, data, out)
+                    || self
+                        .metadata
+                        .as_ref()
+                        .is_some_and(|m| m.on_command_long(header, data, now, out))
+                    || self.reset_params(header, data, fc.map(|fc| fc.armed), now, out)
                     || self.commands.on_command_long(header, data, fc, now, out)
                     || self
                         .missions
@@ -358,6 +384,26 @@ impl Bridge {
         if self.gcs_alive(now) && self.link_heartbeat.due(now) {
             out.to_fc.push(Uplink::Control(Control::Heartbeat));
         }
+    }
+
+    /// Resets every param to its default on the ground station's request, and saves them as it
+    /// does a ground station's sets ([`ParamService::on_command_long`]). Returns whether the
+    /// command was a reset.
+    fn reset_params(
+        &mut self,
+        header: &MavHeader,
+        data: &COMMAND_LONG_DATA,
+        armed: Option<bool>,
+        now: Instant,
+        out: &mut Outbox,
+    ) -> bool {
+        let Some(sets) = self.params.on_command_long(header, data, armed, out) else {
+            return false;
+        };
+        if sets > 0 {
+            self.param_save.on_set(now);
+        }
+        true
     }
 
     /// Sends a diagnostics request from an HTTP client at `now`; its answer comes in

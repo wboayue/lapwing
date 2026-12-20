@@ -14,7 +14,7 @@ use lapwing_link::fc::FcLink;
 use lapwing_link::loopback::{Loopback, LoopbackLink};
 use lapwing_link::publisher::LinkPublisher;
 use lapwing_link::{MAX_FRAME_LEN, Output, ParamRequest, RecvMessage, SendMessage, Uplink};
-use mavlink::Message;
+use mavlink::{Message, MessageData};
 
 use super::*;
 use crate::test_support::{
@@ -537,6 +537,161 @@ fn ground_station_lists_and_sets_flight_controller_params() {
     drop(fc);
     let stored = flight_loop.param("STAB_ATT_AMAX_X").expect("exists");
     assert!((stored - 30.0).abs() < 1e-4);
+}
+
+/// `MAV_CMD_PREFLIGHT_STORAGE` with param1 2: QGC's "Reset all to firmware's defaults".
+fn reset_all() -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        command: MavCmd::MAV_CMD_PREFLIGHT_STORAGE,
+        param1: 2.0,
+        param2: -1.0,
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    })
+}
+
+/// `REQUEST_MESSAGE` for `COMPONENT_METADATA`, as QGC sends it while connecting.
+fn request_metadata() -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        command: MavCmd::MAV_CMD_REQUEST_MESSAGE,
+        param1: COMPONENT_METADATA_DATA::ID as f32,
+        target_system: 1,
+        target_component: 1,
+        ..Default::default()
+    })
+}
+
+/// The flight controller reports the airframe's values as defaults: QGC's metadata carries
+/// them once the listing completes, and its "Reset all" sets each changed param back.
+#[test]
+fn points_qgc_to_the_airframe_defaults_and_resets_to_them() {
+    const DT: Duration = Duration::from_millis(4);
+    const GAIN: &str = "STAB_RATE_RLL_P";
+    let loopback = Loopback::<64>::new();
+    let (mut companion, fc_end) = loopback.split();
+    let (rx, tx) = fc_end.into_halves();
+    let mut fc_link = FcLink::<16, 8>::new();
+    let (mut poller, telemetry) = fc_link.wire(rx, tx);
+    let mut flight_loop: FcLoop = FlightLoop::new(
+        ConstantCommander::new(Command::default()),
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        telemetry,
+    );
+    poller.snapshot_defaults(&flight_loop);
+    let airframe = flight_loop.param(GAIN).expect("exists");
+    // A saved gain loads over the airframe's.
+    let saved = airframe * 2.0;
+    flight_loop.set_param(GAIN, saved).expect("in range");
+    flight_loop.prime();
+    let mut fc = || {
+        poller.poll(&mut flight_loop).expect("link up");
+        flight_loop.step(DT);
+    };
+
+    let start = Instant::now();
+    let metadata =
+        MetadataService::new("http://127.0.0.1:14580", Duration::from_secs(60)).expect("short URI");
+    let built_without = metadata.files().clone();
+    let mut bridge = Bridge::new(BridgeConfig::default());
+    bridge.set_metadata(metadata);
+    let mut out = Outbox::default();
+    bridge.on_downlink(&heartbeat(false), start, &mut out);
+    for msg in out.to_fc.drain(..) {
+        companion
+            .send_message(&msg, &mut [0u8; MAX_FRAME_LEN])
+            .expect("sends");
+    }
+
+    // Asked before the listing completes: held, neither answered nor refused.
+    bridge.on_mavlink(&GCS, &request_metadata(), start, &mut out);
+    check!(
+        out.to_gcs
+            .iter()
+            .all(|m| !matches!(m, MavMessage::COMMAND_ACK(_)))
+    );
+
+    let count = fc_param_count();
+    let mut gcs = Vec::new();
+    exchange(&mut bridge, &mut companion, &mut fc, &mut gcs, &|gcs| {
+        gcs.iter().filter_map(param_value_of).count() >= count
+    });
+
+    let files = bridge.metadata.as_ref().expect("served").files().clone();
+    check!(files != built_without, "rebuilt with the defaults");
+    let json: serde_json::Value =
+        serde_json::from_slice(&files.parameters.bytes).expect("valid JSON");
+    let entry = json["parameters"]
+        .as_array()
+        .expect("an array")
+        .iter()
+        .find(|p| p["name"] == GAIN)
+        .cloned()
+        .expect("listed");
+    check!(entry["default"].as_f64().map(|d| d as f32) == Some(airframe));
+
+    // Asked again (QGC resends): answered with the new files.
+    let mut out = Outbox::default();
+    bridge.on_mavlink(&GCS, &request_metadata(), Instant::now(), &mut out);
+    let answer = out.to_gcs.iter().find_map(|m| match m {
+        MavMessage::COMPONENT_METADATA(data) => Some(data.file_crc),
+        _ => None,
+    });
+    check!(answer == Some(files.general.crc));
+
+    // Reset all: the changed gain goes back to the airframe's.
+    let mut out = Outbox::default();
+    bridge.on_mavlink(&GCS, &reset_all(), Instant::now(), &mut out);
+    let set_back = Uplink::Param(ParamRequest::Set {
+        name: GAIN.try_into().expect("fits"),
+        value: airframe,
+    });
+    check!(out.to_fc == [set_back]);
+    for msg in out.to_fc.drain(..) {
+        companion
+            .send_message(&msg, &mut [0u8; MAX_FRAME_LEN])
+            .expect("sends");
+    }
+    gcs.clear();
+    exchange(&mut bridge, &mut companion, &mut fc, &mut gcs, &|gcs| {
+        gcs.iter()
+            .filter_map(param_value_of)
+            .any(|(name, ..)| name == GAIN)
+    });
+    drop(fc);
+    check!(flight_loop.param(GAIN) == Some(airframe));
+}
+
+/// How many params the copter flight loop of these tests serves.
+fn fc_param_count() -> usize {
+    CopterGuidance::new(CopterGuidanceConfig::default()).param_count()
+        + CopterStabilizer::new(CopterStabilizerConfig::default()).param_count()
+}
+
+/// A reset that sets params starts a save once they go quiet, as a ground station's sets do.
+#[test]
+fn saves_the_params_a_reset_all_set() {
+    use lapwing_link::diagnostics::DiagnosticsRequest;
+
+    let start = Instant::now();
+    let mut bridge = Bridge::new(BridgeConfig::default());
+    let mut out = Outbox::default();
+    bridge.on_downlink(&heartbeat(false), start, &mut out);
+    let changed = crate::test_support::param_with_default("A", 1.0, 0.5, 0, 1);
+    bridge.on_downlink(&Downlink::Param(changed), start, &mut out);
+    bridge.on_mavlink(&GCS, &reset_all(), start, &mut out);
+    out.to_fc.clear();
+
+    let quiet = start + crate::param_save::QUIET;
+    bridge.on_downlink(&heartbeat(false), quiet, &mut out);
+    bridge.poll(quiet, &mut out);
+    check!(
+        out.to_fc
+            .contains(&Uplink::Diagnostics(DiagnosticsRequest::SaveParams))
+    );
 }
 
 /// The control messages in `out` to the flight controller.

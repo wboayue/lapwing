@@ -291,7 +291,7 @@ fn main() -> ExitCode {
         .expect("failed to open link socket")
         .into_halves();
     let mut fc_link = FcLink::<32, 16>::new();
-    let (poller, link) = fc_link.wire(link_rx, link_tx);
+    let (mut poller, link) = fc_link.wire(link_rx, link_tx);
     // Each row ends in X-Plane's simulator time (`sim_time_s`), which runs apart from `wall_s`.
     let sim_time = vehicle.sim_time();
     let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
@@ -306,6 +306,7 @@ fn main() -> ExitCode {
         airframe.mixer,
         (link, (recorder, ModeLog::default())),
     );
+    poller.snapshot_defaults(&flight_loop);
     // Autotune runs here: lend its probes their buffer.
     flight_loop.lend_probe_buffer(Box::leak(Box::default()));
     let defaults = ParamSnapshot::of(&flight_loop);

@@ -200,3 +200,179 @@ fn zero_write_limit_is_rejected_at_construction() {
     let (replies, _) = replies.split();
     ParamServer::new(requests, replies, 0);
 }
+
+/// The value `name` held when the stabilizer was built: its default.
+fn built(name: &str) -> f32 {
+    stabilizer().param(name).expect("exists")
+}
+
+/// `(value, default)` of every reply drained.
+fn values_and_defaults(replies: Vec<ParamValue>) -> Vec<(f32, Option<f32>)> {
+    replies
+        .into_iter()
+        .map(|reply| (reply.value, reply.default))
+        .collect()
+}
+
+#[test]
+fn replies_carry_the_snapshot_default_whatever_the_value() {
+    let gain = built("STAB_RATE_RLL_P");
+    let imax = built("STAB_RATE_IMAX");
+    // (case, snapshot first, request, (value, default) of the echo)
+    let cases = [
+        (
+            "no snapshot: no default",
+            false,
+            set("STAB_RATE_RLL_P", 0.3),
+            (0.3, None),
+        ),
+        (
+            "an accepted set keeps the default",
+            true,
+            set("STAB_RATE_RLL_P", 0.3),
+            (0.3, Some(gain)),
+        ),
+        (
+            "a rejected set keeps the default",
+            true,
+            set("STAB_RATE_IMAX", -1.0),
+            (imax, Some(imax)),
+        ),
+    ];
+    for (case, snapshot, request, echo) in cases {
+        with_server::<4>(1, |h| {
+            if snapshot {
+                h.server.snapshot_defaults(&h.params);
+            }
+            h.send(request);
+            h.poll();
+            check!(values_and_defaults(h.drain()) == [echo], "{case}");
+        });
+    }
+}
+
+#[test]
+fn listing_reports_the_snapshot_default_beside_a_changed_value() {
+    with_server::<4>(1, |h| {
+        h.server.snapshot_defaults(&h.params);
+        // A saved gain loaded over the airframe's after the snapshot.
+        h.params
+            .set_param("STAB_RATE_RLL_P", 0.3)
+            .expect("in range");
+        let index = h.params.param_index("STAB_RATE_RLL_P").expect("exists");
+
+        h.send(ParamRequest::List);
+        let mut listing = Vec::new();
+        for _ in 0..h.params.param_count() {
+            h.poll();
+            listing.extend(h.drain());
+        }
+
+        check!(listing.len() == h.params.param_count());
+        for (i, reply) in listing.iter().enumerate() {
+            check!(reply.default == Some(built(h.params.param_name(i).expect("in range"))));
+        }
+        check!(listing[index].value == 0.3);
+        check!(listing[index].default != Some(0.3));
+    });
+}
+
+#[test]
+fn a_second_snapshot_replaces_the_first() {
+    with_server::<4>(1, |h| {
+        h.server.snapshot_defaults(&h.params);
+        h.params
+            .set_param("STAB_RATE_RLL_P", 0.3)
+            .expect("in range");
+        h.server.snapshot_defaults(&h.params);
+
+        h.send(set("STAB_RATE_RLL_P", 0.4));
+        h.poll();
+        check!(values_and_defaults(h.drain()) == [(0.4, Some(0.3))]);
+    });
+}
+
+/// `count` params named `P0`, `P1`, ..., each holding its index.
+struct ManyParams {
+    names: Vec<&'static str>,
+    values: Vec<f32>,
+}
+
+impl ManyParams {
+    fn new(count: usize) -> Self {
+        Self {
+            names: (0..count)
+                .map(|i| &*Box::leak(format!("P{i}").into_boxed_str()))
+                .collect(),
+            values: (0..count).map(|i| i as f32).collect(),
+        }
+    }
+}
+
+impl Params for ManyParams {
+    fn param_count(&self) -> usize {
+        self.names.len()
+    }
+
+    fn param_name(&self, index: usize) -> Option<&'static str> {
+        self.names.get(index).copied()
+    }
+
+    fn param_at(&self, index: usize) -> Option<f32> {
+        self.values.get(index).copied()
+    }
+
+    fn set_param_at(
+        &mut self,
+        index: usize,
+        value: f32,
+    ) -> Result<(), lapwing::params::ParamError> {
+        *self
+            .values
+            .get_mut(index)
+            .ok_or(lapwing::params::ParamError::Unknown)? = value;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_param_past_the_snapshot_capacity_reports_no_default() {
+    let mut requests = Queue::<ParamRequest, 4>::new();
+    let mut replies = Queue::<ParamValue, 4>::new();
+    let (mut commander, requests) = requests.split();
+    let (replies, mut publisher) = replies.split();
+    let mut server = ParamServer::new(requests, replies, 4);
+    let mut params = ManyParams::new(MAX_DEFAULTS + 1);
+    server.snapshot_defaults(&params);
+
+    // (index, default)
+    let rows = [
+        (MAX_DEFAULTS - 1, Some((MAX_DEFAULTS - 1) as f32)),
+        (MAX_DEFAULTS, None),
+    ];
+    for (index, default) in rows {
+        let name = ParamName::try_from(params.param_name(index).expect("in range")).expect("fits");
+        commander
+            .enqueue(ParamRequest::Set { name, value: -1.0 })
+            .expect("room");
+        server.poll(&mut params);
+        let echo = publisher.dequeue().expect("echoed");
+        check!(echo.default == default, "index {index}");
+    }
+}
+
+/// A quadplane flight loop serves its guidance's, its stabilizer's, and its link failsafe's
+/// params: the most of any airframe.
+#[test]
+fn the_largest_airframe_table_fits_the_snapshot() {
+    use lapwing::commanders::FailsafeConfig;
+    use lapwing::guidance::vtol::{QuadPlaneGuidance, QuadPlaneGuidanceConfig};
+    use lapwing::params::ParamTable;
+    use lapwing::stabilizers::vtol::{QuadPlaneStabilizer, QuadPlaneStabilizerConfig};
+
+    let guidance = QuadPlaneGuidance::new(QuadPlaneGuidanceConfig::default());
+    let stabilizer = QuadPlaneStabilizer::new(QuadPlaneStabilizerConfig::default());
+    let failsafe = FailsafeConfig::PARAMS.len();
+    let count = guidance.param_count() + stabilizer.param_count() + failsafe;
+    check!(count <= MAX_DEFAULTS);
+}

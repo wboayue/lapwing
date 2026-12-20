@@ -13,9 +13,8 @@ use thiserror::Error;
 use crate::bridge::BridgeConfig;
 use crate::cli::{parse_origin, parse_speed};
 use crate::diagnostics::DiagnosticsClient;
-use crate::http::{self, Routes};
-use crate::metadata::{ComponentMetadata, MetadataFiles, UnreachableUrl, UriTooLong};
-use crate::metadata::{base_url, copter_params};
+use crate::http::{self, Routes, ServedFiles};
+use crate::metadata::{MetadataService, UnreachableUrl, UriTooLong, base_url};
 use crate::pump::Pump;
 use crate::setpoints::ThrottleMode;
 use crate::vehicle::VehicleKind;
@@ -150,48 +149,40 @@ impl BridgeArgs {
         gcs.set_protocol_version(MavlinkVersion::V2);
         info!("serving ground station {}", self.gcs);
 
-        let (metadata, files) = if self.no_metadata {
-            (None, Vec::new())
+        let config = BridgeConfig {
+            vehicle: self.vehicle_type,
+            earth,
+            offboard_speed_mps: self.offboard_speed,
+            throttle: self.throttle,
+            ..BridgeConfig::default()
+        };
+        let metadata = if self.no_metadata {
+            None
         } else {
             let url = base_url(&self.http_bind, self.http_url.as_deref())?;
-            let (metadata, files) = metadata_files(&url)?;
-            (Some(metadata), files)
+            Some(MetadataService::new(&url, config.metadata_wait)?)
         };
+        let files = ServedFiles::new(
+            metadata
+                .as_ref()
+                .map_or_else(Vec::new, |metadata| metadata.files().served()),
+        );
         let (diagnostics, diagnostics_calls) = DiagnosticsClient::new(DIAGNOSTICS_WAIT);
         let http_error = |source| StartError::Http {
             addr: self.http_bind.clone(),
             source,
         };
         let listener = TcpListener::bind(&self.http_bind).map_err(http_error)?;
-        http::serve(listener, files, Some(diagnostics), routes).map_err(http_error)?;
+        http::serve(listener, files.clone(), Some(diagnostics), routes).map_err(http_error)?;
         info!(
             "serving diagnostics at http://{}/diagnostics/",
             self.http_bind
         );
 
-        let config = BridgeConfig {
-            vehicle: self.vehicle_type,
-            earth,
-            metadata,
-            offboard_speed_mps: self.offboard_speed,
-            throttle: self.throttle,
-            ..BridgeConfig::default()
-        };
-        Ok(Pump::new(Box::new(gcs), config).with_diagnostics(diagnostics_calls))
+        let pump = Pump::new(Box::new(gcs), config).with_diagnostics(diagnostics_calls);
+        Ok(match metadata {
+            Some(metadata) => pump.with_metadata(metadata, files),
+            None => pump,
+        })
     }
-}
-
-/// Builds the copter's param metadata with URIs under `url`: what `COMPONENT_METADATA` points
-/// QGC to, and the files for the HTTP server.
-fn metadata_files(url: &str) -> Result<(ComponentMetadata, http::Files), UriTooLong> {
-    let files = MetadataFiles::build(url, copter_params())?;
-    let metadata = files.component_metadata();
-    info!("serving param metadata at {}", files.general_uri);
-    Ok((
-        metadata,
-        vec![
-            (files.general.path, files.general.bytes),
-            (files.parameters.path, files.parameters.bytes),
-        ],
-    ))
 }

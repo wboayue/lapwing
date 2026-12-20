@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Every RealFlight example on the link reports its airframe's values as the params' defaults
+  (#229), which QGC offers to reset to.
 - `hil-realflight` example (#243): QuadCopterX flown by a board's `hil` firmware over USB, the
   companion relayed, the board restarted at start and disarmed at stop (`just fly-hil`).
 

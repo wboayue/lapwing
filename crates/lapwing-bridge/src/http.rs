@@ -3,7 +3,7 @@
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -26,8 +26,48 @@ pub const MAX_REQUEST_BODY: usize = 1024 * 1024;
 /// the refusal rather than a reset; past it the connection closes anyway.
 const MAX_DRAINED: u64 = 8 * 1024 * 1024;
 
-/// The files a server answers with: URL path → body, all JSON.
+/// Files to answer with: URL path → body, all JSON.
 pub(crate) type Files = Vec<(String, Vec<u8>)>;
+
+/// The files a server answers with, shared with whoever publishes new ones (the
+/// [`Pump`](crate::Pump), when the param metadata is built again): the latest set, and the one
+/// before it for a ground station that read its URI just before the change.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ServedFiles(Arc<RwLock<ServedSets>>);
+
+/// The latest set of files and the one before it.
+#[derive(Debug, Default)]
+struct ServedSets {
+    latest: Files,
+    previous: Files,
+}
+
+impl ServedFiles {
+    /// Serves `files` until [`publish`](Self::publish) replaces them.
+    pub(crate) fn new(files: Files) -> Self {
+        Self(Arc::new(RwLock::new(ServedSets {
+            latest: files,
+            previous: Files::new(),
+        })))
+    }
+
+    /// Serves `files` from now on, and the latest set until the next publish.
+    pub(crate) fn publish(&self, files: Files) {
+        // A panic while holding the lock leaves whole sets: serve on.
+        let mut sets = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        sets.previous = std::mem::replace(&mut sets.latest, files);
+    }
+
+    /// The body served at `path`, from the latest set first.
+    pub(crate) fn get(&self, path: &str) -> Option<Vec<u8>> {
+        let sets = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        sets.latest
+            .iter()
+            .chain(&sets.previous)
+            .find(|(p, _)| p == path)
+            .map(|(_, body)| body.clone())
+    }
+}
 
 /// The diagnostics routes: path, the method it takes, and the request it sends.
 const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 9] = [
@@ -100,7 +140,7 @@ pub trait Routes: Send + 'static {
 /// from a thread of its own, one connection at a time, until the process exits. Every response
 /// is JSON and closes its connection.
 ///
-/// - `GET` of a listed file is `200` with the body. QGC fetches a file once per CRC.
+/// - `GET` of a served file is `200` with the body. QGC fetches a file once per CRC.
 /// - The diagnostics routes (`GET /diagnostics/health`, `GET /diagnostics/crash`,
 ///   `GET /diagnostics/raw-sensors`, `POST /diagnostics/reboot`, `POST /diagnostics/dfu`,
 ///   `GET /diagnostics/params`, `POST /diagnostics/params/save`,
@@ -122,11 +162,10 @@ pub trait Routes: Send + 'static {
 /// Every error's body is `{"error": "<why>"}`.
 pub(crate) fn serve(
     listener: TcpListener,
-    files: Files,
+    files: ServedFiles,
     diagnostics: Option<DiagnosticsClient>,
     routes: Option<Box<dyn Routes>>,
 ) -> io::Result<JoinHandle<()>> {
-    let files = Arc::new(files);
     thread::Builder::new()
         .name("bridge-http".into())
         .spawn(move || {
@@ -150,7 +189,7 @@ pub(crate) fn serve(
 
 /// What the server answers from.
 struct Served<'a> {
-    files: &'a [(String, Vec<u8>)],
+    files: &'a ServedFiles,
     diagnostics: Option<&'a DiagnosticsClient>,
     routes: Option<&'a dyn Routes>,
 }
@@ -287,8 +326,8 @@ fn route(method: &str, path: &str, query: &str, body: &[u8], served: &Served<'_>
     if method != "GET" {
         return method_not_allowed("GET");
     }
-    match served.files.iter().find(|(p, _)| p == path) {
-        Some((_, body)) => ("200 OK", body.clone()),
+    match served.files.get(path) {
+        Some(body) => ("200 OK", body),
         None => ("404 Not Found", error_body(&format!("no {path} here"))),
     }
 }

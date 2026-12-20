@@ -429,6 +429,7 @@ fn main() -> ExitCode {
 
     let mut flight_loop =
         FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
+    poller.snapshot_defaults(&flight_loop);
     // Autotune runs here: lend its probes their buffer.
     flight_loop.lend_probe_buffer(Box::leak(Box::default()));
 

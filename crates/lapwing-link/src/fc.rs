@@ -303,6 +303,13 @@ impl<'a, R: LinkRx> FcPoller<'a, R> {
         routed
     }
 
+    /// Copies `params`' current values as the defaults every param reply carries
+    /// ([`ParamServer::snapshot_defaults`]): call it once the flight loop is built from its
+    /// airframe, before any saved params load over it.
+    pub fn snapshot_defaults(&mut self, params: &impl Params) {
+        self.server.snapshot_defaults(params);
+    }
+
     /// What every [`poll`](Self::poll) received since wiring, summed (saturating): the link's
     /// side of a [`LinkHealth`](crate::diagnostics::LinkHealth). A poll the transport failed
     /// mid-way counts nothing.

@@ -117,6 +117,7 @@ fn fly(
 
     let mut flight_loop =
         FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
+    poller.snapshot_defaults(&flight_loop);
 
     // Ctrl-C stops the loop; dropping the vehicle re-enables RC and flushes the capture.
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");

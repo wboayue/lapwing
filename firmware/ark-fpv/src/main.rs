@@ -377,7 +377,7 @@ mod app {
         ];
 
         #[cfg(feature = "link-native")]
-        let (commander, telemetry, poller, usb_link, hil_source) = {
+        let (commander, telemetry, mut poller, usb_link, hil_source) = {
             let LinkStorage {
                 fc_link,
                 queues,
@@ -421,7 +421,7 @@ mod app {
             (commander, publisher, poller, usb_link, hil_source)
         };
         #[cfg(not(feature = "link-native"))]
-        let (commander, telemetry, poller, usb_link, hil_source) = {
+        let (commander, telemetry, mut poller, usb_link, hil_source) = {
             let LinkStorage = cx.local.link_storage;
             (stub::HoldCommander, (), (), UsbLink, ())
         };
@@ -490,6 +490,9 @@ mod app {
             TableMixer::quad_x(),
             telemetry,
         ));
+        // The airframe's values, before the saved params load over them: the defaults the link
+        // reports, which a ground station's "reset to default" restores.
+        snapshot_defaults(&mut poller, flight);
         let store = cx
             .local
             .store_slot
@@ -814,6 +817,16 @@ fn faults() -> u32 {
 fn cycles_to_duration(cycles: u32) -> Duration {
     Duration::from_micros(u64::from(cycles / CYCLES_PER_US))
 }
+
+/// Copies the flight loop's params as the defaults the link reports
+/// ([`FcPoller::snapshot_defaults`]).
+#[cfg(feature = "link-native")]
+fn snapshot_defaults(poller: &mut Poller, flight: &Flight) {
+    poller.snapshot_defaults(flight);
+}
+
+#[cfg(not(feature = "link-native"))]
+fn snapshot_defaults(_poller: &mut Poller, _flight: &Flight) {}
 
 /// Routes the link's waiting frames (commands to the commander's queue), serves params from
 /// `flight`, answers diagnostics requests (the param store's from `store`), takes a bootloader

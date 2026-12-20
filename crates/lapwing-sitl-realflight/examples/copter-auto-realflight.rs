@@ -295,6 +295,7 @@ fn main() {
         mixer,
         (telemetry, recorder),
     );
+    poller.snapshot_defaults(&flight_loop);
 
     // What flew, beside the recording (`<stem>.meta.json`).
     RunMeta::new(

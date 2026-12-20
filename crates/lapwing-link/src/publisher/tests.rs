@@ -333,6 +333,7 @@ fn sends_at_most_the_param_limit_per_tick_in_order() {
             .enqueue(ParamValue {
                 name: ParamName::try_from("P").unwrap(),
                 value: f32::from(index),
+                default: None,
                 index,
                 count: 5,
             })

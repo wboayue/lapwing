@@ -312,6 +312,7 @@ fn every_downlink_variant_round_trips() {
         Downlink::Param(ParamValue {
             name: name("GUID_TILT_MAX"),
             value: 30.0,
+            default: Some(25.0),
             index: 3,
             count: 40,
         }),
@@ -342,6 +343,7 @@ fn largest_messages_fit_max_frame_len() {
         Downlink::Param(ParamValue {
             name: longest_name.clone(),
             value: f32::MAX,
+            default: Some(f32::MAX),
             index: u16::MAX,
             count: u16::MAX,
         }),
