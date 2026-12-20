@@ -1,52 +1,59 @@
-# The ARK FPV's microSD card takes the flight log's stream with room to spare, but stalls for seconds
+# The ARK FPV's microSD card falls behind single-block FAT writes for minutes, but takes 16 KB multi-block writes at 200 KB/s
 
 **Measured:** 2026-12-20, ARK FPV on USB to a Mac, its bench microSD card formatted FAT32 by PX4
 (no partition table), #408.
 
 ## What was measured
 
-Two scratch firmwares on the same card, the flight loop running disarmed at 250 Hz throughout:
+Scratch and bench firmwares on the same card, the flight loop running at 250 Hz throughout:
 
 - **Spike** (a scratch module on `main` before #914): `embedded-sdmmc` 0.10 over
   embassy-stm32 0.6's SDMMC2 driver in 4-bit mode, writing 4 KB chunks to a FAT32 file from a
   priority-0 RTIC task for 60 s each, paced at 100 KB/s and flat out, syncing every second.
-  Its results came back in repurposed health report rows.
-- **Shipped writer, forced on** (the #408 firmware with two throwaway edits: the publisher's log
-  tap on while disarmed, and the writer told it was armed): the real stream, a record every
-  tick and the link's other frames, through the 128 KB ring and `log_store`, read with
-  `fc_diag log` every 3 s. A third edit timed the writer's busy share (DWT cycles spent in polls
-  that worked, over 5 s windows). Three runs: 125 s, 89 s, and 89 s (the last with the log's
-  header padded to a whole block, so every chunk landed block-aligned).
+- **Single-block writer** (the #408 firmware at `738a428a`: `embedded-sdmmc` writing the log
+  file, one block per command): three disarmed runs forced on by throwaway edits (the
+  publisher's log tap on while disarmed, the writer told it was armed: the real stream, a record
+  every tick and the link's other frames, through the 128 KB ring and `log_store`); then the
+  bench, armed from QGC for 10 and 35 minutes, read with `fc_diag log` and `health`, the
+  35-minute file decoded with `log_to_csv`.
+- **Multi-block writer** (the #408 firmware at `5428a44b`: each log a file in a run of clusters
+  reserved at create, written 16 KB at a time with `CMD25`, `lapwing_drivers::fat_log`): two
+  disarmed runs of 300 s forced on as above, one with the stream as it is and one with every
+  logged frame queued three times, read with `fc_diag log` every 3 s. Another throwaway edit
+  reported the writer's busy share (DWT cycles in polls that worked, over 5 s windows) and its
+  longest poll (probes, creates, and closes included).
 
 | Measured | Result |
 |---|---|
 | Card start (`reacquire`) at 25 MHz | every try, no CRC errors |
 | Block 0 | a FAT32 boot sector (`FAT32   ` at `0x52`), no MBR: `embedded-sdmmc` can't mount it alone |
-| Spike: flat out, 4 KB writes | 267 KB/s sustained; longest 4 KB write 78 ms; 0 errors |
-| Spike: paced at 100 KB/s | 102 KB/s; flight loop 0 overruns |
-| Forced on: the stream's rate, disarmed records | about 67 KB/s (5,955,584 B in 89 s) |
-| Forced on: the writer's busy share at that rate | 21–34% (run 2), 20–30% (run 3, block-aligned) |
-| Forced on: longest write or sync | 68 ms (run 2), 65 ms (run 3), 153 ms (run 1) |
-| Forced on: frames dropped while logging | 0 (runs 2, 3); 342 in run 1, in one stretch of about 10 s (below) |
-| Forced on: flight loop | 0 overruns in every run; longest run since boot 2,147 µs at most, against 2,031 µs for `main`'s build (no log, disarmed, 655 s up) on the same board that morning |
-| Forced on: files | each closed padded to 512 B; a reboot's probe numbers the next one past them |
+| Spike: flat out, 4 KB single-block writes | 267 KB/s sustained; longest 4 KB write 78 ms; 0 errors |
+| Single-block, forced on (3 runs, 89–125 s, about 67 KB/s) | busy 20–34%; longest write 65–153 ms; 0 drops in two runs, 342 in the third, in one stretch of about 13 s at 50 KB/s |
+| Single-block, armed 10 min (bench) | 40,067,098 B, 770 frames dropped, ring high water 131,071 of 131,071 B, longest write 215 ms; FlightLoop longest run 2,225 µs against `main`'s 2,154, 0 overruns |
+| Single-block, armed 35 min (bench) | 139,115,520 B (66 KB/s), 3,663 frames dropped, 0 write errors, longest write 216 ms, closed cleanly; `log_to_csv`: 527,656 records at 249.76 Hz, 0 bad frames, 3,180 records lost in 451 gaps of 5–18 records (longest 76 ms), clustered in slow minutes |
+| Multi-block, forced on, the stream (300 s) | 19.6 MB at 66.7 KB/s; busy 2.7–3.8%; longest write 44 ms; longest poll 111 ms; 0 frames dropped while logging; FlightLoop longest run 2,100 µs, 0 overruns |
+| Multi-block, forced on, three times the stream (300 s) | 60.0 MB at 200 KB/s; busy 7.9–12.5%; longest write 60 ms; longest poll 110 ms; 0 frames dropped while logging; FlightLoop longest run 2,318 µs (the flight task queues each frame three times), 0 overruns |
+| Files | each closed padded to 512 B; a reboot's probe numbers the next one past them |
 
-In run 1, the writer's throughput fell to about 50 KB/s, below the stream's 67, for about 13 s
-starting 60 s into the log (the bytes written per 3 s fell from 209 KB to 151–172 KB, then caught
-up at 324 KB); the 128 KB ring filled and dropped frames. Runs 2 and 3,
-right after, showed no such stretch. The writer's busy share puts its capacity near 200–250 KB/s
-on this card when it isn't stalling, as the spike's flat-out run found.
+In the multi-block runs the ring filled once, before the first write: the throwaway edits queue
+frames from the first probe, about a second before the forced arming creates the file, where an
+armed board queues none. Those drops (none at 67 KB/s, 217 at 200 KB/s) are the edits'; every
+count above is from after the file opened. Armed, the stream ran at about 66 KB/s; 92 KB/s is
+its most, a 343 B record every tick plus the link's other frames.
 
-Raw logs (`fc_diag log` every 3 s for each run) and both scratch patches:
-[#408](https://github.com/wboayue/lapwing/issues/408#issuecomment-7891278154).
+The single-block runs' raw logs and patches:
+[#408](https://github.com/wboayue/lapwing/issues/408#issuecomment-7891278154); the bench's, and the
+multi-block runs' logs and patch, in the PR that landed `fat_log`.
 
 ## What follows
 
-- A FAT32 file through `embedded-sdmmc` keeps up with the armed stream (about 92 KB/s: a 343 B
-  record every tick plus the link's other frames) about 2.5 times over, writing only in time no
-  other task wants, with no measurable cost to the loop.
-- The card's own stalls, not the writer, bound the log: a slow stretch of several seconds outlasts
-  any ring that fits the board's RAM (at 92 KB/s, a stretch at 50 KB/s fills 128 KB in 3 s). Such
-  a stretch shows as `frames dropped` in `fc_diag log` and as time gaps in the log's records.
-- Aligning every chunk to a block saves about a tenth of the writer's time: not worth a format
-  change on its own.
+- Single-block writes are bounded by the card's slow stretches, not the writer: at 50 KB/s for
+  seconds or minutes, any ring the board's RAM holds overflows (a 128 KB ring lasts 3 s at 92
+  KB/s against 50). The bench dropped frames in every slow minute.
+- The same card takes 16 KB multi-block writes at a busy share of about 4% per 67 KB/s, about
+  1.7 MB/s of capacity, and held 200 KB/s for 5 minutes with nothing dropped: 2.2 times the
+  92 KB/s worst case, its longest write (60 ms) well inside the 1.4 s the ring holds at 92 KB/s.
+- The longest poll, a probe, create, or close, took 110 ms, which the ring also holds (10 KB at
+  92 KB/s).
+- 5 minutes is not 35: whether multi-block writes ride out the card's slow minutes is the armed
+  bench's to show.

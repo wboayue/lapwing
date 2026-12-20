@@ -420,12 +420,13 @@ On a board, scheduling and hardware access are split between two frameworks, eac
   ([#135](https://github.com/wboayue/lapwing/issues/135)).
 * **`FlightLoop` stays sync:** the flight task reads the latest sample and hands commands to the
   output driver; async I/O happens in other tasks, outside `step`.
-* **One blocking task, at priority 0:** the on-board flight log (#408) writes a FAT32 file
-  through `embedded-sdmmc`, which is synchronous, over embassy's SDMMC driver, whose commands and
-  card-busy waits spin anyway. Its task runs each driver call to completion with `block_on` at
-  RTIC priority 0, below every other task (the firmware has no `#[idle]`, which would take that
-  level), so it only ever runs in time nothing else wants: a card's 78 ms write delays no tick and
-  no sensor read, and a card that never answers stalls only the log. The flight task hands it
+* **One blocking task, at priority 0:** the on-board flight log (#408) writes FAT32 files,
+  `embedded-sdmmc` keeping the directory and `lapwing_drivers::fat_log` the data, both
+  synchronous, over embassy's SDMMC driver, whose commands and card-busy waits spin anyway. Its
+  task runs each driver call to completion with `block_on` at RTIC priority 0, below every other
+  task (the firmware has no `#[idle]`, which would take that level), so it only ever runs in time
+  nothing else wants: a card's 216 ms write delays no tick and no sensor read, and a card that
+  never answers stalls only the log. The flight task hands it
   bytes through a lock-free ring, frames whole, dropping and counting the newest when the ring is
   full ([`log_store`](../../crates/lapwing-drivers/src/log_store.rs),
   [measured](../findings/ark-fpv-sd-card.md)).
@@ -436,8 +437,14 @@ priority level, which rebuilds RTIC's priority model by hand without its compile
 Rejected too: `stm32h7xx-hal`, which carries the drivers but has had no release since March 2024
 and has no async USB or timer DMA.
 
-For the log, rejected: an async FAT library (`embedded-fatfs`), unreleased (a git dependency)
-when chosen; and writing raw blocks or a preallocated contiguous file, which a host tool would
-have to read off the card, when a plain FAT32 file kept up with the stream at 267 KB/s against
-the 92 KB/s it needs. An async task at priority 1 instead of the blocking one at 0 would share
-its level with the sensor tasks, which the card's spinning waits would then delay.
+For the log's writes, rejected: a plain FAT32 file through `embedded-sdmmc`, which writes one
+block per command. It kept up on a short bench run, but armed for 35 minutes it dropped 3,663
+frames: the card slowed for minutes at a time, a 4 KB append took up to 216 ms, and the ring
+filled ([finding](../findings/ark-fpv-sd-card.md)). Each log is instead a file in a run of
+contiguous clusters reserved when it opens and written in 16 KB multi-block writes, which the
+same card held at 200 KB/s with a tenth of the writer's time; the FAT keeps the card readable
+on a computer. Rejected too:
+raw blocks with no file system, which would need a host tool to read the card; and an async
+FAT library (`embedded-fatfs`), unreleased (a git dependency) when chosen. An async task at
+priority 1 instead of the blocking one at 0 would share its level with the sensor tasks, which
+the card's spinning waits would then delay.

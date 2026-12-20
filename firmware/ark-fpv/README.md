@@ -70,9 +70,10 @@ checkout's path, which the panic locations hold) and 13,360 B of RAM (its buffer
 defaults' snapshot).
 The params' defaults the link reports (`FcPoller::snapshot_defaults`, the link's own copy of
 the airframe's values) add 968 B of flash and 1,156 B of RAM (293,032 B to 294,000 B, text +
-data, both built in one checkout). The microSD card's flight log adds 28,592 B of flash (to
-322,592 B, a local build: the FAT32 library and the SDMMC driver) and 137,488 B of RAM (its
-128 KB ring, a 4 KB chunk, and the card's transfer buffers).
+data, both built in one checkout). The microSD card's flight log adds 31,888 B of flash (294,056 B
+to 325,944 B, local builds: the FAT32 library, the SDMMC driver, and the log's own writes) and
+170,316 B of RAM (its 128 KB ring, a 4 KB chunk, a 16 KB stage, and the card's 16 KB of
+transfer buffers).
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
@@ -152,10 +153,18 @@ format `just pilot --log` writes, so the same tools read it.
    every 2 s. `just fc-diag log` reads `ready` once it is mounted (exit 0), `no card` without
    one (exit 1).
 3. **Arm:** the log opens at `/LOGS/L0000001.LOG` on an empty card, else the highest number
-   there plus one, and fills at about 92 KB/s (330 MB an hour), synced every second, so a power
-   cut loses at most the last second. `fc-diag log` reads `logging`, the file, and its bytes.
+   there plus one, and fills at about 66 KB/s (92 KB/s at most; 240 to 330 MB an hour), synced
+   every second. `fc-diag log` reads `logging`, the file, and its bytes. The file takes a run of
+   512 MiB of free space in one piece when it opens (97 minutes at 92 KB/s); a card with no free
+   run that long gives it the longest it has, and one with none of 16 MiB reads `full`. A log
+   that fills its run stops there (`full`) until the next arming.
    **Disarm:** the writer drains what is queued, pads the file to a 512-byte block with zeros
-   (read as empty frames), and closes it.
+   (read as empty frames), and closes it, giving back the part of the run it didn't use.
+   **Power cut:** the file reads whole up to its last sync, at most a second before the cut,
+   and the next boot logs on. Until the file is deleted, it still holds the rest of its run
+   (up to 512 MiB, invisible: the file's size stops at the sync); a computer's disk check
+   (`fsck_msdos`, `chkdsk`) gives it back. No reserved space is ever read as log: the only
+   zeros in a file are the close's padding, which `log_to_csv` reads as empty frames.
 4. **Copy** `/LOGS` off the card (the files carry no date: 1980-01-01) and decode one:
 
    ```bash
@@ -171,7 +180,7 @@ its 128 KB, and the longest write. It exits 0 when every log since boot is whole
 `logging`, nothing dropped, no write failed), 1 otherwise: no card, a full card (no room, or every
 file number taken), a card error (which closes the log until the next disarmed look), or a frame
 dropped. The writer runs below every other task, so none of this touches the loop: a card that
-stalls longer than the ring holds (about 1.4 s at the armed rate) drops frames, counted, and the
+stalls longer than the ring holds (about 1.4 s at 92 KB/s) drops frames, counted, and the
 records show the gap ([finding](../../docs/findings/ark-fpv-sd-card.md)). Nothing is looked for
 while armed: a card inserted then waits for the next disarm. The wiring, clocks, and card formats:
 the [spec sheet](../../docs/hardware/ark-fpv.md#microsd-card).
