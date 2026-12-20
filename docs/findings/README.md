@@ -37,6 +37,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [RealFlight's physics follows the wall clock, whatever the exchange rate](realflight-physics-follows-the-wall.md) | 2026-12-14 | #874 |
 | [The QuadCopterX is righted by its own fall: drag acts 5.2 cm above its center of mass](quadcopterx-fall-rights.md) | 2026-12-19 | #892 |
 | [On macOS, closing a USB-CDC port's last descriptor after the device rebooted can block for minutes](macos-usb-cdc-close-after-reboot.md) | 2026-12-19 | #905 |
+| [The ARK FPV's microSD card takes the flight log's stream with room to spare, but stalls for seconds](ark-fpv-sd-card.md) | 2026-12-20 | #408 |
 
 ## Format
 

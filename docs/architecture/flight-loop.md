@@ -420,9 +420,24 @@ On a board, scheduling and hardware access are split between two frameworks, eac
   ([#135](https://github.com/wboayue/lapwing/issues/135)).
 * **`FlightLoop` stays sync:** the flight task reads the latest sample and hands commands to the
   output driver; async I/O happens in other tasks, outside `step`.
+* **One blocking task, at priority 0:** the on-board flight log (#408) writes a FAT32 file
+  through `embedded-sdmmc`, which is synchronous, over embassy's SDMMC driver, whose commands and
+  card-busy waits spin anyway. Its task runs each driver call to completion with `block_on` at
+  RTIC priority 0, below every other task (the firmware has no `#[idle]`, which would take that
+  level), so it only ever runs in time nothing else wants: a card's 78 ms write delays no tick and
+  no sensor read, and a card that never answers stalls only the log. The flight task hands it
+  bytes through a lock-free ring, frames whole, dropping and counting the newest when the ring is
+  full ([`log_store`](../../crates/lapwing-drivers/src/log_store.rs),
+  [measured](../findings/ark-fpv-sd-card.md)).
 
 Rejected: the Embassy executor (pure Embassy). One executor is cooperative, so any task that
 doesn't yield delays the flight task; keeping it preemptive takes an `InterruptExecutor` per
 priority level, which rebuilds RTIC's priority model by hand without its compile-time checks.
 Rejected too: `stm32h7xx-hal`, which carries the drivers but has had no release since March 2024
 and has no async USB or timer DMA.
+
+For the log, rejected: an async FAT library (`embedded-fatfs`), unreleased (a git dependency)
+when chosen; and writing raw blocks or a preallocated contiguous file, which a host tool would
+have to read off the card, when a plain FAT32 file kept up with the stream at 267 KB/s against
+the 92 KB/s it needs. An async task at priority 1 instead of the blocking one at 0 would share
+its level with the sensor tasks, which the card's spinning waits would then delay.

@@ -28,6 +28,7 @@ Flight controller: [ARK FPV](https://arkelectron.com/product/ark-fpv/). Firmware
 | Motors | M1–M4 (bidirectional-capable) | PI0, PH12, PH11, PH10: TIM5 CH4, CH3, CH2, CH1 | board map (#135) |
 | Motors | M5–M8 | PI5, PI6, PI7, PI2: TIM8 CH1, CH2, CH3, CH4 | board map (#135) |
 | USB | OTG_FS (embassy `USB_OTG_FS`, interrupt `OTG_FS`), PA11 (DM), PA12 (DP); VBUS sense PA9; DFU bootloader `0483:df11` | | ark-fpv-discovery; ArduPilot `hwdef/ARK_FPV/common.inc` (`PA9 VBUS`); bench 2026-12-08 |
+| microSD card | socket, no card detect | SDMMC2, 4-bit: CK PD6, CMD PD7, D0 PB14, D1 PB15, D2 PG11, D3 PB4; power switch PC13 (high: on) | PX4 `boards/ark/fpv` `nuttx-config/include/board.h` and defconfig (`CONFIG_STM32H7_SDMMC2`), `GPIO_VDD_3V3_SD_CARD_EN`; ArduPilot `hwdef/ARK_FPV/common.inc` (`VDD_3V3_SD_CARD_EN`); [below](#microsd-card) |
 
 Board map: ark-fpv-discovery `docs/ark-fpv-board.md`, compiled from ArduPilot
 `hwdef/ARK_FPV/hwdef.dat` and Betaflight `configs/ARK_FPV/config.h`; where the two disagree, the
@@ -53,6 +54,20 @@ row says so.
 | Backup register map | `BKP0R`: the reboot mark (DFU at the next boot, `reboot.rs`). `BKP1R`–`BKP20R`: the last panic's location (`lapwing_link::diagnostics::PanicLocation::to_words`: magic, line, column, file length, 64 file bytes). `BKP21R`–`BKP30R`: the last processor fault (`FaultRecord::to_words`: magic, frame flag, stacked PC, LR, xPSR, SP, CFSR, HFSR, MMFAR, BFAR). Each record's magic is written last and cleared by the boot that reads it (`crash.rs`). `BKP31R`: the `bench-param-fault` build's next cut (`param_store.rs`) | `firmware/ark-fpv/src/crash.rs` |
 | Reset flags | `RCC_RSR`: `PORRSTF`, `BORRSTF`, `PINRSTF`, `SFTRSTF`, `IWDG1RSTF`, `WWDG1RSTF`, `LPWRRSTF` (also `CPURSTF`, `D1RSTF`, `D2RSTF`, unread). Sticky across resets until `RMVF` is set; several set at once: a power-on sets POR, BOR, and PIN, a software reset SFT and PIN (the chip drives NRST on every reset). The firmware reads them first in `init`, then sets and clears `RMVF`, except on the way into DFU, so the watchdog's reset out of DFU still shows SFT beside IWDG1. Cause precedence: power-on, brownout, watchdog, window watchdog, software, low power, pin (`ResetCause::from_flags`) | RM0433 (RCC_RSR); `firmware/ark-fpv/src/crash.rs` |
 | Fault handler | `HardFault` (all faults escalate to it: MemManage, BusFault, and UsageFault stay disabled) moves MSP to a 1 KB stack of its own before touching memory, so a fault from a stack that ran off DTCM's bottom is recorded rather than faulting again inside it (a lockup). The stacked frame is read only when SP lies inside DTCM | ARMv7-M ARM (exception entry, lockup); `firmware/ark-fpv/src/crash.rs` |
+
+## microSD card
+
+| Item | Setting | Source |
+|---|---|---|
+| Bus | SDMMC2 in 4-bit mode at 25 MHz (default speed; PX4 runs it at 24 MHz), 12.5 MHz if a card answers wrong at 25 while it starts; internal pull-ups on CMD and D0–D3, which embassy's driver sets | `firmware/ark-fpv/src/sd_log.rs`; PX4 `boards/ark/fpv` `board.h`; embassy-stm32 0.6 `sdmmc` (`CMD_AF`, `DATA_AF`) |
+| Kernel clock | PLL1_Q, 100 MHz (`RCC_D1CCIPR.SDMMCSEL`, its reset value, set explicitly) | `embassy_config`; RM0433 (RCC_D1CCIPR) |
+| Power | PC13 high powers the card; the firmware sets it at the log task's start and waits 250 ms before the first command | PX4 `GPIO_VDD_3V3_SD_CARD_EN`; ArduPilot `VDD_3V3_SD_CARD_EN`; `sd_log.rs` |
+| Card detect | none: a card is found by starting it (no answer to a command: no card), every 2 s while disarmed | PX4 and ArduPilot name no detect pin; `lapwing_drivers::log_store` |
+| DMA | the SDMMC's own IDMA, no DMA stream. It reaches AXI SRAM, not DTCM: the transfer block (`DataBlock`) and the command block (`CmdBlock`) are statics, never on the stack | RM0433 (SDMMC IDMA, bus matrix); embassy-stm32 0.6 `sdmmc` |
+| Interrupt | SDMMC2 at NVIC P13 (`DRIVER_IRQ_PRIORITY`), set before the driver enables it | `firmware/ark-fpv/src/main.rs` |
+| Driver waits | embassy-stm32 0.6's `sdmmc` awaits the data phase but busy-waits on commands, on the card's busy after each write (`CMD13`, with a software timeout), and on `ACMD41` while the card starts (no timeout): the log task runs at RTIC priority 0, below everything | embassy-stm32 0.6 `sdmmc/sd.rs` (`write_block`, `acquire`) |
+| Card format | FAT32. A card formatted by PX4 (NuttX `mkfatfs`) has no partition table: block 0 is the FAT32 boot sector, which `embedded-sdmmc` can't mount, so the firmware shows it a made-up MBR (`lapwing_drivers::card_layout`). A card formatted with a partition table (a computer's FAT32 format) mounts as it is | bench 2026-12-20, #408 |
+| Throughput | 267 KB/s sustained in 4 KB FAT32 writes; longest 4 KB write 78 ms; slow stretches of about 10 s at 50 KB/s | [finding](../findings/ark-fpv-sd-card.md) |
 
 ## Observed
 
