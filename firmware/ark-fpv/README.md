@@ -155,15 +155,18 @@ format `just pilot --log` writes, so the same tools read it.
 3. **Arm:** the log opens at `/LOGS/L0000001.LOG` on an empty card, else the highest number
    there plus one, and fills at about 66 KB/s (92 KB/s at most; 240 to 330 MB an hour), synced
    every second. `fc-diag log` reads `logging`, the file, and its bytes. The file takes a run of
-   512 MiB of free space in one piece when it opens (97 minutes at 92 KB/s); a card with no free
-   run that long gives it the longest it has, and one with none of 16 MiB reads `full`. A log
+   512 MiB of free space in one piece when it opens (97 minutes at 92 KB/s), found by the
+   disarmed probe beforehand, so opening takes about 0.1 s however full the card is; a card
+   with no free run that long gives it the longest it has, and one with none of 16 MiB reads
+   `full`. A log
    that fills its run stops there (`full`) until the next arming.
    **Disarm:** the writer drains what is queued, pads the file to a 512-byte block with zeros
    (read as empty frames), and closes it, giving back the part of the run it didn't use.
    **Power cut:** the file reads whole up to its last sync, at most a second before the cut,
    and the next boot logs on. Until the file is deleted, it still holds the rest of its run
    (up to 512 MiB, invisible: the file's size stops at the sync); a computer's disk check
-   (`fsck_msdos`, `chkdsk`) gives it back. No reserved space is ever read as log: the only
+   (`fsck_msdos`, `chkdsk`) gives it back; the board trimming it at the next boot is planned
+   ([#921](https://github.com/wboayue/lapwing/issues/921)). No reserved space is ever read as log: the only
    zeros in a file are the close's padding, which `log_to_csv` reads as empty frames.
 4. **Copy** `/LOGS` off the card (the files carry no date: 1980-01-01) and decode one:
 
