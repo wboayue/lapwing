@@ -9,7 +9,7 @@ fn parse(file: &MetadataFile) -> Value {
 }
 
 /// The keys QGC's parameter schema accepts; any other drops that param's metadata.
-const QGC_PARAM_KEYS: [&str; 9] = [
+const QGC_PARAM_KEYS: [&str; 11] = [
     "name",
     "type",
     "shortDesc",
@@ -18,6 +18,8 @@ const QGC_PARAM_KEYS: [&str; 9] = [
     "units",
     "min",
     "max",
+    "values",
+    "rebootRequired",
     "default",
 ];
 
@@ -70,6 +72,28 @@ fn writes_units_and_bounds_only_when_present() {
         check!(p["min"] == min, "{name}");
         check!(p["max"] == max, "{name}");
     }
+}
+
+/// The board rotation goes to QGC as a list of its rotations, needing a reboot; a ranged param
+/// carries neither key.
+#[test]
+fn writes_values_and_reboot_only_when_present() {
+    let files = MetadataFiles::build(BASE, copter_params(), &Defaults::new()).expect("short URI");
+    let json = parse(&files.parameters);
+    let params = json["parameters"].as_array().expect("an array");
+    let param = |name: &str| params.iter().find(|p| p["name"] == name).expect("listed");
+
+    let rotation = param("SENS_BOARD_ROT");
+    let values = rotation["values"].as_array().expect("listed values");
+    check!(values.len() == 26);
+    check!(values[0] == json!({ "value": 0.0, "description": "No rotation" }));
+    check!(values[1] == json!({ "value": 2.0, "description": "Yaw 90°" }));
+    check!(rotation["rebootRequired"] == true);
+    check!(rotation["min"] == Value::Null);
+
+    let gain = param("STAB_RATE_RLL_P");
+    check!(gain["values"] == Value::Null);
+    check!(gain["rebootRequired"] == Value::Null);
 }
 
 #[test]
