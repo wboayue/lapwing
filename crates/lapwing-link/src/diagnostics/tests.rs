@@ -251,6 +251,49 @@ fn store_replies() -> Vec<DiagnosticsReply> {
     replies
 }
 
+/// The flight log's status with every counter at its widest.
+fn largest_log_status() -> FlightLogStatus {
+    FlightLogStatus {
+        state: LogState::Error(LogFault::Close),
+        file_number: Some(u32::MAX),
+        bytes_written: u32::MAX,
+        frames_dropped: u32::MAX,
+        write_errors: u32::MAX,
+        ring_high_water_bytes: u32::MAX,
+        ring_capacity_bytes: u32::MAX,
+        longest_write_ms: u32::MAX,
+    }
+}
+
+/// Every flight log reply: each state and fault.
+fn log_replies() -> Vec<DiagnosticsReply> {
+    let states = [
+        LogState::Unsupported,
+        LogState::NoCard,
+        LogState::Ready,
+        LogState::Logging,
+        LogState::Full,
+        LogState::Error(LogFault::Mount),
+        LogState::Error(LogFault::Create),
+        LogState::Error(LogFault::Write),
+        LogState::Error(LogFault::Sync),
+        LogState::Error(LogFault::Close),
+    ];
+    let mut replies: Vec<_> = states
+        .into_iter()
+        .map(|state| {
+            DiagnosticsReply::FlightLog(FlightLogStatus {
+                state,
+                file_number: Some(7),
+                ..FlightLogStatus::unsupported()
+            })
+        })
+        .collect();
+    replies.push(DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()));
+    replies.push(DiagnosticsReply::FlightLog(largest_log_status()));
+    replies
+}
+
 #[test]
 fn every_request_round_trips() {
     let requests = [
@@ -266,6 +309,7 @@ fn every_request_round_trips() {
         DiagnosticsRequest::ParamStore,
         DiagnosticsRequest::SaveParams,
         DiagnosticsRequest::EraseParams,
+        DiagnosticsRequest::FlightLog,
     ];
     for request in requests {
         round_trip(&Uplink::Diagnostics(request));
@@ -313,6 +357,7 @@ fn every_reply_round_trips() {
         DiagnosticsReply::RawSensors(full_raw_sensors()),
     ];
     replies.extend(store_replies());
+    replies.extend(log_replies());
     let causes = [
         ResetCause::PowerOn,
         ResetCause::Brownout,
@@ -353,6 +398,10 @@ fn the_largest_replies_fit_one_frame() {
         largest_store_status(),
     ))));
     check!(store <= MAX_FRAME_LEN);
+    let log = round_trip(&Downlink::Diagnostics(DiagnosticsReply::FlightLog(
+        largest_log_status(),
+    )));
+    check!(log <= MAX_FRAME_LEN);
 }
 
 /// Every reply reads back from JSON, as the bridge serves it, with the arm blockers by name.
@@ -368,7 +417,8 @@ fn every_reply_round_trips_through_json() {
         DiagnosticsReply::RawSensors(RawSensors::default()),
     ]
     .into_iter()
-    .chain(store_replies());
+    .chain(store_replies())
+    .chain(log_replies());
     for reply in replies {
         let json = serde_json::to_string(&reply).expect("serializes");
         let read: DiagnosticsReply = serde_json::from_str(&json).expect("deserializes");

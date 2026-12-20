@@ -24,6 +24,10 @@
 //! - [`param_image`]: the params changed from their defaults, as a record's payload.
 //! - [`param_store`]: loading, saving, and erasing them over a board's two flash sectors.
 //!
+//! Flight logging, as pure logic over a card the board reaches:
+//!
+//! - [`log_store`]: one log file per arming on a FAT card, written below the flight loop.
+//!
 //! The I2C drivers are async (DMA on the board) and move every byte through one buffer the
 //! caller hands in, so the board can place it where DMA reaches.
 
@@ -39,6 +43,7 @@ pub mod flash_store;
 mod i2c;
 pub mod iim42653;
 pub mod lis2mdl;
+pub mod log_store;
 pub mod mag_calibration;
 pub mod param_image;
 pub mod param_store;

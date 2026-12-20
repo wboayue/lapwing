@@ -1,6 +1,7 @@
 //! Diagnostics over the link: a companion asks how the flight controller is doing
 //! ([`HealthReport`]), why it last reset ([`CrashReport`]), what its sensors read before
-//! calibration ([`RawSensors`]), what its param store holds ([`ParamStoreStatus`]), for a
+//! calibration ([`RawSensors`]), what its param store holds ([`ParamStoreStatus`]), what its
+//! on-board flight log is doing ([`FlightLogStatus`]), for a
 //! reboot, or to save or erase its params ([`DiagnosticsRequest`]), and the flight controller answers each request once
 //! ([`DiagnosticsReply`]). Nothing is sent unasked: a companion restarting mid-flight asks again.
 //!
@@ -59,6 +60,8 @@ pub enum DiagnosticsRequest {
     /// use now are unchanged): answered at once with [`DiagnosticsReply::EraseParams`], the
     /// erase followed as a save is. Refused while armed.
     EraseParams,
+    /// What the on-board flight log is doing: answered with [`DiagnosticsReply::FlightLog`].
+    FlightLog,
 }
 
 /// The answer to a [`DiagnosticsRequest`]:
@@ -97,6 +100,109 @@ pub enum DiagnosticsReply {
     SaveParams(StoreReply),
     /// What became of an erase request.
     EraseParams(StoreReply),
+    /// The on-board flight log's state.
+    FlightLog(FlightLogStatus),
+}
+
+/// What the flight controller's on-board flight log is doing: the answer to
+/// [`DiagnosticsRequest::FlightLog`]. A board writes one log file per arming, from arm to
+/// disarm (as PX4's `SDLOG_MODE` 0 does), each a [`flight_log`](crate::flight_log) of the frames
+/// its publisher sends, records at the loop's rate.
+///
+/// The counters run from boot. A log is whole when its state reads [`LogState::Ready`] or
+/// [`LogState::Logging`] and no frame was dropped.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::{DiagnosticsReply, FlightLogStatus, LogState};
+/// use lapwing_link::{Downlink, MAX_FRAME_LEN, Message};
+///
+/// let status = FlightLogStatus {
+///     state: LogState::Logging,
+///     file_number: Some(42),
+///     bytes_written: 1_200_000,
+///     ..FlightLogStatus::unsupported()
+/// };
+/// let reply = Downlink::Diagnostics(DiagnosticsReply::FlightLog(status));
+/// let mut frame = [0u8; MAX_FRAME_LEN];
+/// let len = reply.encode(&mut frame).unwrap();
+/// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(reply));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlightLogStatus {
+    /// What the log is doing.
+    pub state: LogState,
+    /// The number of the log file being written, or else the last one written since boot
+    /// (`/LOGS/L0000042.LOG` is 42); `None` before the first.
+    pub file_number: Option<u32>,
+    /// Bytes in that file so far, saturating.
+    pub bytes_written: u32,
+    /// Frames dropped because the writer fell behind (the ring between the flight loop and the
+    /// card was full), saturating. Each shows in the log as a gap.
+    pub frames_dropped: u32,
+    /// Card operations that failed (creating, writing, syncing, or closing a file), saturating.
+    pub write_errors: u32,
+    /// The most bytes the ring ever held, against [`ring_capacity_bytes`](Self::ring_capacity_bytes):
+    /// how near the card's slowest write came to dropping frames.
+    pub ring_high_water_bytes: u32,
+    /// The bytes the ring holds.
+    pub ring_capacity_bytes: u32,
+    /// The longest single write or sync to the card, in ms, saturating.
+    pub longest_write_ms: u32,
+}
+
+impl FlightLogStatus {
+    /// The status of a flight controller that keeps no log (a simulator, a hardware in the loop
+    /// build): [`LogState::Unsupported`], every counter zero.
+    pub const fn unsupported() -> Self {
+        Self {
+            state: LogState::Unsupported,
+            file_number: None,
+            bytes_written: 0,
+            frames_dropped: 0,
+            write_errors: 0,
+            ring_high_water_bytes: 0,
+            ring_capacity_bytes: 0,
+            longest_write_ms: 0,
+        }
+    }
+}
+
+/// What the on-board flight log is doing: [`FlightLogStatus::state`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LogState {
+    /// The flight controller keeps no log (a simulator, a hardware in the loop build).
+    Unsupported,
+    /// No card answers. Looked for again every few seconds while disarmed.
+    NoCard,
+    /// A card is mounted: the next arming starts a log.
+    Ready,
+    /// Writing a log: armed, or disarmed and finishing the file.
+    Logging,
+    /// The card has no room for another byte or another log file. Nothing is logged until a
+    /// disarmed look finds room.
+    Full,
+    /// A card operation failed. Nothing is logged until a disarmed look mounts the card again.
+    Error(LogFault),
+}
+
+/// Which card operation failed: [`LogState::Error`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum LogFault {
+    /// Mounting the card's volume or reading its log directory (an unformatted card, or one not
+    /// FAT).
+    Mount,
+    /// Creating the log file.
+    Create,
+    /// Writing to it.
+    Write,
+    /// Syncing it, so a power cut keeps what was written.
+    Sync,
+    /// Closing it.
+    Close,
 }
 
 /// The sensors' newest readings before calibration: what a calibration fits.

@@ -11,8 +11,8 @@ use core::sync::atomic::Ordering;
 use lapwing::estimation::Estimator;
 use lapwing_drivers::param_store::Job;
 use lapwing_link::diagnostics::{
-    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, HealthReport, LinkHealth, RawSensors,
-    RebootReply, StoreReply, TaskHealth, TaskId, firmware_version_from,
+    BusHealth, BusId, DiagnosticsReply, DiagnosticsRequest, FlightLogStatus, HealthReport,
+    LinkHealth, RawSensors, RebootReply, StoreReply, TaskHealth, TaskId, firmware_version_from,
 };
 
 use crate::{
@@ -51,6 +51,10 @@ pub fn answer(
         }
         DiagnosticsRequest::EraseParams => {
             DiagnosticsReply::EraseParams(store_job(Job::Erase, flight, store))
+        }
+        // TODO(#408): the SD card's log task answers once it is wired.
+        DiagnosticsRequest::FlightLog => {
+            DiagnosticsReply::FlightLog(FlightLogStatus::unsupported())
         }
     }
 }

@@ -32,6 +32,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   erase, `StoreFailure`), and `SaveParams` and `EraseParams`, answered at once with a
   `StoreReply` (`Started`, `RefusedArmed`, `Busy`, `Unsupported`, or `Failed` when the params
   can't be laid out as a record).
+- On-board flight logs (#408): `flight_log::encode_frame` (`MAX_LOG_FRAME_LEN`), the log's frame
+  as `LogWriter` writes it, `no_std`; `flight_log::LogRing`, a byte ring a board's publisher
+  pushes whole frames into (`LogProducer`, a `LinkTx`) and its writer task drains
+  (`LogConsumer`): drop-newest when full, counted, gated by the writer, with a high-water mark
+  (`RingStats`). `LinkPublisher::with_log` taps every frame of an armed tick to a log sink, the
+  same bytes as the link's, with records on an interval of its own; the log's failures aren't
+  link send errors. `LinkPublisher` gains a log type parameter, defaulted to `NoLog`.
+- `DiagnosticsRequest::FlightLog` (#408), answered with `FlightLogStatus`: the log's `LogState`
+  (`Unsupported`, `NoCard`, `Ready`, `Logging`, `Full`, or `Error` with a `LogFault`), its file
+  number and bytes, frames dropped, write errors, the ring's high-water mark and capacity, and
+  the longest write.
 
 ### Changed
 
@@ -45,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Both ends must be rebuilt.
 - **Breaking:** `PROTOCOL_VERSION` 25 (#148): the param store's diagnostics requests and
   replies are new variants. Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 26 (#408): the flight log's diagnostics request and reply
+  are new variants. Both ends must be rebuilt.
 
 ### Fixed
 

@@ -25,19 +25,24 @@
 //!   forget the kept ones so the next boot flies the defaults; each waits, asking the store's
 //!   state every 250 ms for up to `--store-wait-s` (15), until the save or erase ends. Refused
 //!   while armed; unsupported in SITL.
+//! - `log`: the on-board flight log: its state (no card, ready, logging, full, an error and the
+//!   card operation that failed), the log file and its bytes, and since boot the frames dropped,
+//!   the card writes that failed, the ring's high-water mark against its capacity, and the longest
+//!   write. Unsupported in SITL.
 //!
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
 //! for none), `raw` as `{"raw"}`, `mag-cal` as `{"fit"}` (`hard_iron_ut`, `soft_iron` by rows,
 //! `field_ut`, `residual_ut`, `samples`, `coverage`) or `{"error", "samples"}` when it can't fit, `reboot` and `dfu` as `{"reboot", "accepted"}`, `params` as `{"store"}` (`null`
 //! where params aren't kept), `params-save` and `params-erase` as `{"reply", "activity",
-//! "done"}` (`activity` the store's last state, `null` when refused), and a failed request as
+//! "done"}` (`activity` the store's last state, `null` when refused), `log` as `{"log", "ok"}`
+//! (`log` the bridge's `FlightLogStatus`, `ok` the exit status's verdict), and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted, the param store's state, params saved or erased |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, a save or erase refused, unsupported, failed, or still running after the wait |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted, the param store's state, params saved or erased, the flight log ready or logging with no frame dropped |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported) or a frame dropped |
 //! | 2 | usage error |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
 //!
@@ -49,6 +54,7 @@
 //! cargo run --bin fc_diag -- mag-cal --duration-s 90
 //! cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no bridge running
 //! cargo run --bin fc_diag -- --json params-save
+//! cargo run --bin fc_diag -- --json log
 //! ```
 
 use std::fmt::Write as _;
@@ -59,8 +65,9 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
 use lapwing_link::diagnostics::{
-    BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, HealthReport,
-    ParamStoreStatus, RawSensors, RebootReply, StoreActivity, StoreBoot, StoreReply, TaskHealth,
+    BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, FlightLogStatus,
+    HealthReport, LogState, ParamStoreStatus, RawSensors, RebootReply, StoreActivity, StoreBoot,
+    StoreReply, TaskHealth,
 };
 use lapwing_link::lapwing::estimation::{GnssFix, GnssSample, SensorKind, SensorStatus};
 use lapwing_link::lapwing::nalgebra::Vector3;
@@ -130,6 +137,8 @@ enum Request {
     /// Forget the kept params (the next boot flies the defaults), waiting for the erase to
     /// end; exits 1 unless it erased.
     ParamsErase,
+    /// The on-board flight log; exits 1 unless it is ready or logging with no frame dropped.
+    Log,
 }
 
 impl Args {
@@ -174,6 +183,7 @@ impl Request {
             Request::Params => DiagnosticsRequest::ParamStore,
             Request::ParamsSave => DiagnosticsRequest::SaveParams,
             Request::ParamsErase => DiagnosticsRequest::EraseParams,
+            Request::Log => DiagnosticsRequest::FlightLog,
         }
     }
 
@@ -188,6 +198,7 @@ impl Request {
             Request::Params => ("GET", "/diagnostics/params"),
             Request::ParamsSave => ("POST", "/diagnostics/params/save"),
             Request::ParamsErase => ("POST", "/diagnostics/params/erase"),
+            Request::Log => ("GET", "/diagnostics/log"),
         }
     }
 }
@@ -540,6 +551,10 @@ fn answers(reply: &DiagnosticsReply, request: DiagnosticsRequest) -> bool {
                 DiagnosticsReply::EraseParams(_),
                 DiagnosticsRequest::EraseParams
             )
+            | (
+                DiagnosticsReply::FlightLog(_),
+                DiagnosticsRequest::FlightLog
+            )
     )
 }
 
@@ -659,7 +674,53 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
             };
             (text, if started { ANSWERED } else { ANSWERED_NO })
         }
+        DiagnosticsReply::FlightLog(status) => {
+            let ok = log_ok(status);
+            let text = if as_json {
+                json!({ "log": status, "ok": ok }).to_string()
+            } else {
+                log_text(status, ok)
+            };
+            (text, if ok { ANSWERED } else { ANSWERED_NO })
+        }
     }
+}
+
+/// Whether the flight log is whole: ready or logging, with no frame dropped since boot.
+fn log_ok(status: &FlightLogStatus) -> bool {
+    matches!(status.state, LogState::Ready | LogState::Logging) && status.frames_dropped == 0
+}
+
+/// The flight log's status as text: the state and file, the counters, then the verdict.
+fn log_text(status: &FlightLogStatus, ok: bool) -> String {
+    let state = match status.state {
+        LogState::Unsupported => {
+            "unsupported: no on-board log (a simulator, a HIL build)".to_owned()
+        }
+        LogState::NoCard => "no card".to_owned(),
+        LogState::Ready => "ready: the next arming starts a log".to_owned(),
+        LogState::Logging => "logging".to_owned(),
+        LogState::Full => "card full".to_owned(),
+        LogState::Error(fault) => format!("error: {fault:?} failed"),
+        other => format!("{other:?}"),
+    };
+    let file = status.file_number.map_or_else(
+        || "no log file since boot".to_owned(),
+        |number| format!("file L{number:07}.LOG, {} bytes", status.bytes_written),
+    );
+    format!(
+        "log: {state}
+{file}
+since boot: {} frames dropped, {} write errors, ring high water {} of \
+         {} bytes, longest write {} ms
+{}",
+        status.frames_dropped,
+        status.write_errors,
+        status.ring_high_water_bytes,
+        status.ring_capacity_bytes,
+        status.longest_write_ms,
+        if ok { "ok" } else { "NOT OK" }
+    )
 }
 
 /// The text to print for a request that got no answer, and [`NO_ANSWER`].

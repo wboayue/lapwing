@@ -1,7 +1,7 @@
 use std::thread;
 
 use assert2::check;
-use lapwing_link::diagnostics::{HealthReport, RebootReply, StoreReply};
+use lapwing_link::diagnostics::{FlightLogStatus, HealthReport, RebootReply, StoreReply};
 
 use super::*;
 
@@ -72,6 +72,11 @@ fn settles_a_request_with_the_reply_of_its_kind_only() {
             DiagnosticsRequest::EraseParams,
             vec![DiagnosticsReply::ParamStore(None), save_started()],
             erase_started(),
+        ),
+        (
+            DiagnosticsRequest::FlightLog,
+            vec![DiagnosticsReply::ParamStore(None), health_reply()],
+            DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()),
         ),
     ];
     for (request, others, reply) in cases {

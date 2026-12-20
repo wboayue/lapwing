@@ -15,8 +15,8 @@ use lapwing::commanders::ArmBlockers;
 use lapwing::estimation::{EstimatorHealth, SensorReport};
 use lapwing_link::LinkRx;
 use lapwing_link::diagnostics::{
-    DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, HealthReport, LinkHealth, RawSensors,
-    RebootReply, StoreReply, TaskHealth, TaskId, firmware_version_from,
+    DiagnosticsReply, DiagnosticsRequest, FirmwareVersion, FlightLogStatus, HealthReport,
+    LinkHealth, RawSensors, RebootReply, StoreReply, TaskHealth, TaskId, firmware_version_from,
 };
 use lapwing_link::fc::FcPoller;
 use log::{debug, info};
@@ -132,7 +132,8 @@ pub fn firmware_version() -> FirmwareVersion {
 /// raw sensor readings (a simulator's need no calibration), and
 /// a reboot (to the firmware or the bootloader) [`Unsupported`](RebootReply::Unsupported), armed
 /// or not: a simulator can't restart itself. It keeps no params across a run: no param store,
-/// and a save or erase [`Unsupported`](StoreReply::Unsupported).
+/// and a save or erase [`Unsupported`](StoreReply::Unsupported). It keeps no on-board flight log
+/// ([`LogState::Unsupported`](lapwing_link::diagnostics::LogState::Unsupported)).
 pub fn answer(
     request: DiagnosticsRequest,
     health: impl FnOnce() -> HealthReport,
@@ -145,6 +146,9 @@ pub fn answer(
         DiagnosticsRequest::ParamStore => DiagnosticsReply::ParamStore(None),
         DiagnosticsRequest::SaveParams => DiagnosticsReply::SaveParams(StoreReply::Unsupported),
         DiagnosticsRequest::EraseParams => DiagnosticsReply::EraseParams(StoreReply::Unsupported),
+        DiagnosticsRequest::FlightLog => {
+            DiagnosticsReply::FlightLog(FlightLogStatus::unsupported())
+        }
     }
 }
 

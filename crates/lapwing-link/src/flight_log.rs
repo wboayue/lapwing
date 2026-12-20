@@ -14,6 +14,12 @@
 //! publisher paces records on measured time), and [`Record::tick`](crate::Record::tick) says
 //! which ticks they were.
 //!
+//! A companion writes its log with [`LogWriter`]; a flight controller writes its own on board
+//! through a [`LogRing`]: the publisher's tap
+//! ([`LinkPublisher::with_log`](crate::publisher::LinkPublisher::with_log)) pushes each frame
+//! into the ring between ticks, and a writer task below the flight loop drains it to the card.
+//! Both write the same bytes: [`encode_frame`]'s.
+//!
 //! A log decodes only under the [`PROTOCOL_VERSION`](crate::PROTOCOL_VERSION) that wrote it:
 //! the record is postcard, which doesn't describe itself. [`DecodeError::Version`] names the
 //! version a log carries, and [`LogHeader::writer`] the build to check out to read it.
@@ -36,13 +42,41 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "std")]
-use crate::MAX_FRAME_LEN;
 use crate::frame::sealed::Sealed;
-use crate::{DecodeError, Downlink, Message};
+use crate::{DecodeError, Downlink, EncodeError, MAX_FRAME_LEN, Message};
 
+mod ring;
 #[cfg(test)]
 mod tests;
+
+pub use ring::{LogConsumer, LogProducer, LogRing, RingStats};
+
+/// Longest frame [`encode_frame`] writes: a link frame and the `0x00` before it.
+pub const MAX_LOG_FRAME_LEN: usize = MAX_FRAME_LEN + 1;
+
+/// Encodes `message` as one log frame into `out` and returns its length: a `0x00`, which ends a
+/// frame torn before this one instead of running into it, then the link frame. An `out` of
+/// [`MAX_LOG_FRAME_LEN`] bytes always suffices. A flight controller encodes its log's
+/// [`LogHeader`] with it; [`LogWriter`] writes every frame with it.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::flight_log::{self, LogEntry, LogHeader, MAX_LOG_FRAME_LEN};
+///
+/// let header = LogHeader::new("ark-fpv 4c73e1c3", 0);
+/// let mut frame = [0u8; MAX_LOG_FRAME_LEN];
+/// let len = flight_log::encode_frame(&header, &mut frame).unwrap();
+/// assert_eq!(frame[0], 0x00);
+///
+/// let entries: Vec<_> = flight_log::frames(&mut frame[..len]).collect();
+/// assert_eq!(entries, [Ok(LogEntry::Header(header))]);
+/// ```
+pub fn encode_frame<M: Message>(message: &M, out: &mut [u8]) -> Result<usize, EncodeError> {
+    let (delimiter, frame) = out.split_first_mut().ok_or(EncodeError::BufferTooSmall)?;
+    *delimiter = 0;
+    Ok(message.encode(frame)? + 1)
+}
 
 /// Longest [`LogHeader::writer`], in bytes.
 pub const MAX_WRITER_LEN: usize = 64;
@@ -186,9 +220,7 @@ impl<W: std::io::Write> LogWriter<W> {
 
 #[cfg(feature = "std")]
 fn write_frame<M: Message>(out: &mut impl std::io::Write, message: &M) -> std::io::Result<()> {
-    let mut frame = [0u8; MAX_FRAME_LEN];
-    let len = message.encode(&mut frame).map_err(std::io::Error::other)?;
-    // A delimiter first: a write torn before this one ends here instead of running into it.
-    out.write_all(&[0])?;
+    let mut frame = [0u8; MAX_LOG_FRAME_LEN];
+    let len = encode_frame(message, &mut frame).map_err(std::io::Error::other)?;
     out.write_all(&frame[..len])
 }

@@ -266,3 +266,29 @@ fn logged_records(log: &[u8]) -> Vec<Record> {
         })
         .collect()
 }
+
+/// [`encode_frame`] writes what [`LogWriter`] does: a delimiter, then the frame; a buffer too
+/// small for either is refused.
+#[test]
+fn encode_frame_writes_a_delimiter_then_the_frame() {
+    let message = status("armed");
+    let mut frame = [0u8; MAX_LOG_FRAME_LEN];
+    let len = encode_frame(&message, &mut frame).expect("fits");
+
+    let header_len = LogWriter::new(Vec::new(), &header())
+        .expect("header written")
+        .into_inner()
+        .len();
+    let mut log = LogWriter::new(Vec::new(), &header()).expect("header written");
+    log.write(&message).expect("written");
+    check!(log.into_inner()[header_len..] == frame[..len]);
+
+    check!(encode_frame(&message, &mut []) == Err(EncodeError::BufferTooSmall));
+    check!(encode_frame(&message, &mut [0u8; 4]) == Err(EncodeError::BufferTooSmall));
+}
+
+/// The largest link frame and its delimiter fit [`MAX_LOG_FRAME_LEN`].
+#[test]
+fn a_log_frame_holds_the_largest_link_frame_and_its_delimiter() {
+    check!(MAX_LOG_FRAME_LEN == MAX_FRAME_LEN + 1);
+}

@@ -99,7 +99,9 @@ fn status_and_body(addr: &str, request: &str) -> (String, String) {
 
 #[test]
 fn serves_each_diagnostics_route_with_its_request_and_method() {
-    use lapwing_link::diagnostics::{DiagnosticsReply, RawSensors, RebootReply, StoreReply};
+    use lapwing_link::diagnostics::{
+        DiagnosticsReply, FlightLogStatus, RawSensors, RebootReply, StoreReply,
+    };
 
     // The pump echoes the request it got, so each route shows which it sent.
     let addr = diagnostics_server(|request| {
@@ -117,6 +119,9 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             DiagnosticsRequest::ParamStore => DiagnosticsReply::ParamStore(None),
             DiagnosticsRequest::SaveParams => DiagnosticsReply::SaveParams(StoreReply::Started),
             DiagnosticsRequest::EraseParams => DiagnosticsReply::EraseParams(StoreReply::Busy),
+            DiagnosticsRequest::FlightLog => {
+                DiagnosticsReply::FlightLog(FlightLogStatus::unsupported())
+            }
         })
     });
     // (case, request, expected status line, expected body)
@@ -168,6 +173,12 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             "POST /diagnostics/params/erase HTTP/1.1\r\n\r\n",
             "HTTP/1.1 200 OK",
             r#"{"EraseParams":"Busy"}"#,
+        ),
+        (
+            "flight log",
+            "GET /diagnostics/log HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"FlightLog":{"state":"Unsupported","file_number":null,"bytes_written":0,"frames_dropped":0,"write_errors":0,"ring_high_water_bytes":0,"ring_capacity_bytes":0,"longest_write_ms":0}}"#,
         ),
         (
             "param save fetched",

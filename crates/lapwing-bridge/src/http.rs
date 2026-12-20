@@ -30,7 +30,7 @@ const MAX_DRAINED: u64 = 8 * 1024 * 1024;
 pub(crate) type Files = Vec<(String, Vec<u8>)>;
 
 /// The diagnostics routes: path, the method it takes, and the request it sends.
-const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 8] = [
+const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 9] = [
     ("/diagnostics/health", "GET", DiagnosticsRequest::Health),
     ("/diagnostics/crash", "GET", DiagnosticsRequest::CrashReport),
     (
@@ -63,6 +63,7 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 8] = [
         "POST",
         DiagnosticsRequest::EraseParams,
     ),
+    ("/diagnostics/log", "GET", DiagnosticsRequest::FlightLog),
 ];
 
 /// A status line, such as `"200 OK"`, and a JSON body.
@@ -103,7 +104,7 @@ pub trait Routes: Send + 'static {
 /// - The diagnostics routes (`GET /diagnostics/health`, `GET /diagnostics/crash`,
 ///   `GET /diagnostics/raw-sensors`, `POST /diagnostics/reboot`, `POST /diagnostics/dfu`,
 ///   `GET /diagnostics/params`, `POST /diagnostics/params/save`,
-///   `POST /diagnostics/params/erase`) send their request over the link and
+///   `POST /diagnostics/params/erase`, `GET /diagnostics/log`) send their request over the link and
 ///   wait for the reply: `200` with the reply (`DiagnosticsReply` as JSON, e.g.
 ///   `{"Reboot":"Unsupported"}`); `503` with no flight controller on the link, or the bridge
 ///   not taking requests; `409` with another request in flight, or one of the same kind just

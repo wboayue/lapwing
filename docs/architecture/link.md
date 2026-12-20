@@ -164,6 +164,15 @@ card's job ([#408](https://github.com/wboayue/lapwing/issues/408)), in the same 
   records are core types in postcard, and a self-describing schema for them is a project of its
   own. A separate set of log records was rejected too: they would embed the same core types, so
   they would change with them all the same.
+* **On board, the publisher's frames.** A board's log is tapped from `LinkPublisher`
+  (`with_log`): every frame of an armed tick goes to the log too, the bytes encoded once for
+  both, and records on the log's own interval (every tick), so the card holds what the downlink
+  would at full rate. The tap pushes into `flight_log::LogRing`, whole frames or none, and a
+  writer task below the flight loop drains it to the card (`lapwing-drivers`' `log_store`), so a
+  slow card costs dropped frames, counted, never a late tick. A second publisher for the log was
+  rejected: it would encode every message twice and keep a second copy of the stream pacing and
+  status edges. A tee at the transport (`LinkTx`) was rejected too: it sees only the link's
+  frames, so the log's records couldn't run faster than the link's.
 * **The clock is the loop's.** `tick` and `time` come from `FlightLoop`, so the downlink, the SD
   log, and a SITL recording agree on them; `log_to_csv` replays a log into the SITL recorder's
   column sets, so a log and a recording read alike.
