@@ -47,6 +47,8 @@ struct RamCard {
     pull_after: Rc<Cell<Option<usize>>>,
     /// Each write: its first block and how many.
     writes: Rc<RefCell<Vec<(u32, usize)>>>,
+    /// Each read of more than one block: its first block and how many.
+    multi_reads: Rc<RefCell<Vec<(u32, usize)>>>,
 }
 
 #[derive(Debug)]
@@ -75,6 +77,7 @@ impl RamCard {
             gone: Rc::default(),
             pull_after: Rc::default(),
             writes: Rc::default(),
+            multi_reads: Rc::default(),
         }
     }
 
@@ -102,6 +105,9 @@ impl BlockDevice for RamCard {
     fn read(&self, blocks: &mut [Block], start: BlockIdx) -> Result<(), RamError> {
         if self.out() {
             return Err(RamError::Gone);
+        }
+        if blocks.len() > 1 {
+            self.multi_reads.borrow_mut().push((start.0, blocks.len()));
         }
         for (index, block) in (start.0..).zip(blocks) {
             match self.layout.locate(index) {
@@ -172,8 +178,10 @@ struct Format {
     /// Where the volume starts: 0 for a card with no partition table, else an MBR names it.
     volume_start: u32,
     clusters: u32,
-    /// Clusters from 3 on marked used, by no file.
+    blocks_per_cluster: u8,
+    /// Clusters from `used_from` on marked used, by no file.
     used: u32,
+    used_from: u32,
     bytes_per_block: u16,
     /// The fixed root directory's entries: FAT16's, 0 on FAT32.
     root_entries: u16,
@@ -182,7 +190,9 @@ struct Format {
 const FORMAT: Format = Format {
     volume_start: 0,
     clusters: CLUSTERS,
+    blocks_per_cluster: 1,
     used: 0,
+    used_from: 3,
     bytes_per_block: 512,
     root_entries: 0,
 };
@@ -203,10 +213,11 @@ fn card(format: Format) -> RamCard {
     let start = format.volume_start;
     let fat_blocks = fat_blocks(format);
     let root_blocks = u32::from(format.root_entries) * 32 / BLOCK_BYTES as u32;
-    let total = RESERVED + 2 * fat_blocks + root_blocks + format.clusters;
+    let data_blocks = format.clusters * u32::from(format.blocks_per_cluster);
+    let total = RESERVED + 2 * fat_blocks + root_blocks + data_blocks;
     put(&blocks, start, 0, &[0xEB, 0x58, 0x90]);
     put(&blocks, start, 11, &format.bytes_per_block.to_le_bytes());
-    put(&blocks, start, 13, &[1]);
+    put(&blocks, start, 13, &[format.blocks_per_cluster]);
     put(&blocks, start, 14, &(RESERVED as u16).to_le_bytes());
     put(&blocks, start, 16, &[2]);
     put(&blocks, start, 17, &format.root_entries.to_le_bytes());
@@ -227,7 +238,7 @@ fn card(format: Format) -> RamCard {
         put(&blocks, fat, 0, &0x0FFF_FFF8u32.to_le_bytes());
         put(&blocks, fat, 4, &0x0FFF_FFFFu32.to_le_bytes());
         put(&blocks, fat, 8, &END_OF_CHAIN.to_le_bytes());
-        for cluster in 3..3 + format.used {
+        for cluster in format.used_from..format.used_from + format.used {
             let (block, at) = (cluster / ENTRIES_PER_BLOCK, cluster % ENTRIES_PER_BLOCK);
             put(
                 &blocks,
@@ -329,21 +340,25 @@ fn write_log(media: &mut impl LogMedia, number: u32, data: &[u8]) -> Result<(), 
 
 #[test]
 fn a_log_reads_back_whole_from_a_card_with_or_without_a_partition_table() {
-    for volume_start in [0, 2048] {
+    for (volume_start, blocks_per_cluster) in [(0, 1), (2048, 1), (0, 8), (2048, 64)] {
         let format = Format {
             volume_start,
+            blocks_per_cluster,
             ..FORMAT
         };
         let card = card(format);
         let mut stage = stage();
         let mut media = media(&card, &mut stage);
-        check!(media.probe() == Ok(None), "{volume_start}");
+        check!(
+            media.probe() == Ok(None),
+            "{volume_start}, {blocks_per_cluster}"
+        );
         // A header, then chunks: no sync lands on a block boundary.
         let data = stream(41 + 50 * 4096 + 300);
         write_log(&mut media, 1, &data).expect("logs");
         check!(
             read_back(&card, "L0000001.LOG") == Some(Bytes(data)),
-            "{volume_start}"
+            "{volume_start}, {blocks_per_cluster}"
         );
     }
 }
@@ -854,4 +869,90 @@ fn library_errors_map_to_the_log_states() {
     for (name, error, expected) in rows {
         check!(media_error::<RamCard>(error) == expected, "{name}");
     }
+}
+
+/// An 8 MiB run: 16,384 one-block clusters, whose FAT entries span 129 FAT blocks, five stages.
+const LONG_RUN: FatLogConfig = FatLogConfig {
+    extent_bytes: 8 * 1024 * 1024,
+    min_extent_bytes: 64 * 1024,
+};
+
+#[test]
+fn a_run_is_chained_and_trimmed_a_stage_of_fat_blocks_at_a_time() {
+    // A used cluster right past the run: its entry shares the run's last FAT block, and stays.
+    let run_clusters = LONG_RUN.extent_bytes / BLOCK_BYTES as u32;
+    let past = FIRST_RUN + run_clusters;
+    let format = Format {
+        used: 1,
+        used_from: past,
+        ..FORMAT
+    };
+    let card = card(format);
+    let mut stage = stage();
+    let mut media = FatLog::new(card.clone(), Clock, &mut stage, LONG_RUN);
+    media.probe().expect("probes");
+    // Making `/LOGS` wrote the FAT too.
+    card.writes.borrow_mut().clear();
+    media.create(1).expect("creates");
+    let fat = |copy: u32| 1 + RESERVED + copy * fat_blocks(format);
+    // Blocks 0 to 128 of each FAT, in stages: 32, 32, 32, 32, 1.
+    let stages =
+        |copy| [0, 32, 64, 96, 128].map(|at| (fat(copy) + at, if at < 128 { 32 } else { 1 }));
+    let fat_writes: Vec<(u32, usize)> = card
+        .writes
+        .borrow()
+        .iter()
+        .copied()
+        .filter(|&(at, _)| (fat(0)..fat(2)).contains(&at))
+        .collect();
+    check!(fat_writes[..5] == stages(0));
+    check!(fat_writes[5..] == stages(1));
+    let last = past - 1;
+    for copy in 0..2 {
+        check!(fat_entry(&card, format, copy, last) == END_OF_CHAIN);
+        check!(
+            fat_entry(&card, format, copy, past) == END_OF_CHAIN,
+            "the neighbor kept"
+        );
+    }
+    card.writes.borrow_mut().clear();
+    media.append(&stream(3 * BLOCK_BYTES)).expect("appends");
+    media.close().expect("closes");
+    for copy in 0..2 {
+        check!(fat_entry(&card, format, copy, FIRST_RUN + 2) == END_OF_CHAIN);
+        check!(fat_entry(&card, format, copy, FIRST_RUN + 3) == 0);
+        check!(
+            fat_entry(&card, format, copy, last) == 0,
+            "the run's last freed"
+        );
+        check!(
+            fat_entry(&card, format, copy, past) == END_OF_CHAIN,
+            "the neighbor kept"
+        );
+    }
+}
+
+#[test]
+fn a_probe_reads_the_fat_a_stage_at_a_time_to_its_end() {
+    // No run long enough: the probe reads the whole FAT, 547 blocks, the last stage 3 of them.
+    let format = Format {
+        used: CLUSTERS - 2 - 100,
+        ..FORMAT
+    };
+    let card = card(format);
+    let mut stage = stage();
+    let mut media = media(&card, &mut stage);
+    check!(media.probe() == Err(MediaError::Full));
+    let fat = 1 + RESERVED;
+    let expected: Vec<(u32, usize)> = (0..fat_blocks(format))
+        .step_by(STAGE_BLOCKS)
+        .map(|at| {
+            (
+                fat + at,
+                (fat_blocks(format) - at).min(STAGE_BLOCKS as u32) as usize,
+            )
+        })
+        .collect();
+    check!(fat_blocks(format) == 547);
+    check!(*card.multi_reads.borrow() == expected);
 }

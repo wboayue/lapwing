@@ -245,7 +245,7 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
         volumes.device(|card| {
             // The chain first: a cut before the entry points at it leaves clusters no file
             // holds, which a disk check frees.
-            write_chain(card, &volume, stage, extent, extent.clusters, extent.first)?;
+            write_chain(card, &volume, stage, extent, extent.clusters)?;
             set_entry(card, scratch, &file, extent.first, 0)?;
             forget_free_count(card, scratch, &volume)
         })?;
@@ -302,9 +302,7 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
                 // An empty file holds no cluster.
                 set_entry(card, scratch, &file, 0, 0)?;
             }
-            // From the last used cluster on: its end of chain lands first.
-            let from = file.run.first + used.saturating_sub(1);
-            write_chain(card, &volume, stage, file.run, used, from)
+            write_chain(card, &volume, stage, file.run, used)
         })
     }
 }
@@ -378,8 +376,9 @@ impl Geometry {
             return Err(MediaError::Io);
         }
         // Every block the volume holds, and so every one computed below, fits a u32.
-        let end = u64::from(volume_start) + u64::from(bpb.total_blocks());
-        u32::try_from(end).map_err(|_| MediaError::Io)?;
+        volume_start
+            .checked_add(bpb.total_blocks())
+            .ok_or(MediaError::Io)?;
         let fat_start = volume_start + u32::from(bpb.reserved_block_count());
         let fats = u32::from(bpb.num_fats());
         Ok(Self {
@@ -501,22 +500,23 @@ fn entries(blocks: &[Block]) -> impl Iterator<Item = u32> + '_ {
         .map(|&entry| u32::from_le_bytes(entry))
 }
 
-/// Writes `run`'s FAT entries from cluster `from` on, in every FAT copy: its first `chain`
-/// clusters linked in order and the last of them ending the chain, the rest free.
+/// Writes `run`'s FAT entries in every FAT copy: its first `chain` clusters linked in order and
+/// the last of them ending the chain, the rest free. Whole stages of FAT blocks at a time, read
+/// and written back, the first copy first: a cut midway leaves each block old or new, and the
+/// first copy, the one read, ahead.
 fn write_chain<C: Card>(
     card: &C,
     volume: &Geometry,
     stage: &mut [Block; STAGE_BLOCKS],
     run: Run,
     chain: u32,
-    from: u32,
 ) -> Result<(), MediaError> {
-    let first = from / ENTRIES_PER_BLOCK;
-    let last = (run.first + run.clusters - 1) / ENTRIES_PER_BLOCK;
+    let first = run.first / ENTRIES_PER_BLOCK;
+    let end = (run.first + run.clusters).div_ceil(ENTRIES_PER_BLOCK);
     for copy in 0..volume.fats {
         let fat = volume.fat_start + copy * volume.fat_blocks;
-        for batch in (first..=last).step_by(STAGE_BLOCKS) {
-            let count = (last + 1 - batch).min(STAGE_BLOCKS as u32) as usize;
+        for batch in (first..end).step_by(STAGE_BLOCKS) {
+            let count = (end - batch).min(STAGE_BLOCKS as u32) as usize;
             let blocks = &mut stage[..count];
             read(card, blocks, fat + batch)?;
             set_chain(blocks, batch * ENTRIES_PER_BLOCK, run, chain);
@@ -559,8 +559,8 @@ fn sync_file<C: Card>(
     file: &mut OpenFile,
 ) -> Result<(), MediaError> {
     let (full, part) = (file.staged / BLOCK_BYTES, file.staged % BLOCK_BYTES);
-    let blocks = full + usize::from(part > 0);
-    if blocks > 0 {
+    let blocks = file.staged.div_ceil(BLOCK_BYTES);
+    if blocks != 0 {
         stage[full..blocks]
             .iter_mut()
             .for_each(|block| block.contents[part..].fill(0));
