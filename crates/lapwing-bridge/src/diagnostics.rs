@@ -190,6 +190,7 @@ enum Kind {
     ParamStore,
     SaveParams,
     EraseParams,
+    FlightLog,
 }
 
 impl Kind {
@@ -202,6 +203,7 @@ impl Kind {
             DiagnosticsRequest::ParamStore => Kind::ParamStore,
             DiagnosticsRequest::SaveParams => Kind::SaveParams,
             DiagnosticsRequest::EraseParams => Kind::EraseParams,
+            DiagnosticsRequest::FlightLog => Kind::FlightLog,
         }
     }
 
@@ -214,6 +216,7 @@ impl Kind {
             DiagnosticsReply::ParamStore(_) => Kind::ParamStore,
             DiagnosticsReply::SaveParams(_) => Kind::SaveParams,
             DiagnosticsReply::EraseParams(_) => Kind::EraseParams,
+            DiagnosticsReply::FlightLog(_) => Kind::FlightLog,
         }
     }
 }

@@ -188,6 +188,10 @@ fn answers_health_with_a_report_and_the_rest_as_a_simulator() {
             DiagnosticsRequest::EraseParams,
             DiagnosticsReply::EraseParams(StoreReply::Unsupported),
         ),
+        (
+            DiagnosticsRequest::FlightLog,
+            DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()),
+        ),
     ];
     for (request, reply) in cases {
         let mut built = 0;

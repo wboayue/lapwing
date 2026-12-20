@@ -1,15 +1,21 @@
 use std::time::Duration;
 
 use assert2::check;
+use lapwing::Commander;
 use lapwing::VehicleState;
 use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use lapwing::testing::{ConstantCommander, NullVehicle};
 use lapwing::{Command, ControlInput, FlightLoop, TelemetryRecord};
+use lapwing_drivers::log_store::{
+    BLOCK_BYTES, CHUNK_BYTES, LogMedia, LogSource, LogState, LogStore, MediaError, Step,
+};
 use lapwing_link::autotune::{AutotuneProgress, AutotuneReport};
 use lapwing_link::diagnostics::DiagnosticsReply;
-use lapwing_link::flight_log::{LogHeader, LogWriter};
+use lapwing_link::flight_log::{
+    LogConsumer, LogHeader, LogRing, LogWriter, MAX_LOG_FRAME_LEN, encode_frame,
+};
 use lapwing_link::hil::HilActuators;
 use lapwing_link::loopback::Loopback;
 use lapwing_link::publisher::{LinkPublisher, LinkPublisherConfig};
@@ -286,6 +292,136 @@ fn a_logged_flight_replays_into_the_rows_a_live_recorder_wrote() {
             .expect("a number");
         approx::assert_relative_eq!(time_s, (DT * tick as u32).as_secs_f64(), epsilon = 1e-4);
     }
+}
+
+/// A card in RAM for the board's log writer: its files by number.
+#[derive(Default)]
+struct RamCard {
+    files: std::collections::BTreeMap<u32, Vec<u8>>,
+    open: Option<u32>,
+}
+
+impl LogMedia for RamCard {
+    fn probe(&mut self) -> Result<Option<u32>, MediaError> {
+        Ok(self.files.keys().next_back().copied())
+    }
+    fn create(&mut self, number: u32) -> Result<(), MediaError> {
+        self.files.insert(number, Vec::new());
+        self.open = Some(number);
+        Ok(())
+    }
+    fn append(&mut self, bytes: &[u8]) -> Result<(), MediaError> {
+        let file = self.open.and_then(|number| self.files.get_mut(&number));
+        file.ok_or(MediaError::Io)?.extend_from_slice(bytes);
+        Ok(())
+    }
+    fn sync(&mut self) -> Result<(), MediaError> {
+        Ok(())
+    }
+    fn close(&mut self) -> Result<(), MediaError> {
+        self.open = None;
+        Ok(())
+    }
+}
+
+/// The ring's writer half as the log writer's source, as a board wraps it.
+struct Ring<'a>(LogConsumer<'a>);
+
+impl LogSource for Ring<'_> {
+    fn read(&mut self, out: &mut [u8]) -> usize {
+        self.0.read(out)
+    }
+    fn set_open(&mut self, open: bool) {
+        if open {
+            self.0.open();
+        } else {
+            self.0.close();
+        }
+    }
+}
+
+/// Arms for `armed_ticks`, then disarms.
+struct ArmFor {
+    armed_ticks: usize,
+    ticks: usize,
+}
+
+impl Commander for ArmFor {
+    fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+        self.ticks += 1;
+        Command::new(self.ticks <= self.armed_ticks, ControlInput::default())
+    }
+}
+
+/// A board's on-board log: 10 s armed at 250 Hz, every frame through the publisher's tap and
+/// the ring, drained by the log writer between ticks onto a card, reads back with a record every
+/// tick and none lost.
+#[test]
+fn an_on_board_log_holds_a_record_every_tick_and_loses_none() {
+    const DT: Duration = Duration::from_millis(4);
+    const ARMED_TICKS: usize = 2500;
+    let loopback = Loopback::<64>::new();
+    let (fc, mut companion) = loopback.split();
+    let mut ring = Box::new(LogRing::<32_768>::new());
+    let (producer, consumer) = ring.split();
+    let mut source = Ring(consumer);
+    let mut card = RamCard::default();
+    let mut header = [0u8; MAX_LOG_FRAME_LEN];
+    let header_len = encode_frame(&LogHeader::new("ark-fpv test", 0), &mut header).expect("fits");
+    let mut chunk = Box::new([0u8; CHUNK_BYTES]);
+    let mut store = LogStore::new(&header[..header_len], &mut chunk);
+    let publisher =
+        LinkPublisher::new(fc, LinkPublisherConfig::default()).with_log(producer, Duration::ZERO);
+    let mut flight_loop = FlightLoop::new(
+        ArmFor {
+            armed_ticks: ARMED_TICKS,
+            ticks: 0,
+        },
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        publisher,
+    );
+    // The writer's clock: the loop's.
+    let mut now_ms = 0u32;
+    let mut write = |store: &mut LogStore<'_>, armed: bool, now_ms: u32| {
+        while store.poll(armed, &mut card, &mut source, || now_ms) == Step::Worked {}
+    };
+    write(&mut store, false, now_ms);
+    check!(store.status().state == LogState::Ready);
+
+    flight_loop.prime();
+    let mut buf = [0u8; MAX_FRAME_LEN];
+    for _ in 0..ARMED_TICKS + 10 {
+        flight_loop.step(DT);
+        now_ms += 4;
+        write(&mut store, flight_loop.armed(), now_ms);
+        // The link's own frames go nowhere here.
+        while companion
+            .recv_message::<Downlink>(&mut buf)
+            .expect("valid")
+            .is_some()
+        {}
+    }
+    check!(
+        store.status().state == LogState::Ready,
+        "the log closed at disarm"
+    );
+    drop(write);
+    let stats = source.0.stats();
+
+    let mut file = card.files.remove(&1).expect("log 1 written");
+    check!(file.len() % BLOCK_BYTES == 0);
+    check!(store.status().bytes_written as usize == file.len());
+    let summary = replay(&mut file, &mut ());
+    check!(summary.writer.as_deref() == Some("ark-fpv test"));
+    check!(summary.records == ARMED_TICKS);
+    check!(summary.lost_records == 0);
+    check!(summary.bad_frames == 0);
+    check!(summary.record_interval_s.map(|s| (s * 1e3).round()) == Some(4.0));
+    check!(stats.dropped_frames == 0);
+    check!(stats.high_water_bytes < stats.capacity_bytes);
 }
 
 /// A frame as protocol `version` would write one: version byte, `payload`, CRC, COBS, delimiter.

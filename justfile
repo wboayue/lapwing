@@ -206,7 +206,7 @@ pilot *ARGS:
 bridge *ARGS:
     cargo run -p lapwing-pilot -- {{ARGS}}
 
-# The flight controller's diagnostics through `just bridge`: health, crash, raw, reboot, dfu, mag-cal, params, params-save, params-erase (`--json`: as data); e.g. `just fc-diag health`
+# The flight controller's diagnostics through `just bridge`: health, crash, raw, reboot, dfu, mag-cal, params, params-save, params-erase, log (`--json`: as data); e.g. `just fc-diag health`
 fc-diag *ARGS:
     cargo run --bin fc_diag -- {{ARGS}}
 

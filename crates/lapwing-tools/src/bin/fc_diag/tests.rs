@@ -3,7 +3,7 @@ use std::thread;
 
 use assert2::check;
 use lapwing_link::diagnostics::{
-    BusId, CrashReport, FaultFrame, FaultRecord, LinkHealth, PanicLocation, ResetCause,
+    BusId, CrashReport, FaultFrame, FaultRecord, LinkHealth, LogFault, PanicLocation, ResetCause,
     StoreFailure, StoreSlot, TaskId,
 };
 use lapwing_link::lapwing::commanders::ArmBlocker;
@@ -504,6 +504,7 @@ fn asks_the_bridge_on_each_route() {
             Request::ParamsErase,
             "POST /diagnostics/params/erase HTTP/1.1",
         ),
+        (Request::Log, "GET /diagnostics/log HTTP/1.1"),
     ];
     for (request, line) in cases {
         let (addr, served) = bridge("HTTP/1.1 200 OK\r\n\r\n{\"CrashReport\":null}");
@@ -563,6 +564,7 @@ fn each_command_asks_its_link_request() {
         (Request::Params, DiagnosticsRequest::ParamStore),
         (Request::ParamsSave, DiagnosticsRequest::SaveParams),
         (Request::ParamsErase, DiagnosticsRequest::EraseParams),
+        (Request::Log, DiagnosticsRequest::FlightLog),
     ];
     for (command, request) in cases {
         check!(command.link_request() == request, "{command:?}");
@@ -579,6 +581,7 @@ fn a_reply_answers_only_its_own_kind() {
         DiagnosticsReply::ParamStore(None),
         DiagnosticsReply::SaveParams(StoreReply::Started),
         DiagnosticsReply::EraseParams(StoreReply::Started),
+        DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()),
     ];
     let requests = [
         DiagnosticsRequest::Health,
@@ -590,6 +593,7 @@ fn a_reply_answers_only_its_own_kind() {
         DiagnosticsRequest::ParamStore,
         DiagnosticsRequest::SaveParams,
         DiagnosticsRequest::EraseParams,
+        DiagnosticsRequest::FlightLog,
     ];
     for (i, reply) in replies.iter().enumerate() {
         for (j, request) in requests.iter().enumerate() {
@@ -992,4 +996,105 @@ fn params_save_reports_a_refusal_or_no_answer_at_once() {
     let args =
         Args::try_parse_from(["fc_diag", "--bridge", &addr, "params-erase"]).expect("parses");
     check!(store_action(&args).1 == NO_ANSWER);
+}
+
+/// A log written since boot: file 42, its counters set.
+fn logging() -> FlightLogStatus {
+    FlightLogStatus {
+        state: LogState::Logging,
+        file_number: Some(42),
+        bytes_written: 1_234_567,
+        frames_dropped: 0,
+        write_errors: 0,
+        ring_high_water_bytes: 9_000,
+        ring_capacity_bytes: 131_071,
+        longest_write_ms: 18,
+    }
+}
+
+/// `log` exits 0 only for a log ready or logging with no frame dropped.
+#[test]
+fn log_exits_0_only_when_ready_or_logging_without_drops() {
+    let with = |state, frames_dropped| FlightLogStatus {
+        state,
+        frames_dropped,
+        ..logging()
+    };
+    // (case, status, exit status)
+    let rows = [
+        ("logging", with(LogState::Logging, 0), ANSWERED),
+        ("ready", with(LogState::Ready, 0), ANSWERED),
+        (
+            "logging, a frame dropped",
+            with(LogState::Logging, 1),
+            ANSWERED_NO,
+        ),
+        (
+            "ready, frames dropped before",
+            with(LogState::Ready, 3),
+            ANSWERED_NO,
+        ),
+        ("no card", with(LogState::NoCard, 0), ANSWERED_NO),
+        ("full", with(LogState::Full, 0), ANSWERED_NO),
+        (
+            "an error",
+            with(LogState::Error(LogFault::Write), 0),
+            ANSWERED_NO,
+        ),
+        ("unsupported", FlightLogStatus::unsupported(), ANSWERED_NO),
+    ];
+    for (case, status, exit) in rows {
+        let (_, got) = answer(&DiagnosticsReply::FlightLog(status), false);
+        check!(got == exit, "{case}");
+        let (text, got) = answer(&DiagnosticsReply::FlightLog(status), true);
+        check!(got == exit, "{case}: json");
+        let json: Value = serde_json::from_str(&text).expect("JSON");
+        check!(json["ok"] == (exit == ANSWERED), "{case}");
+    }
+}
+
+#[test]
+fn log_prints_the_state_the_file_and_the_counters() {
+    let (text, _) = answer(&DiagnosticsReply::FlightLog(logging()), false);
+    check!(
+        text == "log: logging\nfile L0000042.LOG, 1234567 bytes\nsince boot: 0 frames dropped, \
+                 0 write errors, ring high water 9000 of 131071 bytes, longest write 18 ms\nok"
+    );
+    // (state, first line)
+    let rows = [
+        (
+            LogState::Unsupported,
+            "log: unsupported: no on-board log (a simulator, a HIL build)",
+        ),
+        (LogState::NoCard, "log: no card"),
+        (LogState::Ready, "log: ready: the next arming starts a log"),
+        (LogState::Full, "log: card full"),
+        (LogState::Error(LogFault::Sync), "log: error: Sync failed"),
+    ];
+    for (state, first) in rows {
+        let status = FlightLogStatus {
+            state,
+            file_number: None,
+            ..logging()
+        };
+        let (text, _) = answer(&DiagnosticsReply::FlightLog(status), false);
+        let lines: Vec<_> = text.lines().collect();
+        check!(lines[0] == first);
+        check!(lines[1] == "no log file since boot");
+    }
+
+    let (text, _) = answer(&DiagnosticsReply::FlightLog(logging()), true);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["log"]["state"] == "Logging");
+    check!(json["log"]["file_number"] == 42);
+    check!(json["log"]["frames_dropped"] == 0);
+    let (text, _) = answer(
+        &DiagnosticsReply::FlightLog(FlightLogStatus {
+            state: LogState::Error(LogFault::Create),
+            ..logging()
+        }),
+        true,
+    );
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["log"]["state"]["Error"] == "Create");
 }

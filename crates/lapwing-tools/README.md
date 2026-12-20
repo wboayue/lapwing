@@ -27,12 +27,12 @@ cargo run --bin plot_flight -- --record lap.csv lap.png --from 30 --to 120
 | Binary | What it does |
 |---|---|
 | [`link_pilot`](src/bin/link_pilot/main.rs) | Plays the companion over the native link instead of the pilot: heartbeats, arm, climb, hover, a leg north (or `--autotune`, or `--flip-degps`: a body-rate flip, then the stream cut so the rate-stream failsafe takes over), relative to where the vehicle starts; Ctrl-C goes quiet like a dead companion, so the flight controller's failsafe holds; `--log` saves a flight log |
-| [`fc_diag`](src/bin/fc_diag/main.rs) | Asks the flight controller, through a running pilot (or `--serial <port>`: the board directly), for `health`, `crash`, `raw` readings, a `mag-cal` fit, `reboot`, or `dfu`; `--json` prints one object |
+| [`fc_diag`](src/bin/fc_diag/main.rs) | Asks the flight controller, through a running pilot (or `--serial <port>`: the board directly), for `health`, `crash`, `raw` readings, a `mag-cal` fit, `reboot`, `dfu`, the param store (`params`, `params-save`, `params-erase`), or the on-board flight `log`; `--json` prints one object |
 
-`fc_diag` exits 0 on an answer, 1 on an answer of no (unhealthy, refused, no fit), 2 on a usage
-error, and 3 on no answer. `link_pilot` flies until stopped; it exits 1 on a failure (the link,
-the log, a flip's full-scale rate refused), 2 on a usage error, and 3 when the flip's full-scale
-rate gets no answer.
+`fc_diag` exits 0 on an answer, 1 on an answer of no (unhealthy, refused, no fit, a flight log
+not ready or one that dropped frames), 2 on a usage error, and 3 on no answer. `link_pilot` flies
+until stopped; it exits 1 on a failure (the link, the log, a flip's full-scale rate refused), 2 on
+a usage error, and 3 when the flip's full-scale rate gets no answer.
 
 ```bash
 cargo run -p lapwing-sitl-realflight --example copter-companion-realflight

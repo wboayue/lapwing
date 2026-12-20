@@ -8,7 +8,7 @@ use lapwing::{
 
 use super::*;
 use crate::loopback::{FailingLink, Loopback, LoopbackLink};
-use crate::{ParamName, RecvMessage};
+use crate::{Message, ParamName, RecvMessage};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -576,4 +576,159 @@ fn output_carries_the_latest_thrust_and_every_saturation_since_the_last_output()
             });
         check!(output == expected, "tick {i}");
     }
+}
+
+/// Every frame a sink was given, in order.
+#[derive(Default)]
+struct Frames(Vec<Vec<u8>>);
+
+impl LinkTx for &mut Frames {
+    type Error = core::convert::Infallible;
+
+    fn send(&mut self, frame: &[u8]) -> Result<(), Self::Error> {
+        self.0.push(frame.to_vec());
+        Ok(())
+    }
+}
+
+/// Whether `frame` decodes as a record.
+fn is_record(frame: &[u8]) -> bool {
+    matches!(
+        Downlink::decode(&mut frame.to_vec()),
+        Ok(Downlink::Record(_))
+    )
+}
+
+/// On armed ticks the log gets every frame the link does, byte for byte, plus the records due on
+/// its own interval; a disarmed tick gives it nothing.
+#[test]
+fn the_log_gets_every_armed_frame_the_link_does_and_its_own_records() {
+    // (case, link record interval, log record interval, ticks of 4 ms, armed, link records,
+    // log records). 49 ticks: each stream fires on the first, then once per interval of the
+    // 4 ms each tick adds.
+    let cases = [
+        ("records only to the log", None, MS(0), 49, true, 0, 49),
+        (
+            "link at 10 Hz, log every tick",
+            Some(MS(100)),
+            MS(0),
+            49,
+            true,
+            2,
+            49,
+        ),
+        (
+            "log slower than the link",
+            Some(MS(20)),
+            MS(100),
+            49,
+            true,
+            10,
+            2,
+        ),
+        (
+            "disarmed: nothing logged",
+            Some(MS(100)),
+            MS(0),
+            49,
+            false,
+            2,
+            0,
+        ),
+    ];
+    for (case, link_interval, log_interval, ticks, armed, link_records, log_records) in cases {
+        let mut link = Frames::default();
+        let mut log = Frames::default();
+        let config = LinkPublisherConfig {
+            record_interval: link_interval,
+            ..LinkPublisherConfig::default()
+        };
+        {
+            let mut publisher =
+                LinkPublisher::new(&mut link, config).with_log(&mut log, log_interval);
+            for _ in 0..ticks {
+                publisher.publish(&tick(MS(4), armed).telemetry());
+            }
+            check!(publisher.send_errors() == 0, "{case}");
+        }
+
+        let records = |frames: &Frames| frames.0.iter().filter(|f| is_record(f)).count();
+        check!(records(&link) == link_records, "{case}");
+        check!(records(&log) == log_records, "{case}");
+        let link_others: Vec<_> = link.0.iter().filter(|f| !is_record(f)).collect();
+        let log_others: Vec<_> = log.0.iter().filter(|f| !is_record(f)).collect();
+        if armed {
+            check!(log_others == link_others, "{case}: the same bytes");
+            check!(!log_others.is_empty(), "{case}");
+        } else {
+            check!(log.0.is_empty(), "{case}");
+        }
+    }
+}
+
+/// A record due on both is encoded once: the link's and the log's frames are the same bytes.
+#[test]
+fn a_record_due_on_both_sinks_is_the_same_frame() {
+    let mut link = Frames::default();
+    let mut log = Frames::default();
+    let config = LinkPublisherConfig {
+        record_interval: Some(MS(4)),
+        ..LinkPublisherConfig::default()
+    };
+    {
+        let mut publisher = LinkPublisher::new(&mut link, config).with_log(&mut log, MS(0));
+        for i in 0..3 {
+            let record = Record {
+                tick: i,
+                ..tick(MS(4), true)
+            };
+            publisher.publish(&record.telemetry());
+        }
+    }
+
+    let records = |frames: &Frames| -> Vec<Vec<u8>> {
+        frames.0.iter().filter(|f| is_record(f)).cloned().collect()
+    };
+    check!(records(&link).len() == 3);
+    check!(records(&link) == records(&log));
+}
+
+/// A log that refuses every frame costs the link nothing: no send errors, every frame sent.
+#[test]
+fn a_failing_log_is_not_a_link_send_error() {
+    let mut link = Frames::default();
+    let config = LinkPublisherConfig::default();
+    let mut publisher = LinkPublisher::new(&mut link, config).with_log(FailingLink, MS(0));
+
+    publisher.publish(&tick(MS(4), true).telemetry());
+
+    check!(publisher.send_errors() == 0);
+    // Heartbeat, state, output.
+    check!(publisher.frames_sent() == 3);
+}
+
+/// A full ring drops frames on its side, counted there, not as link send errors.
+#[test]
+fn a_full_ring_counts_its_drops_not_the_links() {
+    use crate::flight_log::LogRing;
+
+    let loopback = Loopback::<64>::new();
+    let (fc, _companion) = loopback.split();
+    // Room for a few small frames, not a record.
+    let mut ring = LogRing::<128>::new();
+    let (producer, mut consumer) = ring.split();
+    consumer.open();
+    let mut publisher =
+        LinkPublisher::new(fc, LinkPublisherConfig::default()).with_log(producer, MS(0));
+
+    publisher.publish(&tick(MS(4), true).telemetry());
+
+    check!(publisher.send_errors() == 0);
+    check!(consumer.stats().dropped_frames >= 1);
+}
+
+/// Without a tap the publisher's log is [`NoLog`], which takes every frame and keeps none.
+#[test]
+fn no_log_takes_every_frame() {
+    check!(NoLog.send(&[1, 2, 3]) == Ok(()));
 }

@@ -13,7 +13,7 @@ use lapwing::{
 use crate::autotune::AutotuneReport;
 use crate::diagnostics::DiagnosticsReply;
 use crate::hil::HilActuators;
-use crate::{Downlink, LinkTx, MAX_FRAME_LEN, Output, ParamValue, Record, SendMessage, StatusText};
+use crate::{Downlink, LinkTx, MAX_FRAME_LEN, Message, Output, ParamValue, Record, StatusText};
 
 #[cfg(test)]
 mod tests;
@@ -59,6 +59,11 @@ impl Default for LinkPublisherConfig {
 /// kept in the struct, serves every send. Send failures are counted
 /// ([`send_errors`](Self::send_errors)), never returned: telemetry is fire-and-forget.
 ///
+/// With a log tap ([`with_log`](Self::with_log)), every frame of an armed tick also goes to the
+/// log's sink, the same bytes from the same encode, and records go there on an interval of
+/// their own (every tick, on a board), each encoded once when both are due. The log's failures
+/// are its sink's to count: a full log isn't a link send error.
+///
 /// [`Downlink::Heartbeat`] reports the loop's [`armed`](TelemetryRecord::armed) state, the
 /// command's [`mode`](lapwing::ControlInput::mode), the record's
 /// [`landed`](TelemetryRecord::landed), and home: a [`HomeTracker`] fed every record keeps it
@@ -82,8 +87,13 @@ impl Default for LinkPublisherConfig {
 /// let telemetry = LinkPublisher::new(tx, LinkPublisherConfig::default());
 /// // Hand `telemetry` to a `FlightLoop`; add `.with_param_replies(consumer)` to serve params.
 /// ```
-pub struct LinkPublisher<'a, T> {
+pub struct LinkPublisher<'a, T, L = NoLog> {
     tx: T,
+    /// The log tap's sink, and its record pacing; `None` paces nothing and logs nothing.
+    log: L,
+    log_record: Option<Every>,
+    /// Whether this tick's frames go to the log too: a tap, and the loop armed.
+    logging: bool,
     buf: [u8; MAX_FRAME_LEN],
     heartbeat: Every,
     state: Every,
@@ -112,6 +122,9 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
     pub fn new(tx: T, config: LinkPublisherConfig) -> Self {
         Self {
             tx,
+            log: NoLog,
+            log_record: None,
+            logging: false,
             buf: [0; MAX_FRAME_LEN],
             heartbeat: Every::new(config.heartbeat_interval),
             state: Every::new(config.state_interval),
@@ -130,6 +143,53 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
         }
     }
 
+    /// Also writes every frame of an armed tick to `log`, a board's flight log
+    /// ([`LogProducer`](crate::flight_log::LogProducer)), with records every `record_interval`
+    /// of measured time there ([`Duration::ZERO`]: every tick), whatever the link's record
+    /// interval. A disarmed tick writes nothing to the log.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::time::Duration;
+    /// use lapwing_link::flight_log::LogRing;
+    /// use lapwing_link::loopback::Loopback;
+    /// use lapwing_link::publisher::{LinkPublisher, LinkPublisherConfig};
+    ///
+    /// let loopback = Loopback::<16>::new();
+    /// let (fc, _companion) = loopback.split();
+    /// let (_, tx) = fc.into_halves();
+    /// let mut ring = LogRing::<4096>::new();
+    /// let (log, _writer) = ring.split();
+    /// let telemetry =
+    ///     LinkPublisher::new(tx, LinkPublisherConfig::default()).with_log(log, Duration::ZERO);
+    /// ```
+    pub fn with_log<L: LinkTx>(self, log: L, record_interval: Duration) -> LinkPublisher<'a, T, L> {
+        LinkPublisher {
+            tx: self.tx,
+            log,
+            log_record: Some(Every::new(record_interval)),
+            logging: false,
+            buf: self.buf,
+            heartbeat: self.heartbeat,
+            state: self.state,
+            record: self.record,
+            replies: self.replies,
+            autotune: self.autotune,
+            diagnostics: self.diagnostics,
+            flown_seq: self.flown_seq,
+            max_params_per_tick: self.max_params_per_tick,
+            frames_sent: self.frames_sent,
+            send_errors: self.send_errors,
+            failsafe: self.failsafe,
+            refusal: self.refusal,
+            saturation: self.saturation,
+            home: self.home,
+        }
+    }
+}
+
+impl<'a, T: LinkTx, L: LinkTx> LinkPublisher<'a, T, L> {
     /// Sends the [`ParamServer`](crate::params::ParamServer)'s replies from `replies`.
     pub fn with_param_replies(mut self, replies: Consumer<'a, ParamValue>) -> Self {
         self.replies = Some(replies);
@@ -167,16 +227,50 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
         self.send_errors
     }
 
+    /// Sends `msg` on the link, and to the log while logging.
     fn send(&mut self, msg: &Downlink) {
-        match self.tx.send_message(msg, &mut self.buf) {
-            Ok(()) => self.frames_sent = self.frames_sent.saturating_add(1),
-            Err(_) => self.send_errors = self.send_errors.saturating_add(1),
+        self.send_to(msg, true, self.logging);
+    }
+
+    /// Encodes `msg` once and sends the frame on the link if `link`, to the log if `log`. Only
+    /// the link's failures count.
+    fn send_to(&mut self, msg: &Downlink, link: bool, log: bool) {
+        let len = msg.encode(&mut self.buf).ok();
+        let Some(frame) = len.and_then(|len| self.buf.get(..len)) else {
+            if link {
+                self.send_errors = self.send_errors.saturating_add(1);
+            }
+            return;
+        };
+        if link {
+            match self.tx.send(frame) {
+                Ok(()) => self.frames_sent = self.frames_sent.saturating_add(1),
+                Err(_) => self.send_errors = self.send_errors.saturating_add(1),
+            }
+        }
+        if log {
+            // The sink counts its own losses (a full ring's drops).
+            let _ = self.log.send(frame);
         }
     }
 }
 
-impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
+/// No log: the [`LinkPublisher`] without a [`with_log`](LinkPublisher::with_log) tap. Takes
+/// every frame and keeps none.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoLog;
+
+impl LinkTx for NoLog {
+    type Error = core::convert::Infallible;
+
+    fn send(&mut self, _frame: &[u8]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+impl<T: LinkTx, L: LinkTx> TelemetryPublisher for LinkPublisher<'_, T, L> {
     fn publish(&mut self, record: &TelemetryRecord) {
+        self.logging = record.armed && self.log_record.is_some();
         // First: under HIL the host's simulator waits on it.
         if let Some(seq) = self.flown_seq {
             self.send(&Downlink::Actuators(HilActuators {
@@ -220,12 +314,21 @@ impl<T: LinkTx> TelemetryPublisher for LinkPublisher<'_, T> {
                 saturation,
             }));
         }
-        if self
+        let link_record = self
             .record
             .as_mut()
-            .is_some_and(|every| every.ready(record.elapsed))
-        {
-            self.send(&Downlink::Record(Record::from(record)));
+            .is_some_and(|every| every.ready(record.elapsed));
+        let log_record = self.logging
+            && self
+                .log_record
+                .as_mut()
+                .is_some_and(|every| every.ready(record.elapsed));
+        if link_record || log_record {
+            self.send_to(
+                &Downlink::Record(Record::from(record)),
+                link_record,
+                log_record,
+            );
         }
         while let Some(report) = self.autotune.as_mut().and_then(Consumer::dequeue) {
             self.send(&Downlink::Autotune(report));

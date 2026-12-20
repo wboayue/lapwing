@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   vehicle (a HIL host).
 - `diagnostics::answer` replies to the param store's requests (#148): no store, and a save or
   erase `Unsupported`: a simulator keeps no params across a run.
+- `diagnostics::answer` replies to the flight log's request (#408): `LogState::Unsupported`, a
+  simulator keeps no on-board log.
 
 ### Changed
 

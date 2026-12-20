@@ -24,9 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unsupported, and the bridge stops asking.
 - `GET /diagnostics/params` (the param store's state), `POST /diagnostics/params/save`, and
   `POST /diagnostics/params/erase` (#148).
+- `GET /diagnostics/log` (#408): the on-board flight log's state, `{"FlightLog": {...}}`.
 
 ### Changed
 
+- **Breaking:** speaks link `PROTOCOL_VERSION` 26 (#408); update the flight controller with it.
 - **Breaking (behavior):** a plane flying an offboard `SET_POSITION_TARGET_LOCAL_NED` with a
   velocity loiters around the target once past it, instead of flying the line on, until the
   next target arrives (#658).
