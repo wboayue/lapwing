@@ -495,9 +495,9 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
 
 /// The guidance's params, then the stabilizer's, the commander's ([`Commander::params`]), and
 /// the vehicle's ([`StateSource::params`]) (see [`crate::params`]): combined indices run
-/// through each in that order. Nothing checks that their names are disjoint: on a duplicate, name lookup finds the guidance's and the stabilizer's is
-/// reachable only by index, so table authors keep names unique across components (the copter
-/// tables use `GUID_`/`STAB_` prefixes).
+/// through each in that order. Nothing checks that their names are disjoint: on a duplicate,
+/// name lookup finds the first part's, and the later ones are reachable only by index, so table
+/// authors keep names unique across components (prefixes: `GUID_`, `STAB_`, `FS_`, `SENS_`).
 ///
 /// ```
 /// # use std::time::Duration;
