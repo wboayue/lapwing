@@ -53,7 +53,9 @@ only.
    fails on its behavior: read the log of any you cite, since any failure reports as caught (jobs
    sharing one target dir fail to compile doctests).
 4. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
-   the figures from the recorder CSV. Evidence the builder didn't supply is a finding.
+   the figures from the recorder CSV. Evidence the builder didn't supply is a finding. A follow-up
+   that changes code a flight ran: replay the flight's logged inputs through the new code, and say
+   whether the flight still stands (#911).
 5. **Gaps:** try the boundary and error cases the tests skip (NaN, saturation, link loss, mode
    changes mid-maneuver).
 6. **Review:** the lenses in step 1 of AGENTS.md's **Workflow**.
