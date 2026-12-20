@@ -374,3 +374,24 @@ fn parses_the_command_line() {
         check!(parsed.map(|args| args.format) == format, "{line}");
     }
 }
+
+/// Height lost counts from the stream's first row: a sink during the stream, before the hold,
+/// is part of it.
+#[test]
+fn height_lost_counts_from_the_stream_start() {
+    // 10 m down to its lowest at 1.25 s, mid-stream, and back up by the hold.
+    let sank_in_the_stream = recording(20.0, |time_s| {
+        let tick = flip(time_s);
+        let altitude_m = if (STREAM_S..HOLD_S).contains(&time_s) {
+            70.0 - 10.0 * (1.0 - (time_s - 1.25).abs() / 0.25).max(0.0)
+        } else {
+            70.0
+        };
+        Some(Tick { altitude_m, ..tick })
+    });
+    assert_relative_eq!(
+        stats(&sank_in_the_stream).height_lost_m,
+        10.0,
+        epsilon = 1e-4
+    );
+}
