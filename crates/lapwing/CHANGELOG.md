@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NavEKF3_core::calcGpsGoodForFlight`): how long GNSS the innovation gate rejects keeps the
   horizontal position healthy, and how long without a rejection it takes to be healthy again
   (#812).
+- Board rotation (#843): `estimation::mount`'s `Mounted` sensors turn the gyro, accelerometer,
+  and magnetometer from the board's axes into the airframe's by `MountConfig`'s
+  `SENS_BOARD_ROT` param (`BoardRotation`: PX4's and ArduPilot's 26 right-angle codes,
+  `DEFAULT_BOARD_ROTATION` none), read once at the first sample. `AxisMap` and `SignedAxis`
+  (a sensor's mounting on the board) move here from `lapwing-drivers`, which re-exports them.
+- `Sensors::params`/`params_mut` and `StateSource::params`/`params_mut`, default none, as
+  `Commander::params`; `Fused` and `ComposedVehicle` forward them, and `FlightLoop` serves the
+  vehicle's params after the commander's, so no existing index moves (#843).
+- `ParamMeta::with_values` and `reboot_required` (`values`, `is_reboot_required`): a param
+  valid only at listed values, and one that flies from the next boot (#843).
 - Target horizon (#658): `WaypointCommand::next_position_m`, the target after this one, and
   `guidance::horizon` (`outgoing_leg`, `passed_waypoint`: a corner's finish line along its
   bisector). `PlaneGuidanceConfig::max_turn_distance_m` (`PGUID_TURN_MAX`,

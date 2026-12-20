@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- QGC's param metadata covers a board's rotation, `SENS_BOARD_ROT`, listing its rotations by
+  name (`values`) and saying a change needs a reboot (`rebootRequired`) (#843).
 - `GET /params` and `POST /params` (#844): the flight controller's params as JSON, and setting up
   to 16 in one call, each with its echo and whether it was accepted; `?require=disarmed` refuses
   the call while armed. Nothing is saved until `POST /diagnostics/params/save`.

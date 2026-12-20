@@ -87,6 +87,9 @@ Code comments and docs link here instead of redefining a term.
 - **Specific force:** what an accelerometer feels: the vehicle's acceleration less gravity. At
   rest it is the ground's push, 1 g up; in free fall it is zero.
 - **Moment:** a torque about one body axis, the stabilizer's output alongside thrust.
+- **Board rotation:** how the flight controller board sits in the airframe (yawed 90°, upside
+  down, …), the `SENS_BOARD_ROT` param: it turns every IMU and magnetometer reading from the
+  board's axes into the airframe's, after each sensor's own mounting on the board.
 
 **Control loops**
 
