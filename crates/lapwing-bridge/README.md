@@ -99,8 +99,9 @@ Scripts and agents read and set params on the same server, beside QGC:
 `POST /params?require=disarmed` is refused while armed, as of the flight controller's latest heartbeat (5 Hz) when the call starts; without it, params change in flight too, as QGC's do.
 
 - **Nothing is saved.** A `POST` doesn't start the [autosave](#param-autosave): keep what it set with `POST /diagnostics/params/save` (`just fc-diag params-save`). Any save writes every changed param, so a later edit in QGC keeps these too.
-- **Values are exact.** A number becomes the nearest `f32`, and an accepted one is echoed bit for bit, so `echo` can be compared with the value sent. The value in a later listing may differ in its last digits (angles are stored in radians).
+- **Values are exact.** A number becomes the nearest `f32`, and an accepted one is echoed bit for bit, so `echo` can be compared with the value sent. A number too small for an `f32` (`1e-50`) becomes 0, which `sent` shows. A param the flight controller itself holds as NaN or infinite reads `null`, in `echo` and in `GET /params`. The value in a later listing may differ in its last digits (angles are stored in radians).
 - **A rejected value takes 2 s.** A param from the flight controller doesn't say what caused it, so another value may be a listing's or a QGC write's, ahead of this call's echo; it counts as a rejection once no match has come by the timeout. A call whose values are all taken returns as soon as they are echoed. When QGC sets the same param at the same time, the last write wins.
+- **The server takes one connection at a time.** While a `POST` waits, up to 2 s, every other request waits behind it: `/status`, `/events`, the mission routes, diagnostics, and QGC's metadata download. The flight controller's link and QGC's MAVLink carry on.
 
 | Status | When | Set on the flight controller |
 |---|---|---|

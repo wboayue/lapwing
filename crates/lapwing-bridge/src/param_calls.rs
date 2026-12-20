@@ -53,7 +53,8 @@ pub(crate) struct SetCall {
 impl SetCall {
     /// The call `POST /params?<query>` makes with `body`, or why it can't be one, naming the
     /// param at fault. A value is rounded to the nearest `f32`, so a number printed from an
-    /// `f32`, shortest or widened to `f64`, comes back as that `f32`, bit for bit.
+    /// `f32`, shortest or widened to `f64`, comes back as that `f32`, bit for bit; one too small
+    /// for an `f32` becomes 0.
     pub(crate) fn parse(query: &str, body: &[u8]) -> Result<Self, String> {
         let require_disarmed = match query {
             "" => false,
@@ -156,7 +157,7 @@ pub(crate) struct Outcome {
     /// The value sent.
     pub(crate) sent: f32,
     /// The value the flight controller last reported: the one sent if it took it, else the
-    /// one it kept.
+    /// one it kept. NaN and infinities are `null` in JSON.
     pub(crate) echo: f32,
 }
 

@@ -146,8 +146,8 @@ pub(crate) struct Clients {
 }
 
 /// Serves `files` and, with `clients`, the flight controller's diagnostics and params on
-/// `listener` from a thread of its own, one connection at a time, until the process exits. Every response
-/// is JSON and closes its connection.
+/// `listener` from a thread of its own, one connection at a time, until the process exits. Every
+/// response is JSON and closes its connection.
 ///
 /// - `GET` of a served file is `200` with the body. QGC fetches a file once per CRC.
 /// - The diagnostics routes (`GET /diagnostics/health`, `GET /diagnostics/crash`,
@@ -165,8 +165,8 @@ pub(crate) struct Clients {
 ///   on the flight controller, without saving: `200` with `{"<name>": {"sent", "echo",
 ///   "accepted"}}`, a rejected value included; `400` for a body or query it can't take; `409`
 ///   with another call setting params, or with `?require=disarmed` while armed; `503` with no
-///   flight controller or a stalled bridge; `504`, with `"unanswered"` and `"params"` beside the error,
-///   when the flight controller didn't answer for every param.
+///   flight controller or a stalled bridge; `504`, with `"unanswered"` and `"params"` beside the
+///   error, when the flight controller didn't answer for every param.
 /// - `routes`, the host's, answer before any of these, with the request's body: as many bytes
 ///   as its `Content-Length` says, `400` for one that isn't a number or a body cut short, `413`
 ///   past [`MAX_REQUEST_BODY`], and `411` for a chunked body, which isn't read.
