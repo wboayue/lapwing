@@ -35,7 +35,7 @@ body:
     id: done
     attributes:
       label: Done when
-      description: Outcomes someone other than the author can check with a command, test, or flight. Only what's specific to this issue; the AGENTS.md pre-PR checklist applies to every PR.
+      description: Outcomes someone other than the author can check with a command, test, or flight; a number states its basis (a cited spec, or a measurement with its margin). Only what's specific to this issue; the AGENTS.md pre-PR checklist applies to every PR.
       value: |
         - [ ] Outcome: what flies or works (simulator, airframe, mode)
         - [ ] Tests: behavior guarded, including boundary and error cases
