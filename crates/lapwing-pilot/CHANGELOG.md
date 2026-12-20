@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A plane arriving outside the altitude acceptance loiters over the waypoint until within it
   (#896).
 
+### Fixed
+
+- After a flight controller reboot over USB on macOS, the pilot could stop sending to it (the
+  link failsafe stayed active) and then ignore SIGTERM; the serial link now sends on the
+  reopened port and exits on SIGTERM within about 1 s (#905).
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed

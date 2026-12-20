@@ -50,7 +50,8 @@ const QUEUE_FRAMES: usize = 128;
 const READ_CHUNK: usize = 1024;
 /// How long dropping a half waits for its thread to stop before leaving it running: past a
 /// read's or a write's wait (0.1 s) and a reopen's (0.5 s), and far short of a close stuck on a
-/// lost USB-CDC device, which outlasted 3 min on macOS (#905).
+/// lost USB-CDC device, which outlasted 3 min on macOS
+/// (`docs/findings/macos-usb-cdc-close-after-reboot.md`).
 const DROP_TIMEOUT: Duration = Duration::from_secs(1);
 /// How often a drop checks whether its thread has stopped.
 const JOIN_POLL_INTERVAL: Duration = Duration::from_millis(5);

@@ -46,6 +46,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `PROTOCOL_VERSION` 25 (#148): the param store's diagnostics requests and
   replies are new variants. Both ends must be rebuilt.
 
+### Fixed
+
+- `SerialLink` (#905): each reopen of a lost port starts a fresh writer thread and queue on the
+  new port and retires the old writer, so sends reach the flight controller after a reboot even
+  while a call on the lost port is stuck (on macOS, the old port's close outlasted 3 min). Frames
+  still queued for the lost port are dropped. Dropping either half waits at most 1 s for its
+  thread, then leaves it running, so a stuck write, close, or reopen no longer hangs the drop.
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed
