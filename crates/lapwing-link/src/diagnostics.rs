@@ -152,6 +152,9 @@ pub struct FlightLogStatus {
     pub ring_capacity_bytes: u32,
     /// The longest single write or sync to the card, in ms, saturating.
     pub longest_write_ms: u32,
+    /// The longest start of a log file (failed ones included), in ms, saturating: the frames
+    /// queued meanwhile wait in the ring, as through a write.
+    pub longest_create_ms: u32,
 }
 
 impl FlightLogStatus {
@@ -167,6 +170,7 @@ impl FlightLogStatus {
             ring_high_water_bytes: 0,
             ring_capacity_bytes: 0,
             longest_write_ms: 0,
+            longest_create_ms: 0,
         }
     }
 }

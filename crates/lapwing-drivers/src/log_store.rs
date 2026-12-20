@@ -205,6 +205,9 @@ pub struct LogStatus {
     pub write_errors: u32,
     /// The longest append or sync, in ms.
     pub longest_write_ms: u32,
+    /// The longest create, failed ones included, in ms: the start of a log, which the ring
+    /// rides out as it does a write.
+    pub longest_create_ms: u32,
 }
 
 /// The writer task's state: see the [module](self).
@@ -225,6 +228,7 @@ pub struct LogStore<'a> {
     last_probe_ms: Option<u32>,
     write_errors: u32,
     longest_write_ms: u32,
+    longest_create_ms: u32,
 }
 
 impl<'a> LogStore<'a> {
@@ -242,6 +246,7 @@ impl<'a> LogStore<'a> {
             last_probe_ms: None,
             write_errors: 0,
             longest_write_ms: 0,
+            longest_create_ms: 0,
         }
     }
 
@@ -253,6 +258,7 @@ impl<'a> LogStore<'a> {
             bytes_written: self.bytes_written,
             write_errors: self.write_errors,
             longest_write_ms: self.longest_write_ms,
+            longest_create_ms: self.longest_create_ms,
         }
     }
 
@@ -315,7 +321,11 @@ impl<'a> LogStore<'a> {
             self.fail(MediaError::Full, Fault::Create, source);
             return Step::Worked;
         }
-        if let Err(error) = media.create(number) {
+        let started = now_ms();
+        let created = media.create(number);
+        let took = now_ms().wrapping_sub(started);
+        self.longest_create_ms = self.longest_create_ms.max(took);
+        if let Err(error) = created {
             self.fail_write(error, Fault::Create, source);
             return Step::Worked;
         }

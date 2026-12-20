@@ -68,6 +68,8 @@ struct Card {
     /// The clock, advanced by `latency_ms` on each append and sync.
     clock: Rc<Cell<u32>>,
     latency_ms: Box<dyn FnMut(usize) -> u32>,
+    /// The clock's advance on each create, by the file's number.
+    create_ms: Box<dyn FnMut(u32) -> u32>,
     /// Bytes pushed into an open source while a probe runs: a vehicle armed meanwhile.
     during_probe: Option<(Rc<RefCell<Queued>>, Vec<u8>)>,
 }
@@ -83,6 +85,7 @@ impl Card {
             failures: Vec::new(),
             clock: Rc::clone(clock),
             latency_ms: Box::new(|_| 0),
+            create_ms: Box::new(|_| 0),
             during_probe: None,
         }
     }
@@ -134,6 +137,8 @@ impl LogMedia for Card {
     }
 
     fn create(&mut self, number: u32) -> Result<(), MediaError> {
+        let latency = (self.create_ms)(number);
+        self.clock.set(self.clock.get() + latency);
         self.call(Call::Create(number))?;
         self.files.insert(number, Vec::new());
         self.open = Some(number);
@@ -413,6 +418,7 @@ fn logs_a_flight_from_arm_to_disarm() {
                 bytes_written: expected.len() as u32,
                 write_errors: 0,
                 longest_write_ms: 0,
+                longest_create_ms: 0,
             }
     );
     check!(rig.is_open(), "ready for the next arming");
@@ -729,6 +735,29 @@ fn keeps_the_longest_write() {
         store.status().longest_write_ms == 50,
         "kept through shorter ones"
     );
+}
+
+/// The longest create is kept, a failed one included, apart from the writes.
+#[test]
+fn keeps_the_longest_create() {
+    let mut rig = Rig::new().with_card(|card| card.failing(Call::Create(0), 2, MediaError::Io));
+    // Log 1 takes 120 ms to create, log 2 40, log 3 (which fails) 200.
+    rig.card.create_ms = Box::new(|number| [0, 120, 40, 200][number as usize]);
+    let mut chunk = chunk();
+    let mut store = LogStore::new(HEADER, &mut chunk);
+    // (log, the longest create after it)
+    for (number, longest_ms) in [(1, 120), (2, 120), (3, 200)] {
+        rig.at(number * 10_000);
+        rig.poll(&mut store, false);
+        rig.poll(&mut store, true);
+        rig.finish(&mut store);
+        check!(
+            store.status().longest_create_ms == longest_ms,
+            "log {number}"
+        );
+    }
+    check!(store.status().write_errors == 1);
+    check!(store.status().longest_write_ms == 0);
 }
 
 /// A sync is timed too.

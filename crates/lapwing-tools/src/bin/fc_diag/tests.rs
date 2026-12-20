@@ -1009,6 +1009,7 @@ fn logging() -> FlightLogStatus {
         ring_high_water_bytes: 9_000,
         ring_capacity_bytes: 131_071,
         longest_write_ms: 18,
+        longest_create_ms: 9,
     }
 }
 
@@ -1068,7 +1069,7 @@ fn log_prints_the_state_the_file_and_the_counters() {
     let (text, _) = answer(&DiagnosticsReply::FlightLog(logging()), false);
     check!(
         text == "log: logging\nfile L0000042.LOG, 1234567 bytes\nsince boot: 0 frames dropped, \
-                 0 write errors, ring high water 9000 of 131071 bytes, longest write 18 ms\nok"
+                 0 write errors, ring high water 9000 of 131071 bytes, longest write 18 ms, longest create 9 ms\nok"
     );
     // (state, first line)
     let rows = [

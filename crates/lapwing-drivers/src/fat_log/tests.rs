@@ -49,6 +49,8 @@ struct RamCard {
     writes: Rc<RefCell<Vec<(u32, usize)>>>,
     /// Each read of more than one block: its first block and how many.
     multi_reads: Rc<RefCell<Vec<(u32, usize)>>>,
+    /// Every read: its first block and how many.
+    reads: Rc<RefCell<Vec<(u32, usize)>>>,
 }
 
 #[derive(Debug)]
@@ -78,6 +80,7 @@ impl RamCard {
             pull_after: Rc::default(),
             writes: Rc::default(),
             multi_reads: Rc::default(),
+            reads: Rc::default(),
         }
     }
 
@@ -109,6 +112,7 @@ impl BlockDevice for RamCard {
         if blocks.len() > 1 {
             self.multi_reads.borrow_mut().push((start.0, blocks.len()));
         }
+        self.reads.borrow_mut().push((start.0, blocks.len()));
         for (index, block) in (start.0..).zip(blocks) {
             match self.layout.locate(index) {
                 Location::Mbr => self.layout.write_mbr(&mut block.contents),
@@ -1135,4 +1139,117 @@ fn a_probe_reads_the_fat_a_stage_at_a_time_to_its_end() {
         .collect();
     check!(fat_blocks(format) == 547);
     check!(*card.multi_reads.borrow() == expected);
+}
+
+/// FAT blocks (either copy) `card` has read since its reads were last cleared.
+fn fat_blocks_read(card: &RamCard, format: Format) -> u32 {
+    let fat = format.volume_start + RESERVED;
+    let fats = fat..fat + 2 * fat_blocks(format);
+    card.reads
+        .borrow()
+        .iter()
+        .flat_map(|&(start, count)| start..start + count as u32)
+        .filter(|block| fats.contains(block))
+        .count() as u32
+}
+
+/// The FAT blocks holding the entries of [`RUN_CLUSTERS`] from `first`.
+fn run_fat_blocks(first: u32) -> u32 {
+    (first + RUN_CLUSTERS).div_ceil(ENTRIES_PER_BLOCK) - first / ENTRIES_PER_BLOCK
+}
+
+/// A create after a probe takes the probe's run: it reads that run's FAT blocks (once to check
+/// them free, once per copy to chain them), however much of the card lies used ahead of it.
+#[test]
+fn a_create_after_a_probe_reads_only_its_runs_fat_blocks() {
+    // (case, clusters used ahead of the run)
+    let rows = [
+        ("an empty card", 0),
+        ("a card 90% full ahead of the run", 63_000),
+    ];
+    for (name, used) in rows {
+        let format = Format {
+            used,
+            used_from: FIRST_RUN,
+            ..FORMAT
+        };
+        let card = card(format);
+        let mut stage = stage();
+        let mut media = media(&card, &mut stage);
+        media.probe().expect("probes");
+        card.reads.borrow_mut().clear();
+        media.create(1).expect("creates");
+        check!(
+            fat_blocks_read(&card, format) == 3 * run_fat_blocks(FIRST_RUN + used),
+            "{name}"
+        );
+        let data = stream(5 * 4096 + 9);
+        media.append(&data).expect("appends");
+        media.close().expect("closes");
+        check!(
+            read_back(&card, "L0000001.LOG") == Some(Bytes::of(&data)),
+            "{name}"
+        );
+    }
+}
+
+/// A run something took part of since the probe isn't used: the create scans for another, and
+/// the log reads back whole.
+#[test]
+fn a_create_whose_run_was_taken_since_the_probe_scans_for_another() {
+    let format = FORMAT;
+    let card = card(format);
+    let mut stage = stage();
+    let mut media = media(&card, &mut stage);
+    media.probe().expect("probes");
+    // Cluster FIRST_RUN + 100 marked used, in both FATs, after the probe.
+    let taken = FIRST_RUN + 100;
+    for copy in 0..2 {
+        let fat = RESERVED + copy * fat_blocks(format);
+        put(
+            &card.blocks,
+            fat + taken / ENTRIES_PER_BLOCK,
+            (taken % ENTRIES_PER_BLOCK) as usize * 4,
+            &END_OF_CHAIN.to_le_bytes(),
+        );
+    }
+    card.reads.borrow_mut().clear();
+    let data = stream(3 * 4096 + 1);
+    write_log(&mut media, 1, &data).expect("logs");
+    check!(read_back(&card, "L0000001.LOG") == Some(Bytes::of(&data)));
+    check!(
+        fat_entry(&card, format, 0, taken) == END_OF_CHAIN,
+        "the taken cluster kept"
+    );
+    // The first cluster past the taken one starts the log's run.
+    check!(
+        fat_entry(&card, format, 0, FIRST_RUN) == 0,
+        "the run before it untouched"
+    );
+    check!(
+        fat_entry(&card, format, 0, taken + 1) == taken + 2,
+        "the log in the run after it"
+    );
+}
+
+/// The run a create took is spent: the next create with no probe between scans for a run, past
+/// the closed log's clusters.
+#[test]
+fn a_create_with_no_probe_since_the_last_scans_the_fat() {
+    let format = FORMAT;
+    let card = card(format);
+    let mut stage = stage();
+    let mut media = media(&card, &mut stage);
+    media.probe().expect("probes");
+    let data = stream(3 * 4096);
+    write_log(&mut media, 1, &data).expect("logs");
+    card.reads.borrow_mut().clear();
+    media.create(2).expect("creates");
+    let first = FIRST_RUN + 24;
+    // The scan reads the FAT up to the new run's end once, then the run's blocks per copy.
+    let scanned = (first + RUN_CLUSTERS)
+        .div_ceil(ENTRIES_PER_BLOCK)
+        .next_multiple_of(STAGE_BLOCKS as u32)
+        .min(fat_blocks(format));
+    check!(fat_blocks_read(&card, format) == scanned + 2 * run_fat_blocks(first));
 }
