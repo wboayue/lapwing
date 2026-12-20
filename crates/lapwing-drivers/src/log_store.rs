@@ -21,6 +21,12 @@
 //! frames, and closed (its bytes discarded) whenever the card fails or fills: nothing is logged
 //! until the next disarmed probe mounts it again.
 //!
+//! An arming is what the writer sees between its polls: the log ends only once a poll finds the
+//! vehicle disarmed and the source drained. A vehicle disarmed and armed again before that (between
+//! two polls, or while the writer drains a backlog) keeps writing the same file, the flights apart
+//! only in their records' times. The publisher logs only armed ticks, so the disarming tick's own
+//! frames aren't in the log.
+//!
 //! # Examples
 //!
 //! ```
