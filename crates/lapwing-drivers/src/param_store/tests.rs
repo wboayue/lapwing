@@ -437,6 +437,25 @@ fn start_lays_out_the_changed_params_and_spawns_the_job() {
     check!(store.activity() == Activity::Erasing);
 }
 
+/// A finished save's payload isn't offered again: only the running save reads it.
+#[test]
+fn payload_is_empty_once_the_save_finishes() {
+    let mut params = Double::new();
+    let mut flash = MockFlash::erased();
+    let mut store = boot(&mut params, &mut flash);
+    params.values[1] = 9.0;
+    check!(store.start(Job::Save, false, &params, |_| true) == Ok(()));
+    check!(!store.payload().is_empty());
+    let outcome = block_on(save(
+        &mut flash,
+        store.payload(),
+        &mut [0; MAX_RECORD_BYTES],
+    ));
+    store.finish(outcome);
+    check!(matches!(store.activity(), Activity::Saved { .. }));
+    check!(store.payload().is_empty());
+}
+
 #[test]
 fn start_answers_busy_when_the_task_wont_spawn_and_changes_nothing() {
     for job in [Job::Save, Job::Erase] {
