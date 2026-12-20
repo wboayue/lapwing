@@ -56,7 +56,9 @@ README owns its usage.
   put a shared issue in the earliest milestone it unblocks.
 - Issues follow the task template (`.github/ISSUE_TEMPLATE/task.yml`): problem first, scope
   with what's out, and a **Done when** checklist of outcomes checkable by a command, test, or
-  flight. The PR that ticks every box says `Closes #n`. Umbrella issues list their children
+  flight; a number in a box states its basis, a cited spec or a measurement with its margin
+  (#905's unsourced 5 s bound took a second board soak to judge). The PR that ticks every box
+  says `Closes #n`. Umbrella issues list their children
   plus the end-to-end outcome.
 
 ## Commands

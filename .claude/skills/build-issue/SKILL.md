@@ -33,7 +33,10 @@ on Opus. Main spawns you with `model: opus`, and hands you the plan when it has 
    with their source, a **Validation** placeholder, and `Closes #n` only if every Done-when box
    is ticked.
 6. Report to main and stop. Fix what main relays from the verifier as follow-up commits (not
-   amends), push, and report each new head. If `main` moved and the PR conflicts, rebase and
+   amends), push, and report each new head. A PR with follow-up commits is rebase-merged, so
+   each must pass alone: before reporting, run
+   `git rebase -x 'cargo fmt --all --check && just lint' origin/main` and squash a commit that
+   fails into the one that fixes it (#903's N5). If `main` moved and the PR conflicts, rebase and
    say so: the verifier rechecks with a range-diff.
 
 ## Sharing the machine
