@@ -21,12 +21,14 @@ cobs = { version = "0.5", default-features = false }
 crc.workspace = true
 # `serial::SerialLink`. No default features: port listing (libudev on Linux) isn't used.
 serialport = { version = "4.10", default-features = false, optional = true }
+# A serial I/O thread left running in a stuck call is logged.
+log = { workspace = true, optional = true }
 
 [features]
 # `udp::UdpLink`, a UDP transport for host setups (SITL, the bridge).
 std = []
 # `serial::SerialLink`, a serial-port transport (a flight controller's USB-CDC port, a UART).
-serial = ["std", "dep:serialport"]
+serial = ["std", "dep:serialport", "dep:log"]
 # In-memory `loopback` links for tests. For dev-dependencies only.
 testing = []
 

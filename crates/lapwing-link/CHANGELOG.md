@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while a call on the lost port is stuck (on macOS, the old port's close outlasted 3 min). Frames
   still queued for the lost port are dropped. Dropping either half waits at most 1 s for its
   thread, then leaves it running, so a stuck write, close, or reopen no longer hangs the drop.
+  A thread left running in a stuck call is logged as a warning (`log`, a new dependency of the
+  `serial` feature).
 
 ## [0.5.0] - 2026-12-15
 

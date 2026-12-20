@@ -53,7 +53,10 @@ const READ_CHUNK: usize = 1024;
 /// lost USB-CDC device, which outlasted 3 min on macOS
 /// (`docs/findings/macos-usb-cdc-close-after-reboot.md`).
 const DROP_TIMEOUT: Duration = Duration::from_secs(1);
-/// How often a drop checks whether its thread has stopped.
+/// How long a reopen waits for the retired writer to stop before leaving it running: past one
+/// write's wait (0.1 s), which a writer failing on the lost port finishes within.
+const RETIRE_TIMEOUT: Duration = Duration::from_millis(200);
+/// How often a drop or a reopen checks whether a thread has stopped.
 const JOIN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 /// A [`Link`] over a serial port, its blocking I/O in threads so both halves stay non-blocking:
@@ -61,13 +64,14 @@ const JOIN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 /// [`SerialRx`], and a writer thread writes the frames [`SerialTx`] queues.
 ///
 /// A port that goes away (the flight controller unplugged or rebooted) is reported once, as an
-/// error from [`SerialRx`]'s next receive, then reopened at the same path every 0.5 s until
-/// it's back. Each reopen starts a fresh writer thread and queue on the new port and retires
-/// the old writer, which writes nothing more: frames sent while the port was away, or still
-/// queued for it, are dropped. A retired writer stuck in a call on the lost port (on macOS, the
-/// close of a USB-CDC port that rebooted, #905) is left to return on its own, holding its thread
-/// and descriptor until then or the process exits; sends go to the new port meanwhile. A queue that fills (the other side stopped reading) drops frames:
-/// received ones silently, sent ones with a [`WouldBlock`](ErrorKind::WouldBlock) error.
+/// error from [`SerialRx`]'s next receive, then reopened at the same path every 0.5 s until it's
+/// back. Each reopen starts a fresh writer thread and queue on the new port and retires the old
+/// writer, which writes nothing more: frames sent while the port was away, or still queued for it,
+/// are dropped. A retired writer stuck in a call on the lost port (on macOS, the close of a USB-CDC
+/// port that rebooted, #905) is left to return on its own, holding its thread and descriptor until
+/// then or the process exits (logged as a warning); sends go to the new port meanwhile. A queue
+/// that fills (the other side stopped reading) drops frames: received ones silently, sent ones with
+/// a [`WouldBlock`](ErrorKind::WouldBlock) error.
 ///
 /// Dropping a half returns once its thread has stopped and closed its port, or after 1 s,
 /// leaving a thread stuck in the kernel running. So a program that drops the link before it
@@ -193,7 +197,7 @@ impl Drop for SerialRx {
     fn drop(&mut self) {
         self.open.store(false, Ordering::Relaxed);
         if let Some(reader) = self.reader.take() {
-            join_within(reader, DROP_TIMEOUT);
+            join_or_leave(reader, DROP_TIMEOUT);
         }
     }
 }
@@ -201,21 +205,32 @@ impl Drop for SerialRx {
 impl Drop for SerialTx {
     fn drop(&mut self) {
         if let Some(writer) = self.transmit.close() {
-            join_within(writer, DROP_TIMEOUT);
+            join_or_leave(writer, DROP_TIMEOUT);
         }
     }
 }
 
-/// Joins `thread` if it stops within `timeout`; otherwise leaves it running, detached.
-fn join_within(thread: JoinHandle<()>, timeout: Duration) {
+/// Joins `thread` if it stops within `timeout`; otherwise leaves it running, detached, with a
+/// warning: it holds its port until its call returns or the process exits.
+fn join_or_leave(thread: JoinHandle<()>, timeout: Duration) {
     let deadline = Instant::now() + timeout;
     while !thread.is_finished() {
         if Instant::now() >= deadline {
+            warn_left_running(&thread, timeout);
             return;
         }
         thread::sleep(JOIN_POLL_INTERVAL);
     }
     let _ = thread.join();
+}
+
+/// Warns that `thread` didn't stop within `waited` and is left running with its port open.
+fn warn_left_running(thread: &JoinHandle<()>, waited: Duration) {
+    log::warn!(
+        "{} still running after {} ms, left with its port open until its call returns",
+        thread.thread().name().unwrap_or("serial thread"),
+        waited.as_millis()
+    );
 }
 
 impl LinkRx for SerialRx {
@@ -336,17 +351,18 @@ impl Transmit {
 
     /// Starts a writer on `port` with a fresh queue, and retires the writer before it, dropping
     /// the frames still in its queue: a writer stuck on a lost port never holds up the new one.
-    /// Once [`SerialTx`] is dropped, closes `port` instead.
+    /// Returns the retired writer's thread, if there was one. Once [`SerialTx`] is dropped,
+    /// closes `port` instead.
     ///
     /// # Errors
     ///
     /// The writer thread can't be started; the current writer stays.
-    fn install(&self, port: Box<dyn SerialPort>) -> io::Result<()> {
+    fn install(&self, port: Box<dyn SerialPort>) -> io::Result<Option<JoinHandle<()>>> {
         let mut state = self.lock();
         if state.closed {
             drop(state);
             drop(port);
-            return Ok(());
+            return Ok(None);
         }
         let (frames, queue) = mpsc::sync_channel(QUEUE_FRAMES);
         let retired = Arc::new(AtomicBool::new(false));
@@ -356,12 +372,13 @@ impl Transmit {
             .name(format!("serial-tx {}", self.path))
             .spawn(move || write_frames(port, &queue, &writer_retired, &closing))?;
         state.frames = Some(frames);
-        if let Some(old) = state.writer.replace(Writer { thread, retired }) {
-            // Its queue's sender is gone, so an idle writer returns at once and a stuck one once
-            // its call does, writing nothing more. Its handle drops here: detached.
-            old.retired.store(true, Ordering::Release);
-        }
-        Ok(())
+        let Some(old) = state.writer.replace(Writer { thread, retired }) else {
+            return Ok(None);
+        };
+        // Its queue's sender is gone, so an idle writer returns at once and a stuck one once its
+        // call does, writing nothing more.
+        old.retired.store(true, Ordering::Release);
+        Ok(Some(old.thread))
     }
 
     /// Ends the current writer's queue, for [`SerialTx`]'s drop; the writer thread, to join.
@@ -436,8 +453,11 @@ impl Reader {
             let Ok(clone) = port.try_clone() else {
                 continue;
             };
-            if self.transmit.install(clone).is_err() {
+            let Ok(retired) = self.transmit.install(clone) else {
                 continue;
+            };
+            if let Some(retired) = retired {
+                join_or_leave(retired, RETIRE_TIMEOUT);
             }
             return Some(port);
         }
