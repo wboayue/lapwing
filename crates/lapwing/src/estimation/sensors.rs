@@ -3,6 +3,7 @@
 use core::time::Duration;
 
 use crate::Vec3;
+use crate::params::Params;
 
 /// One tick's sensor readings. A field is `None` when its sensor has nothing new: a sensor
 /// slower than the loop (a barometer at 50 Hz under a 250 Hz loop) reports on the ticks it
@@ -278,4 +279,18 @@ pub trait Sensors {
     /// passes `Duration::ZERO` (as [`StateSource::state`](crate::StateSource::state) does).
     /// Called once a tick, it must not block for longer than one.
     fn sample(&mut self, dt: Duration) -> SensorFrame;
+
+    /// The sensors' tunable params, for sensors that have them
+    /// (a board's rotation in the airframe). [`Fused`](super::Fused) serves
+    /// them as its [`StateSource::params`](crate::StateSource::params). The default has none,
+    /// so sensors that wrap others forward this, and [`params_mut`](Self::params_mut), to serve
+    /// the inner ones'.
+    fn params(&self) -> Option<&dyn Params> {
+        None
+    }
+
+    /// [`params`](Self::params), to write.
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        None
+    }
 }

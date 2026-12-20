@@ -3,6 +3,7 @@
 use core::time::Duration;
 
 use super::{SensorFrame, SensorStats, Sensors};
+use crate::params::Params;
 use crate::{StateSource, VehicleState};
 
 #[cfg(test)]
@@ -158,5 +159,14 @@ impl<S: Sensors, E: Estimator> StateSource for Fused<S, E> {
 
     fn estimator_health(&self) -> Option<EstimatorHealth> {
         Some(self.estimator.health())
+    }
+
+    /// The sensors' params ([`Sensors::params`]).
+    fn params(&self) -> Option<&dyn Params> {
+        self.sensors.params()
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        self.sensors.params_mut()
     }
 }

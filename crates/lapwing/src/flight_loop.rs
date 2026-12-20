@@ -12,8 +12,8 @@ use crate::params::{ParamError, Params, locate};
 use crate::tuning::{NoProbeBuffer, ProbeBuffer, ProbeConfig, ProbeStatus, Tunable};
 use crate::{
     ActuatorCommand, AttitudeSetpoint, Commander, Configurable, ControlOutput, FlightModeReport,
-    Guidance, Mixer, Saturation, Setpoint, Stabilizer, TelemetryPublisher, TelemetryRecord,
-    Vehicle, VehicleState,
+    Guidance, Mixer, Saturation, Setpoint, Stabilizer, StateSource, TelemetryPublisher,
+    TelemetryRecord, Vehicle, VehicleState,
 };
 
 #[cfg(test)]
@@ -493,9 +493,9 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
     }
 }
 
-/// The guidance's params, then the stabilizer's (see [`crate::params`]): combined indices
-/// run through the guidance's first, then the stabilizer's. Nothing checks that their names
-/// are disjoint: on a duplicate, name lookup finds the guidance's and the stabilizer's is
+/// The guidance's params, then the stabilizer's, the commander's ([`Commander::params`]), and
+/// the vehicle's ([`StateSource::params`]) (see [`crate::params`]): combined indices run
+/// through each in that order. Nothing checks that their names are disjoint: on a duplicate, name lookup finds the guidance's and the stabilizer's is
 /// reachable only by index, so table authors keep names unique across components (the copter
 /// tables use `GUID_`/`STAB_` prefixes).
 ///
@@ -636,54 +636,91 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
 impl<C, V, G, S, M, T> Params for FlightLoop<C, V, G, S, M, T>
 where
     C: Commander,
+    V: StateSource,
     G: Params,
     S: Params,
 {
     fn param_count(&self) -> usize {
-        let commander = self.commander.params().map_or(0, |p| p.param_count());
-        self.guidance.param_count() + self.stabilizer.param_count() + commander
+        self.param_parts()
+            .iter()
+            .map(|part| part.param_count())
+            .sum()
     }
 
     fn param_name(&self, index: usize) -> Option<&'static str> {
-        match self.locate_param(index)? {
-            (0, i) => self.guidance.param_name(i),
-            (1, i) => self.stabilizer.param_name(i),
-            (_, i) => self.commander.params()?.param_name(i),
-        }
+        let (part, i) = self.locate_param(index)?;
+        self.param_parts()[part].param_name(i)
     }
 
     fn param_at(&self, index: usize) -> Option<f32> {
-        match self.locate_param(index)? {
-            (0, i) => self.guidance.param_at(i),
-            (1, i) => self.stabilizer.param_at(i),
-            (_, i) => self.commander.params()?.param_at(i),
-        }
+        let (part, i) = self.locate_param(index)?;
+        self.param_parts()[part].param_at(i)
     }
 
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {
         match self.locate_param(index).ok_or(ParamError::Unknown)? {
-            (0, i) => self.guidance.set_param_at(i, value),
-            (1, i) => self.stabilizer.set_param_at(i, value),
-            (_, i) => {
+            (GUIDANCE_PARAMS, i) => self.guidance.set_param_at(i, value),
+            (STABILIZER_PARAMS, i) => self.stabilizer.set_param_at(i, value),
+            (COMMANDER_PARAMS, i) => {
                 let params = self.commander.params_mut().ok_or(ParamError::Unknown)?;
+                params.set_param_at(i, value)
+            }
+            (_, i) => {
+                let params = self.vehicle.params_mut().ok_or(ParamError::Unknown)?;
                 params.set_param_at(i, value)
             }
         }
     }
 }
 
+// Each part's place in `FlightLoop::param_parts`; the vehicle's is the last.
+const GUIDANCE_PARAMS: usize = 0;
+const STABILIZER_PARAMS: usize = 1;
+const COMMANDER_PARAMS: usize = 2;
+
 impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T>
 where
     C: Commander,
+    V: StateSource,
     G: Params,
     S: Params,
 {
-    /// Where a combined param index falls: guidance (0), stabilizer (1), then the commander's
-    /// params (2), if it has any.
+    /// The parts whose params the loop serves, in order: guidance, stabilizer, commander, and
+    /// vehicle ([`StateSource::params`]). A commander or vehicle without params is an empty
+    /// table, so it takes no index.
+    fn param_parts(&self) -> [&dyn Params; 4] {
+        [
+            &self.guidance,
+            &self.stabilizer,
+            self.commander.params().unwrap_or(&NoParams),
+            self.vehicle.params().unwrap_or(&NoParams),
+        ]
+    }
+
+    /// Where a combined param index falls: the part in [`param_parts`](Self::param_parts), and
+    /// the index within it.
     fn locate_param(&self, index: usize) -> Option<(usize, usize)> {
-        match self.commander.params() {
-            Some(commander) => locate(&[&self.guidance, &self.stabilizer, commander], index),
-            None => locate(&[&self.guidance, &self.stabilizer], index),
-        }
+        locate(&self.param_parts(), index)
+    }
+}
+
+/// A part with no params: holds the place of a commander or vehicle that has none.
+struct NoParams;
+
+impl Params for NoParams {
+    fn param_count(&self) -> usize {
+        0
+    }
+
+    fn param_name(&self, _index: usize) -> Option<&'static str> {
+        None
+    }
+
+    fn param_at(&self, _index: usize) -> Option<f32> {
+        None
+    }
+
+    fn set_param_at(&mut self, _index: usize, _value: f32) -> Result<(), ParamError> {
+        Err(ParamError::Unknown)
     }
 }

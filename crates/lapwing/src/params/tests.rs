@@ -12,7 +12,9 @@ use crate::controllers::{
     AltitudeControllerConfig, AttitudeControllerConfig, BodyRateControllerConfig, Gains,
     LateralControllerConfig, NotchConfig, YawControllerConfig,
 };
+use crate::estimation::complementary::ComplementaryFilter;
 use crate::estimation::wind::WindConfig;
+use crate::estimation::{Fused, SensorFrame, Sensors};
 use crate::guidance::copter::{
     AltitudeHoldConfig, CopterGuidance, CopterGuidanceConfig, DescendConfig, GroundConfig,
     ThrustLimits,
@@ -22,7 +24,7 @@ use crate::guidance::vtol::{LiftTransitionConfig, OffNoseSpeedConfig};
 use crate::mixers::TableMixer;
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use crate::testing::{ConstantCommander, NullVehicle};
-use crate::{Command, FlightLoop};
+use crate::{Command, ComposedVehicle, FlightLoop, StateSource};
 
 fn names<C: ParamTable>() -> Vec<&'static str> {
     C::PARAMS.iter().map(Param::name).collect()
@@ -549,6 +551,127 @@ fn a_commander_without_params_serves_none() {
     let mut commander = ConstantCommander::new(Command::default());
     check!(commander.params().is_none());
     check!(commander.params_mut().is_none());
+}
+
+/// A trim on the sensors: one param, `TEST_TRIM`, valid when not negative.
+#[derive(Clone, Copy)]
+struct TrimConfig {
+    trim: f32,
+}
+
+impl ParamTable for TrimConfig {
+    const PARAMS: &'static [Param<Self>] =
+        &[Param::new("TEST_TRIM", |c| c.trim, |c, v| c.trim = v)];
+}
+
+/// Sensors with a param, as `Mounted` has.
+struct TrimmedSensors {
+    config: TrimConfig,
+}
+
+impl Configurable for TrimmedSensors {
+    type Config = TrimConfig;
+
+    fn config(&self) -> &TrimConfig {
+        &self.config
+    }
+
+    fn set_config(&mut self, config: TrimConfig) -> Result<(), InvalidConfig> {
+        if config.trim < 0.0 {
+            return Err(InvalidConfig::new("trim", "not negative"));
+        }
+        self.config = config;
+        Ok(())
+    }
+}
+
+impl Sensors for TrimmedSensors {
+    fn sample(&mut self, _dt: core::time::Duration) -> SensorFrame {
+        SensorFrame::default()
+    }
+
+    fn params(&self) -> Option<&dyn Params> {
+        Some(self)
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        Some(self)
+    }
+}
+
+/// The vehicle a board flies: trimmed sensors fused, beside an actuator.
+type TrimmedVehicle = ComposedVehicle<Fused<TrimmedSensors, ComplementaryFilter>, NullVehicle>;
+
+fn trimmed_vehicle() -> TrimmedVehicle {
+    let sensors = TrimmedSensors {
+        config: TrimConfig { trim: 1.0 },
+    };
+    ComposedVehicle::new(
+        Fused::new(sensors, ComplementaryFilter::default()),
+        NullVehicle::new(),
+    )
+}
+
+/// The vehicle's params, through its source and sensors, come last: after the commander's,
+/// whose indices don't move, or straight after the stabilizer's when the commander has none.
+#[test]
+fn flight_loop_serves_the_vehicles_params_after_the_commanders() {
+    let (commander, _, guidance, stabilizer, mixer, telemetry) =
+        failsafe_flight_loop().into_parts();
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        trimmed_vehicle(),
+        guidance,
+        stabilizer,
+        mixer,
+        telemetry,
+    );
+    let before = all_names().len() + names::<FailsafeConfig>().len();
+    check!(flight_loop.param_count() == before + 1);
+    check!(flight_loop.param_name(all_names().len()) == Some("FS_TIMEOUT"));
+    check!(flight_loop.param_name(before) == Some("TEST_TRIM"));
+    check!(flight_loop.param_at(before) == Some(1.0));
+    check!(flight_loop.param_name(before + 1) == None);
+    check!(flight_loop.set_param_at(before + 1, 1.0) == Err(ParamError::Unknown));
+
+    flight_loop.set_param_at(before, 2.0).unwrap();
+    check!(flight_loop.param("TEST_TRIM") == Some(2.0));
+    check!(flight_loop.set_param("TEST_TRIM", -1.0).is_err());
+    check!(flight_loop.vehicle().source().sensors().config.trim == 2.0);
+    flight_loop.set_param("FS_RATE_TIMEOUT", 0.3).unwrap();
+    check!(flight_loop.param("FS_RATE_TIMEOUT") == Some(0.3));
+
+    let mut without_commander_params = FlightLoop::new(
+        ConstantCommander::new(Command::default()),
+        trimmed_vehicle(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        (),
+    );
+    let own = all_names().len();
+    check!(without_commander_params.param_count() == own + 1);
+    check!(without_commander_params.param_name(own) == Some("TEST_TRIM"));
+    without_commander_params.set_param_at(own, 3.0).unwrap();
+    check!(without_commander_params.param("TEST_TRIM") == Some(3.0));
+}
+
+/// Sensors and a state source without params, the traits' defaults, serve none.
+#[test]
+fn sensors_and_sources_without_params_serve_none() {
+    struct Quiet;
+    impl Sensors for Quiet {
+        fn sample(&mut self, _dt: core::time::Duration) -> SensorFrame {
+            SensorFrame::default()
+        }
+    }
+    let mut sensors = Quiet;
+    check!(sensors.sample(core::time::Duration::ZERO) == SensorFrame::default());
+    let mut source = NullVehicle::new();
+    check!(Sensors::params(&sensors).is_none());
+    check!(Sensors::params_mut(&mut sensors).is_none());
+    check!(StateSource::params(&source).is_none());
+    check!(StateSource::params_mut(&mut source).is_none());
 }
 
 /// Each failsafe default sits inside its range: 90% of it writes and reads back.

@@ -6,7 +6,8 @@
 //! config unchanged) and applies the integrator policy. Any [`Configurable`] whose config
 //! implements [`ParamTable`] gets [`Params`]; [`FlightLoop`](crate::FlightLoop) combines its
 //! guidance's and stabilizer's, then its commander's
-//! ([`Commander::params`](crate::Commander::params)).
+//! ([`Commander::params`](crate::Commander::params)), then its vehicle's
+//! ([`StateSource::params`](crate::StateSource::params)).
 //!
 //! Names are uppercase ASCII of at most [`MAX_NAME_LEN`] bytes (MAVLink's `param_id`),
 //! prefixed by component (`STAB_`, `GUID_`, `PSTAB_`, `PGUID_`, `TRAN_`, `FS_`) and loop. Vector components end in `_X`/`_Y`/`_Z`
