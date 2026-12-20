@@ -132,13 +132,16 @@ into its log-structured store, where each of ours erases a sector.
 
 The params' [defaults](config.md#params) ride in every `ParamValue`, so the bridge's QGC
 metadata carries them once a listing completes, rebuilt (new content, new CRC-versioned paths)
-whenever a listing brings other defaults, as a restarted SITL example with another airframe
-does. QGC asks for the metadata once per connection, before listing params
+whenever a listing completes with other defaults: one after the flight controller was gone
+(3 s without a heartbeat) or came back with another param count. A QGC still connected keeps
+the files it fetched, since it asks once per connection. QGC asks for the metadata once per connection, before listing params
 (`InitialConnectStateMachine`), so while the flight controller's first listing runs the bridge
 leaves that request unanswered, up to 1 s, and QGC's resend (`MavCommandQueue`, every 1.2 s) is
 answered with the defaults. QGC's "Reset all to firmware's defaults" (`MAV_CMD_PREFLIGHT_STORAGE`
 param1 2, `ParameterManager::resetAllParametersToDefaults`) is the bridge's too: it sets each
-param off its default back to it, refused while armed, and saves them as it does any write. The
+param off its default back to it, refused while armed, and saves them as it does any write.
+The sets go out 8 at a time, each echo sending the next, since the flight controller's request
+queue (32 on the board) drops a burst; one unanswered for 1 s goes out again, 3 times. The
 flight controller needs nothing new: the sets are ordinary writes. Rejected: answering at once
 without defaults (that QGC session never gets them); holding the heartbeat until the listing
 completes (the vehicle appears late); and a reset on the flight controller (an erase plus a live

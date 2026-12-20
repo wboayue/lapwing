@@ -69,8 +69,8 @@ location for the crash record, about 33 KB of the flash; the param store adds 10
 checkout's path, which the panic locations hold) and 13,360 B of RAM (its buffers and the
 defaults' snapshot).
 The params' defaults the link reports (`FcPoller::snapshot_defaults`, the link's own copy of
-the airframe's values) add 1,576 B of flash and 1,156 B of RAM (292,584 B to 294,160 B, text +
-data, in a local build).
+the airframe's values) add 968 B of flash and 1,156 B of RAM (293,032 B to 294,000 B, text +
+data, both built in one checkout).
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.

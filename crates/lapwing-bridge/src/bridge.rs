@@ -256,7 +256,10 @@ impl Bridge {
                     .on_fc_heartbeat(*armed, *mode, *flight_mode, out);
             }
             Downlink::Param(param) => {
-                let listed = self.params.on_param(param, out);
+                let listed = self.params.on_param(param, now, out);
+                if self.params.resetting() {
+                    self.param_save.on_set(now);
+                }
                 if let (Some(defaults), Some(metadata)) = (listed, &mut self.metadata) {
                     metadata.on_listing(defaults, out);
                 }
@@ -363,14 +366,15 @@ impl Bridge {
     /// Sends what is due at `now`: while the flight controller is alive, the heartbeat and state,
     /// and while the ground station is too, the link heartbeat; and fails an arm request, or a
     /// diagnostics request, the flight controller never answered, asks again for a mission item
-    /// a ground station's upload didn't send, and saves the params a ground station changed
-    /// ([`ParamSaver`]).
+    /// a ground station's upload didn't send, sends again a reset to defaults' unanswered sets,
+    /// and saves the params a ground station changed ([`ParamSaver`]).
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         self.commands.poll(now, out);
         if let Some(answer) = self.diagnostics.poll(now, out) {
             self.param_save.on_answer(answer, now, out);
         }
         self.missions.poll(now, out);
+        self.params.poll(now, out);
         let fc_armed = self.alive_fc(now).map(|fc| fc.armed);
         self.param_save
             .poll(now, fc_armed, &mut self.diagnostics, out);
@@ -387,8 +391,8 @@ impl Bridge {
     }
 
     /// Resets every param to its default on the ground station's request, and saves them as it
-    /// does a ground station's sets ([`ParamService::on_command_long`]). Returns whether the
-    /// command was a reset.
+    /// does a ground station's sets ([`ParamService::on_command_long`]), the save waiting while
+    /// the sets' echoes come in. Returns whether the command was a reset.
     fn reset_params(
         &mut self,
         header: &MavHeader,
@@ -397,7 +401,7 @@ impl Bridge {
         now: Instant,
         out: &mut Outbox,
     ) -> bool {
-        let Some(sets) = self.params.on_command_long(header, data, armed, out) else {
+        let Some(sets) = self.params.on_command_long(header, data, armed, now, out) else {
             return false;
         };
         if sets > 0 {

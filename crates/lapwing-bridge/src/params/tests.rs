@@ -89,8 +89,8 @@ fn uplink_set(name: &str, value: f32) -> Uplink {
 fn service_with_params() -> ParamService {
     let mut service = ParamService::default();
     let mut out = Outbox::default();
-    service.on_param(&param("A", 1.0, 0, 2), &mut out);
-    service.on_param(&param("B", 2.0, 1, 2), &mut out);
+    service.on_param(&param("A", 1.0, 0, 2), Instant::now(), &mut out);
+    service.on_param(&param("B", 2.0, 1, 2), Instant::now(), &mut out);
     service
 }
 
@@ -201,7 +201,7 @@ fn every_flight_controller_param_goes_out_as_param_value() {
     for (case, sent) in cases {
         let mut service = ParamService::default();
         let mut out = Outbox::default();
-        service.on_param(&sent, &mut out);
+        service.on_param(&sent, Instant::now(), &mut out);
         let expected = (sent.name.to_string(), sent.value, sent.index, sent.count);
         check!(
             out.to_gcs.iter().map(param_value_of).collect::<Vec<_>>() == [Some(expected)],
@@ -215,7 +215,7 @@ fn every_flight_controller_param_goes_out_as_param_value() {
 fn echo_updates_the_cache() {
     let mut service = service_with_params();
     let mut out = Outbox::default();
-    service.on_param(&param("A", 5.0, 0, 2), &mut out);
+    service.on_param(&param("A", 5.0, 0, 2), Instant::now(), &mut out);
     out.to_gcs.clear();
 
     service.on_request_read(&read_name("A"), &mut out);
@@ -262,7 +262,7 @@ fn a_listing_reports_every_default_once_when_it_completes() {
         ),
     ];
     for (case, param, expected) in rows {
-        let reported = service.on_param(&param, &mut out);
+        let reported = service.on_param(&param, Instant::now(), &mut out);
         let expected = expected.map(|pairs| {
             pairs
                 .into_iter()
@@ -274,7 +274,9 @@ fn a_listing_reports_every_default_once_when_it_completes() {
 
     // The flight controller comes back: its listing completes again.
     service.fc_appeared(Instant::now(), &mut out);
-    check!(service.on_param(&param("A", 1.0, 0, 1), &mut out) == Some(Defaults::new()));
+    check!(
+        service.on_param(&param("A", 1.0, 0, 1), Instant::now(), &mut out) == Some(Defaults::new())
+    );
 }
 
 /// `MAV_CMD_PREFLIGHT_STORAGE` with `param1`.
@@ -293,7 +295,7 @@ fn storage(param1: f32) -> COMMAND_LONG_DATA {
 fn service_holding(params: &[ParamValue]) -> ParamService {
     let mut service = ParamService::default();
     for param in params {
-        service.on_param(param, &mut Outbox::default());
+        service.on_param(param, Instant::now(), &mut Outbox::default());
     }
     service
 }
@@ -357,10 +359,10 @@ fn reset_all_sets_each_param_off_its_default_back_to_it() {
         ),
     ];
     for (case, params, armed, result, sets) in cases {
-        let service = service_holding(params);
+        let mut service = service_holding(params);
         let mut out = Outbox::default();
 
-        let handled = service.on_command_long(&GCS, &storage(2.0), armed, &mut out);
+        let handled = service.on_command_long(&GCS, &storage(2.0), armed, Instant::now(), &mut out);
 
         check!(handled == Some(sets.len()), "{case}");
         check!(out.to_fc == sets, "{case}");
@@ -375,7 +377,7 @@ fn reset_all_sets_each_param_off_its_default_back_to_it() {
 
 #[test]
 fn leaves_other_storage_actions_and_commands_to_the_caller() {
-    let service = service_holding(&[param_with_default("OFF", 2.0, 0.5, 0, 1)]);
+    let mut service = service_holding(&[param_with_default("OFF", 2.0, 0.5, 0, 1)]);
     let reboot = COMMAND_LONG_DATA {
         command: MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
         param1: 2.0,
@@ -392,10 +394,185 @@ fn leaves_other_storage_actions_and_commands_to_the_caller() {
         let mut out = Outbox::default();
         check!(
             service
-                .on_command_long(&GCS, &data, Some(false), &mut out)
+                .on_command_long(&GCS, &data, Some(false), Instant::now(), &mut out)
                 .is_none(),
             "{case}"
         );
         check!(out.to_fc.is_empty() && out.to_gcs.is_empty(), "{case}");
     }
+}
+
+/// `n` params, each off its default (value `i + 1`, default 0), named `P0`, `P1`, …
+fn params_off_default(n: u16) -> Vec<ParamValue> {
+    (0..n)
+        .map(|i| param_with_default(&format!("P{i}"), f32::from(i) + 1.0, 0.0, i, n))
+        .collect()
+}
+
+/// The names of the sets in `out`.
+fn set_names(out: &Outbox) -> Vec<String> {
+    out.to_fc
+        .iter()
+        .filter_map(|uplink| match uplink {
+            Uplink::Param(ParamRequest::Set { name, .. }) => Some(name.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `P{from}`..`P{to}` as names.
+fn names(range: std::ops::Range<u16>) -> Vec<String> {
+    range.map(|i| format!("P{i}")).collect()
+}
+
+#[test]
+fn reset_all_sends_a_window_of_sets_and_each_echo_the_next() {
+    let params = params_off_default(20);
+    let mut service = service_holding(&params);
+    let start = Instant::now();
+    let mut out = Outbox::default();
+
+    let handled = service.on_command_long(&GCS, &storage(2.0), Some(false), start, &mut out);
+
+    check!(handled == Some(20));
+    check!(set_names(&out) == names(0..RESET_WINDOW as u16));
+    // (case, echoed param, sets sent after it)
+    let cases = [
+        ("an echo sends the next", "P0", names(8..9)),
+        ("a param not in flight sends nothing", "P15", vec![]),
+        (
+            "a second echo of the same param sends nothing",
+            "P0",
+            vec![],
+        ),
+        ("another echo sends the next", "P3", names(9..10)),
+    ];
+    for (case, echoed, sent) in cases {
+        let mut out = Outbox::default();
+        let echo = param_with_default(echoed, 0.0, 0.0, 0, 20);
+        service.on_param(&echo, start, &mut out);
+        check!(set_names(&out) == sent, "{case}");
+    }
+    check!(service.resetting());
+}
+
+#[test]
+fn reset_all_ends_once_every_set_is_echoed() {
+    let params = params_off_default(3);
+    let mut service = service_holding(&params);
+    let now = Instant::now();
+    service.on_command_long(
+        &GCS,
+        &storage(2.0),
+        Some(false),
+        now,
+        &mut Outbox::default(),
+    );
+
+    for name in names(0..3) {
+        check!(service.resetting());
+        let echo = param_with_default(&name, 0.0, 0.0, 0, 3);
+        service.on_param(&echo, now, &mut Outbox::default());
+    }
+
+    check!(!service.resetting());
+    let mut out = Outbox::default();
+    service.poll(now + 10 * RESET_RESEND_AFTER, &mut out);
+    check!(out.to_fc.is_empty() && out.to_gcs.is_empty());
+}
+
+#[test]
+fn reset_all_sends_unanswered_sets_again_then_gives_up() {
+    let params = params_off_default(10);
+    let mut service = service_holding(&params);
+    let start = Instant::now();
+    service.on_command_long(
+        &GCS,
+        &storage(2.0),
+        Some(false),
+        start,
+        &mut Outbox::default(),
+    );
+    let window = names(0..RESET_WINDOW as u16);
+    let ms = Duration::from_millis;
+    let warning = |out: &Outbox| {
+        out.to_gcs
+            .iter()
+            .any(|m| matches!(m, MavMessage::STATUSTEXT(_)))
+    };
+
+    // (case, at, sets sent again, warns)
+    let cases = [
+        ("before the wait", RESET_RESEND_AFTER - ms(1), vec![], false),
+        ("first resend", RESET_RESEND_AFTER, window.clone(), false),
+        ("waits again", RESET_RESEND_AFTER + ms(500), vec![], false),
+        (
+            "second resend",
+            2 * RESET_RESEND_AFTER,
+            window.clone(),
+            false,
+        ),
+        (
+            "third resend",
+            3 * RESET_RESEND_AFTER,
+            window.clone(),
+            false,
+        ),
+        ("gives up", 4 * RESET_RESEND_AFTER, vec![], true),
+        ("given up", 10 * RESET_RESEND_AFTER, vec![], false),
+    ];
+    for (case, at, sent, warns) in cases {
+        let mut out = Outbox::default();
+        service.poll(start + at, &mut out);
+        check!(set_names(&out) == sent, "{case}");
+        check!(warning(&out) == warns, "{case}");
+    }
+    check!(!service.resetting());
+}
+
+#[test]
+fn an_echo_restarts_the_resend_count() {
+    let params = params_off_default(10);
+    let mut service = service_holding(&params);
+    let start = Instant::now();
+    service.on_command_long(
+        &GCS,
+        &storage(2.0),
+        Some(false),
+        start,
+        &mut Outbox::default(),
+    );
+
+    for round in 1..=RESET_RESENDS {
+        service.poll(start + round * RESET_RESEND_AFTER, &mut Outbox::default());
+    }
+    let echoed_at = start + RESET_RESENDS * RESET_RESEND_AFTER + Duration::from_millis(10);
+    let echo = param_with_default("P0", 0.0, 0.0, 0, 10);
+    service.on_param(&echo, echoed_at, &mut Outbox::default());
+    let mut out = Outbox::default();
+    service.poll(echoed_at + RESET_RESEND_AFTER, &mut out);
+
+    check!(set_names(&out) == names(1..RESET_WINDOW as u16 + 1));
+    check!(service.resetting());
+}
+
+#[test]
+fn flight_controller_appearing_drops_a_reset() {
+    let params = params_off_default(10);
+    let mut service = service_holding(&params);
+    let start = Instant::now();
+    service.on_command_long(
+        &GCS,
+        &storage(2.0),
+        Some(false),
+        start,
+        &mut Outbox::default(),
+    );
+
+    service.fc_appeared(start, &mut Outbox::default());
+
+    check!(!service.resetting());
+    let mut out = Outbox::default();
+    service.poll(start + RESET_RESEND_AFTER, &mut out);
+    check!(set_names(&out).is_empty());
 }

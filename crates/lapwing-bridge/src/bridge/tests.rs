@@ -671,27 +671,120 @@ fn fc_param_count() -> usize {
         + CopterStabilizer::new(CopterStabilizerConfig::default()).param_count()
 }
 
-/// A reset that sets params starts a save once they go quiet, as a ground station's sets do.
+/// A reset to defaults with more params off them than a flight controller's request queue
+/// holds restores every one (a burst of 60 sets left 2 off).
 #[test]
-fn saves_the_params_a_reset_all_set() {
-    use lapwing_link::diagnostics::DiagnosticsRequest;
+fn reset_all_restores_more_params_than_the_flight_controllers_queue_holds() {
+    const DT: Duration = Duration::from_millis(4);
+    const OFF: usize = 60;
+    let loopback = Loopback::<64>::new();
+    let (mut companion, fc_end) = loopback.split();
+    let (rx, tx) = fc_end.into_halves();
+    // The board's queue sizes.
+    let mut fc_link = FcLink::<32, 16>::new();
+    let (mut poller, telemetry) = fc_link.wire(rx, tx);
+    let mut flight_loop: FcLoop = FlightLoop::new(
+        ConstantCommander::new(Command::default()),
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        telemetry,
+    );
+    poller.snapshot_defaults(&flight_loop);
+    let count = flight_loop.param_count();
+    let defaults: Vec<f32> = (0..count)
+        .map(|i| flight_loop.param_at(i).expect("in the table"))
+        .collect();
+    let off_default = |flight_loop: &FcLoop| {
+        (0..count)
+            .filter(|&i| flight_loop.param_at(i) != Some(defaults[i]))
+            .count()
+    };
+    // Moves the first `OFF` params a value accepts off their defaults.
+    for (i, default) in defaults.iter().enumerate() {
+        if off_default(&flight_loop) == OFF {
+            break;
+        }
+        let candidates = [default * 0.9, default * 1.1, default + 0.01];
+        let _ = candidates
+            .iter()
+            .find(|&&value| value != *default && flight_loop.set_param_at(i, value).is_ok());
+    }
+    assert!(off_default(&flight_loop) == OFF);
+    flight_loop.prime();
+    let mut fc = || {
+        poller.poll(&mut flight_loop).expect("link up");
+        flight_loop.step(DT);
+    };
 
-    let start = Instant::now();
     let mut bridge = Bridge::new(BridgeConfig::default());
     let mut out = Outbox::default();
-    bridge.on_downlink(&heartbeat(false), start, &mut out);
-    let changed = crate::test_support::param_with_default("A", 1.0, 0.5, 0, 1);
-    bridge.on_downlink(&Downlink::Param(changed), start, &mut out);
-    bridge.on_mavlink(&GCS, &reset_all(), start, &mut out);
-    out.to_fc.clear();
+    bridge.on_downlink(&heartbeat(false), Instant::now(), &mut out);
+    for msg in out.to_fc.drain(..) {
+        companion
+            .send_message(&msg, &mut [0u8; MAX_FRAME_LEN])
+            .expect("sends");
+    }
+    let mut gcs = Vec::new();
+    exchange(&mut bridge, &mut companion, &mut fc, &mut gcs, &|gcs| {
+        gcs.iter().filter_map(param_value_of).count() >= count
+    });
 
-    let quiet = start + crate::param_save::QUIET;
-    bridge.on_downlink(&heartbeat(false), quiet, &mut out);
-    bridge.poll(quiet, &mut out);
-    check!(
-        out.to_fc
-            .contains(&Uplink::Diagnostics(DiagnosticsRequest::SaveParams))
-    );
+    let mut out = Outbox::default();
+    bridge.on_mavlink(&GCS, &reset_all(), Instant::now(), &mut out);
+    for msg in out.to_fc.drain(..) {
+        companion
+            .send_message(&msg, &mut [0u8; MAX_FRAME_LEN])
+            .expect("sends");
+    }
+    gcs.clear();
+    exchange(&mut bridge, &mut companion, &mut fc, &mut gcs, &|gcs| {
+        gcs.iter().filter_map(param_value_of).count() >= OFF
+    });
+    // Ticks past the last echo, for any set still in a queue.
+    for _ in 0..100 {
+        fc();
+    }
+    drop(fc);
+    check!(off_default(&flight_loop) == 0);
+}
+
+/// A reset that sets params starts a save once they go quiet, as a ground station's sets do;
+/// one with every param at its default saves nothing.
+#[test]
+fn saves_the_params_a_reset_all_set() {
+    use crate::test_support::param_with_default;
+    use lapwing_link::diagnostics::DiagnosticsRequest;
+
+    // (case, the flight controller's param, saves)
+    let cases = [
+        (
+            "a param off its default",
+            param_with_default("A", 1.0, 0.5, 0, 1),
+            true,
+        ),
+        (
+            "every param at its default",
+            param_with_default("A", 0.5, 0.5, 0, 1),
+            false,
+        ),
+    ];
+    for (case, listed, saves) in cases {
+        let start = Instant::now();
+        let mut bridge = Bridge::new(BridgeConfig::default());
+        let mut out = Outbox::default();
+        bridge.on_downlink(&heartbeat(false), start, &mut out);
+        bridge.on_downlink(&Downlink::Param(listed), start, &mut out);
+        bridge.on_mavlink(&GCS, &reset_all(), start, &mut out);
+        out.to_fc.clear();
+
+        let quiet = start + crate::param_save::QUIET;
+        bridge.on_downlink(&heartbeat(false), quiet, &mut out);
+        bridge.poll(quiet, &mut out);
+        let save = Uplink::Diagnostics(DiagnosticsRequest::SaveParams);
+        check!(out.to_fc.contains(&save) == saves, "{case}");
+    }
 }
 
 /// The control messages in `out` to the flight controller.

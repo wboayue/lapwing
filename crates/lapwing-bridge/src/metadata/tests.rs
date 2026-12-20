@@ -355,6 +355,7 @@ mod service {
         let cases = [
             ("listing, just appeared", false, Duration::ZERO, false),
             ("listing, before the wait", false, WAIT - quarter, false),
+            ("listing, at the wait", false, WAIT, true),
             ("listing, past the wait", false, WAIT + quarter, true),
             ("listed", true, quarter, true),
         ];
