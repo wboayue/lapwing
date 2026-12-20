@@ -477,7 +477,7 @@ fn reset_all_ends_once_every_set_is_echoed() {
 
     check!(!service.resetting());
     let mut out = Outbox::default();
-    service.poll(now + 10 * RESET_RESEND_AFTER, &mut out);
+    service.poll(now + 10 * DEFAULT_RESET_RESEND_AFTER, Some(false), &mut out);
     check!(out.to_fc.is_empty() && out.to_gcs.is_empty());
 }
 
@@ -495,35 +495,47 @@ fn reset_all_sends_unanswered_sets_again_then_gives_up() {
     );
     let window = names(0..RESET_WINDOW as u16);
     let ms = Duration::from_millis;
-    let warning = |out: &Outbox| {
-        out.to_gcs
-            .iter()
-            .any(|m| matches!(m, MavMessage::STATUSTEXT(_)))
-    };
+    // The 8 in flight and the 2 waiting.
+    let warning = |out: &Outbox| warnings(out) == ["Reset to defaults: 10 params unanswered"];
 
     // (case, at, sets sent again, warns)
     let cases = [
-        ("before the wait", RESET_RESEND_AFTER - ms(1), vec![], false),
-        ("first resend", RESET_RESEND_AFTER, window.clone(), false),
-        ("waits again", RESET_RESEND_AFTER + ms(500), vec![], false),
+        (
+            "before the wait",
+            DEFAULT_RESET_RESEND_AFTER - ms(1),
+            vec![],
+            false,
+        ),
+        (
+            "first resend",
+            DEFAULT_RESET_RESEND_AFTER,
+            window.clone(),
+            false,
+        ),
+        (
+            "waits again",
+            DEFAULT_RESET_RESEND_AFTER + ms(500),
+            vec![],
+            false,
+        ),
         (
             "second resend",
-            2 * RESET_RESEND_AFTER,
+            2 * DEFAULT_RESET_RESEND_AFTER,
             window.clone(),
             false,
         ),
         (
             "third resend",
-            3 * RESET_RESEND_AFTER,
+            3 * DEFAULT_RESET_RESEND_AFTER,
             window.clone(),
             false,
         ),
-        ("gives up", 4 * RESET_RESEND_AFTER, vec![], true),
-        ("given up", 10 * RESET_RESEND_AFTER, vec![], false),
+        ("gives up", 4 * DEFAULT_RESET_RESEND_AFTER, vec![], true),
+        ("given up", 10 * DEFAULT_RESET_RESEND_AFTER, vec![], false),
     ];
     for (case, at, sent, warns) in cases {
         let mut out = Outbox::default();
-        service.poll(start + at, &mut out);
+        service.poll(start + at, Some(false), &mut out);
         check!(set_names(&out) == sent, "{case}");
         check!(warning(&out) == warns, "{case}");
     }
@@ -543,14 +555,23 @@ fn an_echo_restarts_the_resend_count() {
         &mut Outbox::default(),
     );
 
-    for round in 1..=RESET_RESENDS {
-        service.poll(start + round * RESET_RESEND_AFTER, &mut Outbox::default());
+    for round in 1..=DEFAULT_RESET_RESENDS {
+        service.poll(
+            start + round * DEFAULT_RESET_RESEND_AFTER,
+            Some(false),
+            &mut Outbox::default(),
+        );
     }
-    let echoed_at = start + RESET_RESENDS * RESET_RESEND_AFTER + Duration::from_millis(10);
+    let echoed_at =
+        start + DEFAULT_RESET_RESENDS * DEFAULT_RESET_RESEND_AFTER + Duration::from_millis(10);
     let echo = param_with_default("P0", 0.0, 0.0, 0, 10);
     service.on_param(&echo, echoed_at, &mut Outbox::default());
     let mut out = Outbox::default();
-    service.poll(echoed_at + RESET_RESEND_AFTER, &mut out);
+    service.poll(
+        echoed_at + DEFAULT_RESET_RESEND_AFTER,
+        Some(false),
+        &mut out,
+    );
 
     check!(set_names(&out) == names(1..RESET_WINDOW as u16 + 1));
     check!(service.resetting());
@@ -573,6 +594,71 @@ fn flight_controller_appearing_drops_a_reset() {
 
     check!(!service.resetting());
     let mut out = Outbox::default();
-    service.poll(start + RESET_RESEND_AFTER, &mut out);
+    service.poll(start + DEFAULT_RESET_RESEND_AFTER, Some(false), &mut out);
     check!(set_names(&out).is_empty());
+}
+
+/// The texts of the `STATUSTEXT`s in `out`.
+fn warnings(out: &Outbox) -> Vec<String> {
+    out.to_gcs
+        .iter()
+        .filter_map(|m| match m {
+            MavMessage::STATUSTEXT(data) => Some(data.text.to_str().expect("UTF-8").to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_param_not_in_flight_leaves_the_resend_count() {
+    let params = params_off_default(10);
+    let mut service = service_holding(&params);
+    let start = Instant::now();
+    service.on_command_long(
+        &GCS,
+        &storage(2.0),
+        Some(false),
+        start,
+        &mut Outbox::default(),
+    );
+    for round in 1..=DEFAULT_RESET_RESENDS {
+        let at = start + round * DEFAULT_RESET_RESEND_AFTER;
+        service.poll(at, Some(false), &mut Outbox::default());
+    }
+    let last_resend = start + DEFAULT_RESET_RESENDS * DEFAULT_RESET_RESEND_AFTER;
+
+    // P9 waits behind the window: its value arriving isn't an echo.
+    let stray = param_with_default("P9", 0.0, 0.0, 9, 10);
+    service.on_param(&stray, last_resend, &mut Outbox::default());
+    let mut out = Outbox::default();
+    service.poll(
+        last_resend + DEFAULT_RESET_RESEND_AFTER,
+        Some(false),
+        &mut out,
+    );
+
+    check!(warnings(&out) == ["Reset to defaults: 10 params unanswered"]);
+    check!(!service.resetting());
+}
+
+#[test]
+fn arming_stops_a_reset_with_a_warning() {
+    let params = params_off_default(10);
+    let mut service = service_holding(&params);
+    let start = Instant::now();
+    service.on_command_long(
+        &GCS,
+        &storage(2.0),
+        Some(false),
+        start,
+        &mut Outbox::default(),
+    );
+
+    let mut out = Outbox::default();
+    let resent = service.poll(start, Some(true), &mut out);
+
+    check!(!resent);
+    check!(warnings(&out) == ["Reset to defaults: 10 params stopped on arming"]);
+    check!(set_names(&out).is_empty());
+    check!(!service.resetting());
 }

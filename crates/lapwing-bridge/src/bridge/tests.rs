@@ -777,14 +777,115 @@ fn saves_the_params_a_reset_all_set() {
         bridge.on_downlink(&heartbeat(false), start, &mut out);
         bridge.on_downlink(&Downlink::Param(listed), start, &mut out);
         bridge.on_mavlink(&GCS, &reset_all(), start, &mut out);
+        let echoed = start + Duration::from_millis(10);
+        let echo = param_with_default("A", 0.5, 0.5, 0, 1);
+        bridge.on_downlink(&Downlink::Param(echo), echoed, &mut out);
         out.to_fc.clear();
 
-        let quiet = start + crate::param_save::QUIET;
+        let quiet = echoed + crate::param_save::QUIET;
         bridge.on_downlink(&heartbeat(false), quiet, &mut out);
         bridge.poll(quiet, &mut out);
         let save = Uplink::Diagnostics(DiagnosticsRequest::SaveParams);
         check!(out.to_fc.contains(&save) == saves, "{case}");
     }
+}
+
+/// A reset whose set was lost saves once the set sent again is echoed, not before: the save
+/// waits for the reset's last echo.
+#[test]
+fn a_reset_saves_after_its_last_echo() {
+    use crate::param_save::QUIET;
+    use crate::test_support::param_with_default;
+    use lapwing_link::diagnostics::DiagnosticsRequest;
+
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let mut bridge = Bridge::new(BridgeConfig::default());
+    let mut out = Outbox::default();
+    bridge.on_downlink(&heartbeat(false), start, &mut out);
+    for listed in [
+        param_with_default("A", 1.0, 0.5, 0, 2),
+        param_with_default("B", 2.0, 0.5, 1, 2),
+    ] {
+        bridge.on_downlink(&Downlink::Param(listed), start, &mut out);
+    }
+    bridge.on_mavlink(&GCS, &reset_all(), start, &mut out);
+    let echo = |name| Downlink::Param(param_with_default(name, 0.5, 0.5, 0, 2));
+    // A is echoed; B's set is lost, then sent again.
+    let b_echoed = start + 2 * DEFAULT_RESET_RESEND_AFTER + ms(100);
+    // (case, at, the flight controller's param then, saves)
+    let steps = [
+        ("A echoed", start + ms(10), Some(echo("A")), false),
+        (
+            "B sent again",
+            start + DEFAULT_RESET_RESEND_AFTER + ms(20),
+            None,
+            false,
+        ),
+        (
+            "quiet since A, B unanswered",
+            start + ms(10) + QUIET + ms(20),
+            None,
+            false,
+        ),
+        ("B echoed", b_echoed, Some(echo("B")), false),
+        (
+            "before quiet since B",
+            b_echoed + QUIET - ms(10),
+            None,
+            false,
+        ),
+        ("quiet since B", b_echoed + QUIET, None, true),
+    ];
+    let save = Uplink::Diagnostics(DiagnosticsRequest::SaveParams);
+    for (case, at, param, saves) in steps {
+        let mut out = Outbox::default();
+        bridge.on_downlink(&heartbeat(false), at, &mut out);
+        if let Some(param) = param {
+            bridge.on_downlink(&param, at, &mut out);
+        }
+        bridge.poll(at, &mut out);
+        check!(out.to_fc.contains(&save) == saves, "{case}");
+    }
+}
+
+/// A reset under way stops when the flight controller arms, with a warning: no set lands
+/// while armed.
+#[test]
+fn arming_stops_a_reset() {
+    use crate::test_support::param_with_default;
+
+    let start = Instant::now();
+    let mut bridge = Bridge::new(BridgeConfig::default());
+    let mut out = Outbox::default();
+    bridge.on_downlink(&heartbeat(false), start, &mut out);
+    bridge.on_downlink(
+        &Downlink::Param(param_with_default("A", 1.0, 0.5, 0, 1)),
+        start,
+        &mut out,
+    );
+    bridge.on_mavlink(&GCS, &reset_all(), start, &mut out);
+
+    let armed_at = start + Duration::from_millis(100);
+    let mut out = Outbox::default();
+    bridge.on_downlink(&heartbeat(true), armed_at, &mut out);
+    bridge.poll(armed_at, &mut out);
+    let warned = out
+        .to_gcs
+        .iter()
+        .any(|m| matches!(m, MavMessage::STATUSTEXT(_)));
+    check!(warned);
+
+    let mut out = Outbox::default();
+    let later = start + 5 * DEFAULT_RESET_RESEND_AFTER;
+    bridge.on_downlink(&heartbeat(true), later, &mut out);
+    bridge.poll(later, &mut out);
+    let sets = out
+        .to_fc
+        .iter()
+        .filter(|u| matches!(u, Uplink::Param(ParamRequest::Set { .. })))
+        .count();
+    check!(sets == 0);
 }
 
 /// The control messages in `out` to the flight controller.

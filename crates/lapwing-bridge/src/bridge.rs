@@ -22,7 +22,7 @@ use crate::metadata::MetadataService;
 use crate::missions::{MissionList, MissionService, Missions};
 use crate::outbox::Outbox;
 use crate::param_save::ParamSaver;
-use crate::params::ParamService;
+use crate::params::{DEFAULT_RESET_RESEND_AFTER, DEFAULT_RESET_RESENDS, ParamService};
 use crate::setpoints::{SetpointService, ThrottleMode};
 use crate::state::StateService;
 use crate::takeover::Takeover;
@@ -79,15 +79,22 @@ pub struct BridgeConfig {
     pub throttle: ThrottleMode,
     /// How long a diagnostics request may wait for the flight controller's reply.
     pub diagnostics_timeout: Duration,
+    /// How long QGC's "Reset all to firmware's defaults" waits for a set's echo before sending
+    /// its unanswered sets again. Shorter: a slow flight controller gets duplicate sets
+    /// (harmless, each is idempotent).
+    pub reset_resend_after: Duration,
+    /// Times in a row a reset to defaults sends its unanswered sets again before giving up and
+    /// warning the ground station.
+    pub reset_resends: u32,
 }
 
 impl Default for BridgeConfig {
     /// System and component id 1 (the autopilot, which QGC requires), a quadrotor, a 3 s
     /// timeout, 1 Hz heartbeats, no origin, state at 10 Hz, home and landed state at 1 Hz, a
     /// 1 s wait for a listing's param defaults, a 3 s ground-station timeout, 5 Hz link
-    /// heartbeats, a 1 s arm ack timeout, position targets flown at most 5 m/s, and a 2 s wait
+    /// heartbeats, a 1 s arm ack timeout, position targets flown at most 5 m/s, a 2 s wait
     /// for a diagnostics reply (a flight controller answers between ticks, within
-    /// milliseconds).
+    /// milliseconds), and a reset to defaults' unanswered sets sent again after 1 s, 3 times.
     fn default() -> Self {
         Self {
             system_id: 1,
@@ -105,6 +112,8 @@ impl Default for BridgeConfig {
             offboard_speed_mps: 5.0,
             throttle: ThrottleMode::default(),
             diagnostics_timeout: Duration::from_secs(2),
+            reset_resend_after: DEFAULT_RESET_RESEND_AFTER,
+            reset_resends: DEFAULT_RESET_RESENDS,
         }
     }
 }
@@ -177,7 +186,7 @@ impl Bridge {
             gcs_timeout: config.gcs_timeout,
             gcs_last_seen: None,
             link_heartbeat: Interval::new(config.link_heartbeat_interval),
-            params: ParamService::default(),
+            params: ParamService::new(config.reset_resend_after, config.reset_resends),
             connect: ConnectService::new(config.vehicle.mav_type(), config.heartbeat_interval),
             metadata: None,
             commands: CommandService::new(config.arm_ack_timeout, config.vehicle),
@@ -256,8 +265,11 @@ impl Bridge {
                     .on_fc_heartbeat(*armed, *mode, *flight_mode, out);
             }
             Downlink::Param(param) => {
+                // Sampled before the param: the last echo of a reset ends it, and restarts the
+                // save's wait as each echo before it did.
+                let resetting = self.params.resetting();
                 let listed = self.params.on_param(param, now, out);
-                if self.params.resetting() {
+                if resetting {
                     self.param_save.on_set(now);
                 }
                 if let (Some(defaults), Some(metadata)) = (listed, &mut self.metadata) {
@@ -366,16 +378,18 @@ impl Bridge {
     /// Sends what is due at `now`: while the flight controller is alive, the heartbeat and state,
     /// and while the ground station is too, the link heartbeat; and fails an arm request, or a
     /// diagnostics request, the flight controller never answered, asks again for a mission item
-    /// a ground station's upload didn't send, sends again a reset to defaults' unanswered sets,
-    /// and saves the params a ground station changed ([`ParamSaver`]).
+    /// a ground station's upload didn't send, moves a reset to defaults along (sending again its
+    /// unanswered sets, stopping it on arming), and saves the params a ground station changed ([`ParamSaver`]).
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         self.commands.poll(now, out);
         if let Some(answer) = self.diagnostics.poll(now, out) {
             self.param_save.on_answer(answer, now, out);
         }
         self.missions.poll(now, out);
-        self.params.poll(now, out);
         let fc_armed = self.alive_fc(now).map(|fc| fc.armed);
+        if self.params.poll(now, fc_armed, out) {
+            self.param_save.on_set(now);
+        }
         self.param_save
             .poll(now, fc_armed, &mut self.diagnostics, out);
         let Some(fc) = self.alive_fc(now) else {
