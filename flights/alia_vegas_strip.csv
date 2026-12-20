@@ -1,0 +1,15 @@
+# Alia 250 copter loop over the Las Vegas Strip in X-Plane (#352), from Harry Reid
+# International (KLAS). Climb straight up to 230 m over the spawn, west across the field to the
+# Welcome to Las Vegas sign (36.0820, -115.1728), north up Las Vegas Blvd to the Bellagio
+# fountains (36.1126, -115.1728), east to the High Roller (36.1176, -115.1681), and home to land:
+# 10.4 km at 10 m/s, about 17 min. 230 m above the field (665 m) is about 255 m above the
+# Strip, clear of its tallest towers on the route (about 185 m); the route stays south of the
+# Strat. Waypoints are offsets from the field's reference point (36.0801, -115.1521): from
+# another spawn, shift them by the logged origin.
+# Coordinates are m north and east of where the vehicle starts, altitudes m above it.
+x,y,altitude,cruise_speed,regime
+0.0,0.0,230.0,3.0,copter
+211.0,-1860.0,230.0,10.0,copter
+3614.0,-1860.0,230.0,10.0,copter
+4170.0,-1438.0,230.0,10.0,copter
+0.0,0.0,60.0,10.0,copter
