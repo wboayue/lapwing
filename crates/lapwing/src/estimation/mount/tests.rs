@@ -129,9 +129,10 @@ fn refuses_a_mirror_image() {
 use std::time::Duration;
 
 use approx::assert_relative_eq;
-use nalgebra::Rotation3;
+use nalgebra::{Matrix3, Rotation3};
 
 use crate::estimation::complementary::ComplementaryFilter;
+use crate::estimation::mag_calibration::MagCalibration;
 use crate::estimation::synthetic::SensorModel;
 use crate::estimation::{
     BaroSample, Fused, GnssFix, GnssSample, ImuSample, MagSample, SensorFrame, Sensors,
@@ -252,6 +253,7 @@ fn refuses_codes_that_name_no_right_angle() {
         check!(BoardRotation::from_code(code) == None, "{code}");
         let config = MountConfig {
             board_rotation: code,
+            ..MountConfig::default()
         };
         check!(config.validate().is_err(), "{code}");
         check!(Mounted::new(Quiet, config).is_err(), "{code}");
@@ -313,6 +315,11 @@ fn frame_of(value: f32) -> SensorFrame {
     }
 }
 
+/// `frame` with no magnetometer reading.
+fn without_mag(frame: SensorFrame) -> SensorFrame {
+    SensorFrame { mag: None, ..frame }
+}
+
 fn bits(v: Vec3) -> [u32; 3] {
     [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]
 }
@@ -339,8 +346,10 @@ fn frame_bits(frame: &SensorFrame) -> Vec<u64> {
     out
 }
 
-/// The default rotation leaves today's readings as they were, bit for bit, NaN and infinities
-/// included: a board flown without the param set flies as before.
+/// The default leaves the IMU, barometer, and GNSS readings as they were, bit for bit, NaN and
+/// infinities included, and the field at its value: the identity calibration's zeros multiply
+/// every axis, so a non-finite one makes the whole field non-finite, which the estimator drops
+/// whole anyway.
 #[test]
 fn the_default_passes_every_reading_through_unchanged() {
     let rows = [
@@ -356,7 +365,21 @@ fn the_default_passes_every_reading_through_unchanged() {
     for frame in rows {
         let mut mounted = Mounted::new(Fixed(frame), MountConfig::default()).expect("default");
         let out = mounted.sample(Duration::ZERO);
-        check!(frame_bits(&out) == frame_bits(&frame), "{frame:?}");
+        check!(
+            frame_bits(&without_mag(out)) == frame_bits(&without_mag(frame)),
+            "{frame:?}"
+        );
+        if let (Some(sent), Some(got)) = (frame.mag, out.mag) {
+            let finite = |v: Vec3| v.iter().all(|axis| axis.is_finite());
+            if finite(sent.field_ut) {
+                check!(got.field_ut == sent.field_ut, "{frame:?}");
+            } else {
+                check!(
+                    !got.field_ut.iter().any(|axis| axis.is_finite()),
+                    "{frame:?}"
+                );
+            }
+        }
         check!(out.imu.is_some() == frame.imu.is_some());
         check!(out.baro.is_some() == frame.baro.is_some());
         check!(out.mag.is_some() == frame.mag.is_some());
@@ -366,7 +389,9 @@ fn the_default_passes_every_reading_through_unchanged() {
 
 /// Under a rotation, a NaN reading stays NaN on its new axis, and an infinity stays infinite,
 /// its sign flipped where the axis is negated; finite companions land where the rotation puts
-/// them, and the barometer and GNSS pass through bit for bit.
+/// them, and the barometer and GNSS pass through bit for bit. The field's non-finite axis stays
+/// non-finite on its new axis; the calibration spreads it to the rest
+/// (`the_default_passes_every_reading_through_unchanged`).
 #[test]
 fn non_finite_readings_move_with_the_rotation() {
     // (rotation, value, expected gyro, specific force, mag): `frame_of(value)`'s gyro
@@ -412,10 +437,13 @@ fn non_finite_readings_move_with_the_rotation() {
                     same(imu.specific_force_mps2[axis], force[axis]),
                     "{rotation:?} {value} force {axis}"
                 );
-                check!(
-                    same(mag[axis], field[axis]),
-                    "{rotation:?} {value} mag {axis}"
-                );
+                if !field[axis].is_finite() {
+                    check!(!mag[axis].is_finite(), "{rotation:?} {value} mag {axis}");
+                    check!(
+                        mag[axis].is_nan() || mag[axis] == field[axis],
+                        "{rotation:?} {value} mag {axis}"
+                    );
+                }
             }
             let passed = SensorFrame {
                 imu: None,
@@ -438,6 +466,7 @@ fn non_finite_readings_move_with_the_rotation() {
 fn mount(rotation: BoardRotation) -> MountConfig {
     MountConfig {
         board_rotation: f32::from(rotation.code()),
+        ..MountConfig::default()
     }
 }
 
@@ -523,8 +552,225 @@ fn the_param_refuses_values_that_name_no_rotation() {
     }
     check!(mounted.param("SENS_BOARD_ROT") == Some(8.0));
     check!(mounted.config().rotation() == Some(BoardRotation::Roll180));
-    check!(mounted.params().map(|p| p.param_count()) == Some(1));
+    check!(mounted.params().map(|p| p.param_count()) == Some(10));
     check!(Sensors::params_mut(&mut mounted).is_some());
+}
+
+// Magnetometer calibration.
+
+/// A frame with only a field, `field_ut` in the board's axes.
+fn field_frame(field_ut: Vec3) -> SensorFrame {
+    SensorFrame {
+        mag: Some(MagSample { field_ut }),
+        ..Default::default()
+    }
+}
+
+fn calibration(hard_iron_ut: Vec3, soft_iron: Matrix3<f32>) -> MagCalibration {
+    MagCalibration {
+        hard_iron_ut,
+        soft_iron,
+    }
+}
+
+/// The field is calibrated in the board's axes, then turned into the airframe's: rotating first
+/// would take each axis's hard iron off the wrong axis.
+#[test]
+fn calibrates_the_field_in_the_boards_axes_before_rotating() {
+    let stretch = Matrix3::from_diagonal(&Vec3::new(0.5, 1.0, 2.0));
+    let skew = Matrix3::new(1.0, 0.1, 0.0, 0.1, 1.0, 0.0, 0.0, 0.0, 1.0);
+    let rows = [
+        // (rotation, hard iron µT, soft iron, raw µT, airframe µT)
+        // Offset off, then each axis scaled: (30 − 10)·0.5, (−20 + 20)·1, (10 − 5)·2.
+        (
+            BoardRotation::None,
+            Vec3::new(10.0, -20.0, 5.0),
+            stretch,
+            Vec3::new(30.0, -20.0, 10.0),
+            Vec3::new(10.0, 0.0, 10.0),
+        ),
+        // The same, then (−y, x, z): the board's forward is the airframe's right.
+        (
+            BoardRotation::Yaw90,
+            Vec3::new(10.0, -20.0, 5.0),
+            stretch,
+            Vec3::new(30.0, -20.0, 10.0),
+            Vec3::new(0.0, 10.0, 10.0),
+        ),
+        // Skewed: (10 + 0.1·20, 0.1·10 + 20, 0), then (x, −y, −z).
+        (
+            BoardRotation::Roll180,
+            Vec3::zeros(),
+            skew,
+            Vec3::new(10.0, 20.0, 0.0),
+            Vec3::new(12.0, -21.0, 0.0),
+        ),
+    ];
+    for (rotation, hard_iron_ut, soft_iron, raw_ut, airframe_ut) in rows {
+        let config = MountConfig {
+            mag_calibration: calibration(hard_iron_ut, soft_iron),
+            ..mount(rotation)
+        };
+        let mut mounted = Mounted::new(Fixed(field_frame(raw_ut)), config).expect("valid");
+        let field_ut = mounted.sample(Duration::ZERO).mag.expect("mag").field_ut;
+        assert_relative_eq!(field_ut, airframe_ut, epsilon = 1e-5);
+    }
+}
+
+/// A calibration set after the first sample, unlike a rotation, flies from the next one.
+#[test]
+fn a_calibration_set_flies_from_the_next_sample() {
+    let raw_ut = Vec3::new(21.0, -3.5, 40.0);
+    let mut mounted =
+        Mounted::new(Fixed(field_frame(raw_ut)), mount(BoardRotation::Yaw90)).expect("valid");
+    let before = mounted.sample(Duration::ZERO).mag.expect("mag").field_ut;
+    check!(before == Vec3::new(3.5, 21.0, 40.0));
+
+    mounted.set_param("MAG_HARD_X", 11.0).expect("in range");
+    mounted.set_param("MAG_SOFT_ZZ", 0.5).expect("in range");
+    let after = mounted
+        .sample(Duration::from_millis(4))
+        .mag
+        .expect("mag")
+        .field_ut;
+    check!(after == Vec3::new(3.5, 10.0, 20.0));
+}
+
+/// The calibration entries a param sets: one, twice, or an off-diagonal and its mirror.
+type Entries = fn(&MagCalibration) -> [f32; 2];
+
+/// Each param reads and writes its own entry; a soft-iron off-diagonal writes its mirror too,
+/// so the matrix stays symmetric.
+#[test]
+fn each_mag_param_sets_its_entry() {
+    let rows: [(&str, f32, Entries); 9] = [
+        // (param, value, the entries it sets)
+        ("MAG_HARD_X", -27.5, |c| [c.hard_iron_ut.x; 2]),
+        ("MAG_HARD_Y", 55.0, |c| [c.hard_iron_ut.y; 2]),
+        ("MAG_HARD_Z", -11.0, |c| [c.hard_iron_ut.z; 2]),
+        ("MAG_SOFT_XX", 0.75, |c| [c.soft_iron[(0, 0)]; 2]),
+        ("MAG_SOFT_YY", 1.25, |c| [c.soft_iron[(1, 1)]; 2]),
+        ("MAG_SOFT_ZZ", 1.5, |c| [c.soft_iron[(2, 2)]; 2]),
+        ("MAG_SOFT_XY", 0.125, |c| {
+            [c.soft_iron[(0, 1)], c.soft_iron[(1, 0)]]
+        }),
+        ("MAG_SOFT_XZ", -0.0625, |c| {
+            [c.soft_iron[(0, 2)], c.soft_iron[(2, 0)]]
+        }),
+        ("MAG_SOFT_YZ", 0.03125, |c| {
+            [c.soft_iron[(1, 2)], c.soft_iron[(2, 1)]]
+        }),
+    ];
+    for (name, value, entries) in rows {
+        let mut mounted = Mounted::new(Quiet, MountConfig::default()).expect("default");
+        mounted.set_param(name, value).expect(name);
+        check!(mounted.param(name) == Some(value), "{name}");
+        let set = mounted.config().mag_calibration;
+        check!(entries(&set) == [value; 2], "{name}");
+        // Nothing else moved.
+        let mut expected = MountConfig::default();
+        MountConfig::PARAMS
+            .iter()
+            .find(|param| param.name() == name)
+            .expect("listed")
+            .set(&mut expected, value);
+        check!(*mounted.config() == expected, "{name}");
+        check!(set.soft_iron == set.soft_iron.transpose(), "{name}");
+    }
+}
+
+/// Each param takes the ends of its range and refuses just past them, NaN, and infinities,
+/// keeping the calibration it had.
+#[test]
+fn the_mag_params_refuse_values_out_of_range() {
+    let rows = [
+        // (param, lowest, highest, just below, just above)
+        ("MAG_HARD_X", -300.0, 300.0, -300.1, 300.1),
+        ("MAG_HARD_Y", -300.0, 300.0, -300.1, 300.1),
+        ("MAG_HARD_Z", -300.0, 300.0, -300.1, 300.1),
+        ("MAG_SOFT_XX", 0.5, 2.0, 0.49, 2.01),
+        ("MAG_SOFT_YY", 0.5, 2.0, 0.49, 2.01),
+        ("MAG_SOFT_ZZ", 0.5, 2.0, 0.49, 2.01),
+        ("MAG_SOFT_XY", -0.2, 0.2, -0.21, 0.21),
+        ("MAG_SOFT_XZ", -0.2, 0.2, -0.21, 0.21),
+        ("MAG_SOFT_YZ", -0.2, 0.2, -0.21, 0.21),
+    ];
+    for (name, lowest, highest, below, above) in rows {
+        let mut mounted = Mounted::new(Quiet, MountConfig::default()).expect("default");
+        for value in [lowest, highest] {
+            check!(mounted.set_param(name, value).is_ok(), "{name} {value}");
+        }
+        let kept = *mounted.config();
+        for value in [below, above] {
+            check!(
+                matches!(mounted.set_param(name, value), Err(ParamError::Invalid(_))),
+                "{name} {value}"
+            );
+        }
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            check!(
+                mounted.set_param(name, value) == Err(ParamError::NotFinite),
+                "{name} {value}"
+            );
+        }
+        check!(*mounted.config() == kept, "{name}");
+    }
+}
+
+/// Every value in range is valid beside every other, so a fit's nine writes are each accepted
+/// in any order: the most skewed fit in range, written forward and back from the identity.
+#[test]
+fn a_fit_in_range_is_accepted_in_any_write_order() {
+    let corners = [
+        // (hard iron, diagonal, off-diagonal)
+        (300.0, 0.5, 0.2),
+        (-300.0, 0.5, -0.2),
+        (-300.0, 2.0, 0.2),
+    ];
+    for (hard_ut, diagonal, off_diagonal) in corners {
+        let fit = [
+            ("MAG_HARD_X", hard_ut),
+            ("MAG_HARD_Y", -hard_ut),
+            ("MAG_HARD_Z", hard_ut),
+            ("MAG_SOFT_XX", diagonal),
+            ("MAG_SOFT_YY", diagonal),
+            ("MAG_SOFT_ZZ", diagonal),
+            ("MAG_SOFT_XY", off_diagonal),
+            ("MAG_SOFT_XZ", -off_diagonal),
+            ("MAG_SOFT_YZ", off_diagonal),
+        ];
+        let forward: Vec<_> = fit.iter().collect();
+        let back: Vec<_> = fit.iter().rev().collect();
+        for order in [forward, back] {
+            let mut mounted = Mounted::new(Quiet, MountConfig::default()).expect("default");
+            for &&(name, value) in &order {
+                check!(mounted.set_param(name, value).is_ok(), "{name} {value}");
+            }
+            for &(name, value) in &fit {
+                check!(mounted.param(name) == Some(value), "{name}");
+            }
+        }
+    }
+}
+
+/// A calibration out of range fails the config, in its own section, and a `Mounted` built with
+/// it.
+#[test]
+fn an_invalid_calibration_fails_the_config() {
+    let config = MountConfig {
+        mag_calibration: calibration(Vec3::new(0.0, 0.0, 301.0), Matrix3::identity()),
+        ..MountConfig::default()
+    };
+    let error = config.validate().expect_err("out of range");
+    check!(error.section == Some("mag_calibration"));
+    check!(error.field == "hard_iron_ut");
+    check!(Mounted::new(Quiet, config).is_err());
+    // A rotation that names none is reported first.
+    let both = MountConfig {
+        board_rotation: 1.0,
+        ..config
+    };
+    check!(both.validate().expect_err("no rotation").field == "board_rotation");
 }
 
 /// The vehicle a board builds: its sensors mounted, fused, beside an actuator.
@@ -554,8 +800,8 @@ fn loop_on<V: crate::Vehicle>(
     )
 }
 
-/// A board gains exactly the one param, last; a simulator's loop, on the truth or on synthesized
-/// readings, gains none.
+/// A board gains exactly its ten params, last (the rotation, then the magnetometer's
+/// calibration); a simulator's loop, on the truth or on synthesized readings, gains none.
 #[test]
 fn only_a_mounted_board_serves_the_board_rotation() {
     let own = loop_on(NullVehicle::new()).param_count();
@@ -569,8 +815,11 @@ fn only_a_mounted_board_serves_the_board_rotation() {
     check!(loop_on(NullVehicle::new()).param("SENS_BOARD_ROT") == None);
 
     let mut board = board_loop();
-    check!(board.param_count() == own + 1);
+    check!(board.param_count() == own + 10);
     check!(board.param_name(own) == Some("SENS_BOARD_ROT"));
+    check!(board.param_name(own + 1) == Some("MAG_HARD_X"));
+    check!(board.param_name(own + 9) == Some("MAG_SOFT_YZ"));
+    check!(loop_on(NullVehicle::new()).param("MAG_HARD_X") == None);
     board.set_param("SENS_BOARD_ROT", 24.0).expect("pitch 90");
     let mounted = board.vehicle().source().sensors();
     check!(mounted.config().rotation() == Some(BoardRotation::Pitch90));

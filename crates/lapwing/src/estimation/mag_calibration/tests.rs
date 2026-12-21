@@ -70,3 +70,131 @@ fn keeps_a_non_finite_reading_non_finite() {
         );
     }
 }
+
+/// A soft iron with `diagonal` on its diagonal and `off_diagonal` at `(row, column)` and its
+/// mirror.
+fn soft_iron(diagonal: f32, row: usize, column: usize, off_diagonal: f32) -> Matrix3<f32> {
+    let mut matrix = Matrix3::identity() * diagonal;
+    matrix[(row, column)] = off_diagonal;
+    matrix[(column, row)] = off_diagonal;
+    matrix
+}
+
+#[test]
+fn validate_takes_the_ends_of_each_range() {
+    let rows = [
+        // (hard iron µT, soft iron)
+        (Vec3::new(300.0, -300.0, 0.0), Matrix3::identity()),
+        (Vec3::new(-300.0, 0.0, 300.0), Matrix3::identity()),
+        (Vec3::zeros(), Matrix3::identity() * 0.5),
+        (Vec3::zeros(), Matrix3::identity() * 2.0),
+        (Vec3::zeros(), soft_iron(1.0, 0, 1, 0.2)),
+        (Vec3::zeros(), soft_iron(1.0, 0, 2, -0.2)),
+        (Vec3::zeros(), soft_iron(1.0, 1, 2, 0.2)),
+    ];
+    for (hard_iron_ut, soft_iron) in rows {
+        let calibration = MagCalibration {
+            hard_iron_ut,
+            soft_iron,
+        };
+        check!(calibration.validate().is_ok(), "{calibration:?}");
+    }
+}
+
+#[test]
+fn validate_refuses_past_each_range_and_non_finite_values() {
+    let mut skewed = Matrix3::identity();
+    skewed[(0, 1)] = 0.1;
+    let rows = [
+        // (hard iron µT, soft iron, field at fault)
+        (
+            Vec3::new(300.1, 0.0, 0.0),
+            Matrix3::identity(),
+            "hard_iron_ut",
+        ),
+        (
+            Vec3::new(0.0, -300.1, 0.0),
+            Matrix3::identity(),
+            "hard_iron_ut",
+        ),
+        (
+            Vec3::new(0.0, 0.0, f32::NAN),
+            Matrix3::identity(),
+            "hard_iron_ut",
+        ),
+        (
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Matrix3::identity(),
+            "hard_iron_ut",
+        ),
+        // Not symmetric.
+        (Vec3::zeros(), skewed, "soft_iron"),
+        (Vec3::zeros(), Matrix3::identity() * 0.49, "soft_iron"),
+        (Vec3::zeros(), Matrix3::identity() * 2.01, "soft_iron"),
+        (Vec3::zeros(), soft_iron(1.0, 0, 1, 0.21), "soft_iron"),
+        (Vec3::zeros(), soft_iron(1.0, 0, 2, -0.21), "soft_iron"),
+        (Vec3::zeros(), soft_iron(1.0, 1, 2, 0.21), "soft_iron"),
+        (Vec3::zeros(), soft_iron(f32::NAN, 0, 1, 0.0), "soft_iron"),
+        (
+            Vec3::zeros(),
+            soft_iron(1.0, 1, 2, f32::INFINITY),
+            "soft_iron",
+        ),
+    ];
+    for (hard_iron_ut, soft_iron, field) in rows {
+        let calibration = MagCalibration {
+            hard_iron_ut,
+            soft_iron,
+        };
+        let error = calibration.validate();
+        check!(error.map_err(|e| e.field) == Err(field), "{calibration:?}");
+    }
+}
+
+/// A single diagonal or off-diagonal out of range is refused whichever entry it is.
+#[test]
+fn validate_checks_every_entry() {
+    for axis in 0..3 {
+        let mut diagonal = Matrix3::identity();
+        diagonal[(axis, axis)] = 2.5;
+        let calibration = MagCalibration {
+            soft_iron: diagonal,
+            ..MagCalibration::default()
+        };
+        check!(calibration.validate().is_err(), "diagonal {axis}");
+    }
+}
+
+/// Every symmetric matrix in range is positive definite, so no fit in range flattens or
+/// mirrors the field: the corners of the range, every sign of the off-diagonals.
+#[test]
+fn every_soft_iron_in_range_is_positive_definite() {
+    let signs = [-1.0, 1.0];
+    for diagonal in [MIN_SOFT_IRON_DIAGONAL, MAX_SOFT_IRON_DIAGONAL] {
+        for xy in signs {
+            for xz in signs {
+                for yz in signs {
+                    let off = MAX_SOFT_IRON_OFF_DIAGONAL;
+                    let matrix = Matrix3::new(
+                        diagonal,
+                        xy * off,
+                        xz * off,
+                        xy * off,
+                        diagonal,
+                        yz * off,
+                        xz * off,
+                        yz * off,
+                        diagonal,
+                    );
+                    let calibration = MagCalibration {
+                        soft_iron: matrix,
+                        ..MagCalibration::default()
+                    };
+                    check!(calibration.validate().is_ok());
+                    let smallest = matrix.symmetric_eigenvalues().min();
+                    check!(smallest > 0.0, "{matrix:?}: {smallest}");
+                }
+            }
+        }
+    }
+}

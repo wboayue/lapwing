@@ -1,19 +1,27 @@
 //! How the sensors are mounted: each sensor on the board ([`AxisMap`], fixed when the board is
-//! built), and the board in the airframe ([`BoardRotation`], a param, applied by [`Mounted`]).
+//! built), and the board in the airframe ([`BoardRotation`], a param, applied by [`Mounted`]),
+//! with the magnetometer's calibration between the two ([`MagCalibration`], params, applied by
+//! [`Mounted`]).
 //!
 //! A reading turns into the airframe's body frame in three steps, in this order:
 //!
-//! 1. the sensor's mounting on the board ([`AxisMap`]), and
-//! 2. its calibration (a magnetometer's hard and soft iron, an accelerometer's offset), both in
-//!    the board's [`Sensors`]; then
+//! 1. the sensor's mounting on the board ([`AxisMap`]), in the board's [`Sensors`];
+//! 2. its calibration: a magnetometer's hard and soft iron in [`Mounted`] (the `MAG_` params),
+//!    an accelerometer's offset in the board's [`Sensors`]; then
 //! 3. the board's rotation in the airframe ([`Mounted`]).
 //!
 //! A calibration is fitted in the board's axes, so turning the board in a new airframe doesn't
-//! spoil it. PX4 orders it the same way: `calibration::Magnetometer::Correct` takes the offset and
-//! scale off first, then rotates by `SENS_BOARD_ROT` for a sensor on the board.
+//! spoil it. PX4 orders it the same way: its driver rotates the chip onto the board, then
+//! `calibration::Magnetometer::Correct` takes the offset and scale off, then rotates by
+//! `SENS_BOARD_ROT` for a sensor on the board.
 
 use core::time::Duration;
 
+use super::mag_calibration::MagCalibration;
+#[cfg(feature = "param-metadata")]
+use super::mag_calibration::{
+    MAX_HARD_IRON_UT, MAX_SOFT_IRON_DIAGONAL, MAX_SOFT_IRON_OFF_DIAGONAL, MIN_SOFT_IRON_DIAGONAL,
+};
 use super::{SensorFrame, Sensors};
 use crate::Configurable;
 use crate::Vec3;
@@ -330,19 +338,25 @@ impl BoardRotation {
 /// The board's rotation in the airframe when none is set: arrow forward, component side up.
 pub const DEFAULT_BOARD_ROTATION: BoardRotation = BoardRotation::None;
 
-/// [`Mounted`]'s config: the board's rotation in the airframe.
+/// [`Mounted`]'s config: the board's rotation in the airframe, and its magnetometer's
+/// calibration in the board's axes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MountConfig {
     /// The board's rotation as its [`BoardRotation`] code (PX4's `SENS_BOARD_ROT`). Kept as the
     /// param's `f32`, so [`validate`](Self::validate) can refuse a value that names no rotation
     /// (1, 2.5) rather than round it to one.
     pub board_rotation: f32,
+    /// The magnetometer's hard and soft iron, in the board's axes: the `MAG_HARD_` and
+    /// `MAG_SOFT_` params. The default corrects nothing; a board's firmware sets its own fit.
+    pub mag_calibration: MagCalibration,
 }
 
 impl Default for MountConfig {
+    /// No rotation, no magnetometer correction.
     fn default() -> Self {
         Self {
             board_rotation: f32::from(DEFAULT_BOARD_ROTATION.code()),
+            mag_calibration: MagCalibration::default(),
         }
     }
 }
@@ -353,24 +367,58 @@ impl MountConfig {
         BoardRotation::from_code(self.board_rotation)
     }
 
-    /// Checks that [`board_rotation`](Self::board_rotation) is one of [`BoardRotation`]'s codes.
+    /// Checks that [`board_rotation`](Self::board_rotation) is one of [`BoardRotation`]'s codes
+    /// and the [`mag_calibration`](Self::mag_calibration) is in range
+    /// ([`MagCalibration::validate`]).
     ///
     /// # Errors
     ///
-    /// [`InvalidConfig`] when it isn't.
+    /// [`InvalidConfig`] when either isn't; a calibration's in the `mag_calibration` section.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
-        self.checked_rotation().map(|_| ())
+        self.checked().map(|_| ())
     }
 
-    /// The rotation [`board_rotation`](Self::board_rotation) names, or why it names none.
-    fn checked_rotation(&self) -> Result<BoardRotation, InvalidConfig> {
-        self.rotation()
-            .ok_or_else(|| InvalidConfig::new("board_rotation", "one of BoardRotation's codes"))
+    /// The rotation [`board_rotation`](Self::board_rotation) names, once the whole config is
+    /// valid; or why it isn't.
+    fn checked(&self) -> Result<BoardRotation, InvalidConfig> {
+        let rotation = self
+            .rotation()
+            .ok_or_else(|| InvalidConfig::new("board_rotation", "one of BoardRotation's codes"))?;
+        self.mag_calibration
+            .validate()
+            .map_err(|e| e.in_section("mag_calibration"))?;
+        Ok(rotation)
     }
 }
 
+/// A soft-iron entry's param: `(row, column)` and its mirror `(column, row)` are one value, so
+/// the matrix stays symmetric whatever is written.
+macro_rules! soft_iron_param {
+    ($name:literal, $row:literal, $column:literal) => {
+        Param::new(
+            $name,
+            |c| c.mag_calibration.soft_iron[($row, $column)],
+            |c, v| {
+                c.mag_calibration.soft_iron[($row, $column)] = v;
+                c.mag_calibration.soft_iron[($column, $row)] = v;
+            },
+        )
+    };
+}
+
 impl ParamTable for MountConfig {
-    const PARAMS: &'static [Param<Self>] = &[param!("SENS_BOARD_ROT", board_rotation)];
+    const PARAMS: &'static [Param<Self>] = &[
+        param!("SENS_BOARD_ROT", board_rotation),
+        param!("MAG_HARD_X", mag_calibration.hard_iron_ut.x),
+        param!("MAG_HARD_Y", mag_calibration.hard_iron_ut.y),
+        param!("MAG_HARD_Z", mag_calibration.hard_iron_ut.z),
+        soft_iron_param!("MAG_SOFT_XX", 0, 0),
+        soft_iron_param!("MAG_SOFT_YY", 1, 1),
+        soft_iron_param!("MAG_SOFT_ZZ", 2, 2),
+        soft_iron_param!("MAG_SOFT_XY", 0, 1),
+        soft_iron_param!("MAG_SOFT_XZ", 0, 2),
+        soft_iron_param!("MAG_SOFT_YZ", 1, 2),
+    ];
 }
 
 /// Each rotation's code and label, for a ground station's list.
@@ -387,24 +435,78 @@ const BOARD_ROTATION_VALUES: [(f32, &str); BoardRotation::ALL.len()] = {
 };
 
 #[cfg(feature = "param-metadata")]
+const MAG_CALIBRATION: ParamMeta = ParamMeta::in_group("Sensors", "Magnetometer calibration");
+
+#[cfg(feature = "param-metadata")]
+const fn hard_iron(name: &'static str, description: &'static str) -> ParamMeta {
+    MAG_CALIBRATION
+        .param(name, description)
+        .with_units("µT")
+        .at_least(-MAX_HARD_IRON_UT)
+        .at_most(MAX_HARD_IRON_UT)
+}
+
+#[cfg(feature = "param-metadata")]
+const fn soft_iron_diagonal(name: &'static str, description: &'static str) -> ParamMeta {
+    MAG_CALIBRATION
+        .param(name, description)
+        .at_least(MIN_SOFT_IRON_DIAGONAL)
+        .at_most(MAX_SOFT_IRON_DIAGONAL)
+}
+
+#[cfg(feature = "param-metadata")]
+const fn soft_iron_off_diagonal(name: &'static str, description: &'static str) -> ParamMeta {
+    MAG_CALIBRATION
+        .param(name, description)
+        .at_least(-MAX_SOFT_IRON_OFF_DIAGONAL)
+        .at_most(MAX_SOFT_IRON_OFF_DIAGONAL)
+}
+
+#[cfg(feature = "param-metadata")]
 impl ParamMetadata for MountConfig {
-    const METADATA: &'static [ParamMeta] = &[ParamMeta::in_group("Sensors", "Mounting")
-        .param(
-            "SENS_BOARD_ROT",
-            "The board's rotation in the airframe (PX4's numbers); flies from the next boot",
-        )
-        .with_values(&BOARD_ROTATION_VALUES)
-        .reboot_required()];
+    const METADATA: &'static [ParamMeta] = &[
+        ParamMeta::in_group("Sensors", "Mounting")
+            .param(
+                "SENS_BOARD_ROT",
+                "The board's rotation in the airframe (PX4's numbers); flies from the next boot",
+            )
+            .with_values(&BOARD_ROTATION_VALUES)
+            .reboot_required(),
+        hard_iron(
+            "MAG_HARD_X",
+            "The vehicle's own field along the board's forward, subtracted from the magnetometer's",
+        ),
+        hard_iron(
+            "MAG_HARD_Y",
+            "The vehicle's own field along the board's right, subtracted from the magnetometer's",
+        ),
+        hard_iron(
+            "MAG_HARD_Z",
+            "The vehicle's own field along the board's down, subtracted from the magnetometer's",
+        ),
+        soft_iron_diagonal("MAG_SOFT_XX", "Soft-iron scale of the board's forward axis"),
+        soft_iron_diagonal("MAG_SOFT_YY", "Soft-iron scale of the board's right axis"),
+        soft_iron_diagonal("MAG_SOFT_ZZ", "Soft-iron scale of the board's down axis"),
+        soft_iron_off_diagonal("MAG_SOFT_XY", "Soft-iron skew between forward and right"),
+        soft_iron_off_diagonal("MAG_SOFT_XZ", "Soft-iron skew between forward and down"),
+        soft_iron_off_diagonal("MAG_SOFT_YZ", "Soft-iron skew between right and down"),
+    ];
 }
 
 /// The board's [`Sensors`], their readings turned from the board's axes into the airframe's by
-/// the board's rotation ([`MountConfig`], the `SENS_BOARD_ROT` param).
+/// the board's rotation ([`MountConfig`], the `SENS_BOARD_ROT` param), the magnetometer's
+/// calibrated first (the `MAG_` params).
 ///
-/// Rotates the gyro's rates, the accelerometer's specific force, and the magnetometer's field.
-/// The barometer's altitude and a GNSS fix don't lie along the board, so they pass through. The
-/// inner sensors have already applied each sensor's own mounting and calibration (the
-/// [module](self)'s order). A NaN reading stays NaN on its new axis and an infinity stays
-/// infinite (its sign flipped on a negated axis), for the estimator to refuse.
+/// Rotates the gyro's rates, the accelerometer's specific force, and the magnetometer's field;
+/// before rotating the field, takes the vehicle's own out of it
+/// ([`MagCalibration::apply`]). The barometer's altitude and a GNSS fix don't lie along the
+/// board, so they pass through. The inner sensors have already applied each sensor's own
+/// mounting and the accelerometer's offset, and deliver the field uncalibrated in the board's
+/// axes (the [module](self)'s order). A NaN reading stays NaN on its new axis and an infinity
+/// stays non-finite, for the estimator to refuse.
+///
+/// **The calibration flies from the next sample** after it is set: a ground station can fit and
+/// apply it on the bench without a restart. PX4 and ArduPilot take a new calibration live too.
 ///
 /// **The rotation is read once, at the first [`sample`](Sensors::sample)** (the flight loop's
 /// `prime`, after a board has loaded its saved params). A rotation set later is kept and
@@ -412,8 +514,8 @@ impl ParamMetadata for MountConfig {
 /// every reading in flight would read as the vehicle itself turning. PX4 marks its
 /// `SENS_BOARD_ROT` as needing a reboot too.
 ///
-/// Serves its [`MountConfig`] as its [`params`](Sensors::params), and only those: the inner
-/// sensors' own params, if any, aren't forwarded.
+/// Serves its [`MountConfig`] as its [`params`](Sensors::params) (`SENS_BOARD_ROT`, then the
+/// nine `MAG_` params), and only those: the inner sensors' own params, if any, aren't forwarded.
 ///
 /// ```
 /// use std::time::Duration;
@@ -436,7 +538,10 @@ impl ParamMetadata for MountConfig {
 /// }
 ///
 /// // The board mounted with its arrow to the airframe's right.
-/// let config = MountConfig { board_rotation: f32::from(BoardRotation::Yaw90.code()) };
+/// let config = MountConfig {
+///     board_rotation: f32::from(BoardRotation::Yaw90.code()),
+///     ..MountConfig::default()
+/// };
 /// let mut mounted = Mounted::new(Board, config).expect("a rotation's code");
 /// let imu = mounted.sample(Duration::ZERO).imu.expect("read");
 /// assert_eq!(imu.gyro_radps, Vec3::new(0.0, 0.1, 0.0)); // the airframe pitching
@@ -458,9 +563,10 @@ impl<S> Mounted<S> {
     ///
     /// # Errors
     ///
-    /// [`InvalidConfig`] when `config` names no rotation ([`MountConfig::validate`]).
+    /// [`InvalidConfig`] when `config` names no rotation or its magnetometer calibration is out
+    /// of range ([`MountConfig::validate`]).
     pub fn new(sensors: S, config: MountConfig) -> Result<Self, InvalidConfig> {
-        let configured = config.checked_rotation()?;
+        let configured = config.checked()?;
         Ok(Self {
             sensors,
             config,
@@ -491,7 +597,8 @@ impl<S: Sensors> Sensors for Mounted<S> {
             imu.specific_force_mps2 = to_airframe.to_body(&imu.specific_force_mps2);
         }
         if let Some(mag) = frame.mag.as_mut() {
-            mag.field_ut = to_airframe.to_body(&mag.field_ut);
+            let calibrated_ut = self.config.mag_calibration.apply(&mag.field_ut);
+            mag.field_ut = to_airframe.to_body(&calibrated_ut);
         }
         frame
     }
@@ -512,10 +619,11 @@ impl<S> Configurable for Mounted<S> {
         &self.config
     }
 
-    /// Keeps a valid config, to fly from the next [`Mounted`] built with it (the next boot);
-    /// the rotation flown doesn't change once sampling has started.
+    /// Keeps a valid config. Its magnetometer calibration flies from the next sample; its
+    /// rotation from the next [`Mounted`] built with it (the next boot), since the rotation
+    /// flown doesn't change once sampling has started.
     fn set_config(&mut self, config: MountConfig) -> Result<(), InvalidConfig> {
-        self.configured = config.checked_rotation()?;
+        self.configured = config.checked()?;
         self.config = config;
         Ok(())
     }

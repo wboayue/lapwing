@@ -896,8 +896,8 @@ fn a_power_cut_mid_erase_boots_the_record_left_or_none() {
     }
 }
 
-/// The ARK FPV's params: copter guidance and stabilizer, the link failsafe, and the board
-/// rotation, each param one entry of the defaults' snapshot. Past [`MAX_ENTRIES`] the board
+/// The ARK FPV's params: copter guidance and stabilizer, the link failsafe, the board rotation,
+/// and the magnetometer calibration, each param one entry of the defaults' snapshot. Past [`MAX_ENTRIES`] the board
 /// would refuse every save.
 #[test]
 fn the_boards_params_fit_the_defaults_snapshot() {
@@ -913,6 +913,6 @@ fn the_boards_params_fit_the_defaults_snapshot() {
     let mount = MountConfig::PARAMS.len();
     let total = guidance.param_count() + stabilizer.param_count() + failsafe_params + mount;
     check!(failsafe_params > 0);
-    check!(mount == 1);
-    check!(total <= MAX_ENTRIES, "{total} params");
+    check!(mount == 10);
+    check!(total <= MAX_ENTRIES, "{total} params of {MAX_ENTRIES}");
 }

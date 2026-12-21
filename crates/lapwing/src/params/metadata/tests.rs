@@ -211,12 +211,22 @@ impl Sensors for Quiet {
 }
 
 /// The board rotation lists its rotations for a ground station, and needs a reboot; a ranged
-/// param lists none and doesn't.
+/// param, such as the magnetometer calibration's, lists none and flies at once.
 #[test]
 fn the_board_rotation_lists_its_values_and_needs_a_reboot() {
-    let [rotation] = MountConfig::METADATA else {
-        panic!("one param")
+    let [rotation, calibration @ ..] = MountConfig::METADATA else {
+        panic!("the rotation first")
     };
+    check!(calibration.len() == 9);
+    for meta in calibration {
+        check!(!meta.is_reboot_required(), "{}", meta.name());
+        check!(meta.values().is_empty(), "{}", meta.name());
+        check!(
+            meta.min().is_some() && meta.max().is_some(),
+            "{}",
+            meta.name()
+        );
+    }
     check!(rotation.values().len() == 26);
     check!(rotation.values()[1] == (2.0, "Yaw 90°"));
     check!(rotation.is_reboot_required());
