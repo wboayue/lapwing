@@ -1,22 +1,28 @@
 # Alia 250 plane-leg loop along Honolulu's south shore in X-Plane (#352), from Daniel K. Inouye
-# International (PHNL). Climb straight up to 250 m over the spawn, transition on a leg 6.3 km
-# south out to sea (21.2620, -157.9300), then plane legs at 300 m and 50 m/s 2-3 km offshore:
-# east off Kewalo (21.2680, -157.8400), Waikiki (21.2550, -157.8150), and Diamond Head
-# (21.2450, -157.7950), south (21.2250, -157.8000) so the turn back west swings out to sea and
-# not over the crater (232 m), back west offshore (21.2400, -157.8800), a slow leg at 45 m/s
-# that starts the back transition 3 km south of the spawn (21.2920, -157.9300), and hover home
-# to land: 42.6 km, about 15 min. Every plane leg and turn (about 700 m radius at 50 m/s and
-# the 20° bank cap) is over water. Waypoints are offsets from the field's reference point
-# (21.3187, -157.9225): from another spawn, shift them by the logged origin.
+# International (PHNL), spawned where X-Plane starts the Alia there (21.3253, -157.9431,
+# northwest side of the field). Climb straight up to 250 m over the spawn, transition on a leg
+# 5.4 km south across the reef runway and out to sea (21.2780, -157.9300), then plane legs at
+# 300 m and 50 m/s along the coast, 0.7-1 km offshore: off Sand Island (21.2890, -157.8800),
+# Kewalo and Ala Moana (21.2830, -157.8550), Waikiki (21.2700, -157.8320), Kapiolani Park
+# (21.2560, -157.8220), the Diamond Head lighthouse (21.2490, -157.8080), and past Diamond
+# Head (21.2450, -157.7950). Then south (21.2250, -157.8000) so the turn back west swings out
+# to sea and not over the crater (232 m), back west offshore (21.2400, -157.8800), and a slow
+# leg at 45 m/s that starts the back transition 3.7 km south of the spawn (21.2920,
+# -157.9300). Home in hover at 15 m/s, descending to arrive 100 m over the spawn, and down
+# from there to land: 43.6 km, about 17 min. Every plane leg and turn (about 700 m radius at
+# 50 m/s and the 20° bank cap) is over water.
 # Coordinates are m north and east of where the vehicle starts, altitudes m above it.
 # The regime is the leg's to that waypoint: the first plane leg starts the transition.
 x,y,altitude,cruise_speed,regime
 0.0,0.0,250.0,3.0,copter
--6305.0,-777.0,300.0,50.0,plane
--5638.0,8546.0,300.0,50.0,plane
--7083.0,11136.0,300.0,50.0,plane
--8195.0,13207.0,300.0,50.0,plane
--10419.0,12689.0,300.0,50.0,plane
--8751.0,4402.0,300.0,50.0,plane
--2969.0,-777.0,300.0,45.0,plane
-0.0,0.0,60.0,10.0,copter
+-5254.0,1358.0,300.0,50.0,plane
+-4031.0,6538.0,300.0,50.0,plane
+-4698.0,9127.0,300.0,50.0,plane
+-6144.0,11509.0,300.0,50.0,plane
+-7700.0,12545.0,300.0,50.0,plane
+-8479.0,13995.0,300.0,50.0,plane
+-8923.0,15342.0,300.0,50.0,plane
+-11147.0,14824.0,300.0,50.0,plane
+-9479.0,6538.0,300.0,50.0,plane
+-3697.0,1358.0,300.0,45.0,plane
+0.0,0.0,100.0,15.0,copter
