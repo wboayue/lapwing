@@ -659,7 +659,7 @@ fn a_land_with_no_position_descends_level_and_disarms() {
     }
 }
 
-/// A companion that repeats its arm request on every 0.2 s pass, as `link_pilot` once did:
+/// A companion that repeats its arm request on every 0.2 s pass (`link_pilot`'s interval):
 /// climbs, then flies to a waypoint 10 m north, which the reference filter has no position for.
 /// The test stops its stream and asks once more.
 struct StreamsArm {
