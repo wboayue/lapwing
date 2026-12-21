@@ -46,6 +46,8 @@ README owns its usage.
 - **Flight controller or companion** first: work goes on the flight controller only if it
   runs at tick rate or the vehicle needs it with the companion gone; otherwise on the
   companion ([design principles](architecture.md#design-principles)).
+- **Autonomous first:** every mission phase flies with no RC input; sticks are an override,
+  never a required step ([design principles](architecture.md#design-principles)).
 - Hardware-reusable logic (control math, mixing, sequencing, sensor parsing, estimation) goes in
   core or another `no_std` crate, unit-tested on the host. Anything touching an OS, clock, file,
   or network goes in sitl; anything specific to one simulator goes in its
@@ -481,6 +483,10 @@ and releases**), not worked around.
      from the command line or a script, its effect visible in telemetry or a recorder column,
      its tunables exposed as params with ranges, a new tool's output and exit status parseable
      ([design principles](architecture.md#design-principles)).
+   - **Autonomous first:** can an operator fly what the change adds with no RC input, from a
+     mission item, a link command, or the pilot's HTTP routes? Does every failsafe it touches
+     end without sticks (a flight armed on sticks aside)? A stick-only path, manual modes
+     aside, names the issue for its autonomous one.
 2. Before designing around external software (QGC, MAVLink peers, simulator clients, other
    flight stacks), verify its behavior in its source, not from memory, and record where it
    lives (module and function or parameter, no line numbers) in the issue or PR. This repo is
