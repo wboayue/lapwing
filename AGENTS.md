@@ -194,7 +194,8 @@ Traits and their contracts are in core `src/lib.rs` rustdoc: read it before impl
 - Firmware size: fixed-size math only (no dynamic matrices or decompositions), no
   `Display`/`Debug` formatting on target; measure with `just fw-size` rather than guess (`libm`
   trig dominates), and quote a PR's size change from CI's `embedded` job on `main` and the
-  head: local builds differ by host and path (#915, #922). CI's `embedded` job fails past `FLASH_BUDGET_BYTES` and under
+  head: a local build differs with its checkout's path ([ark-fpv README](firmware/ark-fpv/README.md),
+  #922). CI's `embedded` job fails past `FLASH_BUDGET_BYTES` and under
   `STACK_HEADROOM_BYTES` of stack left after the largest frame (`test.yaml`); a PR that grows
   the firmware on purpose raises the flash budget.
 - **Comments and docs state the current code**, not how it got there:
@@ -493,8 +494,9 @@ and releases**), not worked around.
    `CARGO_TARGET_DIR`), not a `git stash` round-trip.
 7. Before planning a fix to flight behavior, measure the candidates (settings and designs) on
    the sim with a throwaway `#[ignore]` sweep test in a scratch worktree, and put the table in
-   the plan. Rejected designs go in the PR with their numbers and the sweep behind them, rerun by
-   the builder, not quoted from the plan (#922). A behavior only the sim shows,
+   the plan. Rejected designs go in the PR with their numbers, rerun by the builder (not quoted
+   from the plan), and the sweep behind them as a patch the verifier can apply (#922). A
+   behavior only the sim shows,
    in a regime no flight data backs (the sim README's fits and **Limits** say which), first gets
    `main` flown on RealFlight: #892's 25 m inverted fall was the unfitted sim's, and a built,
    verified fix was reworked once RealFlight showed 5–12 m.

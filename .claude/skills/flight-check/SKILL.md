@@ -82,9 +82,9 @@ Read the file for the simulator before a run:
    ([comparable-runs.md](comparable-runs.md#tick-rate)).
 6. **Report** each run as a row against the earlier ones (plane laps:
    `./target/release/lap_stats <scratch>/run-*.csv` prints the table; an estimator recorded
-   beside the truth: `./target/release/estimator_stats <scratch>/run-*.csv`; take estimate
-   errors from it, not from `est_*` minus `true_*` columns, whose frames start apart: 7 m on
-   QuadCopterX, #922). Both take
+   beside the truth: `./target/release/estimator_stats <scratch>/run-*.csv`; take horizontal
+   position errors from it, not from `est_north_m`/`est_east_m` minus `true_*`: the estimate's
+   origin is its first fix, not the simulator's (`lapwing_sitl::estimation`)). Both take
    `--format json` (one object per run, unit-suffixed keys, `null` for none) to compare runs as
    data; the markdown default is for the PR. Ask the person at the simulator to confirm what
    only they can see (the sim view, QGC).
