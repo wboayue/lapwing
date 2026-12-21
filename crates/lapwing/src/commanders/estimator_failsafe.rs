@@ -6,8 +6,9 @@
 //! and losing the height descends it on its climb rate, as PX4's `Descend` does.
 
 use crate::commanders::{
-    ArmBlocker, ArmBlockers, DescendTouchdown, DescendTouchdownConfig, FailsafeCommander, Fallback,
-    LinkedCommander, TouchdownConfig, TouchdownDetector,
+    ArmBlocker, ArmBlockers, ArmHold, DEFAULT_REARM_QUIET_S, DescendTouchdown,
+    DescendTouchdownConfig, FailsafeCommander, Fallback, LinkedCommander, TouchdownConfig,
+    TouchdownDetector,
 };
 use crate::controllers::{InvalidConfig, check_limit};
 use crate::estimation::EstimatorHealth;
@@ -23,12 +24,6 @@ mod tests;
 /// Default [`EstimatorFailsafeConfig::lost_for_s`]: ArduPilot's `Copter::ekf_check` needs 1 s
 /// of bad estimates (10 checks at 10 Hz) before its failsafe.
 pub const DEFAULT_LOST_FOR_S: f32 = 1.0;
-
-/// Default [`EstimatorFailsafeConfig::rearm_quiet_s`]: five passes of a companion repeating its
-/// arm request at 5 Hz (`link_pilot`'s send rate), ten of the pilot's 0.1 s orders while a
-/// mission arms, so neither counts as a fresh request, while an operator's arm a few seconds
-/// after the touchdown does.
-pub const DEFAULT_REARM_QUIET_S: f32 = 1.0;
 
 /// What an [`EstimatorFailsafe`] needs from the estimate, and how long a loss must last.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -190,14 +185,10 @@ pub struct EstimatorFailsafe<C> {
     lost_s: f32,
     /// What it flies in place of the inner commander, if anything.
     reaction: Option<Reaction>,
-    /// Holds the vehicle disarmed after a refused arm request or a touchdown, until the inner
-    /// commander's arm request has stayed dropped for `hold_quiet_s`.
-    held_disarmed: bool,
-    /// How long the hold needs the arm request dropped, in s: none after a refused arm
-    /// request, [`EstimatorFailsafeConfig::rearm_quiet_s`] after a touchdown.
-    hold_quiet_s: f32,
-    /// How long the arm request has stayed dropped while held, in s.
-    dropped_s: f32,
+    /// Holds the vehicle disarmed until the inner commander's arm request has stayed dropped:
+    /// for no time after a refused arm request, for
+    /// [`EstimatorFailsafeConfig::rearm_quiet_s`] after a touchdown.
+    hold: ArmHold,
     /// The last command flown.
     last: Command,
     touchdown: TouchdownDetector,
@@ -255,9 +246,7 @@ impl<C: Commander> EstimatorFailsafe<C> {
             health: EstimatorHealth::default(),
             lost_s: 0.0,
             reaction: None,
-            held_disarmed: false,
-            hold_quiet_s: 0.0,
-            dropped_s: 0.0,
+            hold: ArmHold::default(),
             last: Command::default(),
             touchdown,
             descend_touchdown,
@@ -283,7 +272,7 @@ impl<C: Commander> EstimatorFailsafe<C> {
     /// an arm request the estimate couldn't support, or, for
     /// [`rearm_quiet_s`](EstimatorFailsafeConfig::rearm_quiet_s), after a touchdown.
     pub fn holds_disarmed(&self) -> bool {
-        self.held_disarmed
+        self.hold.is_held()
     }
 
     /// Whether the vehicle is landing on a lost position.
@@ -355,19 +344,14 @@ impl<C: Commander> EstimatorFailsafe<C> {
             // A disarm from the inner commander is honored at once, and ends any reaction.
             self.reaction = None;
             self.lost_s = 0.0;
-            self.dropped_s += dt;
-            if self.dropped_s >= self.hold_quiet_s {
-                self.held_disarmed = false;
-            }
+            self.hold.update(dt, false);
             return command;
         }
-        if !self.held_disarmed && !self.last.arm && !self.arm_blockers().is_empty() {
+        if !self.hold.is_held() && !self.last.arm && !self.arm_blockers().is_empty() {
             // Refused, and not acted on once the estimate is trusted.
-            self.hold_disarmed(0.0);
+            self.hold.start(0.0);
         }
-        if self.held_disarmed {
-            // A request while held starts the quiet over.
-            self.dropped_s = 0.0;
+        if self.hold.update(dt, true) {
             return Command {
                 arm: false,
                 ..command
@@ -437,19 +421,11 @@ impl<C: Commander> EstimatorFailsafe<C> {
         }
         self.reaction = None;
         self.lost_s = 0.0;
-        self.hold_disarmed(self.config.rearm_quiet_s);
+        self.hold.start(self.config.rearm_quiet_s);
         Command {
             arm: false,
             ..command
         }
-    }
-
-    /// Holds the vehicle disarmed until the inner commander's arm request has stayed dropped for
-    /// `quiet_s`.
-    fn hold_disarmed(&mut self, quiet_s: f32) {
-        self.held_disarmed = true;
-        self.hold_quiet_s = quiet_s;
-        self.dropped_s = 0.0;
     }
 }
 

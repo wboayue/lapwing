@@ -333,7 +333,7 @@ file takes the level of its row; a new file takes its module's.
 
 | Level | A fault can | Code |
 |---|---|---|
-| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`), `mixers`, `math`, `view`, `composition`, `lib.rs`; `lapwing-drivers`; `firmware/<board>` (no host tests: flown, not measured) |
+| **High** | crash the vehicle, fly it away, or keep it from disarming | core `flight_loop`, `commanders/{arm_hold,failsafe,estimator_failsafe,touchdown}`, `estimation` (not `synthetic`, `test_support`), `controllers`, `guidance`, `stabilizers` (not `*/tuning`), `mixers`, `math`, `view`, `composition`, `lib.rs`; `lapwing-drivers`; `firmware/<board>` (no host tests: flown, not measured) |
 | **Medium** | spoil a flight or a tune that High code then catches | core `tuning`, `stabilizers/*/tuning`, `params` and every `*/params.rs`, `timing`, other `commanders`; `lapwing-link`, `lapwing-mavlink`; pilot `hub` (which source commands) and `mission` (the targets a mission flies) |
 | **Low** | cost a simulator run or a ground station view | sitl and its backends, bridge, pilot (but `hub`, `mission`), tools, sim, core `testing` and `estimation/{synthetic,test_support}` |
 
