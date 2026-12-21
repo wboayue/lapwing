@@ -39,9 +39,9 @@ translation.
   within 5 s. After a land touches down, the flight controller refuses arm requests until none
   has come for `FS_REARM_QUIET` (1 s; [link failsafe](link.md#link-failsafe), **Landing**), and
   each refused one restarts that quiet: a start within it repeats its arm for the 5 s and stops
-  unarmed, and a start after it arms. Separate arm and disarm routes, as MAVSDK's `Action` plugin offers, were rejected:
-  between an arm and a start no source would heartbeat an armed vehicle on the ground, and the
-  flight controller's failsafe would act on it.
+  unarmed, and a start after it arms. Separate arm and disarm routes, as MAVSDK's `Action`
+  plugin offers, were rejected: between an arm and a start no source would heartbeat an armed
+  vehicle on the ground, and the flight controller's failsafe would act on it.
 
 A router with one process per job, as `mavlink-router` serves MAVLink clients
 (`Mainloop::route_msg` writes a message to each endpoint whose `Endpoint::accept_msg` has seen
