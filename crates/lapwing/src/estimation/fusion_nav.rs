@@ -273,9 +273,10 @@ pub struct FusionNavConfig {
     /// How long, in s, the horizontal position and velocity stay healthy while the filter's
     /// innovation gate rejects the GNSS position or velocity: the receiver and the estimate
     /// disagree, and one of them is wrong. Counted from the last fix the gate accepted. Must be
-    /// positive, finite, and at most the filter's `recovery.gnss_position` and
-    /// `recovery.gnss_velocity` where set: past those the filter adopts the receiver's fix, and
-    /// the adoption ends the rejection. Defaults to [`DEFAULT_GNSS_REJECTION_TIMEOUT_S`].
+    /// positive, finite, and less than the filter's `recovery.gnss_position` and
+    /// `recovery.gnss_velocity` where set: once a rejection has lasted those the filter adopts
+    /// the receiver's fix, and the adoption ends the rejection before a timeout as long would
+    /// pass. Defaults to [`DEFAULT_GNSS_REJECTION_TIMEOUT_S`].
     pub gnss_rejection_timeout_s: f32,
     /// How long, in s, the gate must go without rejecting a GNSS fix before a position it
     /// rejected past [`gnss_rejection_timeout_s`](Self::gnss_rejection_timeout_s) is healthy
@@ -385,16 +386,17 @@ impl FusionNavConfig {
         check_positive("gnss_velocity_noise_mps", self.gnss_velocity_noise_mps)?;
         check("gnss_antenna_m", all_finite(&self.gnss_antenna_m), "finite")?;
         check_positive("gnss_rejection_timeout_s", self.gnss_rejection_timeout_s)?;
-        // Past recovery the filter adopts the fix, an acceptance that ends the rejection the
-        // timeout waits on: it would never flag.
+        // The filter adopts the fix once a rejection has lasted the recovery (at or past it), an
+        // acceptance that ends the rejection the timeout waits to pass: one as long or longer
+        // would never flag.
         let recovery = &self.filter.recovery;
         check(
             "gnss_rejection_timeout_s",
             [recovery.gnss_position, recovery.gnss_velocity]
                 .into_iter()
                 .flatten()
-                .all(|after| self.gnss_rejection_timeout_s <= after.as_secs()),
-            "at most filter.recovery.gnss_position and gnss_velocity",
+                .all(|after| self.gnss_rejection_timeout_s < after.as_secs()),
+            "less than filter.recovery.gnss_position and gnss_velocity",
         )?;
         check_limit("gnss_retrust_s", self.gnss_retrust_s)
     }
