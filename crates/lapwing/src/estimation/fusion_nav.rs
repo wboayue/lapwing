@@ -113,7 +113,7 @@ pub const DEFAULT_GNSS_MIN_SATELLITES: u8 = 6;
 /// by four fixes, and on a figure-eight flags a 50 m jump that lasts 1.82 s after it starts, the
 /// estimate still on the truth. It must also flag a lasting jump before fusion-nav adopts it
 /// (`recovery.gnss_position`, 7 s), with the failsafe's 1 s to spare (#812). Lower: an earlier
-/// flag, and a shorter glitch lands a waypoint flight (at 1 s, a 1 s jump lands it).
+/// flag, and a shorter glitch is flagged (at 1 s, a 1 s jump is), landing a waypoint flight.
 pub const DEFAULT_GNSS_REJECTION_TIMEOUT_S: f32 = 2.0;
 
 /// Default [`FusionNavConfig::gnss_retrust_s`]: 10 s, ArduPilot EKF3's wait before it calls GNSS
