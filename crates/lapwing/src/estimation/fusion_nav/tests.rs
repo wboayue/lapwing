@@ -1753,23 +1753,40 @@ fn drops_a_solution_that_repeats_the_last() {
 /// [`NOT_A_REPEAT_DEG`] north of the start, so none repeats) and then good fixes again, each
 /// tick's time from the fault's start and horizontal health.
 fn still_through(fault: GnssSample, fault_s: f32, after_s: f32) -> Vec<(f32, bool)> {
+    still_on_script(fault_s + after_s, |t_s| {
+        let fix = if t_s < fault_s { fault } else { gnss_fix() };
+        (true, fix, false)
+    })
+}
+
+/// What one tick of [`still_on_script`] gives: whether the IMU reports, the fix to send (each
+/// 0.2 s), and whether to send it unchanged rather than [`NOT_A_REPEAT_DEG`] on from the last.
+type ScriptTick = (bool, GnssSample, bool);
+
+/// Aligned at rest on good fixes 0.2 s apart for 5 s, then `seconds` of what `script` says at
+/// each time from then: each tick's time and horizontal health.
+fn still_on_script(seconds: f32, script: impl Fn(f32) -> ScriptTick) -> Vec<(f32, bool)> {
     let mut filter = FusionNav::default();
     hold(&mut filter, &still_with(None), ALIGN_S);
-    let good = gnss_fix();
     let before_s = 5.0;
     let mut health = Vec::new();
-    for tick in 0..ticks(before_s + fault_s + after_s) {
+    for tick in 0..ticks(before_s + seconds) {
         let t_s = tick as f32 * DT - before_s;
-        let base = if (0.0..fault_s).contains(&t_s) {
-            fault
+        let (imu, base, repeat) = if t_s < 0.0 {
+            (true, gnss_fix(), false)
         } else {
-            good
+            script(t_s)
         };
+        let step = if repeat { 0 } else { tick / 50 };
         let fix = (tick % 50 == 0).then_some(GnssSample {
-            latitude_deg: base.latitude_deg + (tick / 50) as f64 * NOT_A_REPEAT_DEG,
+            latitude_deg: base.latitude_deg + step as f64 * NOT_A_REPEAT_DEG,
             ..base
         });
-        filter.estimate(TICK, &still_with(fix));
+        let frame = SensorFrame {
+            imu: still_with(None).imu.filter(|_| imu),
+            ..still_with(fix)
+        };
+        filter.estimate(TICK, &frame);
         health.push((t_s, filter.health().horizontal));
     }
     health
@@ -1862,6 +1879,107 @@ fn distrusts_gnss_once_rejected_past_the_timeout_and_trusts_it_after_the_retrust
             "{row}"
         );
     }
+}
+
+#[test]
+fn distrusts_on_whichever_of_position_and_velocity_has_been_rejected_longer() {
+    let good = gnss_fix();
+    let jumped = GnssSample {
+        latitude_deg: good.latitude_deg + 0.001,
+        ..good
+    };
+    let jumped_and_fast = GnssSample {
+        velocity_ned_mps: Vec3::new(50.0, 0.0, 0.0),
+        ..jumped
+    };
+    // The position rejected from 0 s, the velocity too from 1.6 s: the position's 2 s runs out
+    // first, while the velocity has been rejected 0.4 s and is still valid (its bar is 1.35 s
+    // out).
+    let health = still_on_script(4.0, |t_s| {
+        let fix = if t_s < 1.6 { jumped } else { jumped_and_fast };
+        (true, fix, false)
+    });
+    let (lost_s, _) = lost_and_back(&health);
+    check!(
+        lost_s.is_some_and(|s| s <= DEFAULT_GNSS_REJECTION_TIMEOUT_S + 0.01),
+        "lost {lost_s:?}"
+    );
+}
+
+#[test]
+fn distrusts_gnss_whose_velocity_was_never_accepted() {
+    // The first fix after a static start places the origin, and its velocity, 50 m/s while
+    // still, is rejected: never accepted, so rejected for as long as the filter has run.
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    let fast = GnssSample {
+        velocity_ned_mps: Vec3::new(50.0, 0.0, 0.0),
+        ..gnss_fix()
+    };
+    filter.estimate(TICK, &still_with(Some(fast)));
+    let velocity = &filter.filter().diagnostics().gnss_velocity;
+    check!(velocity.accepted == 0 && velocity.consecutive_rejections == 1);
+    check!(filter.gnss_rejecting_for_s() == Some(f32::INFINITY));
+    check!(!filter.health().horizontal);
+}
+
+#[test]
+fn keeps_its_gnss_verdicts_through_an_imu_restart() {
+    let good = gnss_fix();
+    let jumped = GnssSample {
+        latitude_deg: good.latitude_deg + 0.001,
+        ..good
+    };
+    let imu_back_s = 3.0;
+    let imu_silent = |t_s: f32| (2.5..imu_back_s).contains(&t_s);
+    let retrust_s = DEFAULT_GNSS_RETRUST_S;
+    // (what, the receiver's fixes, sent unchanged): a jump the gate has flagged (by 2 s), and a
+    // receiver stuck on one solution (its repeats dropped). The restart adopts the next fix
+    // fused: the jumped one, which is trusted only once the retrust time has passed since;
+    // a stuck receiver's next solution is a repeat, and is dropped.
+    for (what, fix, repeat) in [("a jump", jumped, false), ("a stuck receiver", good, true)] {
+        let health = still_on_script(imu_back_s + retrust_s + 1.0, |t_s| {
+            (!imu_silent(t_s), fix, repeat)
+        });
+        let healthy_after_restart = health
+            .iter()
+            .find(|(t_s, healthy)| *t_s >= imu_back_s && *healthy)
+            .map(|(t_s, _)| *t_s - imu_back_s);
+        let row = format!("{what}: healthy {healthy_after_restart:?} s after the IMU came back");
+        let flagged = health.iter().any(|(t_s, healthy)| *t_s < 2.5 && !healthy);
+        check!(flagged, "{row}");
+        if repeat {
+            check!(healthy_after_restart.is_none(), "{row}");
+            check!(!repeat_judged_after_restart(), "{row}");
+        } else {
+            check!(
+                healthy_after_restart.is_some_and(|s| s > retrust_s - 0.5 && s < retrust_s + 0.5),
+                "{row}"
+            );
+        }
+    }
+}
+
+/// Aligned at rest on a fix, the IMU silent past its timeout, then the same fix again 0.5 s
+/// after the IMU is back: whether the filter judged it, accepted or rejected.
+fn repeat_judged_after_restart() -> bool {
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    filter.estimate(TICK, &still_with(Some(gnss_fix())));
+    let silent = SensorFrame {
+        imu: None,
+        ..still_with(None)
+    };
+    hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
+    // Past the fix's 0.1 s age: one measured before the restart is outside the filter's history.
+    hold_on(&mut filter, &still_with(None), 0.5);
+    let judged = |filter: &FusionNav| {
+        let position = &filter.filter().diagnostics().gnss_position;
+        position.accepted + position.rejected
+    };
+    let before = judged(&filter);
+    filter.estimate(TICK, &still_with(Some(gnss_fix())));
+    judged(&filter) > before
 }
 
 #[test]
