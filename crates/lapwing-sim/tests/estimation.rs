@@ -659,6 +659,136 @@ fn a_land_with_no_position_descends_level_and_disarms() {
     }
 }
 
+/// A companion that repeats its arm request on every 0.2 s pass, as `link_pilot` once did:
+/// climbs, then flies to a waypoint 10 m north, which the reference filter has no position for.
+/// The test stops its stream and asks once more.
+struct StreamsArm {
+    elapsed_s: f32,
+    /// When it last sent, in s.
+    sent_s: f32,
+    /// Whether it repeats its arm request.
+    streams: bool,
+    /// The latched arm request, as the link holds it.
+    armed: bool,
+}
+
+impl StreamsArm {
+    /// Time between its passes, in s: `link_pilot`'s `SEND_INTERVAL`.
+    const PASS_S: f32 = 0.2;
+    const CLIMB_END_S: f32 = LandsAt::ARM_S + 4.0;
+}
+
+impl Commander for StreamsArm {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        if self.streams && self.elapsed_s - self.sent_s >= Self::PASS_S {
+            self.sent_s = self.elapsed_s;
+            self.armed |= self.elapsed_s >= LandsAt::ARM_S;
+        }
+        let input = if self.elapsed_s < Self::CLIMB_END_S {
+            ControlInput::AltitudeHold(AltitudeHoldCommand {
+                climb: 1.0,
+                ..Default::default()
+            })
+        } else {
+            ControlInput::Waypoint(WaypointCommand {
+                position_m: Vec2::new(10.0, 0.0),
+                ..Default::default()
+            })
+        };
+        Command::new(self.armed, input)
+    }
+}
+
+impl LinkedCommander for StreamsArm {
+    fn since_update_s(&self) -> Option<f32> {
+        Some(0.0)
+    }
+
+    fn sync_arm(&mut self, armed: bool) {
+        self.armed = armed;
+    }
+
+    fn sync_regime(&mut self, _regime: FlightRegime) {}
+}
+
+/// A companion still repeating its arm request after the failsafe's land disarms the vehicle
+/// doesn't re-arm it; once its requests stop for `rearm_quiet_s`, a new one does (#925).
+#[test]
+fn a_failsafe_land_stays_disarmed_while_the_arm_request_repeats() {
+    /// How long the stream goes on after the disarm, in s: tens of its passes.
+    const STREAM_AFTER_S: f32 = 10.0;
+    /// How long the companion stays quiet before asking again, in s: past the default 1 s
+    /// `DEFAULT_REARM_QUIET_S`, clear of rounding.
+    const QUIET_S: f32 = 1.5;
+    for seed in [0, 10] {
+        let plant = Plant::clean(airframes::quad_x());
+        let sensors = SensorModelConfig {
+            seed,
+            ..Default::default()
+        };
+        let commander = FailsafeCommander::new(
+            StreamsArm {
+                elapsed_s: 0.0,
+                sent_s: 0.0,
+                streams: true,
+                armed: false,
+            },
+            HoldCommander::default(),
+            FailsafeConfig::default(),
+        )
+        .expect("valid config");
+        let mut flight_loop = sensed_loop(&plant, sensors, commander);
+        let mut landed = false;
+        let mut disarm_s = None;
+        let mut armed_after_land = None;
+        let mut asked_s = None;
+        for tick in 1..=ticks(60.0) {
+            let t = seconds(tick);
+            let health = flight_loop.vehicle().estimator().health();
+            // Before the companion's pass, as a host polls the link after it.
+            flight_loop.commander_mut().update_health(health);
+            let companion = flight_loop.commander_mut().inner_mut().primary_mut();
+            match (disarm_s, asked_s) {
+                (Some(at_s), None) if t >= at_s + STREAM_AFTER_S + QUIET_S => {
+                    companion.armed = true;
+                    asked_s = Some(t);
+                }
+                (Some(at_s), None) if t >= at_s + STREAM_AFTER_S => companion.streams = false,
+                _ => {}
+            }
+            flight_loop.step(TICK);
+            landed |= flight_loop.commander().is_landing();
+            let armed = flight_loop.armed();
+            if landed && disarm_s.is_none() && !armed {
+                disarm_s = Some(t);
+            }
+            if disarm_s.is_some() && armed && armed_after_land.is_none() {
+                armed_after_land = Some(t);
+            }
+            if asked_s.is_some_and(|asked_s| t > asked_s + 1.0) {
+                break;
+            }
+        }
+        let row = format!(
+            "seed {seed}: disarmed at {disarm_s:?}, asked again at {asked_s:?}, \
+             armed again at {armed_after_land:?}"
+        );
+        let (Some(disarm_s), Some(asked_s)) = (disarm_s, asked_s) else {
+            panic!("{row}: should land, disarm, and ask again");
+        };
+        check!(
+            flight_loop.vehicle().truth().position_m.z < ON_GROUND_M,
+            "{row}: disarmed off the ground"
+        );
+        check!(
+            armed_after_land.is_some_and(|armed_s| armed_s >= asked_s),
+            "{row}: re-armed while the request repeated"
+        );
+        check!(disarm_s + STREAM_AFTER_S < asked_s, "{row}");
+    }
+}
+
 /// What a commander flies at each second.
 type Flight = fn(f32) -> ControlInput;
 

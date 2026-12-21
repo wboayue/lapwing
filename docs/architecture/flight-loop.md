@@ -84,7 +84,14 @@ supplies pacing.
   until the request drops; once armed it never disarms on health. Rejected: holding the request
   and arming once trusted (the bridge had already told QGC the arm failed, so the vehicle armed
   on its own later). A link latches its request, so the application syncs it to disarmed while
-  the failsafe holds (`holds_disarmed`), and the ground station's next arm counts. A
+  the failsafe holds (`holds_disarmed`), and the ground station's next arm counts. After its
+  land or descend touches down, the hold ends only once the request has stayed dropped for
+  `rearm_quiet_s` (1 s), so a companion repeating its arm request every pass can't re-arm the
+  landed vehicle ([#925](https://github.com/wboayue/lapwing/issues/925)): ArduPilot's land
+  mode refuses arming (`ModeLand::allows_arming`), and a new arm there needs a mode change.
+  Rejected: a change of input kind as that mode change (a mission flies waypoints from its
+  start, so restarting one couldn't arm), and only an arm edge on the link (a disarm, then an
+  arm: QGC offers no disarm to a disarmed vehicle). A
   waypoint or land to a position that has gone 1 s without a trusted one lands without one, as
   ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
   `FS_EKF_ACTION` 1). The land runs to touchdown unless the pilot takes over in an input that

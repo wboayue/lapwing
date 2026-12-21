@@ -22,7 +22,7 @@
 //! position, which the stick modes don't need; without one QGC shows the altitude and the landed
 //! state but no place on the map. Each aligns from 2 s at rest before it trusts the tilt, and an
 //! `EstimatorFailsafe` refuses an arm before then: the log says `estimator ready`. After a
-//! refused arm, press disarm, then arm again.
+//! refused arm, press disarm, then arm again; after the failsafe's land, hold disarm 1 s first.
 //!
 //! ```text
 //! cargo run -p lapwing-pilot   # once, in a second terminal

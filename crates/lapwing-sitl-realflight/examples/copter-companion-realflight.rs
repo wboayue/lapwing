@@ -388,7 +388,10 @@ fn main() {
                 info!("estimator ready: tilt trusted");
             }
             if holds_disarmed && !held_disarmed {
-                info!("held disarmed (arm refused on an untrusted estimate, or landed): arm again");
+                info!(
+                    "held disarmed (arm refused on an untrusted estimate, or landed): arm again \
+                     (after a land, once no request has come for 1 s)"
+                );
             }
             held_disarmed = holds_disarmed;
             let guard = flight_loop.commander().inner();
