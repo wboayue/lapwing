@@ -1,15 +1,22 @@
 # Alia 250 copter loop over the Las Vegas Strip in X-Plane (#352), from Harry Reid
-# International (KLAS). Climb straight up to 230 m over the spawn, west across the field to the
-# Welcome to Las Vegas sign (36.0820, -115.1728), north up Las Vegas Blvd to the Bellagio
-# fountains (36.1126, -115.1728), east to the High Roller (36.1176, -115.1681), and home to land:
-# 10.4 km at 10 m/s, about 17 min. 230 m above the field (665 m) is about 255 m above the
-# Strip, clear of its tallest towers on the route (about 185 m); the route stays south of the
-# Strat. Waypoints are offsets from the field's reference point (36.0801, -115.1521): from
-# another spawn, shift them by the logged origin.
+# International (KLAS), spawned where X-Plane starts the Alia there (36.0756, -115.1703, west
+# side of the field). Climb straight up to 230 m over the spawn, north-northwest to the Welcome
+# to Las Vegas sign (36.0820, -115.1728), north up Las Vegas Blvd to the Bellagio fountains
+# (36.1126, -115.1728), and east to the High Roller (36.1176, -115.1681): 230 m above the field
+# (665 m) is about 255 m above the Strip, clear of its tallest towers on the route (about
+# 185 m), and the route stays south of the Strat. Home descends in steps east of the Strip and
+# across the field, about 40 m a leg (3-4% slopes): east of MGM Grand (36.1080, -115.1620) at
+# 190 m, the field's north edge (36.0990, -115.1610) at 150 m, over the field (36.0870,
+# -115.1650) at 105 m, and the spawn at 60 m to land. A copter leg's descent starts as it
+# leaves its waypoint, so each step finishes early in its leg: one low row home would fly the
+# whole way back at that height, through the Strip's casinos. 9.8 km at 15 m/s, about 13 min with the climb.
 # Coordinates are m north and east of where the vehicle starts, altitudes m above it.
 x,y,altitude,cruise_speed,regime
 0.0,0.0,230.0,3.0,copter
-211.0,-1860.0,230.0,10.0,copter
-3614.0,-1860.0,230.0,10.0,copter
-4170.0,-1438.0,230.0,10.0,copter
-0.0,0.0,60.0,10.0,copter
+716.0,-228.0,230.0,15.0,copter
+4118.0,-228.0,230.0,15.0,copter
+4674.0,195.0,230.0,15.0,copter
+3607.0,743.0,190.0,15.0,copter
+2606.0,833.0,150.0,15.0,copter
+1271.0,473.0,105.0,15.0,copter
+0.0,0.0,60.0,15.0,copter
