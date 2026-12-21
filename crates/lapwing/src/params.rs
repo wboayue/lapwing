@@ -10,7 +10,7 @@
 //! ([`StateSource::params`](crate::StateSource::params)).
 //!
 //! Names are uppercase ASCII of at most [`MAX_NAME_LEN`] bytes (MAVLink's `param_id`),
-//! prefixed by component (`STAB_`, `GUID_`, `PSTAB_`, `PGUID_`, `TRAN_`, `FS_`, `SENS_`) and loop. Vector components end in `_X`/`_Y`/`_Z`
+//! prefixed by component (`STAB_`, `GUID_`, `PSTAB_`, `PGUID_`, `TRAN_`, `FS_`, `SENS_`, `MAG_`) and loop. Vector components end in `_X`/`_Y`/`_Z`
 //! (roll/pitch/yaw for angles and rates). Angles and angular rates are in degrees and deg/s,
 //! as ground stations show them, and convert to the config's radians at this boundary;
 //! everything else is in the config field's own unit.
@@ -187,14 +187,18 @@
 //! | `FS_TD_HOLD` | `touchdown.hold_s` (s) |
 //! | `FS_REARM_QUIET` | `rearm_quiet_s` (s) |
 //!
-//! # Board rotation ([`MountConfig`](crate::estimation::mount::MountConfig))
+//! # Board rotation and magnetometer calibration ([`MountConfig`](crate::estimation::mount::MountConfig))
 //!
 //! Served by [`Mounted`](crate::estimation::mount::Mounted) sensors, a board's, after the
-//! commander's; read once, at the first sample, so a new value flies from the next boot.
+//! commander's. The rotation is read once, at the first sample, so a new value flies from the
+//! next boot; the calibration flies from the next sample.
 //!
 //! | Name | Field |
 //! |---|---|
 //! | `SENS_BOARD_ROT` | `board_rotation` (a [`BoardRotation`](crate::estimation::mount::BoardRotation) code, PX4's numbers) |
+//! | `MAG_HARD_X`, `_Y`, `_Z` | `mag_calibration.hard_iron_ut` (µT, the board's axes) |
+//! | `MAG_SOFT_XX`, `_YY`, `_ZZ` | `mag_calibration.soft_iron`'s diagonal |
+//! | `MAG_SOFT_XY`, `_XZ`, `_YZ` | `mag_calibration.soft_iron`'s off-diagonals, each setting its mirror too |
 //!
 //! # Examples
 //!
