@@ -416,9 +416,9 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   - Leveling in the 0.2 s gap before the hold: on the unfitted sim it lost more at every rate
     (22.8, 13.7, 19.2 m against 20.2, 10.1, 14.7 m for the hold at 0.2 s).
 * **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
-  `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`). `FailsafeCommander` serves them through
-  `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists them after
-  its guidance's and stabilizer's.
+  `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`, `FS_REARM_QUIET`). `FailsafeCommander` serves
+  them through `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists
+  them after its guidance's and stabilizer's.
 * **Returns** only after the primary has been fresh for `recover_after_s` without a break, and
   the fallback allows it (`can_release`: a landing must finish).
 * **Arming:** the fallback may keep the vehicle armed or disarm it but never arms it; a fresh
@@ -446,6 +446,13 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   tick even while the fallback flies: a hold that follows the land's descent would read as
   touchdown and disarm the vehicle in the air once the link returned. A land that carries on
   across a handover keeps its detector; any interruption (a hold, a disarm, another input)
-  starts it over.
+  starts it over. After the touchdown the vehicle stays disarmed until the primary's arm
+  request has stayed dropped for `rearm_quiet_s` (1 s, `FS_REARM_QUIET`) and comes back: a
+  request is the primary's `arm` on a tick, whichever commander flies; one before then is
+  refused, synced away, and starts the quiet over, so a companion repeating `Arm(true)` can't
+  re-arm the landed vehicle ([#933](https://github.com/wboayue/lapwing/issues/933)). A disarm
+  counts as quiet, the fallback's arm state never counts, and a link that comes back after the
+  quiet still asking to arm makes a new request and arms. The rationale is the estimator
+  failsafe's ([flight loop](flight-loop.md#estimator-failsafe)).
 
 Estimator-health failsafes are [#66](https://github.com/wboayue/lapwing/issues/66).

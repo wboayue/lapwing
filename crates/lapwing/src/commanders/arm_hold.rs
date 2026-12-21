@@ -3,12 +3,14 @@
 #[cfg(test)]
 mod tests;
 
-/// Default re-arm quiet after a touchdown, in s ([`EstimatorFailsafeConfig::rearm_quiet_s`]):
-/// five passes of a companion repeating its arm request at 5 Hz (`link_pilot`'s send rate), ten
-/// of the pilot's 0.1 s orders while a mission arms, so neither counts as a fresh request, while
-/// an operator's arm a few seconds after the touchdown does.
+/// Default re-arm quiet after a touchdown, in s ([`EstimatorFailsafeConfig::rearm_quiet_s`],
+/// [`FailsafeConfig::rearm_quiet_s`]): five passes of a companion repeating its arm request at
+/// 5 Hz (`link_pilot`'s send rate), ten of the pilot's 0.1 s orders while a mission arms, so
+/// neither counts as a fresh request, while an operator's arm a few seconds after the touchdown
+/// does.
 ///
 /// [`EstimatorFailsafeConfig::rearm_quiet_s`]: crate::commanders::EstimatorFailsafeConfig::rearm_quiet_s
+/// [`FailsafeConfig::rearm_quiet_s`]: crate::commanders::FailsafeConfig::rearm_quiet_s
 pub const DEFAULT_REARM_QUIET_S: f32 = 1.0;
 
 /// Holds the vehicle disarmed, after a touchdown or a refused arm request, until the arm request
