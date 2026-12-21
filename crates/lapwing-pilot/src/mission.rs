@@ -331,7 +331,10 @@ fn arm(shared: &mut Shared, vehicle: &Vehicle, now: Instant) -> Option<(Order, b
             if now.saturating_duration_since(since) <= ARM_TIMEOUT {
                 return Some((stay, true));
             }
-            log::info!("mission stopping: the vehicle didn't arm within {ARM_TIMEOUT:?}");
+            log::info!(
+                "mission stopping: the vehicle didn't arm within {ARM_TIMEOUT:?}: refused, or a \
+                 start within FS_REARM_QUIET of a touchdown"
+            );
             shared.arming = Some(Arming::GivingUp);
             return Some((stay, false));
         }

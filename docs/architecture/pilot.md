@@ -36,7 +36,10 @@ translation.
   station to arm, an agent's start arms a disarmed vehicle, as ArduCopter's `AUTO_OPTIONS`
   "Allow Arming" lets a start in Auto (`ModeAuto::allows_arming`): the mission claims control at
   once, so its heartbeat keeps the link fresh while it asks, and stops if the vehicle isn't armed
-  within 5 s. Separate arm and disarm routes, as MAVSDK's `Action` plugin offers, were rejected:
+  within 5 s. After a land touches down, the flight controller refuses arm requests until none
+  has come for `FS_REARM_QUIET` (1 s; [link failsafe](link.md#link-failsafe), **Landing**), and
+  each refused one restarts that quiet: a start within it repeats its arm for the 5 s and stops
+  unarmed, and a start after it arms. Separate arm and disarm routes, as MAVSDK's `Action` plugin offers, were rejected:
   between an arm and a start no source would heartbeat an armed vehicle on the ground, and the
   flight controller's failsafe would act on it.
 
