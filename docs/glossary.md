@@ -90,6 +90,12 @@ Code comments and docs link here instead of redefining a term.
 - **Board rotation:** how the flight controller board sits in the airframe (yawed 90°, upside
   down, …), the `SENS_BOARD_ROT` param: it turns every IMU and magnetometer reading from the
   board's axes into the airframe's, after each sensor's own mounting on the board.
+- **Hard iron:** the vehicle's own magnetic field (magnetized motors, screws, battery leads),
+  which turns with it and adds a constant offset to every magnetometer reading; the `MAG_HARD_`
+  params, subtracted.
+- **Soft iron:** steel near the magnetometer that bends the Earth's field, stretching and
+  skewing the readings of a full turn from a sphere into an ellipsoid; the `MAG_SOFT_` params, a
+  symmetric matrix that maps it back.
 
 **Control loops**
 

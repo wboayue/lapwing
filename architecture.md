@@ -224,7 +224,9 @@ board keeps the params changed from its defaults, by name, in an A/B pair of fla
 saved on the companion's request: the bridge saves after a ground station's writes go quiet.
 How the board sits in the airframe is one (`SENS_BOARD_ROT`), read at boot and applied to the
 readings after each sensor's calibration
-([`config.md#board-rotation`](docs/architecture/config.md#board-rotation)).
+([`config.md#board-rotation`](docs/architecture/config.md#board-rotation)); the
+magnetometer's calibration is nine more (`MAG_`), applied live in the board's axes
+([`config.md#magnetometer-calibration`](docs/architecture/config.md#magnetometer-calibration)).
 Details: [`config.md#params`](docs/architecture/config.md#params).
 
 ## Flight Regimes

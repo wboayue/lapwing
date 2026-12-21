@@ -173,3 +173,35 @@ Rejected: rotating in firmware with per-sensor locks, which puts the logic where
 reaches; the 45° steps and arbitrary angles (ArduPilot's `CUST_ROT`), which need trig per
 reading and no board here needs; and leveling trims, which go with the accelerometer
 calibration (#827).
+
+#### Magnetometer calibration
+
+A board's magnetometer calibration is nine params (#844), not a constant compiled into the
+firmware, so a board fitted where it's mounted, near its vehicle's motors and battery leads,
+flies its fit with no rebuild. The companion fits it (`fc_diag mag-cal`, `lapwing_tools::mag_fit`)
+and applies it (`--apply`); the flight controller only applies the correction.
+
+* **What:** the hard iron, `MAG_HARD_X`/`_Y`/`_Z` in µT (±300), subtracted, as PX4's
+  `CAL_MAG0_XOFF` is; the soft iron, a symmetric matrix, `MAG_SOFT_XX`/`_YY`/`_ZZ` (0.5 to 2)
+  and `_XY`/`_XZ`/`_YZ` (±0.2), each off-diagonal param setting its mirror too. The ranges are
+  narrower than ArduPilot's `CompassCalibrator` takes (0.2 to 5, under 1), and every symmetric
+  matrix in them is positive definite, so each of a fit's nine writes is valid beside any other:
+  the order they land in can't matter, and no write in between is refused.
+* **Where:** in core's `Mounted`, with the board rotation (`MountConfig::mag_calibration`), in the
+  order above: the chip's mounting in the board's `Sensors`, then the calibration, then the
+  rotation. A board's firmware sets its own fit as the default
+  (`lapwing_drivers::boards::ark_fpv::MAG_CALIBRATION`), so the store keeps only a fit that
+  differs from it, a ground station's reset restores it, and `fc_diag raw` reports the field in
+  the board's axes, before calibration: the axes a fit is in.
+* **When:** from the next sample after a write, unlike the rotation: a fit moves a heading by
+  degrees, not the whole frame, and both PX4 and ArduPilot take a new calibration live.
+* **Applying a fit:** `fc_diag mag-cal --apply` refuses one whose field is outside 20–70 µT
+  (PX4's `mag_calibrate_all`) or whose residual is over 3.2 µT (ArduPilot's "Relaxed"
+  `COMPASS_CAL_FIT`; its default, 1.6 µT, refuses the bare ARK FPV's own fit at 2.67 µT, #837),
+  reads the nine params, sets them all while disarmed, compares each echo bit for bit, sets them
+  all back on any rejection, and saves.
+
+Rejected: fitting on the flight controller (ArduPilot's `CompassCalibrator`), which spends its
+flash and CPU on work the companion does unattended; nine soft-iron params for the full 3×3,
+whose asymmetric part no fit gives and whose writes could leave it lopsided between two; and a
+reboot to apply, as the rotation needs, which a fit doesn't.
