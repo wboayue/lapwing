@@ -10,9 +10,8 @@ use embassy_stm32::{Peri, bind_interrupts, dma};
 use heapless::spsc::Producer;
 use lapwing::Vec3;
 use lapwing::estimation::MagSample;
-use lapwing::nalgebra::Matrix3;
+use lapwing_drivers::boards::ark_fpv::MAG_MOUNT;
 use lapwing_drivers::lis2mdl::{self, Lis2mdl, Odr};
-use lapwing_drivers::{AxisMap, MagCalibration};
 use rtic_monotonics::fugit::ExtU32;
 use rtic_monotonics::systick::prelude::*;
 
@@ -38,28 +37,10 @@ const RETRY_MS: u32 = 1_000;
 /// transfer is NACKed at every boot, cold or after a reset, and 20 ms clears it (#132).
 const BUS_SETTLE_MS: u32 = 20;
 
-/// Which of the driver's axes (the chip's, Z negated) points forward, right, and down on the
-/// ARK FPV: all of them, as PX4's `boards/ark/fpv` starts the IIS2MDC with no rotation after its
-/// driver negates Z. Turning the board on the bench reads north X+, east Y−, and down Z+ (#132).
-const MOUNT: AxisMap = AxisMap::IDENTITY;
-
-/// The bare board's hard and soft iron, in the driver's axes, fitted by `fc_diag mag-cal` on
-/// the bench: two runs put the hard iron within 1.1 µT of each other on every axis (#132). A
-/// board mounted in a vehicle, near its motors and battery leads, needs its own fit. Applied in
-/// the driver's axes, before the board's rotation in the airframe (`SENS_BOARD_ROT`), so a new
-/// rotation doesn't move it.
-const CALIBRATION: MagCalibration = MagCalibration {
-    hard_iron_ut: Vec3::new(-27.365, -55.823, -11.705),
-    soft_iron: Matrix3::new(
-        0.99701, 0.04216, 0.00001, //
-        0.04216, 0.98261, 0.04486, //
-        0.00001, 0.04486, 1.02466,
-    ),
-};
-
 /// Reads, errors, and timing, for the diagnostics.
 pub static STATS: TaskStats = TaskStats::new();
-/// The newest field in the driver's axes, before calibration, for `fc_diag mag-cal`.
+/// The newest field in the board's axes, before calibration: what `fc_diag mag-cal` fits the
+/// `MAG_` params to, in the axes `Mounted` applies them in.
 pub static RAW: RawReading<Vec3> = RawReading::new();
 
 /// The bus buffer the driver reads through.
@@ -100,8 +81,9 @@ pub struct Mag {
 
 impl Mag {
     /// Starts the magnetometer, then reads it at [`ODR`] for as long as the board runs: each
-    /// reading is kept raw for the diagnostics, then calibrated, turned into the body frame, and
-    /// queued. A failed read is counted and skipped;
+    /// reading is turned into the board's axes ([`MAG_MOUNT`]), kept for the diagnostics, and
+    /// queued uncalibrated: the tick calibrates it (the `MAG_` params) and turns it into the
+    /// airframe's axes (`lapwing::estimation::mount::Mounted`). A failed read is counted and skipped;
     /// [`FAILURES_BEFORE_RESTART`](i2c_recovery::FAILURES_BEFORE_RESTART) in a row, a timeout, or a
     /// start the chip doesn't answer, clear the bus and start the chip again (a failed start after
     /// [`RETRY_MS`]). I2C4's interrupts run at whatever NVIC priority they were given before this.
@@ -156,8 +138,8 @@ impl Mag {
             let Ok(raw_ut) = reading else {
                 continue;
             };
-            RAW.set(raw_ut);
-            let field_ut = MOUNT.to_body(&CALIBRATION.apply(&raw_ut));
+            let field_ut = MAG_MOUNT.to_body(&raw_ut);
+            RAW.set(field_ut);
             // A full queue means ticks aren't running: this reading is dropped, and the first tick
             // after takes the newest one queued, as old as the stall.
             let _ = self.samples.enqueue(MagSample { field_ut });
