@@ -2111,14 +2111,14 @@ fn rejects_an_invalid_config() {
         ),
         (
             FusionNavConfig {
-                gnss_rejection_timeout_s: 7.1, // past the filter's GNSS recovery, 7 s
+                gnss_rejection_timeout_s: 7.0, // the filter's GNSS recovery: adopted before it flags
                 ..default
             },
             "gnss_rejection_timeout_s",
         ),
         (
             FusionNavConfig {
-                gnss_rejection_timeout_s: 7.1,
+                gnss_rejection_timeout_s: 7.0,
                 filter: without_gnss_recovery(true, false),
                 ..default
             },
@@ -2126,7 +2126,7 @@ fn rejects_an_invalid_config() {
         ),
         (
             FusionNavConfig {
-                gnss_rejection_timeout_s: 7.1,
+                gnss_rejection_timeout_s: 7.0,
                 filter: without_gnss_recovery(false, true),
                 ..default
             },
@@ -2157,10 +2157,11 @@ fn rejects_an_invalid_config() {
         check!(config.validate().map_err(|e| e.field) == Err(field));
     }
     check!(default.validate().is_ok());
-    // On the limits: the timeout at the recovery, past it with recovery off, no retrust wait.
+    // On the limits: the timeout just under the recovery, past it with recovery off, no
+    // retrust wait.
     for config in [
         FusionNavConfig {
-            gnss_rejection_timeout_s: 7.0,
+            gnss_rejection_timeout_s: 6.9,
             ..default
         },
         FusionNavConfig {
