@@ -68,10 +68,10 @@ supplies pacing.
   gate); GNSS recovery off (a jump stays rejected and the estimate right, but a stuck receiver
   went 83–321 m off, and a real lockout, #874's, would never recover in flight); PX4's
   kinematic consistency check (`GNSS_REQ_HKIN`) in flight (a 1 s jump tripped it, and a
-  receiver frozen in hover, reporting no velocity, flew 356 m off unflagged); and exempting a
-  repeat that reports zero velocity (a receiver frozen at rest before takeoff was then never
-  dropped, 42 m off while healthy). A 1 s timeout (ArduPilot's fail time) landed every waypoint
-  flight through a 1 s jump.
+  receiver frozen in hover, reporting no velocity, passed it: flagged 6–21 s later or never,
+  up to 449 m off while healthy, no better than without it); and exempting a repeat that
+  reports zero velocity (a receiver frozen at rest before takeoff was then never dropped, 42 m
+  off while healthy). A 1 s timeout (ArduPilot's fail time) flagged a 1 s jump.
   Rejected: 0 for an unknown position (on the sim, a waypoint 10 m away flew the copter 489 m off in
   30 s, tilted up to 39°, as the 0 never moved); a single health level (it can't say which fallback
   still works); `health` with a healthy default (an estimator that forgot it would pass an arming
