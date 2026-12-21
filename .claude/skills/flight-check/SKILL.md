@@ -45,6 +45,11 @@ Read the file for the simulator before a run:
   and handling. Sticks confound VTOL flights: a stick's throttle flies a quadplane's pusher in
   plane and its lift rotors in copter, so a back transition hands full throttle to the lift
   (#392), and the D-pad doesn't hold a plane request under X-Plane (#446).
+- **A flight that needs sticks to finish is a finding.** Autonomy comes first
+  ([design principles](../../../architecture.md#design-principles)): a mission or scripted run
+  that a person must land, recover, or move into its next phase by hand has found a gap in the
+  autonomous path. Report it and file it; don't finish the flight from the sticks and call it
+  passed.
 - **Sim model gaps:** a setting that depends on a gap in the `lapwing-sim` README's
   **Limits** needs a RealFlight flight; the sim passing it isn't enough.
 

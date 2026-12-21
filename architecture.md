@@ -49,6 +49,16 @@ Missions stay off the flight controller. If it held the mission, every replan wo
 re-upload, and after the companion went quiet it would fly on with a plan nobody can correct. The failsafe flies instead: a hold, or in plane a loiter
 then return to launch ([#468](https://github.com/wboayue/lapwing/issues/468)).
 
+**Autonomous first.** An operator flies a whole mission, from arming through takeoff,
+transitions, legs, and landing to disarming, with no input from an RC transmitter: from a ground
+station (a QGC plan and its start) or from an agent (the pilot's HTTP routes). Every phase a
+mission needs is a link command and a mission item the flight controller flies on its own, and a
+failsafe ends in a hold, a return, or a landing the flight controller chooses, never in one that
+waits for sticks. Sticks are an override and a development tool: a deliberate stick input takes
+control back from a mission ([pilot](docs/architecture/pilot.md#pilot)), but no flight needs one
+to finish. A feature that flies only from sticks is unfinished until its autonomous path lands,
+and its docs say so and link the issue.
+
 **Pay for autotune only while tuning.** Autotune is in every build, but the components it tunes
 hold none of its memory: whoever wires autotune lends the flight loop one probe buffer, which a
 probe holds only while it runs. A vehicle that never tunes reserves nothing for it, and no tick
