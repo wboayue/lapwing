@@ -233,8 +233,9 @@ pub enum LogFault {
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct RawSensors {
-    /// The magnetometer's field, in µT along its driver's axes, before hard- and soft-iron
-    /// calibration and its mounting rotation; `None` without a magnetometer.
+    /// The magnetometer's field, in µT along the board's axes (the chip's mounting on the board
+    /// applied), before hard- and soft-iron calibration and the board's rotation in the airframe:
+    /// the axes a fit of the `MAG_` params is in. `None` without a magnetometer.
     pub mag_ut: Option<Vec3>,
     /// What the accelerometer feels, in m/s² along the board's forward, right, and down, before
     /// its offset is taken off and the board's rotation in the airframe turns it; `None`
