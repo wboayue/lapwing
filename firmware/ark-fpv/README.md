@@ -197,8 +197,8 @@ how it sits, as PX4 numbers it: the right angles of PX4's `Rotation` enum, which
 `AHRS_ORIENTATION` shares (0 none, 2 yaw 90: arrow to the right, 4 yaw 180, 6 yaw 270, 8 roll
 180: upside down, arrow forward, 12 pitch 180: upside down, arrow back, and the rest of 0–22's
 even codes and 24–37; QGC lists them by name). Every IMU and magnetometer reading turns from the
-board's axes into the airframe's, after each sensor's own mounting and calibration, so a
-magnetometer fit holds however the board is mounted
+board's axes into the airframe's, after each sensor's own mounting and the magnetometer's
+calibration, so a magnetometer fit holds however the board is mounted
 ([config](../../docs/architecture/config.md#board-rotation)). The rotation is read at the first
 tick, so set it, save, and reboot:
 
@@ -339,22 +339,40 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     negative roll, and its nose positive pitch; the box's nose to north, east, south, and west
     reads within 15° of a phone compass each (as check 5). Repeat with the board upside down,
     arrow forward, and `SENS_BOARD_ROT` 8. Set it back to 0, save, and reboot after.
+13. Magnetometer calibration, with the board fixed where it flies (a box, the vehicle):
+    `fc_diag mag-cal --apply` (below) exits 0 with `saved`. Armed from QGC, `mag-cal --apply`
+    exits 1, `refused`, and `curl http://127.0.0.1:14580/params` shows the nine unchanged;
+    `fc_diag health` meanwhile shows no overruns. Power the board off and on: `fc_diag raw` reads
+    the field, `fc_diag health` shows Mag near 50 Hz, and the heading reads within 15° of a phone
+    compass at north, east, south, and west (check 5).
 
 ### Magnetometer calibration
 
-The board's own hard and soft iron are fitted on the companion and compiled into the firmware
-(`CALIBRATION` in `src/mag.rs`), for the board as it's mounted. The fit is in the
-magnetometer's own axes, applied before the board rotation, so it doesn't change with
-`SENS_BOARD_ROT`:
+The board's hard and soft iron are params, `MAG_HARD_X`/`_Y`/`_Z` and `MAG_SOFT_XX` … `_YZ`
+([config](../../docs/architecture/config.md#magnetometer-calibration)), fitted on the companion
+and applied over the link with no rebuild, for the board as it's mounted: fit it in the vehicle,
+or on whatever it's fixed to, since nearby steel and magnets move the fit. The fit is in the
+board's axes, applied before the board rotation, so it doesn't change with `SENS_BOARD_ROT`. They
+default to the bare board's bench fit (`lapwing_drivers::boards::ark_fpv::MAG_CALIBRATION`,
+#132), which `params-erase` and QGC's reset to defaults (#229) restore, along with
+`SENS_BOARD_ROT` 0 and every other param: refit after either.
 
 1. Run `just pilot --link serial:<port>:921600` and, away from steel and the laptop,
-   `cargo run --bin fc_diag -- mag-cal`.
+   `cargo run --bin fc_diag -- mag-cal --apply` (`--json` for the data; `--serial <port>`
+   without the pilot). Disarmed: it refuses while armed.
 2. For its 60 s, turn the board slowly through every orientation: each face up in turn, and
    full yaw turns at a few tilts.
-3. It prints the fit's coverage (at least 0.11; a full sphere is 0.33), field strength (near
-   the local Earth field's), and residual (a few µT), then a `MagCalibration`, or exits 1 when
-   the readings can't be fitted. Run it twice: the hard iron should agree within about 2 µT.
-4. Paste the `MagCalibration` over `CALIBRATION`, then flash and run check 5 above.
+3. It prints the fit's coverage (at least 0.11; a full sphere is 0.33), field strength, and
+   residual, and checks the fit: a field from 20 to 70 µT (PX4's bounds) and a residual of at
+   most 3.2 µT (ArduPilot's "Relaxed" fit). A fit that passes is set (each param's old and new
+   value printed), each echo compared with the value sent, and saved; exit 0. Exit 1: no fit, a
+   fit that fails its check, armed, a param rejected (all nine set back to their old values), or
+   the save refused; exit 3: the board stopped answering mid-apply (`curl
+   http://127.0.0.1:14580/params` shows what it holds).
+4. The fit flies at once. Power the board off and on, then run check 5 above: `fc_diag params`
+   reads the record loaded with the nine applied, and the heading reads within 15° of a phone
+   compass at north, east, south, and west. Without `--apply`, `mag-cal` only prints the fit and
+   its params.
 
 ## LEDs
 
