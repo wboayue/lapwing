@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `EstimatorFailsafeConfig::rearm_quiet_s` (`DEFAULT_REARM_QUIET_S`, 1 s): how long the arm
+  request must stay dropped after the estimator failsafe's land or descend touches down before
+  a new one arms the vehicle (#925).
 - `FusionNavConfig::gnss_rejection_timeout_s` (`DEFAULT_GNSS_REJECTION_TIMEOUT_S`, 2 s) and
   `gnss_retrust_s` (`DEFAULT_GNSS_RETRUST_S`, 10 s, ArduPilot's
   `NavEKF3_core::calcGpsGoodForFlight`): how long GNSS the innovation gate rejects keeps the
@@ -46,6 +49,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** after the estimator failsafe's land or descend disarms the vehicle,
+  it re-arms only on an arm request after `rearm_quiet_s` (1 s) without one, not on the next.
+  A companion that repeated its request re-armed a landed vehicle 20–130 ms after the disarm,
+  once 51 m off its true position after a GNSS jump (#925). An operator's arm after the land
+  still arms; ArduPilot's land mode refuses arming until a mode change
+  (`ModeLand::allows_arming`).
+- **Breaking:** `EstimatorFailsafeConfig` has a new field, `rearm_quiet_s`: struct literals add
+  it or `..Default::default()` (#925).
 - **Breaking (behavior):** `FusionNav` reads `horizontal` false (position and velocity NaN)
   once its innovation gate has rejected the GNSS position or velocity for 2 s, until 10 s pass
   without a rejection, and doesn't fuse a GNSS solution that exactly repeats the last one (a

@@ -14,6 +14,9 @@ const DT: f32 = 0.1;
 /// Ticks the default 1 s loss takes, clear of rounding.
 const LOST_TICKS: usize = 11;
 
+/// Ticks the default 1 s re-arm quiet takes, clear of rounding.
+const QUIET_TICKS: usize = 11;
+
 const TRUSTED: EstimatorHealth = EstimatorHealth {
     tilt: true,
     heading: true,
@@ -496,14 +499,92 @@ fn the_land_runs_to_touchdown_then_holds_disarmed_until_the_request_drops() {
     let command = run(&mut failsafe, TRUSTED, &hovering(), 20);
     check!(!command.arm, "touched down");
     check!(!failsafe.is_landing());
-    // The request still stands: held disarmed, until it drops and comes back.
+    // The request still stands: held disarmed, until it stays dropped and comes back.
     check!(!run(&mut failsafe, TRUSTED, &hovering(), 5).arm);
     check!(failsafe.holds_disarmed());
     script.arm.set(false);
-    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    run(&mut failsafe, TRUSTED, &hovering(), QUIET_TICKS);
     script.arm.set(true);
     let command = run(&mut failsafe, TRUSTED, &hovering(), 1);
     check!(command.arm && command.input == waypoint());
+}
+
+/// A failsafe whose land has just touched down and disarmed, the inner commander still asking
+/// to arm and fly a waypoint.
+fn touched_down() -> (EstimatorFailsafe<Scripted>, Rc<Script>) {
+    let (mut failsafe, script) = failsafe_over(waypoint());
+    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    run(
+        &mut failsafe,
+        losing(|h| h.horizontal = false),
+        &hovering(),
+        LOST_TICKS,
+    );
+    assert!(failsafe.is_landing());
+    let descending = VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, -0.7),
+        ..hovering()
+    };
+    run(&mut failsafe, TRUSTED, &descending, 10);
+    let command = run(&mut failsafe, TRUSTED, &hovering(), 20);
+    assert!(!command.arm && failsafe.holds_disarmed(), "touched down");
+    (failsafe, script)
+}
+
+/// A health held for a number of ticks, with the inner commander's arm request.
+type Step = (EstimatorHealth, usize, bool);
+
+/// A companion that keeps repeating its arm request (#925) never re-arms the landed vehicle:
+/// only a request after `rearm_quiet_s` without one does, as ArduPilot needs a mode change
+/// out of land (`ModeLand::allows_arming`).
+#[test]
+fn re_arms_after_a_touchdown_only_on_a_request_after_the_quiet() {
+    let heading_lost = losing(|h| h.heading = false);
+    let every_other_tick = [(TRUSTED, 1, false), (TRUSTED, 1, true)].repeat(25);
+    // (case, each step's health, ticks, and arm request; whether the last tick arms)
+    let rows: [(&str, &[Step], bool); 6] = [
+        ("requested throughout", &[(TRUSTED, 50, true)], false),
+        ("requested every other tick", &every_other_tick, false),
+        (
+            "dropped 0.9 s",
+            &[(TRUSTED, 9, false), (TRUSTED, 1, true)],
+            false,
+        ),
+        (
+            "dropped 0.9 s twice, a request between",
+            &[
+                (TRUSTED, 9, false),
+                (TRUSTED, 1, true),
+                (TRUSTED, 9, false),
+                (TRUSTED, 1, true),
+            ],
+            false,
+        ),
+        (
+            "requested on an estimate arming refuses, then dropped a tick",
+            &[
+                (heading_lost, 5, true),
+                (TRUSTED, 1, false),
+                (TRUSTED, 1, true),
+            ],
+            false,
+        ),
+        (
+            "dropped 1.1 s",
+            &[(TRUSTED, QUIET_TICKS, false), (TRUSTED, 1, true)],
+            true,
+        ),
+    ];
+    for (case, steps, arms) in rows {
+        let (mut failsafe, script) = touched_down();
+        let mut command = Command::default();
+        for &(health, ticks, arm) in steps {
+            script.arm.set(arm);
+            command = run(&mut failsafe, health, &hovering(), ticks);
+        }
+        check!(command.arm == arms, "{case}");
+        check!(failsafe.holds_disarmed() == !arms, "{case}");
+    }
 }
 
 #[test]
@@ -692,7 +773,7 @@ fn the_descend_disarms_once_a_cut_leaves_the_vehicle_still_and_holds_disarmed() 
     check!(!run(&mut failsafe, TRUSTED, &hovering(), 5).arm);
     check!(failsafe.holds_disarmed());
     script.arm.set(false);
-    run(&mut failsafe, TRUSTED, &hovering(), 1);
+    run(&mut failsafe, TRUSTED, &hovering(), QUIET_TICKS);
     script.arm.set(true);
     let command = run(&mut failsafe, TRUSTED, &hovering(), 1);
     check!(command.arm && command.input == hover());
@@ -753,17 +834,26 @@ fn a_descend_the_inner_commander_asks_for_disarms_on_touchdown() {
 
 #[test]
 fn rejects_an_invalid_config() {
-    for lost_for_s in [-1.0, f32::NAN, f32::INFINITY] {
-        let config = EstimatorFailsafeConfig {
-            lost_for_s,
-            ..Default::default()
-        };
-        check!(config.validate().is_err(), "{lost_for_s}");
-        let (failsafe, script) = failsafe_over(hover());
-        drop(failsafe);
-        check!(
-            EstimatorFailsafe::new(Scripted(script), config).is_err(),
-            "{lost_for_s}"
-        );
+    let lost_for = |lost_for_s| EstimatorFailsafeConfig {
+        lost_for_s,
+        ..Default::default()
+    };
+    let rearm_quiet = |rearm_quiet_s| EstimatorFailsafeConfig {
+        rearm_quiet_s,
+        ..Default::default()
+    };
+    for value in [-1.0, f32::NAN, f32::INFINITY] {
+        for (field, config) in [
+            ("lost_for_s", lost_for(value)),
+            ("rearm_quiet_s", rearm_quiet(value)),
+        ] {
+            check!(config.validate().is_err(), "{field} {value}");
+            let (failsafe, script) = failsafe_over(hover());
+            drop(failsafe);
+            check!(
+                EstimatorFailsafe::new(Scripted(script), config).is_err(),
+                "{field} {value}"
+            );
+        }
     }
 }

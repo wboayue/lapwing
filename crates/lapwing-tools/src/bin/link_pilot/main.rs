@@ -1,6 +1,8 @@
 //! Flies a flight controller over the native link (`lapwing-link`, UDP) as a companion
-//! would, for `copter-companion-realflight`: heartbeats at 5 Hz, an arm request, and a short
-//! scripted flight as waypoint commands, relative to where the vehicle starts.
+//! would, for `copter-companion-realflight`: heartbeats at 5 Hz, an arm request until the
+//! vehicle first reports armed, and a short scripted flight as waypoint commands, relative to
+//! where the vehicle starts. Once the vehicle has armed it never asks again: a vehicle the
+//! flight controller's failsafe landed and disarmed stays on the ground.
 //!
 //! It waits for the first `Downlink::State` with a height and takes that position as home. On an
 //! estimate with no horizontal position (`--estimator complementary`) home's north and east
@@ -263,6 +265,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let mut buf = [0u8; MAX_FRAME_LEN];
     let mut home: Option<(Vec3, Instant)> = None;
     let mut last_report = None;
+    let mut has_armed = false;
     let mut flip_run = args.flip().map(FlipRun::new);
     let flip_param = flip_run
         .as_ref()
@@ -281,11 +284,12 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             }
             match msg {
                 Downlink::State(state) => latest = Some(state.position_m),
-                Downlink::Heartbeat { armed, link_ok, .. }
-                    if last_report != Some((armed, link_ok)) =>
-                {
-                    println!("vehicle: armed={armed} link_ok={link_ok}");
-                    last_report = Some((armed, link_ok));
+                Downlink::Heartbeat { armed, link_ok, .. } => {
+                    has_armed |= armed;
+                    if last_report != Some((armed, link_ok)) {
+                        println!("vehicle: armed={armed} link_ok={link_ok}");
+                        last_report = Some((armed, link_ok));
+                    }
                 }
                 Downlink::Autotune(report) => {
                     println!(
@@ -332,7 +336,8 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         }
 
         // Heartbeat always; arm and the current waypoint once home is known. Repeating them
-        // each round covers a flight controller started after the pilot.
+        // each round covers a flight controller started after the pilot, and an arm refused
+        // while the estimate aligns; the arm only until the vehicle has armed.
         link.send_message(&Uplink::Control(Control::Heartbeat), &mut buf)?;
         let mut next_pass = pass + SEND_INTERVAL;
         if let Some((home_m, start)) = home {
@@ -353,7 +358,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             };
             last_step = Some(step);
             // `arm` is ignored on a command: arming is `Control::Arm`'s. A landing stops arming,
-            // so the touchdown's disarm holds. A flip's cut stops both, leaving the heartbeat,
+            // so the touchdown's disarm holds; so does having armed once. A flip's cut stops both, leaving the heartbeat,
             // so the rate-stream failsafe takes over.
             let input = match (step, &flip_run) {
                 (Step::Cut { .. } | Step::Quiet, _) => None,
@@ -364,7 +369,7 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
                 _ => Some(ControlInput::Waypoint(waypoint)),
             };
             if let Some(input) = input {
-                if !matches!(input, ControlInput::Land(_)) {
+                if !has_armed && !matches!(input, ControlInput::Land(_)) {
                     link.send_message(&Uplink::Control(Control::Arm(true)), &mut buf)?;
                 }
                 let command = Command::new(false, input);
