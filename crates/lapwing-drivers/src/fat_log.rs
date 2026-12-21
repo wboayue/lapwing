@@ -11,7 +11,10 @@
 //! - **Probe** (disarmed): mounts the card (its boot sector checked first, so a corrupt one is
 //!   an error, never a panic or a write past the volume), then reads the FAT for the first run
 //!   of free, contiguous clusters [`FatLogConfig::extent_bytes`] long, or else the longest; a run
-//!   shorter than [`FatLogConfig::min_extent_bytes`] means [`MediaError::Full`].
+//!   shorter than [`FatLogConfig::min_extent_bytes`] means [`MediaError::Full`]. It keeps the
+//!   run: the next probe, on the same layout, reads only that run's FAT entries to check it is
+//!   still free, and scans again only without one (none yet, or a create spent it) or when
+//!   something took part of it. A held run stays even if space freed elsewhere since.
 //! - **Create** (on arming): checks the card is the one probed (its volume's layout
 //!   unchanged), and the library makes the file's directory entry. This module then takes the
 //!   probe's run, after reading only that run's FAT entries to check they are still free, so a
@@ -220,6 +223,10 @@ impl<'a, C: Card, T: TimeSource> FatLog<'a, C, T> {
 impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
     fn probe(&mut self) -> Result<Option<u32>, MediaError> {
         // TODO(#921): trim a log a power cut left holding its whole run.
+        // The run the last probe kept, unspent by a create.
+        let held = self
+            .mounted
+            .and_then(|mounted| mounted.run.map(|run| (mounted.volume, run)));
         // A rebuilt volume manager drops whatever was open.
         self.mounted = None;
         self.file = None;
@@ -235,8 +242,18 @@ impl<C: Card, T: TimeSource> LogMedia for FatLog<'_, C, T> {
             .map_err(media_error::<C>)?;
         let config = self.config;
         let stage = &mut *self.stage;
-        // A card with no run long enough reads full before a log starts.
-        let run = volumes.device(|card| find_extent(card, &volume, stage, config))?;
+        // The held run, on the same layout and still free, is kept after reading only its own
+        // FAT blocks, so a probe scans the FAT once per disarm, not every period: an arming
+        // waits out at most the run's check. Without one, the scan: a card with no run long
+        // enough reads full before a log starts.
+        let run = volumes.device(|card| match held {
+            Some((held_volume, run))
+                if held_volume == volume && run_is_free(card, &volume, stage, run)? =>
+            {
+                Ok(run)
+            }
+            _ => find_extent(card, &volume, stage, config),
+        })?;
         self.mounted = Some(Mounted {
             logs,
             volume,

@@ -62,14 +62,18 @@ so the scan grows with the space used ahead of the first free run:
 | 100 GB used ahead of the run, 32 KB clusters | 12.2 MB ahead | about 1.5 s |
 
 A scan at arming would hold the writer that long while the ring fills: 1.5 s is past the 1.4 s the
-ring holds at 92 KB/s. So the disarmed probe, every 2 s, does the scan and keeps the run; the create
-on arming reads only that run's FAT entries (128 blocks, 64 KB, for a 512 MiB run at 32 KB clusters:
-8 ms at that rate) to check them still free, then chains it. Its 102 ms above doesn't grow with the
-card's fill. The scan runs at create only when the run was taken since the probe (the new directory
-entry grew `/LOGS` into it) or no probe has run since the last create. A disarmed board probes as
-soon as a log closes if 2 s have passed since the last probe, so that takes an arming, disarm, and
-arming again all within 2 s; the create then costs the scan above on top. A log a power cut ends
-keeps its whole run until a disk check frees it; trimming it at the next probe is planned
+ring holds at 92 KB/s. A probe repeating the scan every 2 s would do the same to an arming that
+lands inside it, which on that card is most of the time. So the scan runs once and its run is kept:
+the create on arming, and each later probe, read only that run's FAT entries (128 blocks, 64 KB, for
+a 512 MiB run at 32 KB clusters: 8 ms at that rate) to check them still free. The create's 102 ms
+above doesn't grow with the card's fill. A create spends the run, so the scan runs again at the
+first probe after a disarm (a disarmed board probes as soon as a log closes if 2 s have passed since
+the last probe), at first mount, and when something took part of the run (the new directory entry
+growing `/LOGS` into it). What remains: an arming soon after a disarm, during that one rescan, waits
+up to the scan, 0.48 s on a 32 GB card to about 1.5 s with 100 GB used ahead, and at 1.5 s the ring
+can overflow. A create with no probe since the last one (an arming, disarm, and arming again within
+2 s) costs the same scan on top. A log a power cut ends keeps its whole run until a disk check frees
+it; trimming it at the next probe is planned
 ([#921](https://github.com/wboayue/lapwing/issues/921)).
 
 ## What follows

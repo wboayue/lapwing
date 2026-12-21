@@ -1267,3 +1267,144 @@ fn a_create_with_no_probe_since_the_last_scans_the_fat() {
         .min(fat_blocks(format));
     check!(fat_blocks_read(&card, format) == scanned + 2 * run_fat_blocks(first));
 }
+
+/// A probe that holds an unspent run, on the same layout, checks only that run: the FAT is
+/// scanned once per disarm, however full the card is, and the card still reads as not full.
+#[test]
+fn probes_holding_a_run_read_only_its_fat_blocks() {
+    // (case, clusters used ahead of the run)
+    let rows = [
+        ("an empty card", 0),
+        ("a card 90% full ahead of the run", 63_000),
+    ];
+    for (name, used) in rows {
+        let format = Format {
+            used,
+            used_from: FIRST_RUN,
+            ..FORMAT
+        };
+        let card = card(format);
+        let mut stage = stage();
+        let mut media = media(&card, &mut stage);
+        media.probe().expect("probes");
+        for probe in 1..=3 {
+            card.reads.borrow_mut().clear();
+            check!(media.probe() == Ok(None), "{name}: probe {probe}");
+            check!(
+                fat_blocks_read(&card, format) == run_fat_blocks(FIRST_RUN + used),
+                "{name}: probe {probe}"
+            );
+        }
+        let data = stream(2 * 4096 + 3);
+        write_log(&mut media, 1, &data).expect("logs");
+        check!(
+            read_back(&card, "L0000001.LOG") == Some(Bytes::of(&data)),
+            "{name}"
+        );
+    }
+}
+
+/// The FAT blocks a scan reads to find a run of [`RUN_CLUSTERS`] from `first`: whole stages up
+/// to the one holding its last entry.
+fn scanned_blocks(format: Format, first: u32) -> u32 {
+    (first + RUN_CLUSTERS)
+        .div_ceil(ENTRIES_PER_BLOCK)
+        .next_multiple_of(STAGE_BLOCKS as u32)
+        .min(fat_blocks(format))
+}
+
+/// A probe scans the FAT again when its held run is gone: part of it taken since the last
+/// probe, spent by a create, or the card's layout changed.
+#[test]
+fn a_probe_without_a_free_held_run_scans_the_fat() {
+    let format = FORMAT;
+    let taken = FIRST_RUN + 100;
+
+    // Part of the held run taken: the check reads its blocks up to the taken entry's stage
+    // (all 17 here), then the scan finds the run past it.
+    let card = card(format);
+    let mut stage = stage();
+    let mut media = media(&card, &mut stage);
+    media.probe().expect("probes");
+    for copy in 0..2 {
+        let fat = RESERVED + copy * fat_blocks(format);
+        put(
+            &card.blocks,
+            fat + taken / ENTRIES_PER_BLOCK,
+            (taken % ENTRIES_PER_BLOCK) as usize * 4,
+            &END_OF_CHAIN.to_le_bytes(),
+        );
+    }
+    card.reads.borrow_mut().clear();
+    check!(media.probe() == Ok(None));
+    check!(
+        fat_blocks_read(&card, format)
+            == run_fat_blocks(FIRST_RUN) + scanned_blocks(format, taken + 1),
+        "a run taken"
+    );
+    let data = stream(4096);
+    write_log(&mut media, 1, &data).expect("logs");
+    check!(
+        fat_entry(&card, format, 0, taken) == END_OF_CHAIN,
+        "the taken cluster kept"
+    );
+    check!(
+        fat_entry(&card, format, 0, taken + 1) == taken + 2,
+        "the log past it"
+    );
+
+    // Spent by a create: the next probe scans.
+    card.reads.borrow_mut().clear();
+    check!(media.probe() == Ok(Some(1)));
+    let after_log = taken + 1 + 9;
+    check!(
+        fat_blocks_read(&card, format) == scanned_blocks(format, after_log),
+        "a run spent"
+    );
+
+    // Another layout in the card's place, the held run free on it too: scanned.
+    let card = self::card(format);
+    let mut stage = self::stage();
+    let mut media = self::media(&card, &mut stage);
+    media.probe().expect("probes");
+    let other = Format {
+        clusters: CLUSTERS - 1000,
+        ..FORMAT
+    };
+    let blocks = self::card(other).blocks.borrow().clone();
+    *card.blocks.borrow_mut() = blocks;
+    card.reads.borrow_mut().clear();
+    check!(media.probe() == Ok(None));
+    check!(
+        // One more: the library's, making `/LOGS` on the new card.
+        fat_blocks_read(&card, other) == scanned_blocks(other, FIRST_RUN) + 1,
+        "another layout"
+    );
+}
+
+/// A probe whose held run is taken, with no other run long enough, reads full.
+#[test]
+fn a_probe_whose_held_run_is_taken_on_a_full_card_reads_full() {
+    // One free run, 200 clusters from FIRST_RUN; the minimum is 128 (64 KiB).
+    let format = Format {
+        used: CLUSTERS - 200 - 2,
+        used_from: FIRST_RUN + 200,
+        ..FORMAT
+    };
+    let card = card(format);
+    let mut stage = stage();
+    let mut media = media(&card, &mut stage);
+    check!(media.probe() == Ok(None));
+    // Its middle taken: two runs of 100 and 99 clusters, both short of the minimum.
+    let taken = FIRST_RUN + 100;
+    for copy in 0..2 {
+        let fat = RESERVED + copy * fat_blocks(format);
+        put(
+            &card.blocks,
+            fat + taken / ENTRIES_PER_BLOCK,
+            (taken % ENTRIES_PER_BLOCK) as usize * 4,
+            &END_OF_CHAIN.to_le_bytes(),
+        );
+    }
+    check!(media.probe() == Err(MediaError::Full));
+}

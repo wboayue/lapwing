@@ -158,8 +158,10 @@ format `just pilot --log` writes, so the same tools read it.
    512 MiB of free space in one piece when it opens (97 minutes at 92 KB/s), found by the
    disarmed probe beforehand, so opening takes about 0.1 s however full the card is; a card
    with no free run that long gives it the longest it has, and one with none of 16 MiB reads
-   `full`. A log
-   that fills its run stops there (`full`) until the next arming.
+   `full`. A log that fills its run stops there (`full`) until the next arming. The probe
+   scans the card's FAT for that run once after each disarm (0.5 s on a 32 GB card, about
+   1.5 s with 100 GB used); an arming during that scan waits for it, and on a card that full
+   can drop frames.
    **Disarm:** the writer drains what is queued, pads the file to a 512-byte block with zeros
    (read as empty frames), and closes it, giving back the part of the run it didn't use.
    **Power cut:** the file reads whole up to its last sync, at most a second before the cut,
@@ -179,14 +181,14 @@ format `just pilot --log` writes, so the same tools read it.
 
 `just fc-diag log` (`just fc-diag --json log` for the data) reports the state, the file, its bytes,
 and since boot the frames dropped, the card writes that failed, the ring's high-water mark against
-its 128 KB, and the longest write. It exits 0 when every log since boot is whole (`ready` or
-`logging`, nothing dropped, no write failed), 1 otherwise: no card, a full card (no room, or every
-file number taken), a card error (which closes the log until the next disarmed look), or a frame
-dropped. The writer runs below every other task, so none of this touches the loop: a card that
-stalls longer than the ring holds (about 1.4 s at 92 KB/s) drops frames, counted, and the
-records show the gap ([finding](../../docs/findings/ark-fpv-sd-card.md)). Nothing is looked for
-while armed: a card inserted then waits for the next disarm. The wiring, clocks, and card formats:
-the [spec sheet](../../docs/hardware/ark-fpv.md#microsd-card).
+its 128 KB, the longest write, and the longest create (a log's start). It exits 0 when every log
+since boot is whole (`ready` or `logging`, nothing dropped, no write failed), 1 otherwise: no card,
+a full card (no room, or every file number taken), a card error (which closes the log until the next
+disarmed look), or a frame dropped. The writer runs below every other task, so none of this touches
+the loop: a card that stalls longer than the ring holds (about 1.4 s at 92 KB/s) drops frames,
+counted, and the records show the gap ([finding](../../docs/findings/ark-fpv-sd-card.md)). Nothing
+is looked for while armed: a card inserted then waits for the next disarm. The wiring, clocks, and
+card formats: the [spec sheet](../../docs/hardware/ark-fpv.md#microsd-card).
 
 ## Hardware in the loop
 
