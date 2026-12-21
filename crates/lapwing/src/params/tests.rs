@@ -252,9 +252,10 @@ fn failsafe_table_covers_every_config_field() {
             stopped_mps: _,
             hold_s: _,
         },
+        rearm_quiet_s: _,
     } = FailsafeConfig::default();
     // one param per scalar in the destructuring above
-    check!(names::<FailsafeConfig>().len() == 6);
+    check!(names::<FailsafeConfig>().len() == 7);
 }
 
 #[test]

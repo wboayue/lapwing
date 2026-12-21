@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** a `LinkCommander` under a `FailsafeCommander` no longer re-arms a
+  vehicle whose land touched down while its `Arm(true)` repeats: the request must stop for
+  core's `FailsafeConfig::rearm_quiet_s` (1 s, `FS_REARM_QUIET`) and come again (#933). No
+  message changes.
 - **Breaking:** `PROTOCOL_VERSION` 23: `Uplink::Sensors` and `Downlink::Actuators` are new
   variants (#243), and `Record` carries the estimator's health (`estimator_health`, from
   `TelemetryRecord::estimator_health`), so a flight log or a HIL host reads when the estimate

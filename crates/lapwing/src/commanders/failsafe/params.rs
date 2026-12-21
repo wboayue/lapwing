@@ -11,6 +11,7 @@ impl ParamTable for FailsafeConfig {
         param!("FS_STICK_DELTA", takeover_stick_delta),
         param!("FS_TD_SPD", touchdown.stopped_mps),
         param!("FS_TD_HOLD", touchdown.hold_s),
+        param!("FS_REARM_QUIET", rearm_quiet_s),
     ];
 }
 
@@ -63,6 +64,13 @@ mod metadata {
                 )
                 .with_units("s")
                 .above(0.0),
+            TOUCHDOWN
+                .param(
+                    "FS_REARM_QUIET",
+                    "Time without an arm request after touchdown before one arms again",
+                )
+                .with_units("s")
+                .at_least(0.0),
         ];
     }
 }

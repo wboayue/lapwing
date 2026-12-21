@@ -7,7 +7,7 @@
 //! enough.
 
 use crate::Configurable;
-use crate::commanders::{TouchdownConfig, TouchdownDetector};
+use crate::commanders::{ArmHold, DEFAULT_REARM_QUIET_S, TouchdownConfig, TouchdownDetector};
 use crate::controllers::{InvalidConfig, check_limit, check_positive};
 use crate::math::all_finite;
 use crate::params::Params;
@@ -89,11 +89,19 @@ pub struct FailsafeConfig {
     pub takeover_stick_delta: f32,
     /// When a land the primary flies has touched down, and the vehicle disarms.
     pub touchdown: TouchdownConfig,
+    /// How long, in s, the primary's arm request must stay dropped after a land touches down
+    /// before a new one arms the vehicle. Higher: a companion repeating its arm request at
+    /// longer intervals still can't re-arm the landed vehicle, and an operator waits longer to
+    /// arm again; 0 arms on a request after any tick without one. Taken at the touchdown: a
+    /// change applies from the next one. Must be non-negative and finite. Defaults to
+    /// [`DEFAULT_REARM_QUIET_S`].
+    pub rearm_quiet_s: f32,
 }
 
 impl Default for FailsafeConfig {
     /// Fall back after 1 s without a message, 0.2 s for a rate stream; return after 1 s of
-    /// messages, sticks once one axis has moved 0.1; touchdown per [`TouchdownConfig::default`].
+    /// messages, sticks once one axis has moved 0.1; touchdown per [`TouchdownConfig::default`];
+    /// re-arm after a touchdown once the arm request has stayed dropped for 1 s.
     fn default() -> Self {
         Self {
             timeout_s: DEFAULT_FAILSAFE_TIMEOUT_S,
@@ -101,6 +109,7 @@ impl Default for FailsafeConfig {
             recover_after_s: 1.0,
             takeover_stick_delta: 0.1,
             touchdown: TouchdownConfig::default(),
+            rearm_quiet_s: DEFAULT_REARM_QUIET_S,
         }
     }
 }
@@ -117,6 +126,7 @@ impl FailsafeConfig {
         check_positive("rate_stream_timeout_s", self.rate_stream_timeout_s)?;
         check_limit("recover_after_s", self.recover_after_s)?;
         check_positive("takeover_stick_delta", self.takeover_stick_delta)?;
+        check_limit("rearm_quiet_s", self.rearm_quiet_s)?;
         self.touchdown
             .validate()
             .map_err(|e| e.in_section("touchdown"))
@@ -148,11 +158,16 @@ impl FailsafeConfig {
 ///   is always honored, even while it waits to take over.
 /// - **Landing:** while an armed land ([`ControlInput::Land`]) flies, from either commander, a
 ///   [`TouchdownDetector`] watches it. On touchdown the vehicle disarms and the primary's arm is
-///   [synced](LinkedCommander::sync_arm) to it, so it stays disarmed until the primary arms
-///   again. A land that carries on across a handover (a [`HoldCommander`] finishes the
-///   primary's land when the link drops) keeps its detector; anything else (a hold, a
-///   disarm, another input) starts it over, so a hold that follows a descent can't read as
-///   touchdown.
+///   [synced](LinkedCommander::sync_arm) to it. It stays disarmed until the primary's arm
+///   request has stayed dropped for [`rearm_quiet_s`](FailsafeConfig::rearm_quiet_s) and comes
+///   back: a request before then is refused and synced away, and starts the quiet over, so a
+///   companion repeating its arm request never re-arms the landed vehicle, as ArduPilot's land
+///   mode refuses arming (`ModeLand::allows_arming`). A disarm request counts as quiet. Only the
+///   primary's requests count, whichever commander flies: a link that comes back after the
+///   quiet still asking to arm makes a new request, and arms. A land that carries on across a
+///   handover (a [`HoldCommander`] finishes the primary's land when the link drops) keeps its
+///   detector; anything else (a hold, a disarm, another input) starts it over, so a hold that
+///   follows a descent can't read as touchdown.
 ///
 /// The primary runs every tick, flying or not, so it keeps draining its link and timing its
 /// freshness. [`failsafe`](Commander::failsafe) reports which commander flew.
@@ -213,6 +228,8 @@ pub struct FailsafeCommander<P, F> {
     takeover_reference: Option<ControlInput>,
     /// Watches a land the primary flies.
     touchdown: TouchdownDetector,
+    /// Holds the vehicle disarmed after a touchdown, for the re-arm quiet.
+    hold: ArmHold,
 }
 
 impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
@@ -233,6 +250,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
             last: Command::default(),
             takeover_reference: None,
             touchdown,
+            hold: ArmHold::default(),
         })
     }
 
@@ -270,8 +288,22 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
         sticks_moved(&reference, input, self.config.takeover_stick_delta)
     }
 
-    /// `command`, disarmed (with the primary synced) once the armed land it flies touches down.
-    /// Anything but an armed land starts the detector over.
+    /// `primary`, with its arm request refused (and synced away) while the vehicle is held
+    /// disarmed after a touchdown.
+    fn refuse_held_arm(&mut self, dt: f32, primary: Command) -> Command {
+        if !self.hold.update(dt, primary.arm) {
+            return primary;
+        }
+        self.primary.sync_arm(false);
+        Command {
+            arm: false,
+            ..primary
+        }
+    }
+
+    /// `command`, disarmed (with the primary synced, and held disarmed for the re-arm quiet)
+    /// once the armed land it flies touches down. Anything but an armed land starts the
+    /// detector over.
     fn disarm_on_touchdown(&mut self, dt: f32, state: &VehicleState, command: Command) -> Command {
         if !command.arm || command.input.mode() != ControlMode::Land {
             self.touchdown.reset();
@@ -281,6 +313,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
             return command;
         }
         self.primary.sync_arm(false);
+        self.hold.start(self.config.rearm_quiet_s);
         Command {
             arm: false,
             ..command
@@ -335,6 +368,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
 impl<P: LinkedCommander, F: Fallback> Commander for FailsafeCommander<P, F> {
     fn next_command(&mut self, dt: f32, current_state: &VehicleState) -> Command {
         let primary = self.primary.next_command(dt, current_state);
+        let primary = self.refuse_held_arm(dt, primary);
         let timeout_s = self.timeout_s(&primary.input);
         let fresh = self
             .primary

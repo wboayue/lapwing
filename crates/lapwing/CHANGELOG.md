@@ -9,9 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `EstimatorFailsafeConfig::rearm_quiet_s` (`DEFAULT_REARM_QUIET_S`, 1 s): how long the arm
-  request must stay dropped after the estimator failsafe's land or descend touches down before
-  a new one arms the vehicle (#925).
+- `EstimatorFailsafeConfig::rearm_quiet_s` and `FailsafeConfig::rearm_quiet_s` (param
+  `FS_REARM_QUIET`), both defaulting to `commanders::DEFAULT_REARM_QUIET_S` (1 s): how long the
+  arm request must stay dropped after the estimator failsafe's land or descend (#925), or the
+  link failsafe's land (#933), touches down before a new one arms the vehicle.
 - `FusionNavConfig::gnss_rejection_timeout_s` (`DEFAULT_GNSS_REJECTION_TIMEOUT_S`, 2 s) and
   `gnss_retrust_s` (`DEFAULT_GNSS_RETRUST_S`, 10 s, ArduPilot's
   `NavEKF3_core::calcGpsGoodForFlight`): how long GNSS the innovation gate rejects keeps the
@@ -67,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`ModeLand::allows_arming`).
 - **Breaking:** `EstimatorFailsafeConfig` has a new field, `rearm_quiet_s`: struct literals add
   it or `..Default::default()` (#925).
+- **Breaking (behavior):** after the link failsafe's land touches down (the primary's own land,
+  or the fallback finishing it), the vehicle re-arms only on an arm request from the primary
+  after `FailsafeConfig::rearm_quiet_s` (1 s) without one; a request before then is refused
+  and dropped. A companion repeating `Arm(true)` every 0.2 s re-armed the landed vehicle
+  50–130 ms after the disarm, and it stayed armed on the ground (#933). ArduPilot's land mode
+  refuses arming until a mode change (`ModeLand::allows_arming`).
+- **Breaking:** `FailsafeConfig` has a new field, `rearm_quiet_s`: struct literals add it or
+  `..Default::default()` (#933).
 - **Breaking (behavior):** `FusionNav` reads `horizontal` false (position and velocity NaN)
   once its innovation gate has rejected the GNSS position or velocity for 2 s, until 10 s pass
   without a rejection, and doesn't fuse a GNSS solution that exactly repeats the last one (a

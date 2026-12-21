@@ -91,7 +91,9 @@ supplies pacing.
   mode refuses arming (`ModeLand::allows_arming`), and a new arm there needs a mode change.
   Rejected: a change of input kind as that mode change (a mission flies waypoints from its
   start, so restarting one couldn't arm), and only an arm edge on the link (a disarm, then an
-  arm: QGC offers no disarm to a disarmed vehicle). A
+  arm: QGC offers no disarm to a disarmed vehicle). The link failsafe holds the same quiet
+  after its land ([link failsafe](link.md#link-failsafe)); nested, each holds its own, so the
+  longer quiet wins. A
   waypoint or land to a position that has gone 1 s without a trusted one lands without one, as
   ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
   `FS_EKF_ACTION` 1). The land runs to touchdown unless the pilot takes over in an input that

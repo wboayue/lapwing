@@ -91,7 +91,7 @@ impl Fallback for Recorder {
     }
 }
 
-/// A 0.5 s timeout (0.2 s for a rate stream) and 0.3 s recovery.
+/// A 0.5 s timeout (0.2 s for a rate stream), 0.3 s recovery, and a 0.3 s re-arm quiet.
 const CONFIG: FailsafeConfig = FailsafeConfig {
     timeout_s: 0.5,
     rate_stream_timeout_s: 0.2,
@@ -101,6 +101,7 @@ const CONFIG: FailsafeConfig = FailsafeConfig {
         stopped_mps: DEFAULT_STOPPED_MPS,
         hold_s: DEFAULT_TOUCHDOWN_HOLD_S,
     },
+    rearm_quiet_s: 0.3,
 };
 
 /// A failsafe over the scripted link and recorder, per [`CONFIG`].
@@ -396,6 +397,16 @@ fn rejects_invalid_config() {
             false,
         ),
     ];
+    let rearm_quiet = |rearm_quiet_s| FailsafeConfig {
+        rearm_quiet_s,
+        ..FailsafeConfig::default()
+    };
+    let cases = cases.into_iter().chain([
+        (rearm_quiet(0.0), true),
+        (rearm_quiet(-1.0), false),
+        (rearm_quiet(f32::NAN), false),
+        (rearm_quiet(f32::INFINITY), false),
+    ]);
     for (config, valid) in cases {
         check!(config.validate().is_ok() == valid, "{config:?}");
     }
@@ -1069,6 +1080,171 @@ fn the_hold_finishes_a_land_the_link_dropped() {
     }
 }
 
+/// Ticks of [`DT`] the 1 s re-arm quiet takes, clear of rounding.
+const QUIET_TICKS: usize = 11;
+
+/// A failsafe per `config`, over the scripted link and a [`HoldCommander`], whose land has just
+/// touched down and disarmed: flown by the primary, or by the hold after the link went stale
+/// once the descent stopped, and stays stale. The link asked to arm throughout.
+fn touched_down(
+    config: FailsafeConfig,
+    by_fallback: bool,
+) -> (FailsafeCommander<Link, HoldCommander>, Rc<LinkScript>) {
+    let link = Rc::new(LinkScript::default());
+    let mut commander =
+        FailsafeCommander::new(Link(link.clone()), HoldCommander::default(), config)
+            .expect("valid config");
+    let mut tick = |since_s, vertical_speed_mps| {
+        link.since_s.set(Some(since_s));
+        commander.next_command(DT, &sinking(vertical_speed_mps))
+    };
+    link.input.set(Some(hover_at(5.0)));
+    for _ in 0..4 {
+        tick(0.0, 0.0);
+    }
+    link.arm.set(true);
+    link.input.set(Some(land()));
+    for _ in 0..5 {
+        assert!(tick(0.0, -0.7).arm, "descending");
+    }
+    // Stale past the 0.5 s timeout: the hold finishes the land.
+    let since_s = if by_fallback { 0.6 } else { 0.0 };
+    let landed = (0..30).any(|_| {
+        link.arm.set(true);
+        !tick(since_s, 0.0).arm
+    });
+    let flew = if by_fallback {
+        FailsafeState::Fallback
+    } else {
+        FailsafeState::Primary
+    };
+    assert!(landed && commander.failsafe() == Some(flew));
+    assert!(link.synced.get() == Some(false) && !link.arm.get());
+    (commander, link)
+}
+
+/// Ticks with the link's arm message each tick, if any: `Some(true)` is a request.
+type ArmSteps = (usize, Option<bool>);
+
+/// A companion that keeps repeating its arm request (#933) never re-arms the landed vehicle:
+/// only a request after `rearm_quiet_s` without one does, as ArduPilot needs a mode change out of
+/// land (`ModeLand::allows_arming`). Whichever commander finished the land, and with a link back
+/// inside the quiet still asking: handed over disarmed, refused.
+#[test]
+fn re_arms_after_a_touchdown_only_on_a_request_after_the_quiet() {
+    let every_other_tick = [(1, None), (1, Some(true))].repeat(25);
+    // (case, steps of ticks and the arm message each; whether the last tick arms)
+    let rows: [(&str, &[ArmSteps], bool); 6] = [
+        ("requested throughout", &[(50, Some(true))], false),
+        ("requested every other tick", &every_other_tick, false),
+        ("dropped 0.9 s", &[(9, None), (1, Some(true))], false),
+        (
+            "dropped 0.9 s twice, a request between",
+            &[(9, None), (1, Some(true)), (9, None), (1, Some(true))],
+            false,
+        ),
+        (
+            "a disarm, then a request 0.5 s on",
+            &[(5, Some(false)), (1, Some(true))],
+            false,
+        ),
+        (
+            "dropped 1.1 s",
+            &[(QUIET_TICKS, None), (1, Some(true))],
+            true,
+        ),
+    ];
+    let config = FailsafeConfig {
+        rearm_quiet_s: 1.0,
+        ..CONFIG
+    };
+    for by_fallback in [false, true] {
+        for (case, steps, arms) in rows {
+            let row = format!("{case}, landed by the fallback: {by_fallback}");
+            let (mut commander, link) = touched_down(config, by_fallback);
+            let mut armed = false;
+            for &(ticks, arm) in steps {
+                for _ in 0..ticks {
+                    link.synced.set(None);
+                    // The link is back, fresh.
+                    armed = refuse_or_arm(&mut commander, &link, arm, &row);
+                }
+            }
+            check!(armed == arms, "{row}");
+            check!(
+                commander.failsafe() == Some(FailsafeState::Primary),
+                "{row}"
+            );
+        }
+    }
+}
+
+/// Ticks `commander` with the link fresh and `arm` as its arm message, if any, checking a
+/// refused request is synced away. Returns whether the vehicle is armed.
+fn refuse_or_arm(
+    commander: &mut FailsafeCommander<Link, HoldCommander>,
+    link: &LinkScript,
+    arm: Option<bool>,
+    row: &str,
+) -> bool {
+    link.since_s.set(Some(0.0));
+    if let Some(arm) = arm {
+        link.arm.set(arm);
+    }
+    let armed = commander.next_command(DT, &sinking(0.0)).arm;
+    if arm == Some(true) && !armed {
+        check!(link.synced.get() == Some(false), "{row}: synced");
+        check!(!link.arm.get(), "{row}: the latch cleared");
+    }
+    armed
+}
+
+/// The re-arm quiet is taken at the touchdown and counts no time on a tick whose `dt` isn't
+/// finite; with none, a request after a tick without one arms.
+#[test]
+fn the_rearm_quiet_set_at_touchdown_holds_through_a_change_or_a_nan_tick() {
+    let one_s = FailsafeConfig {
+        rearm_quiet_s: 1.0,
+        ..CONFIG
+    };
+    // No quiet: a request after a tick without one arms.
+    let (mut commander, link) = touched_down(
+        FailsafeConfig {
+            rearm_quiet_s: 0.0,
+            ..CONFIG
+        },
+        false,
+    );
+    refuse_or_arm(&mut commander, &link, None, "no quiet");
+    check!(refuse_or_arm(&mut commander, &link, Some(true), "no quiet"));
+
+    // A quiet of 0 written mid-hold applies from the next touchdown.
+    let (mut commander, link) = touched_down(one_s, false);
+    for _ in 0..5 {
+        refuse_or_arm(&mut commander, &link, None, "set mid-hold");
+    }
+    assert!(commander.set_config(CONFIG).is_ok());
+    let row = "set mid-hold";
+    check!(!refuse_or_arm(&mut commander, &link, Some(true), row));
+
+    // A NaN tick counts no time, and doesn't stop the quiet ending.
+    for (after_nan, arms) in [(4, false), (6, true)] {
+        let row = format!("a NaN tick, then {after_nan}");
+        let (mut commander, link) = touched_down(one_s, false);
+        for _ in 0..5 {
+            refuse_or_arm(&mut commander, &link, None, &row);
+        }
+        commander.next_command(f32::NAN, &sinking(0.0));
+        for _ in 0..after_nan {
+            refuse_or_arm(&mut commander, &link, None, &row);
+        }
+        check!(
+            refuse_or_arm(&mut commander, &link, Some(true), &row) == arms,
+            "{row}"
+        );
+    }
+}
+
 fn absolute_rate() -> ControlInput {
     ControlInput::AbsoluteRate(crate::AbsoluteRateCommand {
         roll_radps: 12.0,
@@ -1190,6 +1366,7 @@ fn serves_its_config_as_params() {
         ("FS_STICK_DELTA", 0.1),
         ("FS_TD_SPD", DEFAULT_STOPPED_MPS),
         ("FS_TD_HOLD", DEFAULT_TOUCHDOWN_HOLD_S),
+        ("FS_REARM_QUIET", 0.3),
     ];
     let params = commander.params().expect("has params");
     check!(params.param_count() == reads.len());
@@ -1201,6 +1378,9 @@ fn serves_its_config_as_params() {
     check!(params.set_param("FS_RATE_TIMEOUT", 0.3).is_ok());
     check!(params.set_param("FS_RATE_TIMEOUT", 0.0).is_err());
     check!(params.set_param("FS_TD_SPD", 0.5).is_err());
+    check!(params.set_param("FS_REARM_QUIET", 2.0).is_ok());
+    check!(params.set_param("FS_REARM_QUIET", -1.0).is_err());
+    check!(commander.config().rearm_quiet_s == 2.0);
     check!(commander.config().rate_stream_timeout_s == 0.3);
     check!(commander.config().touchdown.stopped_mps == DEFAULT_STOPPED_MPS);
 }
