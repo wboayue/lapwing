@@ -318,7 +318,7 @@ fn raw_readings_print_or_say_none() {
     };
     let (text, status) = answer(&DiagnosticsReply::RawSensors(full), false);
     check!(status == ANSWERED);
-    check!(text.contains("mag (µT, sensor X Y Z, uncalibrated): 21.50, -3.25, 44.00"));
+    check!(text.contains("mag (µT, board forward right down, uncalibrated): 21.50, -3.25, 44.00"));
     check!(text.contains("accel (m/s², board forward right down, no offset): 0.10, 0.00, -9.81"));
     check!(text.contains("baro (m above boot, up): -0.46"));
     check!(text.contains(
@@ -355,14 +355,15 @@ fn fitted() -> MagFit {
 }
 
 #[test]
-fn mag_cal_prints_a_calibration_to_paste() {
+fn mag_cal_prints_the_params_to_apply() {
     let (text, status) = mag_cal_text(&Ok(fitted()), 400, false);
     check!(status == ANSWERED);
     check!(text.contains("400 readings"));
     check!(text.contains("field 48.0 µT"));
-    check!(text.contains("hard_iron_ut: Vec3::new(12.000, -4.000, 31.000),"));
-    check!(text.contains("        1.00000, 0.00000, 0.00000,"));
-    check!(text.ends_with("    ),\n}"));
+    check!(text.contains("check: ok"));
+    check!(text.contains("| MAG_HARD_X | 12 |"));
+    check!(text.contains("| MAG_SOFT_XX | 1 |"));
+    check!(text.ends_with("set and save them with `fc_diag mag-cal --apply`"));
 }
 
 #[test]
@@ -374,6 +375,8 @@ fn mag_cal_as_json_carries_the_fit() {
     check!((fit["hard_iron_ut"][2].as_f64().unwrap_or_default() - 31.0).abs() < 1e-6);
     check!((fit["soft_iron"][1][1].as_f64().unwrap_or_default() - 1.0).abs() < 1e-6);
     check!(fit["samples"] == 400);
+    check!((fit["params"]["MAG_HARD_X"].as_f64().unwrap_or_default() - 12.0).abs() < 1e-5);
+    check!(fit["check"] == Value::Null);
 }
 
 #[test]
@@ -490,6 +493,7 @@ fn asks_the_bridge_on_each_route() {
             Request::MagCal {
                 duration_s: 60,
                 rate_hz: 20,
+                apply: false,
             },
             "GET /diagnostics/raw-sensors HTTP/1.1",
         ),
@@ -546,6 +550,7 @@ fn each_command_asks_its_link_request() {
             Request::MagCal {
                 duration_s: 60,
                 rate_hz: 20,
+                apply: false,
             },
             DiagnosticsRequest::RawSensors,
         ),

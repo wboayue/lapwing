@@ -10,13 +10,17 @@
 //!   Arm blockers and the estimate's health are shown, not judged: a vehicle still aligning
 //!   reports them while healthy.
 //! - `crash`: why the flight controller last reset, and where it panicked; none from a simulator.
-//! - `raw`: the sensors' newest readings before calibration (the magnetometer in its own axes,
+//! - `raw`: the sensors' newest readings before calibration (the magnetometer in the board's axes,
 //!   the accelerometer in the board's before its offset and the board's rotation, the
 //!   barometer's height above boot); none from a simulator.
 //! - `mag-cal`: reads the magnetometer for `--duration-s` (60) while someone turns the vehicle
 //!   through every orientation, then fits its hard- and soft-iron calibration
-//!   ([`lapwing_tools::mag_fit`]) and prints it as a `MagCalibration` to paste
-//!   into the firmware. Progress goes to stderr.
+//!   ([`lapwing_tools::mag_fit`]), checks it (`MagFit::check`: the field 20–70 µT, the residual
+//!   at most 3.2 µT, every value in the params' ranges), and prints it as the nine `MAG_` params.
+//!   With `--apply` it then sets them (`apply`): it reads their values, sets all nine (refused
+//!   while armed: `?require=disarmed` through the bridge, the heartbeat on `--serial`), compares
+//!   each echo with the value sent bit for bit, sets every one back on a rejection, and saves
+//!   them as `params-save` does. Progress goes to stderr.
 //! - `reboot`, `dfu`: restart the flight controller, into its bootloader for `dfu`. Refused while
 //!   armed; unsupported in SITL.
 //! - `params`: the param store: what the boot loaded (the sector, its sequence, and how many
@@ -33,7 +37,12 @@
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
 //! for none), `raw` as `{"raw"}`, `mag-cal` as `{"fit"}` (`hard_iron_ut`, `soft_iron` by rows,
-//! `field_ut`, `residual_ut`, `samples`, `coverage`) or `{"error", "samples"}` when it can't fit, `reboot` and `dfu` as `{"reboot", "accepted"}`, `params` as `{"store"}` (`null`
+//! `field_ut`, `residual_ut`, `samples`, `coverage`, `params` by name, `check`: `null` when it
+//! passes, else why not) or `{"error", "samples"}` when it can't fit, with `--apply` as `{"fit",
+//! "apply"}` (`apply`: `result` one of `saved`, `not_saved`, `fit_refused`, `refused`,
+//! `rolled_back`, `no_answer`; `error`, `null` once saved; `params` by name as `{"old", "new"}`;
+//! `rejected` and `restored` for a rollback; `save` as `params-save`'s), `reboot` and `dfu` as
+//! `{"reboot", "accepted"}`, `params` as `{"store"}` (`null`
 //! where params aren't kept), `params-save` and `params-erase` as `{"reply", "activity",
 //! "done"}` (`activity` the store's last state, `null` when refused), `log` as `{"log", "ok"}`
 //! (`log` the bridge's `FlightLogStatus`, `ok` the exit status's verdict), and a failed request as
@@ -41,10 +50,10 @@
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted, the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, or a card write failed |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, or a card write failed |
 //! | 2 | usage error |
-//! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse |
+//! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse; with `--apply`, a param with no echo (what is set is unknown) |
 //!
 //! ```text
 //! just bridge                      # in one terminal, with the flight controller on its link
@@ -52,6 +61,7 @@
 //! cargo run --bin fc_diag -- --json health
 //! cargo run --bin fc_diag -- --bridge 192.168.1.30:14580 reboot
 //! cargo run --bin fc_diag -- mag-cal --duration-s 90
+//! cargo run --bin fc_diag -- --json mag-cal --apply
 //! cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no bridge running
 //! cargo run --bin fc_diag -- --json params-save
 //! cargo run --bin fc_diag -- --json log
@@ -74,9 +84,10 @@ use lapwing_link::lapwing::nalgebra::Vector3;
 use lapwing_link::serial::SerialLink;
 use lapwing_link::{Downlink, LinkError, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_tools::mag_fit::{self, FitError, MagFit};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use thiserror::Error;
 
+mod apply;
 #[cfg(test)]
 mod tests;
 
@@ -123,6 +134,10 @@ enum Request {
         /// How often to read, in Hz.
         #[arg(long = "rate-hz", value_name = "HZ", default_value = "20")]
         rate_hz: u32,
+        /// Set the fit's `MAG_` params on the flight controller and save them, once the fit
+        /// passes its check; refused while armed, set back if any is rejected.
+        #[arg(long)]
+        apply: bool,
     },
     /// Restart the flight controller; exits 1 unless it accepts.
     Reboot,
@@ -229,7 +244,13 @@ fn main() {
         Request::MagCal {
             duration_s,
             rate_hz,
-        } => mag_cal(&args, Duration::from_secs(u64::from(duration_s)), rate_hz),
+            apply,
+        } => mag_cal(
+            &args,
+            Duration::from_secs(u64::from(duration_s)),
+            rate_hz,
+            apply,
+        ),
         Request::ParamsSave | Request::ParamsErase => store_action(&args),
         request => match ask(args.via(), request, args.timeout) {
             Ok(reply) => answer(&reply, args.json),
@@ -240,9 +261,9 @@ fn main() {
     process::exit(status);
 }
 
-/// Reads the magnetometer at `rate_hz` for `duration`, then fits its calibration. Stops at
-/// the first request that gets no answer.
-fn mag_cal(args: &Args, duration: Duration, rate_hz: u32) -> (String, i32) {
+/// Reads the magnetometer at `rate_hz` for `duration`, then fits its calibration, and with
+/// `apply` sets and saves it ([`apply::run`]). Stops at the first request that gets no answer.
+fn mag_cal(args: &Args, duration: Duration, rate_hz: u32, apply: bool) -> (String, i32) {
     let period = Duration::from_secs(1) / rate_hz.max(1);
     let start = Instant::now();
     let mut readings = Vec::new();
@@ -271,7 +292,10 @@ fn mag_cal(args: &Args, duration: Duration, rate_hz: u32) -> (String, i32) {
         }
         std::thread::sleep(period.saturating_sub(tick.elapsed()));
     }
-    mag_cal_text(&mag_fit::fit(&readings), readings.len(), args.json)
+    match mag_fit::fit(&readings) {
+        Ok(fit) if apply => apply::run(args, &fit),
+        fit => mag_cal_text(&fit, readings.len(), args.json),
+    }
 }
 
 /// How often [`store_action`] asks the store's state while a save or erase runs.
@@ -280,16 +304,24 @@ const STORE_POLL: Duration = Duration::from_millis(250);
 /// Asks for a save or an erase, then the store's state until it ends or `--store-wait-s`
 /// passes.
 fn store_action(args: &Args) -> (String, i32) {
-    let reply = match ask(args.via(), args.command, args.timeout) {
-        Ok(DiagnosticsReply::SaveParams(reply) | DiagnosticsReply::EraseParams(reply)) => reply,
-        Ok(_) => {
-            let error = AskError::BadResponse("a reply of another kind".to_owned());
-            return failure(&error, args.json);
-        }
-        Err(error) => return failure(&error, args.json),
+    match store_wait(args, args.command) {
+        Ok((reply, activity)) => store_text(args.command, reply, activity, args.json),
+        Err(error) => failure(&error, args.json),
+    }
+}
+
+/// Asks for `request`, a save or an erase, then the store's state until it ends or
+/// `--store-wait-s` passes: the reply, and the store's last state (`None` unless it started).
+fn store_wait(
+    args: &Args,
+    request: Request,
+) -> Result<(StoreReply, Option<StoreActivity>), AskError> {
+    let reply = match ask(args.via(), request, args.timeout)? {
+        DiagnosticsReply::SaveParams(reply) | DiagnosticsReply::EraseParams(reply) => reply,
+        _ => return Err(AskError::BadResponse("a reply of another kind".to_owned())),
     };
     if reply != StoreReply::Started {
-        return store_text(args.command, reply, None, args.json);
+        return Ok((reply, None));
     }
     let start = Instant::now();
     let mut activity = None;
@@ -304,10 +336,10 @@ fn store_action(args: &Args) -> (String, i32) {
             }
             // A missed answer: the next one may come.
             Ok(_) | Err(AskError::Http { .. } | AskError::Silent { .. }) => {}
-            Err(error) => return failure(&error, args.json),
+            Err(error) => return Err(error),
         }
     }
-    store_text(args.command, reply, activity, args.json)
+    Ok((reply, activity))
 }
 
 /// Whether a save or an erase is still running.
@@ -323,20 +355,35 @@ fn store_text(
     activity: Option<StoreActivity>,
     as_json: bool,
 ) -> (String, i32) {
-    let done = matches!(
+    let done = store_done(request, activity);
+    let text = if as_json {
+        store_json(reply, activity, done).to_string()
+    } else {
+        store_line(reply, activity)
+    };
+    (text, if done { ANSWERED } else { ANSWERED_NO })
+}
+
+/// Whether `request`'s save or erase ended done: saved, or erased.
+fn store_done(request: Request, activity: Option<StoreActivity>) -> bool {
+    matches!(
         (request, activity),
         (Request::ParamsSave, Some(StoreActivity::Saved { .. }))
             | (Request::ParamsErase, Some(StoreActivity::Erased))
-    );
-    let text = if as_json {
-        json!({ "reply": reply, "activity": activity, "done": done }).to_string()
-    } else {
-        match activity {
-            Some(activity) => format!("{reply:?}: {}", activity_text(activity)),
-            None => format!("{reply:?}"),
-        }
-    };
-    (text, if done { ANSWERED } else { ANSWERED_NO })
+    )
+}
+
+/// A save's or an erase's end as JSON: `{"reply", "activity", "done"}`.
+fn store_json(reply: StoreReply, activity: Option<StoreActivity>, done: bool) -> Value {
+    json!({ "reply": reply, "activity": activity, "done": done })
+}
+
+/// A save's or an erase's end as a line.
+fn store_line(reply: StoreReply, activity: Option<StoreActivity>) -> String {
+    match activity {
+        Some(activity) => format!("{reply:?}: {}", activity_text(activity)),
+        None => format!("{reply:?}"),
+    }
 }
 
 /// The param store's state as text.
@@ -389,7 +436,8 @@ fn no_magnetometer(as_json: bool) -> (String, i32) {
     (text, ANSWERED_NO)
 }
 
-/// The text for a fit (or why there is none) over `samples` readings, and its exit status.
+/// The text for a fit (or why there is none) over `samples` readings, and its exit status:
+/// [`ANSWERED`] for a fit, whether or not it passes its check.
 fn mag_cal_text(fit: &Result<MagFit, FitError>, samples: usize, as_json: bool) -> (String, i32) {
     let fit = match fit {
         Ok(fit) => fit,
@@ -402,6 +450,22 @@ fn mag_cal_text(fit: &Result<MagFit, FitError>, samples: usize, as_json: bool) -
             return (text, ANSWERED_NO);
         }
     };
+    if as_json {
+        return (json!({ "fit": fit_json(fit) }).to_string(), ANSWERED);
+    }
+    let mut out = fit_summary(fit);
+    let _ = writeln!(out, "\n| Param | Value |\n|---|---:|");
+    for (name, value) in fit.params() {
+        let _ = writeln!(out, "| {name} | {value} |");
+    }
+    out.push_str("\nset and save them with `fc_diag mag-cal --apply`");
+    (out, ANSWERED)
+}
+
+/// A fit as JSON: `hard_iron_ut`, `soft_iron` by rows, `field_ut`, `residual_ut`, `samples`,
+/// `coverage`, `params` (the `MAG_` params by name), and `check` (`null` when it passes, else
+/// why not).
+fn fit_json(fit: &MagFit) -> Value {
     let h = &fit.hard_iron_ut;
     let rows: Vec<[f64; 3]> = (0..3)
         .map(|r| {
@@ -412,36 +476,34 @@ fn mag_cal_text(fit: &Result<MagFit, FitError>, samples: usize, as_json: bool) -
             ]
         })
         .collect();
-    if as_json {
-        let text = json!({ "fit": {
-            "hard_iron_ut": [h.x, h.y, h.z],
-            "soft_iron": rows,
-            "field_ut": fit.field_ut,
-            "residual_ut": fit.residual_ut,
-            "samples": fit.samples,
-            "coverage": fit.coverage,
-        }})
-        .to_string();
-        return (text, ANSWERED);
-    }
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "mag-cal: {} readings, coverage {:.2}, field {:.1} µT, residual {:.2} µT\n",
+    let params: Map<String, Value> = fit
+        .params()
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), Value::from(value)))
+        .collect();
+    json!({
+        "hard_iron_ut": [h.x, h.y, h.z],
+        "soft_iron": rows,
+        "field_ut": fit.field_ut,
+        "residual_ut": fit.residual_ut,
+        "samples": fit.samples,
+        "coverage": fit.coverage,
+        "params": params,
+        "check": fit.check().err().map(|why| why.to_string()),
+    })
+}
+
+/// A fit's first lines: its readings, coverage, field, and residual, then whether it passes its
+/// check.
+fn fit_summary(fit: &MagFit) -> String {
+    let check = match fit.check() {
+        Ok(()) => "ok".to_owned(),
+        Err(why) => format!("FAILS: {why}"),
+    };
+    format!(
+        "mag-cal: {} readings, coverage {:.2}, field {:.1} µT, residual {:.2} µT\ncheck: {check}\n",
         fit.samples, fit.coverage, fit.field_ut, fit.residual_ut
-    );
-    let _ = writeln!(out, "MagCalibration {{");
-    let _ = writeln!(
-        out,
-        "    hard_iron_ut: Vec3::new({:.3}, {:.3}, {:.3}),",
-        h.x, h.y, h.z
-    );
-    let _ = writeln!(out, "    soft_iron: Matrix3::new(");
-    for row in &rows {
-        let _ = writeln!(out, "        {:.5}, {:.5}, {:.5},", row[0], row[1], row[2]);
-    }
-    let _ = write!(out, "    ),\n}}");
-    (out, ANSWERED)
+    )
 }
 
 /// Why a request got no answer.
@@ -566,6 +628,17 @@ fn ask_bridge(
     timeout: Duration,
 ) -> Result<DiagnosticsReply, AskError> {
     let (method, path) = request.route();
+    parse_response(&http(addr, method, path, "", timeout)?)
+}
+
+/// Sends one HTTP request with `body` to the bridge at `addr` and reads the whole response.
+fn http(
+    addr: &str,
+    method: &str,
+    path: &str,
+    body: &str,
+    timeout: Duration,
+) -> Result<String, AskError> {
     let io = |source| AskError::Io {
         addr: addr.to_owned(),
         source,
@@ -579,16 +652,24 @@ fn ask_bridge(
     stream.set_read_timeout(Some(timeout)).map_err(io)?;
     stream.set_write_timeout(Some(timeout)).map_err(io)?;
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
     );
     stream.write_all(head.as_bytes()).map_err(io)?;
+    stream.write_all(body.as_bytes()).map_err(io)?;
     let mut response = String::new();
     stream.read_to_string(&mut response).map_err(io)?;
-    parse_response(&response)
+    Ok(response)
 }
 
 /// The reply in an HTTP response: a `200`'s body, or the error a non-`200` names.
 fn parse_response(response: &str) -> Result<DiagnosticsReply, AskError> {
+    let body = ok_body(response)?;
+    serde_json::from_str(body).map_err(|e| AskError::BadResponse(e.to_string()))
+}
+
+/// A `200` response's body, or the error a non-`200` names.
+fn ok_body(response: &str) -> Result<&str, AskError> {
     let bad = |why: &str| AskError::BadResponse(why.to_owned());
     let (head, body) = response
         .split_once("\r\n\r\n")
@@ -606,7 +687,7 @@ fn parse_response(response: &str) -> Result<DiagnosticsReply, AskError> {
             .unwrap_or_else(|| "no reason given".to_owned());
         return Err(AskError::Http { status, why });
     }
-    serde_json::from_str(body).map_err(|e| AskError::BadResponse(e.to_string()))
+    Ok(body)
 }
 
 /// The text to print for `reply` and the exit status it means.
@@ -910,7 +991,7 @@ fn raw_text(raw: &RawSensors) -> String {
         .baro_altitude_m
         .map_or_else(|| "none".to_owned(), |m| format!("{m:.2}"));
     format!(
-        "mag (µT, sensor X Y Z, uncalibrated): {}\naccel (m/s², board forward right down, no offset): {}\nbaro (m above boot, up): {}\ngnss: {}",
+        "mag (µT, board forward right down, uncalibrated): {}\naccel (m/s², board forward right down, no offset): {}\nbaro (m above boot, up): {}\ngnss: {}",
         vector(raw.mag_ut),
         vector(raw.specific_force_mps2),
         baro,

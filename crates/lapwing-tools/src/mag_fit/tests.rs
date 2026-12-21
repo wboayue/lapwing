@@ -160,3 +160,117 @@ fn coverage_is_a_third_over_the_whole_sphere() {
         epsilon = 1e-3
     );
 }
+
+/// A fit with `field_ut` and `residual_ut`, the given hard and soft iron.
+fn fit_of(
+    hard_iron_ut: Vector3<f64>,
+    soft_iron: Matrix3<f64>,
+    field_ut: f64,
+    residual_ut: f64,
+) -> MagFit {
+    MagFit {
+        hard_iron_ut,
+        soft_iron,
+        field_ut,
+        residual_ut,
+        samples: 1200,
+        coverage: 0.2,
+    }
+}
+
+/// The ARK FPV's bench fit (#837's run 2).
+fn bench_fit() -> MagFit {
+    fit_of(
+        Vector3::new(-27.365, -55.823, -11.705),
+        Matrix3::new(
+            0.99701, 0.04216, 0.00001, 0.04216, 0.98261, 0.04486, 0.00001, 0.04486, 1.02466,
+        ),
+        45.2,
+        2.67,
+    )
+}
+
+#[test]
+fn params_name_each_entry_in_the_flight_controllers_order() {
+    let params = bench_fit().params();
+    let expected = [
+        ("MAG_HARD_X", -27.365),
+        ("MAG_HARD_Y", -55.823),
+        ("MAG_HARD_Z", -11.705),
+        ("MAG_SOFT_XX", 0.99701),
+        ("MAG_SOFT_YY", 0.98261),
+        ("MAG_SOFT_ZZ", 1.02466),
+        ("MAG_SOFT_XY", 0.04216),
+        ("MAG_SOFT_XZ", 0.00001),
+        ("MAG_SOFT_YZ", 0.04486),
+    ];
+    check!(params == expected);
+}
+
+/// The params carry the upper triangle; the calibration mirrors it, as the flight controller's
+/// `MAG_SOFT_` params do, so a fit asymmetric in its last bits still flies symmetric.
+#[test]
+fn the_calibration_mirrors_the_upper_triangle() {
+    let mut soft_iron = Matrix3::identity();
+    soft_iron[(0, 1)] = 0.05;
+    soft_iron[(1, 0)] = 0.050_000_1;
+    soft_iron[(1, 2)] = -0.03;
+    soft_iron[(2, 1)] = -0.030_000_1;
+    let calibration = fit_of(Vector3::new(1.0, 2.0, 3.0), soft_iron, 45.0, 1.0).calibration();
+    check!(calibration.soft_iron == calibration.soft_iron.transpose());
+    check!(calibration.soft_iron[(1, 0)] == 0.05);
+    check!(calibration.soft_iron[(2, 1)] == -0.03);
+    check!(calibration.hard_iron_ut == lapwing::Vec3::new(1.0, 2.0, 3.0));
+}
+
+#[test]
+fn check_passes_a_fit_fit_to_fly() {
+    let rows = [
+        // (field µT, residual µT)
+        (45.2, 2.67),
+        (MIN_FIELD_UT, 0.0),
+        (MAX_FIELD_UT, MAX_RESIDUAL_UT),
+    ];
+    for (field_ut, residual_ut) in rows {
+        let fit = MagFit {
+            field_ut,
+            residual_ut,
+            ..bench_fit()
+        };
+        check!(fit.check() == Ok(()), "{field_ut} {residual_ut}");
+    }
+}
+
+#[test]
+fn check_refuses_a_fit_unfit_to_fly() {
+    let mut skewed = bench_fit();
+    skewed.soft_iron[(0, 2)] = 0.25;
+    let far = MagFit {
+        hard_iron_ut: Vector3::new(0.0, 0.0, 320.0),
+        ..bench_fit()
+    };
+    let with = |field_ut: f64, residual_ut: f64| MagFit {
+        field_ut,
+        residual_ut,
+        ..bench_fit()
+    };
+    let rows = [
+        // (fit, what it fails)
+        (with(19.9, 1.0), "field"),
+        (with(70.1, 1.0), "field"),
+        (with(f64::NAN, 1.0), "field"),
+        (with(45.0, 3.21), "residual"),
+        (with(45.0, f64::NAN), "residual"),
+        (skewed, "range"),
+        (far, "range"),
+    ];
+    for (fit, fails) in rows {
+        let failed = match fit.check() {
+            Err(RejectedFit::Field(_)) => "field",
+            Err(RejectedFit::Residual(_)) => "residual",
+            Err(RejectedFit::OutOfRange(_)) => "range",
+            Ok(()) => "nothing",
+        };
+        check!(failed == fails, "{fit:?}");
+    }
+}
