@@ -3,6 +3,7 @@
 //! Commanders that need an OS, files, or input devices (joysticks, CSV scripts) live in
 //! `lapwing-sitl`; they build on the ones here.
 
+mod arm_hold;
 pub mod arming;
 pub mod autotune_hold;
 pub mod estimator_failsafe;
@@ -12,6 +13,9 @@ pub mod touchdown;
 pub mod tune_hold;
 pub mod waypoint;
 
+pub(crate) use arm_hold::ArmHold;
+#[doc(inline)]
+pub use arm_hold::DEFAULT_REARM_QUIET_S;
 #[doc(inline)]
 pub use arming::{ArmBlocker, ArmBlockers};
 #[doc(inline)]
