@@ -358,8 +358,8 @@ fn run(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             };
             last_step = Some(step);
             // `arm` is ignored on a command: arming is `Control::Arm`'s. A landing stops arming,
-            // so the touchdown's disarm holds; so does having armed once. A flip's cut stops both, leaving the heartbeat,
-            // so the rate-stream failsafe takes over.
+            // so the touchdown's disarm holds; so does having armed once. A flip's cut stops
+            // both, leaving the heartbeat, so the rate-stream failsafe takes over.
             let input = match (step, &flip_run) {
                 (Step::Cut { .. } | Step::Quiet, _) => None,
                 (Step::Stream, Some(run)) => Some(ControlInput::AbsoluteRate(run.flip().command())),
