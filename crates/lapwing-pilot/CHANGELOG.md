@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A start that doesn't arm logs that, after a touchdown, the flight controller refuses a start
+  within `FS_REARM_QUIET` (1 s), each repeated arm restarting it (#933).
 - **Breaking (behavior):** a mission's plane legs fly through their waypoints, turning onto the
   next leg before each: a waypoint with no hold time followed by another goes out with the leg
   into it and the next waypoint (the target horizon), and is passed on the corner's bisector.
