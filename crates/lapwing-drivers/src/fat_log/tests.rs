@@ -1408,3 +1408,27 @@ fn a_probe_whose_held_run_is_taken_on_a_full_card_reads_full() {
     }
     check!(media.probe() == Err(MediaError::Full));
 }
+
+/// A card pulled at any transfer of a probe holding a run, its check included, reads `NoCard`.
+#[test]
+fn a_card_pulled_during_a_probe_holding_a_run_reads_no_card() {
+    let mut completed = None;
+    for pull_after in 0..100 {
+        let card = card(FORMAT);
+        let mut stage = stage();
+        let mut media = media(&card, &mut stage);
+        media.probe().expect("probes");
+        card.pull_after.set(Some(pull_after));
+        let probed = media.probe();
+        if probed.is_ok() {
+            completed = Some(pull_after);
+            break;
+        }
+        check!(
+            probed == Err(MediaError::NoCard),
+            "pulled after {pull_after}"
+        );
+    }
+    // The loop reached a probe with no pull: every transfer was tried.
+    check!(completed.is_some());
+}
