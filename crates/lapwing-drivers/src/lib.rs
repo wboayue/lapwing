@@ -49,7 +49,6 @@ mod i2c;
 pub mod iim42653;
 pub mod lis2mdl;
 pub mod log_store;
-pub mod mag_calibration;
 pub mod param_image;
 pub mod param_store;
 pub mod pressure_altitude;
@@ -60,7 +59,7 @@ pub mod ublox_m10;
 pub mod ubx;
 
 pub use average::ImuAverage;
+pub use lapwing::estimation::mag_calibration::MagCalibration;
 pub use lapwing::estimation::mount::{AxisMap, SignedAxis};
-pub use mag_calibration::MagCalibration;
 pub use pressure_altitude::PressureAltitude;
 pub use sample_period::SamplePeriod;

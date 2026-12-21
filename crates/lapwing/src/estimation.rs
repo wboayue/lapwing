@@ -18,6 +18,8 @@
 //! [`synthetic`] makes up the readings from a simulator's true state, so an estimator flies
 //! there too.
 //!
+//! [`mag_calibration`] takes the vehicle's own field out of a magnetometer's readings.
+//!
 //! [`mount`] turns the board's readings into the airframe's axes: each sensor's mounting on the
 //! board, and the board's rotation in the airframe ([`Mounted`](mount::Mounted)).
 //!
@@ -27,6 +29,7 @@ pub mod complementary;
 mod fused;
 #[cfg(feature = "fusion-nav")]
 pub mod fusion_nav;
+pub mod mag_calibration;
 pub mod mount;
 mod sensor_stats;
 mod sensors;

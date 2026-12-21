@@ -1,7 +1,8 @@
 //! Takes the vehicle's own magnetic field out of a magnetometer's readings.
 
-use lapwing::Vec3;
-use lapwing::nalgebra::Matrix3;
+use nalgebra::Matrix3;
+
+use crate::Vec3;
 
 #[cfg(test)]
 mod tests;
@@ -16,7 +17,7 @@ mod tests;
 ///
 /// ```
 /// use lapwing::Vec3;
-/// use lapwing_drivers::MagCalibration;
+/// use lapwing::estimation::mag_calibration::MagCalibration;
 ///
 /// let calibration = MagCalibration {
 ///     hard_iron_ut: Vec3::new(12.0, -4.0, 30.0),
