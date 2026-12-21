@@ -32,6 +32,9 @@
 //! - [`card_layout`]: a card formatted with no partition table, shown to a FAT library as one
 //!   with a partition table.
 //!
+//! Each board's own defaults, host-tested: [`boards`] (the ARK FPV's magnetometer mounting and
+//! calibration).
+//!
 //! The I2C drivers are async (DMA on the board) and move every byte through one buffer the
 //! caller hands in, so the board can place it where DMA reaches.
 
@@ -42,6 +45,7 @@ extern crate std;
 
 pub mod average;
 pub mod bmp3xx;
+pub mod boards;
 pub mod card_layout;
 pub mod fat_log;
 pub mod flash_store;

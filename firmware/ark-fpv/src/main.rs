@@ -44,7 +44,9 @@
 //! requested over the link writes them there ([`param_store`]). The board's rotation in the
 //! airframe, `SENS_BOARD_ROT`, turns every IMU and magnetometer reading from the board's axes
 //! into the airframe's; it is read at the first tick, so a new value flies from the next boot
-//! (`lapwing::estimation::mount::Mounted`).
+//! (`lapwing::estimation::mount::Mounted`). The magnetometer's calibration, the `MAG_` params
+//! (defaulting to `lapwing_drivers::boards::ark_fpv::MAG_CALIBRATION`), applies before the
+//! rotation, from the next tick it is set.
 //!
 //! A panic or a processor fault is recorded for the next boot's crash report, then restarts the
 //! board; within [`crash::SETTLE_S`] of boot (an IMU that doesn't start) it stops with red lit
@@ -102,9 +104,11 @@ use lapwing::estimation::Estimator;
 #[cfg(feature = "hil")]
 use lapwing::estimation::fusion_nav::FusionNavConfig;
 #[cfg(not(feature = "hil"))]
-use lapwing::estimation::mount::{MountConfig, Mounted};
+use lapwing::estimation::mount::Mounted;
 #[cfg(feature = "hil")]
 use lapwing::estimation::synthetic::DEFAULT_BARO_NOISE_M;
+#[cfg(not(feature = "hil"))]
+use lapwing_drivers::boards::ark_fpv;
 #[cfg(feature = "link-native")]
 use lapwing_link::commander::LinkCommander;
 #[cfg(feature = "link-native")]
@@ -856,8 +860,8 @@ fn stepping(ticks: u32) -> bool {
 #[cfg(not(feature = "hil"))]
 fn source(board: BoardSensors, _hil: HilSource) -> Source {
     // The saved params load over the default before the first tick reads it.
-    Mounted::new(board, MountConfig::default())
-        .unwrap_or_else(|_| unreachable!("the default mount config is valid"))
+    Mounted::new(board, ark_fpv::mount_config())
+        .unwrap_or_else(|_| unreachable!("the board's default mount config is valid"))
 }
 #[cfg(feature = "hil")]
 fn source(_board: BoardSensors, hil: HilSource) -> Source {
