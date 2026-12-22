@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   erase `Unsupported`: a simulator keeps no params across a run.
 - `diagnostics::answer` replies to the flight log's request (#408): `LogState::Unsupported`, a
   simulator keeps no on-board log.
-- `diagnostics::answer` replies to the stage timing request (#322): `None`, a simulator times
-  no stages of its tick.
+- `diagnostics::answer` replies to the stage timing request (#322) and its reset (#942): `None`,
+  a simulator times no stages of its tick.
 
 ### Changed
 

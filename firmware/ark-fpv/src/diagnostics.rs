@@ -4,7 +4,7 @@
 //! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed; and the param
 //! store's state, a save, and an erase ([`param_store`](crate::param_store)), the last two
 //! refused while armed; the flight log's state; and each stage of the flight loop's tick
-//! ([`stages`](crate::stages)). Under `hil` the board keeps no params and no
+//! ([`stages`](crate::stages)), with a reset of that timing allowed armed. Under `hil` the board keeps no params and no
 //! log: no store, a save or erase unsupported, and the log unsupported.
 
 use core::sync::atomic::Ordering;
@@ -32,7 +32,7 @@ pub fn answer(
     flight: &Flight,
     poller: &Poller,
     store: &mut Store,
-    stage_stats: &StageStats,
+    stage_stats: &mut StageStats,
 ) -> DiagnosticsReply {
     match request {
         DiagnosticsRequest::Health => DiagnosticsReply::Health(health(flight, poller)),
@@ -58,6 +58,12 @@ pub fn answer(
         DiagnosticsRequest::FlightLog => DiagnosticsReply::FlightLog(flight_log()),
         DiagnosticsRequest::StageTiming => {
             DiagnosticsReply::StageTiming(Some(stage_stats.timing()))
+        }
+        // The timing as it stood, then zeroed: a window starts here, armed or not.
+        DiagnosticsRequest::StageTimingReset => {
+            let timing = stage_stats.timing();
+            stage_stats.reset();
+            DiagnosticsReply::StageTiming(Some(timing))
         }
     }
 }

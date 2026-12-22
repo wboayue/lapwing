@@ -235,7 +235,8 @@ is doing (`DiagnosticsRequest::Health`), why it last reset (`CrashReport`), for 
 newest readings before calibration (`RawSensors`, what a calibration fits), for a reboot
 (`Reboot { to_bootloader }`), or for its param store's state, a save, or an erase
 (`ParamStore`, `SaveParams`, `EraseParams`), for its on-board log's state (`FlightLog`), or for
-where its flight loop's tick spends its time (`StageTiming`), and gets one `Downlink::Diagnostics` back. The host takes the
+where its flight loop's tick spends its time (`StageTiming`, or `StageTimingReset` to read and
+zero it), and gets one `Downlink::Diagnostics` back. The host takes the
 requests from `FcPoller::diagnostics_request` between ticks and answers with
 `FcPoller::reply_diagnostics`; the publisher sends the answer on its next tick, as autotune
 reports go.
@@ -263,9 +264,24 @@ reports go.
 * **Stage timing is a reply of its own.** A `TaskHealth` row times the flight loop's tick whole;
   `StageTiming` splits it into its stages (wait for the tick, link, estimate, control,
   telemetry), each with its mean, its longest run, and its time in the longest tick, so a long
-  tick names the stage it went to. Its largest reply is 139 bytes (a test checks it fits).
-  Rejected: a task row per stage, which takes the health report's seven task rows to 12 and
-  its largest encoding to about 581 bytes, past one frame (10 rows already take about 525).
+  tick names the stage it went to. Rejected: a task row per stage, which takes the health
+  report's seven task rows to 12 and its largest encoding to about 581 bytes, past one frame
+  (10 rows already take about 525).
+* **The estimator's parts are rows of the same reply.** `estimate_parts` splits the `Estimate`
+  stage by the estimator's parts (start, predict, each fuse, output), each with the ticks it
+  ran on and its mean over those: a GNSS fuse runs on one tick in 50, so a mean over every tick
+  would hide its cost. The estimator reports each part as it ends (`FusionNav::estimate_with`),
+  and the host times the gaps with its own clock, so core keeps no clock. Its largest reply,
+  8 stage rows and 10 part rows, is 340 of `MAX_FRAME_LEN`'s 512 bytes (a test checks it
+  fits). Rejected: a `StageId` per part, which breaks the stages adding up to the tick (the
+  parts are inside `Estimate`), and a request of its own, whose read and the stages' could
+  straddle a new longest tick and split two different ticks.
+* **A reset reads, then zeroes.** `StageTimingReset` answers with the timing as it stood and
+  zeroes the stages and the parts together, so a window over an armed flight starts at the
+  reset and nothing between the read and the zero is lost. It's allowed armed: it touches only
+  counters. Rejected: zeroing on the arming edge, which leaves no way to time a window that
+  starts later, and reading since boot and differencing by hand, which can't recover the
+  longest tick within the window.
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
   can't reboot (a simulator) answers `Unsupported`.

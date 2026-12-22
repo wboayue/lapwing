@@ -128,7 +128,7 @@ use imu::{Imu, ImuPins};
 use lapwing::estimation::{BaroSample, ImuSample, MagSample};
 use lapwing_drivers::SamplePeriod;
 use sensors::{BARO_QUEUE, BoardSensors, GNSS_QUEUE, GnssArrival, IMU_QUEUE, MAG_QUEUE};
-use stages::{StageStats, Timed};
+use stages::{PartTimed, StageStats, Timed};
 use stub::NullActuator;
 
 #[cfg(all(feature = "bench-armed", feature = "link-native"))]
@@ -247,10 +247,11 @@ type HilSource = LinkSensors<'static>;
 #[cfg(not(feature = "hil"))]
 type HilSource = ();
 
-/// The estimate and the telemetry are [`Timed`], for the tick's stages ([`stages`]).
+/// The estimate and the telemetry are [`Timed`], and the estimator's update [`PartTimed`], for
+/// the tick's stages ([`stages`]).
 type Flight = FlightLoop<
     Commander,
-    ComposedVehicle<Timed<Fused<Source, FusionNav>>, NullActuator>,
+    ComposedVehicle<Timed<Fused<Source, PartTimed>>, NullActuator>,
     CopterGuidance,
     CopterStabilizer,
     TableMixer<4>,
@@ -546,7 +547,10 @@ mod app {
         // RTIC's by-value `Local` would add.
         let flight = cx.local.flight_slot.write(FlightLoop::new(
             commander,
-            ComposedVehicle::new(Timed::new(Fused::new(source, estimator())), NullActuator),
+            ComposedVehicle::new(
+                Timed::new(Fused::new(source, PartTimed::new(estimator()))),
+                NullActuator,
+            ),
             CopterGuidance::new(CopterGuidanceConfig::default()),
             CopterStabilizer::new(CopterStabilizerConfig::default()),
             TableMixer::quad_x(),
@@ -667,7 +671,7 @@ mod app {
     async fn flight_step(mut cx: flight_step::Context) {
         let start = DWT::cycle_count();
         guard_estimate(cx.local.flight);
-        let stage_stats = &*cx.local.stage_stats;
+        let stage_stats = &mut *cx.local.stage_stats;
         // Free: this task is the store's highest-priority user.
         cx.shared
             .store
@@ -710,6 +714,7 @@ mod app {
         let flight = &*cx.local.flight;
         let estimate = flight.vehicle().source().last_cycles();
         let telemetry = flight.telemetry().last_cycles();
+        let parts = flight.vehicle().source().estimator().last_cycles();
         let control = step_cycles
             .saturating_sub(estimate)
             .saturating_sub(telemetry);
@@ -720,7 +725,9 @@ mod app {
             control,
             telemetry,
         ];
-        cx.local.stage_stats.record(tick_cycles, stage_cycles);
+        cx.local
+            .stage_stats
+            .record(tick_cycles, stage_cycles, parts);
     }
 
     /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
@@ -931,15 +938,14 @@ fn snapshot_defaults(_poller: &mut Poller, _flight: &Flight) {}
 
 /// Routes the link's waiting frames (commands to the commander's queue), serves params from
 /// `flight`, answers diagnostics requests (the param store's from `store`, the stage timing from
-/// `stage_stats`), takes a bootloader
-/// touch on the USB port, and restarts the board once an accepted reboot is due. A receive
+/// `stage_stats`, which a reset zeroes), takes a bootloader touch on the USB port, and restarts the board once an accepted reboot is due. A receive
 /// error can't happen: the router's buffer holds any frame.
 #[cfg(feature = "link-native")]
 fn poll_link(
     poller: &mut Poller,
     flight: &mut Flight,
     store: &mut param_store::Store,
-    stage_stats: &StageStats,
+    stage_stats: &mut StageStats,
 ) {
     let _ = poller.poll(flight);
     if usb::BOOTLOADER_TOUCH.swap(false, Ordering::Relaxed) {
@@ -958,7 +964,7 @@ fn poll_link(
     _poller: &mut Poller,
     _flight: &mut Flight,
     _store: &mut param_store::Store,
-    _stage_stats: &StageStats,
+    _stage_stats: &mut StageStats,
 ) {
 }
 

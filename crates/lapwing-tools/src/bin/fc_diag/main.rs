@@ -34,8 +34,13 @@
 //!   the card writes that failed, the ring's high-water mark against its capacity, and the longest
 //!   write. Unsupported in SITL.
 //! - `stages`: where the flight loop's tick spends its time: each stage's mean and longest run
-//!   since boot, its time in the longest tick and its share of it, and the longest tick's time no
-//!   stage covers (`untimed`). Not timed in SITL.
+//!   since boot (or the last reset), its time in the longest tick and its share of it, and the
+//!   longest tick's time no stage covers (`untimed`); then the same for each part of the
+//!   estimator's update, with how many ticks it ran on and its mean over those, and the
+//!   `Estimate` stage's time in the longest tick that no part covers (`Sensors`: the sensor
+//!   reads before the update). With `--reset` the flight controller answers with the timing as
+//!   it stood, then zeroes it, armed or not: the next `stages` covers only the ticks since. Not
+//!   timed in SITL.
 //!
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
@@ -49,8 +54,10 @@
 //! where params aren't kept), `params-save` and `params-erase` as `{"reply", "activity",
 //! "done"}` (`activity` the store's last state, `null` when refused), `log` as `{"log", "ok"}`
 //! (`log` the bridge's `FlightLogStatus`, `ok` the exit status's verdict), `stages` as
-//! `{"stages", "untimed_us"}` (`stages` the bridge's `StageTiming`, `null` where stages aren't
-//! timed, and `untimed_us` the longest tick less its stages), and a failed request as
+//! `{"stages", "untimed_us", "sensors_us", "reset"}` (`stages` the bridge's `StageTiming`,
+//! `null` where stages aren't timed, `untimed_us` the longest tick less its stages, `sensors_us`
+//! the `Estimate` stage in it less the estimator's parts, `null` without parts, and `reset`
+//! whether `--reset` zeroed it), and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
@@ -71,6 +78,7 @@
 //! cargo run --bin fc_diag -- --json params-save
 //! cargo run --bin fc_diag -- --json log
 //! cargo run --bin fc_diag -- stages
+//! cargo run --bin fc_diag -- stages --reset
 //! ```
 
 use std::fmt::Write as _;
@@ -82,8 +90,8 @@ use std::time::{Duration, Instant};
 use clap::{Parser, Subcommand};
 use lapwing_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, FlightLogStatus,
-    HealthReport, LogState, ParamStoreStatus, RawSensors, RebootReply, StageTiming, StoreActivity,
-    StoreBoot, StoreReply, TaskHealth,
+    HealthReport, LogState, ParamStoreStatus, RawSensors, RebootReply, StageId, StageTiming,
+    StoreActivity, StoreBoot, StoreReply, TaskHealth,
 };
 use lapwing_link::lapwing::estimation::{GnssFix, GnssSample, SensorKind, SensorStatus};
 use lapwing_link::lapwing::nalgebra::Vector3;
@@ -161,9 +169,14 @@ enum Request {
     /// The on-board flight log; exits 1 unless it is ready or logging with no frame dropped and
     /// no card write failed since boot.
     Log,
-    /// Where the flight loop's tick spends its time, stage by stage; exits 1 when the flight
-    /// controller doesn't time its stages.
-    Stages,
+    /// Where the flight loop's tick spends its time, stage by stage and by the estimator's
+    /// parts; exits 1 when the flight controller doesn't time its stages.
+    Stages {
+        /// Zero the timing after reading it (allowed armed), so the next `stages` covers only
+        /// the ticks since.
+        #[arg(long)]
+        reset: bool,
+    },
 }
 
 impl Args {
@@ -209,7 +222,8 @@ impl Request {
             Request::ParamsSave => DiagnosticsRequest::SaveParams,
             Request::ParamsErase => DiagnosticsRequest::EraseParams,
             Request::Log => DiagnosticsRequest::FlightLog,
-            Request::Stages => DiagnosticsRequest::StageTiming,
+            Request::Stages { reset: false } => DiagnosticsRequest::StageTiming,
+            Request::Stages { reset: true } => DiagnosticsRequest::StageTimingReset,
         }
     }
 
@@ -225,7 +239,8 @@ impl Request {
             Request::ParamsSave => ("POST", "/diagnostics/params/save"),
             Request::ParamsErase => ("POST", "/diagnostics/params/erase"),
             Request::Log => ("GET", "/diagnostics/log"),
-            Request::Stages => ("GET", "/diagnostics/stages"),
+            Request::Stages { reset: false } => ("GET", "/diagnostics/stages"),
+            Request::Stages { reset: true } => ("POST", "/diagnostics/stages/reset"),
         }
     }
 }
@@ -263,6 +278,14 @@ fn main() {
             apply,
         ),
         Request::ParamsSave | Request::ParamsErase => store_action(&args),
+        // The reply doesn't say it was reset; the request does.
+        request @ Request::Stages { reset: true } => match ask(args.via(), request, args.timeout) {
+            Ok(DiagnosticsReply::StageTiming(timing)) => {
+                stages_answer(timing.as_ref(), true, args.json)
+            }
+            Ok(reply) => answer(&reply, args.json),
+            Err(error) => failure(&error, args.json),
+        },
         request => match ask(args.via(), request, args.timeout) {
             Ok(reply) => answer(&reply, args.json),
             Err(error) => failure(&error, args.json),
@@ -631,7 +654,7 @@ fn answers(reply: &DiagnosticsReply, request: DiagnosticsRequest) -> bool {
             )
             | (
                 DiagnosticsReply::StageTiming(_),
-                DiagnosticsRequest::StageTiming
+                DiagnosticsRequest::StageTiming | DiagnosticsRequest::StageTimingReset
             )
     )
 }
@@ -780,23 +803,35 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
             };
             (text, if ok { ANSWERED } else { ANSWERED_NO })
         }
-        DiagnosticsReply::StageTiming(timing) => {
-            let text = if as_json {
-                let untimed = timing.as_ref().map(untimed_us);
-                json!({ "stages": timing, "untimed_us": untimed }).to_string()
-            } else {
-                stages_text(timing.as_ref())
-            };
-            (
-                text,
-                if timing.is_some() {
-                    ANSWERED
-                } else {
-                    ANSWERED_NO
-                },
-            )
-        }
+        DiagnosticsReply::StageTiming(timing) => stages_answer(timing.as_ref(), false, as_json),
     }
+}
+
+/// The text for a stage timing reply, `reset` when the request zeroed it after, and the exit
+/// status: [`ANSWERED`] when the flight controller times its stages.
+fn stages_answer(timing: Option<&StageTiming>, reset: bool, as_json: bool) -> (String, i32) {
+    let text = if as_json {
+        json!({
+            "stages": timing,
+            "untimed_us": timing.map(untimed_us),
+            "sensors_us": timing.and_then(sensors_us),
+            "reset": reset,
+        })
+        .to_string()
+    } else if reset && timing.is_some() {
+        format!(
+            "reset: the counts start over; as they stood:\n\n{}",
+            stages_text(timing)
+        )
+    } else {
+        stages_text(timing)
+    };
+    let status = if timing.is_some() {
+        ANSWERED
+    } else {
+        ANSWERED_NO
+    };
+    (text, status)
 }
 
 /// The longest tick's time, in µs, that none of its stages covers: the host's untimed gaps
@@ -807,6 +842,24 @@ fn untimed_us(timing: &StageTiming) -> u32 {
         sum.saturating_add(stage.in_worst_tick_us)
     });
     timing.worst_tick_us.saturating_sub(staged)
+}
+
+/// The `Estimate` stage's time in the longest tick, in µs, that none of the estimator's parts
+/// covers: the sensor reads before the update. `None` without parts or an `Estimate` stage.
+/// Rounded down apart as [`untimed_us`] is.
+fn sensors_us(timing: &StageTiming) -> Option<u32> {
+    if timing.estimate_parts.is_empty() {
+        return None;
+    }
+    let estimate = timing
+        .stages
+        .iter()
+        .find(|stage| stage.stage == StageId::Estimate)?;
+    let parts = timing
+        .estimate_parts
+        .iter()
+        .fold(0u32, |sum, part| sum.saturating_add(part.in_worst_tick_us));
+    Some(estimate.in_worst_tick_us.saturating_sub(parts))
 }
 
 /// The stages' timing as a markdown table, a row per stage and one for the untimed gaps, each
@@ -846,7 +899,32 @@ fn stages_text(timing: Option<&StageTiming>) -> String {
     }
     let untimed = untimed_us(timing);
     let _ = write!(out, "| untimed | | | {untimed} | {} |", share(untimed));
-    out
+    if timing.estimate_parts.is_empty() {
+        return out;
+    }
+    out.push_str(
+        "
+
+| Estimate part | Runs | Mean per run (µs) | Max (µs) | In longest tick (µs) | Of longest tick (%) |
+|---|---:|---:|---:|---:|---:|
+",
+    );
+    for part in &timing.estimate_parts {
+        let _ = writeln!(
+            out,
+            "| {:?} | {} | {:.1} | {} | {} | {} |",
+            part.part,
+            part.runs,
+            part.mean_run_us,
+            part.max_run_us,
+            part.in_worst_tick_us,
+            share(part.in_worst_tick_us)
+        );
+    }
+    if let Some(sensors) = sensors_us(timing) {
+        let _ = write!(out, "| Sensors | | | | {sensors} | {} |", share(sensors));
+    }
+    out.trim_end().to_owned()
 }
 
 /// Whether every log since boot is whole: ready or logging, with no frame dropped and no card

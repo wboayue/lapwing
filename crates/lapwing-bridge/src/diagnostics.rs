@@ -204,7 +204,10 @@ impl Kind {
             DiagnosticsRequest::SaveParams => Kind::SaveParams,
             DiagnosticsRequest::EraseParams => Kind::EraseParams,
             DiagnosticsRequest::FlightLog => Kind::FlightLog,
-            DiagnosticsRequest::StageTiming => Kind::StageTiming,
+            // A reset is answered with the timing: the same reply as a plain request.
+            DiagnosticsRequest::StageTiming | DiagnosticsRequest::StageTimingReset => {
+                Kind::StageTiming
+            }
         }
     }
 

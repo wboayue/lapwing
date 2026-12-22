@@ -314,12 +314,35 @@ fn largest_stage_timing() -> StageTiming {
     for stage in ids.into_iter().cycle().take(MAX_STAGES) {
         stages.push(row(stage)).expect("room");
     }
+    let part_row = |part| PartHealth {
+        part,
+        runs: u32::MAX,
+        mean_run_us: f32::MAX,
+        max_run_us: u32::MAX,
+        in_worst_tick_us: u32::MAX,
+    };
+    let mut estimate_parts = heapless::Vec::new();
+    for part in PART_IDS.into_iter().cycle().take(MAX_ESTIMATE_PARTS) {
+        estimate_parts.push(part_row(part)).expect("room");
+    }
     StageTiming {
         ticks: u32::MAX,
         worst_tick_us: u32::MAX,
         stages,
+        estimate_parts,
     }
 }
+
+/// Every estimator part, in update order.
+const PART_IDS: [EstimatePartId; 7] = [
+    EstimatePartId::Start,
+    EstimatePartId::Predict,
+    EstimatePartId::Baro,
+    EstimatePartId::Mag,
+    EstimatePartId::GnssPosition,
+    EstimatePartId::GnssVelocity,
+    EstimatePartId::Output,
+];
 
 /// Every stage timing reply: none, empty, one row of each stage, and the largest.
 fn stage_replies() -> Vec<DiagnosticsReply> {
@@ -350,6 +373,22 @@ fn stage_replies() -> Vec<DiagnosticsReply> {
         timing.stages.push(row).expect("room");
         DiagnosticsReply::StageTiming(Some(timing))
     }));
+    replies.extend(PART_IDS.map(|part| {
+        let mut timing = StageTiming {
+            ticks: 250,
+            worst_tick_us: 2_000,
+            ..StageTiming::default()
+        };
+        let row = PartHealth {
+            part,
+            runs: 50,
+            mean_run_us: 300.5,
+            max_run_us: 700,
+            in_worst_tick_us: 650,
+        };
+        timing.estimate_parts.push(row).expect("room");
+        DiagnosticsReply::StageTiming(Some(timing))
+    }));
     replies
 }
 
@@ -370,6 +409,7 @@ fn every_request_round_trips() {
         DiagnosticsRequest::EraseParams,
         DiagnosticsRequest::FlightLog,
         DiagnosticsRequest::StageTiming,
+        DiagnosticsRequest::StageTimingReset,
     ];
     for request in requests {
         round_trip(&Uplink::Diagnostics(request));
