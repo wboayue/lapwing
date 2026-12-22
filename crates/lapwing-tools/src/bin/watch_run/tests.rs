@@ -341,11 +341,12 @@ fn waits_for_the_signaled_example_to_exit() {
     const EXIT_DELAY: Duration = Duration::from_millis(300);
     let dir = temp_dir("exit_wait");
     let csv = dir.join("never.csv");
-    // Takes 0.3 s to exit on SIGTERM, as an example writing its summary would.
+    // Takes 0.3 s to exit on SIGTERM, as an example writing its summary would; exits by itself
+    // after about 5 s, so a watcher that never signals fails the test rather than hanging it.
     let mut run = Command::new("sh")
         .args([
             "-c",
-            "trap 'sleep 0.3; exit 0' TERM; while :; do sleep 0.02; done",
+            "trap 'sleep 0.3; exit 0' TERM; i=0; while [ $i -lt 250 ]; do sleep 0.02; i=$((i+1)); done",
         ])
         .spawn()
         .expect("sh runs");
