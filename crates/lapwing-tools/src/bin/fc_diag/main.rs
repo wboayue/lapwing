@@ -807,9 +807,11 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
     }
 }
 
-/// The text for a stage timing reply, `reset` when the request zeroed it after, and the exit
-/// status: [`ANSWERED`] when the flight controller times its stages.
+/// The text for a stage timing reply, `reset` when the request asked to zero it after, and the
+/// exit status: [`ANSWERED`] when the flight controller times its stages. A host that times
+/// nothing zeroed nothing, so its JSON says `"reset": false`.
 fn stages_answer(timing: Option<&StageTiming>, reset: bool, as_json: bool) -> (String, i32) {
+    let reset = reset && timing.is_some();
     let text = if as_json {
         json!({
             "stages": timing,
@@ -818,7 +820,7 @@ fn stages_answer(timing: Option<&StageTiming>, reset: bool, as_json: bool) -> (S
             "reset": reset,
         })
         .to_string()
-    } else if reset && timing.is_some() {
+    } else if reset {
         format!(
             "reset: the counts start over; as they stood:\n\n{}",
             stages_text(timing)
@@ -863,7 +865,8 @@ fn sensors_us(timing: &StageTiming) -> Option<u32> {
 }
 
 /// The stages' timing as a markdown table, a row per stage and one for the untimed gaps, each
-/// with its share of the longest tick.
+/// with its share of the longest tick; then, where the host times them, a row per estimator
+/// part that ran, and one for the `Estimate` time no part covers.
 fn stages_text(timing: Option<&StageTiming>) -> String {
     let Some(timing) = timing else {
         return "stages: not timed (a simulator)".to_owned();
@@ -909,7 +912,13 @@ fn stages_text(timing: Option<&StageTiming>) -> String {
 |---|---:|---:|---:|---:|---:|
 ",
     );
-    for part in &timing.estimate_parts {
+    // A part that never ran (the start, once aligned before the reset) has nothing to show; the
+    // JSON keeps its row.
+    let shown = timing
+        .estimate_parts
+        .iter()
+        .filter(|part| part.runs > 0 || part.in_worst_tick_us > 0);
+    for part in shown {
         let _ = writeln!(
             out,
             "| {:?} | {} | {:.1} | {} | {} | {} |",
