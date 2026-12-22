@@ -127,8 +127,9 @@ pub const DEFAULT_GNSS_RETRUST_S: f32 = 10.0;
 /// 0.27 m (`docs/hardware/ark-sam-gps.md`). A receiver reports its precision, not its accuracy,
 /// so the floor is what the position is fused at. With the correlation times
 /// [`DEFAULT_GNSS_POSITION_CORRELATION_S`] and [`DEFAULT_GNSS_HEIGHT_CORRELATION_S`], the
-/// filter's horizontal σ covers its error on a receiver modeled on this one: over 20
-/// figure-eights of 600 s, the mean squared error per axis over its variance is 1.01. At PX4's
+/// filter's horizontal σ covers its error on a receiver modeled on this one, with a 0.4 m/s
+/// velocity error: over 20 figure-eights of 600 s, the mean squared error per axis over its
+/// variance is 1.01 (0.36 on the synthetic receiver's default 0.06 m/s, #938). At PX4's
 /// `EKF2_GPS_P_NOISE` and ArduPilot's `EK3_POSNE_M_NSE` (0.5 m) and fusion-nav's correlation
 /// times it is 4.4: the σ is half the error, and the gate rejects good solutions (#862).
 pub const DEFAULT_GNSS_POSITION_NOISE_M: f32 = 1.7;
