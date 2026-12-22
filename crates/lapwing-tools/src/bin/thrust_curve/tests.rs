@@ -5,33 +5,46 @@ use lapwing_sitl_realflight::realflight_bridge::SimulatorState;
 
 use super::*;
 
-/// The synthetic model's hover command and inflow loss (T/W per m/s of climb).
+/// The synthetic model's hover command and inflow loss (T/W per m/s up the thrust axis).
 const HOVER_COMMAND: f32 = 0.6;
 const INFLOW_PER_MPS: f32 = 0.08;
 /// Exchange period, in s.
 const DT_S: f32 = 0.004;
+/// The ground spin before the step.
+const GROUND_COMMAND: f32 = 0.5;
 /// When the synthetic model starts to tip after the step, and how fast, in s and deg/s.
-const TIP_AFTER_S: f32 = 0.15;
+const TIP_AFTER_S: f32 = 0.3;
 const TIP_DEGPS: f32 = 40.0;
 
 const WINDOW: Window = Window {
-    skip_s: 0.04,
-    max_tilt_deg: 3.0,
-    max_axial_mps: 2.0,
+    max_tilt_deg: 15.0,
+    max_axial_mps: 3.0,
 };
 
-/// A liftoff capture: motors 0 and 1 at 0.5 on the ground for 1 s, then at `command`, thrust
-/// going as (command / [`HOVER_COMMAND`])^`exponent` less the inflow loss, for 1 s.
-fn liftoff(command: f32, exponent: f32) -> Vec<CapturedExchange> {
+/// A liftoff capture: motors 0 and 1 at [`GROUND_COMMAND`] on the ground for 1 s, then at
+/// `command` for 1 s. Static thrust goes as (command / [`HOVER_COMMAND`])^`exponent`, reached
+/// through a first-order spin-up of `spin_up_s`, less the inflow loss.
+fn liftoff(command: f32, exponent: f32, spin_up_s: f32) -> Vec<CapturedExchange> {
+    let static_at = |motor: f32| (motor / HOVER_COMMAND).powf(exponent);
     let mut rows = Vec::new();
     let mut climb_mps = 0.0;
     let mut on_ground = true;
     for i in 0..500 {
         let t_s = i as f32 * DT_S;
         let after_s = t_s - 1.0;
-        let motor = if after_s < 0.0 { 0.5 } else { command };
-        let static_ttw = (motor / HOVER_COMMAND).powf(exponent);
-        let ttw = static_ttw - INFLOW_PER_MPS * climb_mps;
+        let motor = if after_s < 0.0 {
+            GROUND_COMMAND
+        } else {
+            command
+        };
+        let spun_ttw = if after_s < 0.0 {
+            static_at(GROUND_COMMAND)
+        } else {
+            let start = static_at(GROUND_COMMAND);
+            let end = static_at(command);
+            end - (end - start) * (-after_s / spin_up_s).exp()
+        };
+        let ttw = spun_ttw - INFLOW_PER_MPS * climb_mps;
         if on_ground && ttw > 1.0 {
             on_ground = false;
         }
@@ -59,37 +72,36 @@ fn liftoff(command: f32, exponent: f32) -> Vec<CapturedExchange> {
 }
 
 #[test]
-fn reads_thrust_at_zero_climb_through_the_inflow_loss() {
-    for (command, exponent) in [(0.7, 2.0), (0.9, 2.0), (0.8, 1.0)] {
-        let capture = liftoff(command, exponent);
+fn reads_static_thrust_through_the_spin_up_and_the_inflow_loss() {
+    // (command, exponent, spin-up time constant in s): a slow spin-up on a slow liftoff, a
+    // fast one on a hard climb.
+    for (command, exponent, spin_up_s) in [
+        (0.7, 2.0, 0.12),
+        (0.9, 2.0, 0.03),
+        (1.0, 1.8, 0.12),
+        (0.8, 1.0, 0.05),
+    ] {
+        let capture = liftoff(command, exponent, spin_up_s);
         assert!(let Ok(run) = Run::from_capture(&capture, &[0, 1], &WINDOW));
         check!(run.command == command);
         assert_relative_eq!(
             run.thrust_to_weight,
             (command / HOVER_COMMAND).powf(exponent),
-            max_relative = 1e-3
+            max_relative = 2e-3
         );
-        assert_relative_eq!(run.slope_per_mps, -INFLOW_PER_MPS, max_relative = 1e-2);
-        // The window opens past the spin-up and closes before the tip passes 3°.
-        check!(run.window_start_s >= WINDOW.skip_s);
-        check!(run.window_end_s < TIP_AFTER_S + 3.0 / TIP_DEGPS);
+        assert_relative_eq!(run.inflow_per_mps, INFLOW_PER_MPS, max_relative = 2e-2);
+        assert_relative_eq!(run.spin_up_s, spin_up_s, epsilon = SPIN_UP_GRID_S.1);
+        check!(run.rms_residual < 1e-3);
+        // The window closes before the tip passes the limit or the climb its.
+        check!(run.window_end_s < TIP_AFTER_S + WINDOW.max_tilt_deg / TIP_DEGPS);
+        check!(run.axial_max_mps < WINDOW.max_axial_mps);
         check!(run.axial_min_mps >= 0.0);
     }
 }
 
 #[test]
-fn skips_the_resets_airborne_rows() {
-    let mut capture = liftoff(0.8, 2.0);
-    for row in &mut capture[..2] {
-        row.state.is_touching_ground = false;
-    }
-    assert!(let Ok(run) = Run::from_capture(&capture, &[0, 1], &WINDOW));
-    check!(run.command == 0.8);
-}
-
-#[test]
-fn window_closes_on_climb() {
-    let capture = liftoff(0.8, 2.0);
+fn window_closes_on_axial_speed() {
+    let capture = liftoff(0.8, 2.0, 0.05);
     let window = Window {
         max_axial_mps: 1.0,
         ..WINDOW
@@ -100,15 +112,30 @@ fn window_closes_on_climb() {
 }
 
 #[test]
+fn skips_the_resets_airborne_rows() {
+    let mut capture = liftoff(0.8, 2.0, 0.05);
+    // Airborne, then a bounce off the ground with the motors still off.
+    for row in &mut capture[..2] {
+        row.state.is_touching_ground = false;
+    }
+    capture[4].state.is_touching_ground = false;
+    for row in &mut capture[..10] {
+        row.channels = [0.0; CHANNEL_COUNT];
+    }
+    assert!(let Ok(run) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+    check!(run.command == 0.8);
+}
+
+#[test]
 fn rejects_a_capture_that_never_lifts_off() {
     // Below hover: thrust never carries the weight.
-    let capture = liftoff(0.55, 2.0);
+    let capture = liftoff(0.55, 2.0, 0.05);
     assert!(let Err(RunError::NeverAirborne) = Run::from_capture(&capture, &[0, 1], &WINDOW));
 }
 
 #[test]
 fn rejects_a_liftoff_with_no_step() {
-    let mut capture = liftoff(0.8, 2.0);
+    let mut capture = liftoff(0.8, 2.0, 0.05);
     for row in &mut capture {
         row.channels[0] = 0.8;
         row.channels[1] = 0.8;
@@ -118,14 +145,55 @@ fn rejects_a_liftoff_with_no_step() {
 
 #[test]
 fn rejects_a_window_too_short_to_fit() {
-    let capture = liftoff(0.8, 2.0);
+    let capture = liftoff(0.8, 2.0, 0.05);
     let window = Window {
-        skip_s: TIP_AFTER_S + 0.07,
+        max_axial_mps: 0.01,
         ..WINDOW
     };
-    assert!(let Err(RunError::ShortWindow { rows, .. }) = Run::from_capture(&capture, &[0, 1], &window)
+    assert!(
+        let Err(RunError::ShortWindow { rows, .. }) = Run::from_capture(&capture, &[0, 1], &window)
     );
     check!(rows < MIN_ROWS);
+}
+
+/// A window point at `after_s` with thrust `thrust_to_weight` and no axial speed.
+fn still_point(after_s: f32, thrust_to_weight: f32) -> Point {
+    Point {
+        after_s,
+        axial_mps: 0.0,
+        thrust_to_weight,
+    }
+}
+
+#[test]
+fn a_window_too_uniform_to_separate_reads_its_mean() {
+    // No axial speed and the spin-up long done: the inflow and decay terms can't be told apart
+    // from the constant at any τ.
+    let points: Vec<Point> = (0..10)
+        .map(|i| {
+            let wobble = if i % 2 == 0 { 0.01 } else { -0.01 };
+            still_point(10.0 + i as f32 * 0.004, 1.2 + wobble)
+        })
+        .collect();
+    let fit = spin_up_fit(&points);
+    assert_relative_eq!(fit.thrust_to_weight, 1.2, max_relative = 1e-5);
+    check!(fit.inflow_per_mps == 0.0);
+    check!(fit.time_constant_s.is_nan());
+    assert_relative_eq!(fit.rms_residual, 0.01, max_relative = 1e-3);
+}
+
+#[test]
+fn solves_a_system_and_refuses_a_singular_one() {
+    let a = [[2.0, 1.0, 0.0], [1.0, 3.0, 1.0], [0.0, 1.0, 4.0]];
+    assert!(let Some(x) = solve3(a, [3.0, 5.0, 5.0]));
+    for (got, want) in x.iter().zip([1.0, 1.0, 1.0]) {
+        assert_relative_eq!(*got, want, epsilon = 1e-12);
+    }
+    // A zero first pivot is swapped for the row below it.
+    let swapped = [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    check!(solve3(swapped, [2.0, 3.0, 4.0]) == Some([3.0, 2.0, 4.0]));
+    let singular = [[1.0, 2.0, 3.0], [2.0, 4.0, 6.0], [0.0, 1.0, 1.0]];
+    check!(solve3(singular, [1.0, 2.0, 3.0]).is_none());
 }
 
 #[test]
@@ -145,8 +213,10 @@ fn run_at(command: f32, thrust_to_weight: f32) -> Run {
         window_end_s: 0.1,
         axial_min_mps: 0.0,
         axial_max_mps: 0.5,
+        spin_up_s: 0.05,
         thrust_to_weight,
-        slope_per_mps: 0.0,
+        inflow_per_mps: 0.0,
+        rms_residual: 0.0,
     }
 }
 
@@ -171,9 +241,8 @@ fn fits_the_exponent_and_hover_command() {
         assert!(let Some(&(_, fixed)) = fits.iter().find(|(name, _)| *name == exact));
         assert_relative_eq!(fixed.hover_command, HOVER_COMMAND, max_relative = 1e-4);
         check!(fixed.rms_log_residual < 1e-5);
-        assert!(let Some(&(_, other)) = fits
-                .iter()
-                .find(|(name, _)| *name != exact && *name != "free")
+        assert!(
+            let Some(&(_, other)) = fits.iter().find(|(name, _)| *name != exact && *name != "free")
         );
         check!(other.rms_log_residual > 0.01);
     }

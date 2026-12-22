@@ -8,15 +8,23 @@
 //! which reads airborne for a row or two before the model settles). In the air, the body-z
 //! specific force (`-acceleration_body_mps2.z`, RealFlight's body frame, z down) over g is the
 //! thrust-to-weight ratio whatever the tilt, so a model whose RealFlight frame is hover-level
-//! (the eXplora's is) reads its thrust axis. Open loop, the model tips within a few tenths of a
-//! second, so only the liftoff **window** counts: airborne rows from `--skip-s` after the step
-//! (past the motors' spin-up: 0.04 s on the QuadCopterX, 0.4 s on the eXplora) up to the first
-//! row tilted `--max-tilt-deg` or moving `--max-axial-mps` up the thrust axis. Thrust falls
-//! with that axial speed (the prop's inflow), so a straight line fitted to the window's T/W
-//! against it is read at zero.
+//! (the eXplora's is) reads its thrust axis. Open loop, the model tips within a second, so only
+//! the liftoff **window** counts: airborne rows from liftoff up to the first row tilted
+//! `--max-tilt-deg` (from RealFlight's level, so a model resting nose up on its gear starts
+//! tilted) or moving `--max-axial-mps` up the thrust axis.
+//!
+//! In that window two things move the thrust at once: the motors still spinning up (0.03 s to
+//! 0.14 s to 63% on RealFlight's models), and the prop's inflow, which takes thrust away the
+//! faster the model climbs along its thrust axis. A model that climbs hard in the spin-up (a
+//! light quadplane at full command) confounds the two when either is read alone, so the window
+//! is fitted to both: T/W(t) = T − B·e^(−t/τ) − k·v, where t is the time after the step and v
+//! the axial speed. τ is searched over [`SPIN_UP_GRID_S`], and T, B, and k fitted by least
+//! squares at each; the τ with the smallest residual wins. T is the static thrust-to-weight
+//! once spun up, at zero inflow.
 //!
 //! - **Runs:** per capture, the step's command, the window's rows, its span after the step, its
-//!   axial speed range, the T/W at zero axial speed, and the fit's slope (T/W per m/s).
+//!   axial speed range, the spin-up time constant τ, the static T/W, the inflow loss k (T/W per
+//!   m/s), and the fit's rms residual (T/W).
 //! - **Fits** over the runs, of T/W = (c / c_hover)^n: the free log-log fit, and with n fixed
 //!   at 1 (linear) and 2 (quadratic). Each gives n, `c_hover` (the command whose thrust is the
 //!   weight), the rms of its log residuals, and `1/n`, the `thrust_curve_exponent` that
@@ -24,7 +32,7 @@
 //!
 //! CSV and JSON (`lapwing_tools::report`) name the run columns `run` (the file stem),
 //! `command`, `rows`, `window_start_s`, `window_end_s`, `axial_min_mps`, `axial_max_mps`,
-//! `thrust_to_weight`, and `slope_per_mps`, and the fit columns `run` (`free`, `linear`,
+//! `spin_up_s`, `thrust_to_weight`, `inflow_per_mps`, and `rms_residual`, and the fit columns `run` (`free`, `linear`,
 //! `quadratic`), `exponent`, `hover_command`, `rms_log_residual`, and
 //! `thrust_curve_exponent`. CSV prints the fit table under the run table, after a blank line.
 //!
@@ -61,14 +69,11 @@ struct Args {
     /// The motor channels stepped together (0–11), e.g. `0,1,2,3`.
     #[arg(long, required = true, value_delimiter = ',', value_parser = parse_channel)]
     motors: Vec<usize>,
-    /// Seconds after the step before the window opens: the motors' spin-up.
-    #[arg(long, default_value_t = 0.04)]
-    skip_s: f32,
-    /// The tilt that closes the window, in degrees.
-    #[arg(long, default_value_t = 3.0)]
+    /// The tilt from RealFlight's level that closes the window, in degrees.
+    #[arg(long, default_value_t = 15.0)]
     max_tilt_deg: f32,
     /// The speed up the thrust axis (body z) that closes the window, in m/s.
-    #[arg(long, default_value_t = 2.0)]
+    #[arg(long, default_value_t = 3.0)]
     max_axial_mps: f32,
     /// Output: markdown tables, CSV, or JSON lines.
     #[arg(long, value_enum, default_value_t)]
@@ -89,13 +94,15 @@ fn parse_channel(text: &str) -> Result<usize, String> {
 /// How the liftoff window is cut from a capture.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Window {
-    skip_s: f32,
     max_tilt_deg: f32,
     max_axial_mps: f32,
 }
 
-/// The fewest clean rows a window fits a line through.
-const MIN_ROWS: usize = 5;
+/// The fewest clean rows a window fits its three terms through.
+const MIN_ROWS: usize = 8;
+
+/// The spin-up time constants searched, in s: first, step, and last.
+const SPIN_UP_GRID_S: (f32, f32, f32) = (0.005, 0.0025, 0.4);
 
 /// Why a capture has no thrust reading.
 #[derive(Debug, Error)]
@@ -121,14 +128,15 @@ struct Run {
     window_end_s: f32,
     axial_min_mps: f32,
     axial_max_mps: f32,
+    spin_up_s: f32,
     thrust_to_weight: f32,
-    slope_per_mps: f32,
+    inflow_per_mps: f32,
+    rms_residual: f32,
 }
 
 fn main() {
     let args = Args::parse();
     let window = Window {
-        skip_s: args.skip_s,
         max_tilt_deg: args.max_tilt_deg,
         max_axial_mps: args.max_axial_mps,
     };
@@ -181,11 +189,15 @@ impl Run {
         let command = |row: &CapturedExchange| {
             motors.iter().map(|&m| row.channels[m]).sum::<f32>() / motors.len() as f32
         };
-        // The first row off the ground after one on it: RealFlight's reset reads airborne for
-        // a row or two before the model settles on the ground.
+        // The first row off the ground after one on it with the motors running: RealFlight's
+        // reset reads airborne for a row or two, and can bounce, before the model settles.
         let liftoff = capture
             .windows(2)
-            .position(|pair| pair[0].state.is_touching_ground && !pair[1].state.is_touching_ground)
+            .position(|pair| {
+                pair[0].state.is_touching_ground
+                    && !pair[1].state.is_touching_ground
+                    && command(&pair[1]) > 0.0
+            })
             .map(|before| before + 1)
             .ok_or(RunError::NeverAirborne)?;
         let step = (1..=liftoff)
@@ -195,14 +207,10 @@ impl Run {
         let level = command(&capture[step]);
         let step_s = capture[step].state.current_physics_time_s;
         let mut points = Vec::new();
-        for row in capture[step..]
+        for row in capture[liftoff..]
             .iter()
             .take_while(|row| command(row) == level)
         {
-            let after_s = row.state.current_physics_time_s - step_s;
-            if after_s < window.skip_s {
-                continue;
-            }
             // Up the thrust axis (RealFlight's body z, down): the prop's inflow at any tilt.
             let axial_mps = -row.state.velocity_body_mps.z;
             if tilt_deg(row) >= window.max_tilt_deg || axial_mps >= window.max_axial_mps {
@@ -211,8 +219,11 @@ impl Run {
             if row.state.is_touching_ground {
                 continue;
             }
-            let thrust_to_weight = -row.state.acceleration_body_mps2.z / GRAVITY;
-            points.push((after_s, axial_mps, thrust_to_weight));
+            points.push(Point {
+                after_s: row.state.current_physics_time_s - step_s,
+                axial_mps,
+                thrust_to_weight: -row.state.acceleration_body_mps2.z / GRAVITY,
+            });
         }
         if points.len() < MIN_ROWS {
             return Err(RunError::ShortWindow {
@@ -220,18 +231,19 @@ impl Run {
                 rows: points.len(),
             });
         }
-        let axials = || points.iter().map(|&(_, axial_mps, _)| axial_mps);
-        let (slope_per_mps, thrust_to_weight) =
-            line_fit(points.iter().map(|&(_, axial_mps, ttw)| (axial_mps, ttw)));
+        let spin_up = spin_up_fit(&points);
+        let axials = || points.iter().map(|point| point.axial_mps);
         Ok(Self {
             command: level,
             rows: points.len(),
-            window_start_s: points[0].0,
-            window_end_s: points[points.len() - 1].0,
+            window_start_s: points[0].after_s,
+            window_end_s: points[points.len() - 1].after_s,
             axial_min_mps: axials().fold(f32::INFINITY, f32::min),
             axial_max_mps: axials().fold(f32::NEG_INFINITY, f32::max),
-            thrust_to_weight,
-            slope_per_mps,
+            spin_up_s: spin_up.time_constant_s,
+            thrust_to_weight: spin_up.thrust_to_weight,
+            inflow_per_mps: spin_up.inflow_per_mps,
+            rms_residual: spin_up.rms_residual,
         })
     }
 
@@ -247,11 +259,16 @@ impl Run {
             ("window_end_s".to_owned(), json_number(self.window_end_s)),
             ("axial_min_mps".to_owned(), json_number(self.axial_min_mps)),
             ("axial_max_mps".to_owned(), json_number(self.axial_max_mps)),
+            ("spin_up_s".to_owned(), json_number(self.spin_up_s)),
             (
                 "thrust_to_weight".to_owned(),
                 json_number(self.thrust_to_weight),
             ),
-            ("slope_per_mps".to_owned(), json_number(self.slope_per_mps)),
+            (
+                "inflow_per_mps".to_owned(),
+                json_number(self.inflow_per_mps),
+            ),
+            ("rms_residual".to_owned(), json_number(self.rms_residual)),
         ]
     }
 }
@@ -262,6 +279,125 @@ fn tilt_deg(row: &CapturedExchange) -> f32 {
     let cos_tilt =
         row.state.roll_deg.to_radians().cos() * row.state.inclination_deg.to_radians().cos();
     cos_tilt.clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// One airborne row of a liftoff window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Point {
+    /// Seconds after the step.
+    after_s: f32,
+    /// Speed up the thrust axis, in m/s.
+    axial_mps: f32,
+    /// Body-z specific force over g.
+    thrust_to_weight: f32,
+}
+
+/// A window's fit of T/W(t) = T − B·e^(−t/τ) − k·v (module docs).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SpinUpFit {
+    /// τ, in s.
+    time_constant_s: f32,
+    /// T: spun up, at zero inflow.
+    thrust_to_weight: f32,
+    /// k, T/W lost per m/s up the thrust axis.
+    inflow_per_mps: f32,
+    /// The rms of the fit's residuals, in T/W.
+    rms_residual: f32,
+}
+
+/// The [`SpinUpFit`] over `points` whose τ on [`SPIN_UP_GRID_S`] leaves the smallest residual.
+fn spin_up_fit(points: &[Point]) -> SpinUpFit {
+    let (first_s, step_s, last_s) = SPIN_UP_GRID_S;
+    let steps = ((last_s - first_s) / step_s).round() as usize;
+    let mut best: Option<SpinUpFit> = None;
+    for i in 0..=steps {
+        let time_constant_s = first_s + step_s * i as f32;
+        let Some(fit) = fit_at(points, time_constant_s) else {
+            continue;
+        };
+        if best.is_none_or(|best| fit.rms_residual < best.rms_residual) {
+            best = Some(fit);
+        }
+    }
+    // A window too uniform to separate the terms at any τ reads as its mean, with no inflow.
+    best.unwrap_or_else(|| {
+        let (_, mean) = line_fit(points.iter().map(|p| (0.0, p.thrust_to_weight)));
+        SpinUpFit {
+            time_constant_s: f32::NAN,
+            thrust_to_weight: mean,
+            inflow_per_mps: 0.0,
+            rms_residual: lapwing_tools::stats::rms(
+                points.iter().map(|p| p.thrust_to_weight - mean),
+            ),
+        }
+    })
+}
+
+/// The least-squares T, B, and k over `points` at spin-up `time_constant_s`: the regressors
+/// 1, −e^(−t/τ), and −v. None when they're degenerate (a window with no spread in one).
+fn fit_at(points: &[Point], time_constant_s: f32) -> Option<SpinUpFit> {
+    let regressors = |p: &Point| {
+        let decay = (-f64::from(p.after_s) / f64::from(time_constant_s)).exp();
+        [1.0, -decay, -f64::from(p.axial_mps)]
+    };
+    // The normal equations, AᵀA·x = Aᵀy.
+    let mut normal = [[0.0_f64; 3]; 3];
+    let mut target = [0.0_f64; 3];
+    for point in points {
+        let row = regressors(point);
+        for (i, &ri) in row.iter().enumerate() {
+            target[i] += ri * f64::from(point.thrust_to_weight);
+            for (j, &rj) in row.iter().enumerate() {
+                normal[i][j] += ri * rj;
+            }
+        }
+    }
+    let solution = solve3(normal, target)?;
+    let [thrust, _, inflow] = solution;
+    let residuals = points.iter().map(|point| {
+        let fitted: f64 = regressors(point)
+            .iter()
+            .zip(solution)
+            .map(|(r, x)| r * x)
+            .sum();
+        (f64::from(point.thrust_to_weight) - fitted) as f32
+    });
+    Some(SpinUpFit {
+        time_constant_s,
+        thrust_to_weight: thrust as f32,
+        inflow_per_mps: inflow as f32,
+        rms_residual: lapwing_tools::stats::rms(residuals),
+    })
+}
+
+/// `x` with `a·x = b`, by Gaussian elimination with partial pivoting; None when `a` is
+/// singular (a pivot under 1e-12 of its column's scale).
+fn solve3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> Option<[f64; 3]> {
+    let scale = a
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |most, v| most.max(v.abs()));
+    for col in 0..3 {
+        let pivot = (col..3).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
+        if a[pivot][col].abs() <= 1e-12 * scale {
+            return None;
+        }
+        a.swap(col, pivot);
+        b.swap(col, pivot);
+        for row in col + 1..3 {
+            let factor = a[row][col] / a[col][col];
+            for k in col..3 {
+                a[row][k] -= factor * a[col][k];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+    let mut x = [0.0; 3];
+    for row in (0..3).rev() {
+        let known: f64 = (row + 1..3).map(|k| a[row][k] * x[k]).sum();
+        x[row] = (b[row] - known) / a[row][row];
+    }
+    Some(x)
 }
 
 /// The least-squares line through `points` (x, y), as (slope, intercept); slope 0 through
@@ -359,21 +495,23 @@ fn fit_with(logs: &[(f32, f32)], exponent: f32, hover_command: f32) -> Fit {
 
 /// The run table's header and separator, one column per [`run_row`] cell.
 const RUN_HEADER: &str =
-    "| Run | Command | Rows | Window after step | Axial speed | T/W at zero axial speed | Slope |
-|---|---|---|---|---|---|---|";
+    "| Run | Command | Rows | Window after step | Axial speed | Spin-up τ | Static T/W | Inflow loss | Fit rms |
+|---|---|---|---|---|---|---|---|---|";
 
 /// One run table row, in [`RUN_HEADER`]'s order.
 fn run_row(name: &str, run: &Run) -> String {
     format!(
-        "| {name} | {:.3} | {} | {:.3}–{:.3} s | {:+.2}..{:+.2} m/s | {:.3} | {:+.3} per m/s |",
+        "| {name} | {:.3} | {} | {:.3}–{:.3} s | {:+.2}..{:+.2} m/s | {:.3} s | {:.3} | {:.3} per m/s | {:.4} |",
         run.command,
         run.rows,
         run.window_start_s,
         run.window_end_s,
         run.axial_min_mps,
         run.axial_max_mps,
+        run.spin_up_s,
         run.thrust_to_weight,
-        run.slope_per_mps,
+        run.inflow_per_mps,
+        run.rms_residual,
     )
 }
 
