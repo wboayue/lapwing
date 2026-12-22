@@ -530,8 +530,10 @@ impl LinkedCommander for LandsAt {
 
 /// Longest from touchdown to disarm on a land, in s: PX4's land detector waits 1 s
 /// (`MulticopterLandDetector::_update_topics`, near the ground) and ArduPilot's
-/// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s with no position (#421), and at most 1.05 s
-/// on a failsafe land with GNSS fused (#923), so 0.45 s of margin.
+/// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s with no position (#421), so 0.46 s of
+/// margin. On a failsafe land with GNSS fused, seeds 0–9 measure at most 1.05 s; over seeds
+/// 10–109, 2 lands from 5 m in 100 exceed it (1.66 and 1.86 s), the noisy climb rate's tail
+/// (#923, #937).
 const DISARM_WITHIN_S: f32 = 1.5;
 
 #[test]
@@ -1597,7 +1599,7 @@ fn a_lasting_jump_mid_leg_is_flagged_and_the_failsafe_lands() {
 
 /// A failsafe land with GNSS still fused disarms on touchdown, as it does with no position:
 /// the climb rate [`FusionNav`] estimates from the receiver's velocity holds still enough on
-/// the ground for the touchdown detector, on every seed (#923).
+/// the ground for the touchdown detector on seeds 0–9 (#923).
 #[test]
 fn a_failsafe_land_with_gnss_fused_disarms_on_touchdown() {
     let jump = GnssFaultKind::Jump {
