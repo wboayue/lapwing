@@ -4,8 +4,8 @@
 //! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed; and the param
 //! store's state, a save, and an erase ([`param_store`](crate::param_store)), the last two
 //! refused while armed; the flight log's state; and each stage of the flight loop's tick
-//! ([`stages`](crate::stages)), with a reset of that timing allowed armed. Under `hil` the board keeps no params and no
-//! log: no store, a save or erase unsupported, and the log unsupported.
+//! ([`stages`](crate::stages)), with a reset of that timing allowed armed. Under `hil` the board
+//! keeps no params and no log: no store, a save or erase unsupported, and the log unsupported.
 
 use core::sync::atomic::Ordering;
 

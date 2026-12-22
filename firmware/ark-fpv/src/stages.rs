@@ -21,9 +21,11 @@
 //!
 //! The estimator's parts ([`EstimatePart`]) split `Estimate`: each is the time from the end of
 //! the part before it (or the update's start) to its own end, so the parts in a tick add up to
-//! the update, and `Estimate` less them is the sensor reads before it (`Sensors`). A part runs
-//! only on the ticks that need it (a GNSS fuse on a new solution), so its mean is per run, not
-//! per tick.
+//! the update. `Estimate` less them (`Sensors`) is the rest of the state source's `state`: the
+//! sensor reads, `Fused`'s sensor stats, and the [`Timed`] and [`PartTimed`] bookkeeping. A part
+//! runs only on the ticks that need it (a GNSS fuse on a new solution), so its mean is per run,
+//! not per tick. An IMU read that preempts the update lands in the part it interrupts, so a
+//! part's longest run can include one.
 
 use core::ops::{Deref, DerefMut};
 use core::time::Duration;
@@ -169,7 +171,7 @@ const fn part_index(part: EstimatePart) -> usize {
     }
 }
 
-/// One stage's cycles since boot.
+/// One stage's cycles since boot or the last reset.
 #[derive(Clone, Copy)]
 struct StageStat {
     sum_cycles: u64,
@@ -177,7 +179,7 @@ struct StageStat {
     in_worst_cycles: u32,
 }
 
-/// One estimator part's cycles since boot, over the ticks it ran.
+/// One estimator part's cycles since boot or the last reset, over the ticks it ran.
 #[derive(Clone, Copy)]
 struct PartStat {
     runs: u32,
@@ -186,7 +188,7 @@ struct PartStat {
     in_worst_cycles: u32,
 }
 
-/// Each stage's and estimator part's cycles since boot (or the last reset), and their split of
+/// Each stage's and estimator part's cycles since boot or the last reset, and their split of
 /// the longest tick. Kept by `flight_step` and read by its own poll of the link, so it needs no
 /// atomics.
 pub struct StageStats {
