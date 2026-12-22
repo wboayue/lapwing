@@ -25,8 +25,8 @@ Part of the [architecture overview](../../architecture.md).
     the Alia's pitch missed on every row until the settle waited (#534). It waits up to 40 s
     (`PLANE_SETTLE_TIMEOUT_S`): below its start height after a pitch step's dive, the hold's
     thrust trim keeps the wing fast, out of the band, until it is back at about that height.
-    The sim's eXplora came back 22 s after a 10 m dive; RealFlight's dived 14 m and, 20 s on,
-    was still 3–3.5 m low and 0.4–0.5 m/s fast, so its step test failed `NotSettled` after
+    The sim's eXplora came back 22 s after a 10 m dive; RealFlight's dived 14 m and, when the
+    20 s settle ran out, was still 3–3.5 m low and 0.4–0.5 m/s fast, so its step test failed `NotSettled` after
     every design (#945). Rejected, though each settled
     the sim's dive in about 4 s: a weaker thrust trim (0.005 per m) or a stronger pitch trim
     (2° per m/s) change the hold every plane flies, which #533 and #534 set; a 5° pitch step
