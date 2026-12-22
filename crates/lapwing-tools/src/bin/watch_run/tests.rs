@@ -310,34 +310,28 @@ fn times_out_before_the_recording_appears() {
     std::fs::remove_dir_all(&dir).expect("cleaned up");
 }
 
-/// An example that exits by itself during the disarm grace still reports the landing.
+/// An example that exits by itself in the disarm grace, gone when the signal would go, reports
+/// the landing unsignaled; one still running is signaled. `stop_run` is called past the grace,
+/// so no timing decides which.
 #[test]
 fn reports_a_landing_whose_example_exits_in_the_grace() {
-    let dir = temp_dir("grace");
-    let csv = dir.join("run.csv");
-    std::fs::write(
-        &csv,
-        format!("{HEADER}\n{}\n{}\n3.0,0,0,10,0,0\n", CLIMB[0], CLIMB[1]),
-    )
-    .expect("written");
-    let mut run = Command::new("sleep")
-        .arg("0.2")
-        .spawn()
-        .expect("sleep runs");
-    let pid = run.id();
-    // Reaped as it exits, so `kill` finds no process when the grace ends.
-    let reaper = thread::spawn(move || run.wait());
-    let args = Args {
-        disarm_grace_s: 0.6,
-        ..args(pid, &csv, Limits::default())
-    };
-    let outcome = watch(&args, Duration::from_millis(10));
-    let outcome = outcome.expect("a landing");
-    check!(outcome.ending == Ending::Stopped(Stop::Disarmed { distance_m: 0.0 }));
-    check!(outcome.max_height_m == 200.0);
-    let status = reaper.join().expect("reaper joined").expect("sleep reaped");
-    check!(status.success());
-    std::fs::remove_dir_all(&dir).expect("cleaned up");
+    let landing = Stop::Disarmed { distance_m: 0.0 };
+    let mut ended = Command::new("true").spawn().expect("true runs");
+    ended.wait().expect("true reaped");
+    let gone = stop_run(
+        &args(ended.id(), Path::new("run.csv"), Limits::default()),
+        landing,
+    );
+    check!(gone.ok() == Some(Ending::Recorded(landing)));
+
+    let mut running = Command::new("sleep").arg("30").spawn().expect("sleep runs");
+    let signaled = stop_run(
+        &args(running.id(), Path::new("run.csv"), Limits::default()),
+        landing,
+    );
+    let status = running.wait().expect("sleep reaped");
+    check!(signaled.ok() == Some(Ending::Stopped(landing)));
+    check!(status.signal() == Some(15));
 }
 
 /// After SIGTERM, `watch_run` returns once the example has exited (its run summary written),

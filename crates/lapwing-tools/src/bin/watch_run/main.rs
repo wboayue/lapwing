@@ -30,7 +30,7 @@
 //! | 6 | `exited` | the example exited on its own: a scripted end or a crash, its log says which | |
 //!
 //! Rows the example recorded before exiting are read first, so a landing (or a limit) it recorded
-//! reports as one, unsignaled. Every ending but `error` also has `after_s` (since `watch_run`
+//! reports as one, unsignaled; so does a landing whose example exits by itself in the grace. Every ending but `error` also has `after_s` (since `watch_run`
 //! started), `max_height_m` (above the first row), and `signaled` (whether `watch_run` sent the
 //! example SIGTERM). Status 2 is a usage error. A value that isn't a number is `null`.
 //!
@@ -182,8 +182,10 @@ struct Outcome {
 enum Ending {
     /// Stopped with SIGTERM.
     Stopped(Stop),
-    /// The example exited on its own after recording a row that trips `Stop`: reported as that
-    /// stop, with no grace and no signal to a process that's gone (its pid may be reused).
+    /// The example exited on its own after recording a row that trips `Stop`, before `watch_run`
+    /// could signal it: read only after it exited, or gone by the end of the disarm grace.
+    /// Reported as that stop, unsignaled; a process found gone isn't waited for or signaled
+    /// again (its pid may be reused).
     Recorded(Stop),
     /// The example exited on its own.
     Exited,
@@ -295,14 +297,14 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
         after_s: elapsed_s(),
         max_height_m,
     };
-    // The outcome is taken when the limit trips, before the disarm grace. An example that has
+    // The time is taken when the limit trips, before the disarm grace. An example that has
     // exited isn't signaled.
     let stopped = |stop, max_height_m, exited: bool| {
-        if exited {
-            return Ok(outcome(Ending::Recorded(stop), max_height_m));
+        let mut outcome = outcome(Ending::Recorded(stop), max_height_m);
+        if !exited {
+            outcome.ending = stop_run(args, stop)?;
         }
-        let outcome = outcome(Ending::Stopped(stop), max_height_m);
-        stop_run(args, stop).map(|()| outcome)
+        Ok(outcome)
     };
     while !args.csv.exists() {
         if !alive(args.pid) {
@@ -352,20 +354,23 @@ fn watch(args: &Args, poll: Duration) -> Result<Outcome, WatchError> {
 }
 
 /// SIGTERMs the example for `stop`, after the disarm grace when it landed, then waits up to
-/// `--exit-wait-s` for it to exit. An example that exits by itself in the grace is stopped all
-/// the same.
-fn stop_run(args: &Args, stop: Stop) -> Result<(), WatchError> {
+/// `--exit-wait-s` for it to exit: [`Ending::Stopped`]. An example gone before the signal (it
+/// exited by itself in the grace) is [`Ending::Recorded`], unsignaled.
+fn stop_run(args: &Args, stop: Stop) -> Result<Ending, WatchError> {
     if let Stop::Disarmed { .. } = stop {
         thread::sleep(Duration::from_secs_f32(args.disarm_grace_s));
     }
-    if !kill(&["-TERM", &args.pid.to_string()]) && alive(args.pid) {
-        return Err(WatchError::Signal(args.pid));
+    if !kill(&["-TERM", &args.pid.to_string()]) {
+        if alive(args.pid) {
+            return Err(WatchError::Signal(args.pid));
+        }
+        return Ok(Ending::Recorded(stop));
     }
     let deadline = Instant::now() + Duration::from_secs_f32(args.exit_wait_s);
     while alive(args.pid) && Instant::now() < deadline {
         thread::sleep(EXIT_POLL);
     }
-    Ok(())
+    Ok(Ending::Stopped(stop))
 }
 
 /// How often a signaled example is checked for having exited: the examples exit within a few
