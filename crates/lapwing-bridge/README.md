@@ -79,7 +79,8 @@ One request is in flight at a time, and the bridge waits 2 s for the reply. A re
 ```bash
 just fc-diag health          # tables and a verdict; exits 1 when a built-in sensor is unhealthy
 just fc-diag --json health   # {"healthy": ..., "unhealthy": [...], "report": {...}}
-just fc-diag mag-cal         # turn the vehicle through every orientation for 60 s; prints its MagCalibration
+just fc-diag mag-cal         # turn the vehicle through every orientation for 60 s; prints the fit's MAG_ params and its check
+just fc-diag mag-cal --apply # the same, then sets the params (refused armed, rolled back on a rejection) and saves them
 just fc-diag params          # what the param store loaded at boot, and its last save or erase
 just fc-diag params-save     # save now and wait for the end; exits 0 saved, 1 refused or failed
 just fc-diag log             # the on-board flight log; exits 0 ready or logging, no frame dropped, no write failed
