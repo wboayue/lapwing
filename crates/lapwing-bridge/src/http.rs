@@ -72,7 +72,7 @@ impl ServedFiles {
 }
 
 /// The diagnostics routes: path, the method it takes, and the request it sends.
-const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 10] = [
+const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 11] = [
     ("/diagnostics/health", "GET", DiagnosticsRequest::Health),
     ("/diagnostics/crash", "GET", DiagnosticsRequest::CrashReport),
     (
@@ -110,6 +110,11 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 10] = [
         "/diagnostics/stages",
         "GET",
         DiagnosticsRequest::StageTiming,
+    ),
+    (
+        "/diagnostics/stages/reset",
+        "POST",
+        DiagnosticsRequest::StageTimingReset,
     ),
 ];
 
@@ -158,7 +163,8 @@ pub(crate) struct Clients {
 /// - The diagnostics routes (`GET /diagnostics/health`, `GET /diagnostics/crash`,
 ///   `GET /diagnostics/raw-sensors`, `POST /diagnostics/reboot`, `POST /diagnostics/dfu`,
 ///   `GET /diagnostics/params`, `POST /diagnostics/params/save`,
-///   `POST /diagnostics/params/erase`, `GET /diagnostics/log`, `GET /diagnostics/stages`) send
+///   `POST /diagnostics/params/erase`, `GET /diagnostics/log`, `GET /diagnostics/stages`,
+///   `POST /diagnostics/stages/reset`) send
 ///   their request over the link and wait for the reply: `200` with the reply (`DiagnosticsReply` as JSON, e.g.
 ///   `{"Reboot":"Unsupported"}`); `503` with no flight controller on the link, or the bridge
 ///   not taking requests; `409` with another request in flight, or one of the same kind just

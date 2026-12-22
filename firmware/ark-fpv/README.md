@@ -118,7 +118,13 @@ computation before the step, and the log's armed flag and the tick count after i
 longest run and the longest tick may come from different ticks. The IMU's task, above the flight
 task, preempts it about three times a tick: each read's time lands in whichever of `Link`,
 `Estimate`, `Control`, or `Telemetry` it interrupts. Under `hil`, `Wait` is 0 and the
-ticks run from the task's start, as the health report's do. `just fc-diag crash` says
+ticks run from the task's start, as the health report's do. A second table splits `Estimate` by
+the estimator's parts (`FusionNav::estimate_with`, timed by `PartTimed`): `Start` (aligning, or
+a restart), `Predict` (with the unaided position hold, which runs inside it), `Baro`, `Mag`,
+`GnssPosition`, `GnssVelocity`, and `Output`, each with the ticks it ran on, its mean over those,
+its longest run, and its time in the longest tick; `Sensors` is `Estimate`'s time in that tick
+less the parts (the sensor reads before the update). `just fc-diag stages --reset` reads the
+timing and zeroes it, armed or not, so the next `stages` covers a window: arm, reset, fly, read. `just fc-diag crash` says
 why the board last reset (`RCC_RSR`) and where it panicked or faulted before, kept across the
 reset in RTC backup registers and cleared by the boot that reads it, so it reads the same all
 that boot. A panic or fault restarts the board once it has run 10 s; earlier, it stops with red
@@ -348,7 +354,11 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
 12. Stage timing: armed for a minute (GNSS attached, a card in, `just fc-diag health` polling),
     `just fc-diag stages` exits 0, its longest tick equals the health report's FlightLoop longest
     run (both time the same tick, unless a longer one came between the two requests), and
-    `untimed` is under 1% of the longest tick (the first bench read 5 µs of 2,289).
+    `untimed` is under 1% of the longest tick (the first bench read 5 µs of 2,289). The parts
+    in the longest tick add up to within 5% of its `Estimate` time: `Sensors` under 5% of it
+    (the parts and the stage are rounded to µs apart, so a few µs is rounding). `stages --reset`
+    exits 0, and a `stages` right after it counts only the ticks since (a few hundred, not the
+    minute's 15,000).
 13. Board rotation, with the board fixed to a box marked with the airframe's forward:
     mounted yawed 90° (arrow to the box's right), `SENS_BOARD_ROT` 2, saved, rebooted (above):
     the box level reads roll and pitch within 2° of level; raising the box's right edge reads

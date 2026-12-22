@@ -106,7 +106,7 @@ fn status_and_body(addr: &str, request: &str) -> (String, String) {
 #[test]
 fn serves_each_diagnostics_route_with_its_request_and_method() {
     use lapwing_link::diagnostics::{
-        DiagnosticsReply, FlightLogStatus, RawSensors, RebootReply, StoreReply,
+        DiagnosticsReply, FlightLogStatus, RawSensors, RebootReply, StageTiming, StoreReply,
     };
 
     // The pump echoes the request it got, so each route shows which it sent.
@@ -129,6 +129,12 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
                 DiagnosticsReply::FlightLog(FlightLogStatus::unsupported())
             }
             DiagnosticsRequest::StageTiming => DiagnosticsReply::StageTiming(None),
+            DiagnosticsRequest::StageTimingReset => {
+                DiagnosticsReply::StageTiming(Some(StageTiming {
+                    ticks: 7,
+                    ..StageTiming::default()
+                }))
+            }
         })
     });
     // (case, request, expected status line, expected body)
@@ -192,6 +198,18 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             "GET /diagnostics/stages HTTP/1.1\r\n\r\n",
             "HTTP/1.1 200 OK",
             r#"{"StageTiming":null}"#,
+        ),
+        (
+            "stage timing reset",
+            "POST /diagnostics/stages/reset HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"StageTiming":{"ticks":7,"worst_tick_us":0,"stages":[],"estimate_parts":[]}}"#,
+        ),
+        (
+            "stage timing reset fetched",
+            "GET /diagnostics/stages/reset HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 405 Method Not Allowed",
+            r#"{"error":"this path takes POST"}"#,
         ),
         (
             "param save fetched",

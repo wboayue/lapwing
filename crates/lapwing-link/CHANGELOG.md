@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host that doesn't time its stages): the ticks timed, the longest tick, and a `StageHealth` row
   per `StageId` (`Wait`, `Link`, `Estimate`, `Control`, `Telemetry`), each stage's mean and
   longest run since boot and its time in the longest tick. `MAX_STAGES` is 8.
+- `StageTiming::estimate_parts` (#942): a `PartHealth` row per `EstimatePartId` (`Start`,
+  `Predict`, `Baro`, `Mag`, `GnssPosition`, `GnssVelocity`, `Output`) splitting the `Estimate`
+  stage by the estimator's parts, each with the ticks it ran on, its mean over those, its
+  longest run, and its time in the longest tick. `MAX_ESTIMATE_PARTS` is 10.
+- `DiagnosticsRequest::StageTimingReset` (#942): answered with the stage timing as it stood,
+  then zeroed, so the next read covers only the ticks since; allowed armed.
 
 - `ParamServer::snapshot_defaults` and `FcPoller::snapshot_defaults` (#229): copy the params'
   values when the flight loop is built from its airframe, before saved params load over it;
@@ -81,6 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the longest start of a log file. Both ends must be rebuilt.
 - **Breaking:** `PROTOCOL_VERSION` 29 (#322): the stage timing's diagnostics request and reply
   are new variants. Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 30 (#942): `StageTiming` carries `estimate_parts`, and
+  `DiagnosticsRequest::StageTimingReset` is a new variant. Both ends must be rebuilt.
 
 ### Fixed
 

@@ -3,8 +3,8 @@ use std::thread;
 
 use assert2::check;
 use lapwing_link::diagnostics::{
-    BusId, CrashReport, FaultFrame, FaultRecord, LinkHealth, LogFault, PanicLocation, ResetCause,
-    StageHealth, StageId, StoreFailure, StoreSlot, TaskId,
+    BusId, CrashReport, EstimatePartId, FaultFrame, FaultRecord, LinkHealth, LogFault,
+    PanicLocation, PartHealth, ResetCause, StageHealth, StageId, StoreFailure, StoreSlot, TaskId,
 };
 use lapwing_link::lapwing::commanders::ArmBlocker;
 use lapwing_link::lapwing::estimation::{SensorStats, SensorStatsConfig};
@@ -509,7 +509,14 @@ fn asks_the_bridge_on_each_route() {
             "POST /diagnostics/params/erase HTTP/1.1",
         ),
         (Request::Log, "GET /diagnostics/log HTTP/1.1"),
-        (Request::Stages, "GET /diagnostics/stages HTTP/1.1"),
+        (
+            Request::Stages { reset: false },
+            "GET /diagnostics/stages HTTP/1.1",
+        ),
+        (
+            Request::Stages { reset: true },
+            "POST /diagnostics/stages/reset HTTP/1.1",
+        ),
     ];
     for (request, line) in cases {
         let (addr, served) = bridge("HTTP/1.1 200 OK\r\n\r\n{\"CrashReport\":null}");
@@ -571,7 +578,14 @@ fn each_command_asks_its_link_request() {
         (Request::ParamsSave, DiagnosticsRequest::SaveParams),
         (Request::ParamsErase, DiagnosticsRequest::EraseParams),
         (Request::Log, DiagnosticsRequest::FlightLog),
-        (Request::Stages, DiagnosticsRequest::StageTiming),
+        (
+            Request::Stages { reset: false },
+            DiagnosticsRequest::StageTiming,
+        ),
+        (
+            Request::Stages { reset: true },
+            DiagnosticsRequest::StageTimingReset,
+        ),
     ];
     for (command, request) in cases {
         check!(command.link_request() == request, "{command:?}");
@@ -611,6 +625,14 @@ fn a_reply_answers_only_its_own_kind() {
                 "{reply:?} for {request:?}"
             );
         }
+    }
+    // A reset is answered with the timing as it stood: the stage timing reply, and no other.
+    for reply in &replies {
+        check!(
+            answers(reply, DiagnosticsRequest::StageTimingReset)
+                == matches!(reply, DiagnosticsReply::StageTiming(_)),
+            "{reply:?}"
+        );
     }
 }
 
@@ -1119,7 +1141,8 @@ fn log_prints_the_state_the_file_and_the_counters() {
     check!(json["log"]["state"]["Error"] == "Create");
 }
 
-/// A board's stages: a 2,000 µs longest tick, 1,900 µs of it in stages, 100 µs untimed.
+/// A board's stages: a 2,000 µs longest tick, 1,900 µs of it in stages, 100 µs untimed; of the
+/// `Estimate` stage's 700 µs in it, 660 µs in the estimator's parts and 40 µs in the sensors.
 fn timing() -> StageTiming {
     let row = |stage, mean_run_us, max_run_us, in_worst_tick_us| StageHealth {
         stage,
@@ -1134,10 +1157,35 @@ fn timing() -> StageTiming {
         row(StageId::Control, 150.5, 250, 150),
         row(StageId::Telemetry, 60.0, 90, 50),
     ];
+    let part = |part, runs, mean_run_us, max_run_us, in_worst_tick_us| PartHealth {
+        part,
+        runs,
+        mean_run_us,
+        max_run_us,
+        in_worst_tick_us,
+    };
+    let parts = [
+        part(EstimatePartId::Start, 0, 0.0, 0, 0),
+        part(EstimatePartId::Predict, 15_000, 250.2, 580, 260),
+        part(EstimatePartId::Baro, 7_500, 160.0, 330, 100),
+        part(EstimatePartId::Mag, 1_500, 150.0, 320, 90),
+        part(EstimatePartId::GnssPosition, 300, 340.5, 700, 120),
+        part(EstimatePartId::GnssVelocity, 300, 300.0, 600, 80),
+        part(EstimatePartId::Output, 15_000, 9.0, 15, 10),
+    ];
     StageTiming {
         ticks: 15_000,
         worst_tick_us: 2_000,
         stages: lapwing_link::heapless::Vec::from_array(stages),
+        estimate_parts: lapwing_link::heapless::Vec::from_array(parts),
+    }
+}
+
+/// [`timing`] without the estimator's parts: a host that doesn't time them.
+fn timing_without_parts() -> StageTiming {
+    StageTiming {
+        estimate_parts: lapwing_link::heapless::Vec::new(),
+        ..timing()
     }
 }
 
@@ -1154,16 +1202,85 @@ fn stages_print_each_stage_and_its_share_of_the_longest_tick() {
                  | Estimate | 400.0 | 800 | 700 | 35.0 |\n\
                  | Control | 150.5 | 250 | 150 | 7.5 |\n\
                  | Telemetry | 60.0 | 90 | 50 | 2.5 |\n\
-                 | untimed | | | 100 | 5.0 |"
+                 | untimed | | | 100 | 5.0 |\n\
+                 \n\
+                 | Estimate part | Runs | Mean per run (µs) | Max (µs) | In longest tick (µs) | Of longest tick (%) |\n\
+                 |---|---:|---:|---:|---:|---:|\n\
+                 | Start | 0 | 0.0 | 0 | 0 | 0.0 |\n\
+                 | Predict | 15000 | 250.2 | 580 | 260 | 13.0 |\n\
+                 | Baro | 7500 | 160.0 | 330 | 100 | 5.0 |\n\
+                 | Mag | 1500 | 150.0 | 320 | 90 | 4.5 |\n\
+                 | GnssPosition | 300 | 340.5 | 700 | 120 | 6.0 |\n\
+                 | GnssVelocity | 300 | 300.0 | 600 | 80 | 4.0 |\n\
+                 | Output | 15000 | 9.0 | 15 | 10 | 0.5 |\n\
+                 | Sensors | | | | 40 | 2.0 |"
     );
 
     let (text, status) = answer(&DiagnosticsReply::StageTiming(Some(timing())), true);
     check!(status == ANSWERED);
     let json: Value = serde_json::from_str(&text).expect("JSON");
     check!(json["untimed_us"] == 100);
+    check!(json["sensors_us"] == 40);
+    check!(json["reset"] == false);
+    check!(json["stages"]["estimate_parts"][1]["part"] == "Predict");
+    check!(json["stages"]["estimate_parts"][1]["runs"] == 15_000);
     check!(json["stages"]["worst_tick_us"] == 2_000);
     check!(json["stages"]["stages"][2]["stage"] == "Estimate");
     check!(json["stages"]["stages"][2]["in_worst_tick_us"] == 700);
+}
+
+#[test]
+fn stages_without_parts_print_no_parts_table() {
+    let (text, status) = answer(
+        &DiagnosticsReply::StageTiming(Some(timing_without_parts())),
+        false,
+    );
+    check!(status == ANSWERED);
+    check!(text.ends_with("| untimed | | | 100 | 5.0 |"));
+    check!(!text.contains("Estimate part"));
+    let (text, _) = answer(
+        &DiagnosticsReply::StageTiming(Some(timing_without_parts())),
+        true,
+    );
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["sensors_us"].is_null());
+}
+
+/// Parts without an `Estimate` stage to split are listed with no `Sensors` row.
+#[test]
+fn parts_without_an_estimate_stage_have_no_sensors_row() {
+    let mut no_estimate = timing();
+    no_estimate
+        .stages
+        .retain(|stage| stage.stage != StageId::Estimate);
+    check!(sensors_us(&no_estimate).is_none());
+    let text = stages_text(Some(&no_estimate));
+    check!(text.ends_with("| Output | 15000 | 9.0 | 15 | 10 | 0.5 |"));
+}
+
+/// Parts that add up past the `Estimate` stage (each rounded down apart) leave no sensors time.
+#[test]
+fn parts_past_the_estimate_stage_leave_no_sensors_time() {
+    let mut over = timing();
+    over.stages[2].in_worst_tick_us = 600;
+    check!(sensors_us(&over) == Some(0));
+    check!(sensors_us(&timing()) == Some(40));
+}
+
+#[test]
+fn a_reset_says_so_and_shows_the_timing_as_it_stood() {
+    let (text, status) = stages_answer(Some(&timing()), true, false);
+    check!(status == ANSWERED);
+    check!(text.starts_with("reset: the counts start over; as they stood:\n\n15000 ticks"));
+    let (text, status) = stages_answer(Some(&timing()), true, true);
+    check!(status == ANSWERED);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["reset"] == true);
+    check!(json["stages"]["ticks"] == 15_000);
+    // Not timed: nothing was reset.
+    let (text, status) = stages_answer(None, true, false);
+    check!(status == ANSWERED_NO);
+    check!(text == "stages: not timed (a simulator)");
 }
 
 #[test]

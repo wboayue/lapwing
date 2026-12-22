@@ -196,6 +196,10 @@ fn answers_health_with_a_report_and_the_rest_as_a_simulator() {
             DiagnosticsRequest::StageTiming,
             DiagnosticsReply::StageTiming(None),
         ),
+        (
+            DiagnosticsRequest::StageTimingReset,
+            DiagnosticsReply::StageTiming(None),
+        ),
     ];
     for (request, reply) in cases {
         let mut built = 0;

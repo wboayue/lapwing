@@ -134,7 +134,7 @@ pub fn firmware_version() -> FirmwareVersion {
 /// or not: a simulator can't restart itself. It keeps no params across a run: no param store,
 /// and a save or erase [`Unsupported`](StoreReply::Unsupported). It keeps no on-board flight log
 /// ([`LogState::Unsupported`](lapwing_link::diagnostics::LogState::Unsupported)), and times no
-/// stages of its tick (no stage timing).
+/// stages of its tick (no stage timing, and nothing to reset).
 pub fn answer(
     request: DiagnosticsRequest,
     health: impl FnOnce() -> HealthReport,
@@ -150,7 +150,9 @@ pub fn answer(
         DiagnosticsRequest::FlightLog => {
             DiagnosticsReply::FlightLog(FlightLogStatus::unsupported())
         }
-        DiagnosticsRequest::StageTiming => DiagnosticsReply::StageTiming(None),
+        DiagnosticsRequest::StageTiming | DiagnosticsRequest::StageTimingReset => {
+            DiagnosticsReply::StageTiming(None)
+        }
     }
 }
 

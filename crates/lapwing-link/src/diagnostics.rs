@@ -66,6 +66,10 @@ pub enum DiagnosticsRequest {
     /// Where the flight loop's tick spends its time, stage by stage: answered with
     /// [`DiagnosticsReply::StageTiming`].
     StageTiming,
+    /// The stage timing as it stands, then zeroed, so the next
+    /// [`StageTiming`](Self::StageTiming) covers only the ticks since: answered with
+    /// [`DiagnosticsReply::StageTiming`]. Allowed armed: a window over a flight starts here.
+    StageTimingReset,
 }
 
 /// The answer to a [`DiagnosticsRequest`]:
@@ -83,10 +87,6 @@ pub enum DiagnosticsRequest {
 /// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(refused));
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "no heap to box a HealthReport in no_std; a reply lives on the stack or in a queue"
-)]
 pub enum DiagnosticsReply {
     /// The flight controller's health.
     Health(HealthReport),
@@ -106,8 +106,8 @@ pub enum DiagnosticsReply {
     EraseParams(StoreReply),
     /// The on-board flight log's state.
     FlightLog(FlightLogStatus),
-    /// Each stage's timing in the flight loop's tick; `None` where the host doesn't time its
-    /// stages (a simulator).
+    /// Each stage's timing in the flight loop's tick, for a stage timing request or its reset
+    /// (as it stood before); `None` where the host doesn't time its stages (a simulator).
     StageTiming(Option<StageTiming>),
 }
 
@@ -221,10 +221,17 @@ pub enum LogFault {
 /// Most [`StageTiming::stages`] rows: the [`StageId`]s, with room for more.
 pub const MAX_STAGES: usize = 8;
 
+/// Most [`StageTiming::estimate_parts`] rows: the [`EstimatePartId`]s, with room for more.
+pub const MAX_ESTIMATE_PARTS: usize = 10;
+
 /// Where the flight loop's tick spends its time: the answer to
 /// [`DiagnosticsRequest::StageTiming`]. [`TaskHealth`] times the tick whole; this splits it into
 /// its stages ([`StageId`]), each with its mean and longest run since boot, and its share of the
 /// longest tick, so a tick that runs long names the stage it went to.
+/// [`estimate_parts`](Self::estimate_parts) splits the [`StageId::Estimate`] stage the same way,
+/// by the estimator's parts.
+///
+/// The counts run from boot, or from the last [`DiagnosticsRequest::StageTimingReset`].
 ///
 /// The worst tick's stage times add up to [`worst_tick_us`](Self::worst_tick_us) less the gaps
 /// the host doesn't time (the host's docs name them). Two stages' [`StageHealth::max_run_us`] may
@@ -233,7 +240,9 @@ pub const MAX_STAGES: usize = 8;
 /// # Examples
 ///
 /// ```
-/// use lapwing_link::diagnostics::{DiagnosticsReply, StageHealth, StageId, StageTiming};
+/// use lapwing_link::diagnostics::{
+///     DiagnosticsReply, EstimatePartId, PartHealth, StageHealth, StageId, StageTiming,
+/// };
 /// use lapwing_link::{Downlink, MAX_FRAME_LEN, Message};
 ///
 /// let mut timing = StageTiming { ticks: 15_000, worst_tick_us: 2_100, ..StageTiming::default() };
@@ -244,6 +253,14 @@ pub const MAX_STAGES: usize = 8;
 ///     in_worst_tick_us: 1_250,
 /// };
 /// timing.stages.push(estimate).unwrap();
+/// let predict = PartHealth {
+///     part: EstimatePartId::Predict,
+///     runs: 15_000,
+///     mean_run_us: 250.0,
+///     max_run_us: 580,
+///     in_worst_tick_us: 260,
+/// };
+/// timing.estimate_parts.push(predict).unwrap();
 ///
 /// let reply = Downlink::Diagnostics(DiagnosticsReply::StageTiming(Some(timing)));
 /// let mut frame = [0u8; MAX_FRAME_LEN];
@@ -259,6 +276,10 @@ pub struct StageTiming {
     pub worst_tick_us: u32,
     /// Each stage's timing, in tick order.
     pub stages: heapless::Vec<StageHealth, MAX_STAGES, u8>,
+    /// Each of the estimator's parts' timing, in update order: what the
+    /// [`StageId::Estimate`] stage spends in the estimator, the rest of it being the sensor
+    /// reads before it. Empty where the host doesn't time its estimator's parts.
+    pub estimate_parts: heapless::Vec<PartHealth, MAX_ESTIMATE_PARTS, u8>,
 }
 
 /// A stage of one flight loop tick, in the order a tick runs them: [`StageHealth::stage`].
@@ -285,16 +306,57 @@ pub enum StageId {
     Telemetry,
 }
 
-/// One stage's timing since boot: [`StageTiming::stages`].
+/// One stage's timing since boot (or the last reset): [`StageTiming::stages`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct StageHealth {
     /// The stage.
     pub stage: StageId,
-    /// Its mean run since boot, in µs.
+    /// Its mean run since boot (or the last reset), in µs.
     pub mean_run_us: f32,
-    /// Its longest run since boot, in µs, saturating.
+    /// Its longest run since boot (or the last reset), in µs, saturating.
     pub max_run_us: u32,
     /// Its run in the longest tick ([`StageTiming::worst_tick_us`]), in µs, saturating.
+    pub in_worst_tick_us: u32,
+}
+
+/// A part of the estimator's update, in the order an update runs them: [`PartHealth::part`].
+/// Each runs only on the ticks that need it (a fuse on a tick with that sensor's new reading),
+/// and its time is from the end of the part before it, so a tick's parts add up to the
+/// estimator's update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum EstimatePartId {
+    /// Starting the filter: aligning from a window of readings, or starting over after the IMU
+    /// went silent.
+    Start,
+    /// Propagating the state and its covariance over the IMU reading; without GNSS it includes
+    /// the position hold that keeps the tilt bounded, which the estimator can't time apart.
+    Predict,
+    /// Fusing the barometer.
+    Baro,
+    /// Fusing the magnetometer.
+    Mag,
+    /// Fusing a GNSS solution's position.
+    GnssPosition,
+    /// Fusing a GNSS solution's velocity.
+    GnssVelocity,
+    /// The rest of the update, every tick: health and the state handed on.
+    Output,
+}
+
+/// One estimator part's timing since boot (or the last reset): [`StageTiming::estimate_parts`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PartHealth {
+    /// The part.
+    pub part: EstimatePartId,
+    /// Ticks it ran on, saturating.
+    pub runs: u32,
+    /// Its mean run, in µs, over the ticks it ran on (not over every tick).
+    pub mean_run_us: f32,
+    /// Its longest run, in µs, saturating.
+    pub max_run_us: u32,
+    /// Its run in the longest tick ([`StageTiming::worst_tick_us`]), in µs, saturating; 0 where
+    /// it didn't run in that tick.
     pub in_worst_tick_us: u32,
 }
 
