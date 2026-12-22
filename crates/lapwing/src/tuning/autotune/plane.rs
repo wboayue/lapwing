@@ -239,8 +239,8 @@ pub const PLANE_PITCH_STEP: StepConfig = StepConfig {
 /// Level before each plane step: within 3° of the held attitude and 0.1 rad/s on each axis
 /// for 1 s. A wing in an attitude hold rides its phugoid, so the band is wider than a
 /// copter's (2.5°, [`COPTER_STEP_SETTLE`](super::COPTER_STEP_SETTLE)); the airspeed has a
-/// settle of its own ([`AirspeedSettle`]). On the sim's four planes every step settled
-/// inside [`PlaneEnvelope::for_plane`]'s 20 s (#534).
+/// settle of its own ([`AirspeedSettle`]). On the sim's four planes every step from the
+/// level hold settled inside 20 s (#534).
 pub const PLANE_STEP_SETTLE: Settle = Settle {
     tilt_rad: 3.0 * DEG,
     rate_radps: 0.1,
@@ -438,13 +438,22 @@ impl AirspeedSettle {
     }
 }
 
+/// How long a plane stage waits for the wing to settle before it fails `NotSettled`, in s:
+/// long enough for the hold to win back the height a 10° pitch step takes. Off its start
+/// height, the hold's thrust trim holds the airspeed outside the settle's band until the wing
+/// is back within about 6 m, so a 4 s step's 10–14 m takes the wing about 20 s to recover:
+/// RealFlight's eXplora waited 22 s after a dive and 27 s after a climb, and its step test
+/// failed at 20 s after every design (#945). Shorter: a stage after a pitch step fails on a
+/// hold still recovering. Longer: a hold that never settles fails later.
+pub const PLANE_SETTLE_TIMEOUT_S: f32 = 40.0;
+
 impl PlaneEnvelope {
     /// Limits for a plane flying `config`: 60° of bank and 30° of pitch (a 30° roll step and
     /// a 10° pitch step from the hold, with room to overshoot), 4 rad/s, 40 m of sink, and
     /// airspeed between 0.9 × `config`'s minimum and its maximum; settle as
     /// [`PLANE_STEP_SETTLE`] with the airspeed within 1 m/s of `config`'s trim and changing by
-    /// under 0.2 m/s² ([`AirspeedSettle`]), waiting up to 20 s, 2 s to recover, 2 s without a
-    /// fresh state.
+    /// under 0.2 m/s² ([`AirspeedSettle`]), waiting up to [`PLANE_SETTLE_TIMEOUT_S`], 2 s to
+    /// recover, 2 s without a fresh state.
     /// On the sim the airplane slowed past its minimum within a few steps unless the hold
     /// trimmed its pitch for airspeed; with the trim, these limits never tripped on a sound
     /// start (#533).
@@ -468,7 +477,7 @@ impl PlaneEnvelope {
             min_airspeed_mps: 0.9 * config.min_airspeed_mps,
             max_airspeed_mps: config.max_airspeed_mps,
             settle: PLANE_STEP_SETTLE,
-            settle_timeout_s: 20.0,
+            settle_timeout_s: PLANE_SETTLE_TIMEOUT_S,
             recovery_s: 2.0,
             max_stale_s: 2.0,
             settle_airspeed: AirspeedSettle {

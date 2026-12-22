@@ -152,6 +152,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A plane autotune stage after a pitch step waits for the wing to settle:
+  `PlaneEnvelope::for_plane` waits up to `PLANE_SETTLE_TIMEOUT_S` (40 s, was 20 s). After the
+  pitch verify's dive the hold's thrust trim held RealFlight's eXplora out of the airspeed band
+  for about 22 s, and its step test failed `NotSettled` after every design (#945).
 - A failsafe land on `FusionNav` with GNSS still fused disarms 1.04–1.05 s after touchdown on
   the sim's seeds 0–9, as one with no position does (2 lands from 5 m in seeds 10–109 wait
   1.66 and 1.86 s); it waited up to 24.9 s on the ground, armed, while the 0.4 m/s receiver
