@@ -70,6 +70,7 @@ mod reboot;
 #[cfg(all(feature = "link-native", not(feature = "hil")))]
 mod sd_log;
 mod sensors;
+mod stages;
 mod stub;
 #[cfg(feature = "link-native")]
 mod usb;
@@ -127,6 +128,7 @@ use imu::{Imu, ImuPins};
 use lapwing::estimation::{BaroSample, ImuSample, MagSample};
 use lapwing_drivers::SamplePeriod;
 use sensors::{BARO_QUEUE, BoardSensors, GNSS_QUEUE, GnssArrival, IMU_QUEUE, MAG_QUEUE};
+use stages::{StageStats, Timed};
 use stub::NullActuator;
 
 #[cfg(all(feature = "bench-armed", feature = "link-native"))]
@@ -194,7 +196,7 @@ static IMU_ERRORS: AtomicU32 = AtomicU32::new(0);
 #[cfg_attr(feature = "hil", allow(dead_code))]
 static TICK_SAMPLE_CYCLES: AtomicU32 = AtomicU32::new(0);
 /// The longest from that read to the end of its tick, in DWT cycles: the IMU read, the spawn,
-/// and the `FlightLoop` step (#322).
+/// and the `FlightLoop` step (#322); [`stages`] splits it.
 static MAX_TICK_CYCLES: AtomicU32 = AtomicU32::new(0);
 /// The longest IMU read, in DWT cycles.
 static MAX_IMU_CYCLES: AtomicU32 = AtomicU32::new(0);
@@ -245,13 +247,14 @@ type HilSource = LinkSensors<'static>;
 #[cfg(not(feature = "hil"))]
 type HilSource = ();
 
+/// The estimate and the telemetry are [`Timed`], for the tick's stages ([`stages`]).
 type Flight = FlightLoop<
     Commander,
-    ComposedVehicle<Fused<Source, FusionNav>, NullActuator>,
+    ComposedVehicle<Timed<Fused<Source, FusionNav>>, NullActuator>,
     CopterGuidance,
     CopterStabilizer,
     TableMixer<4>,
-    Telemetry,
+    Timed<Telemetry>,
 >;
 
 /// Param requests and replies the link queues (holding one fewer), as the SITL examples size
@@ -543,11 +546,11 @@ mod app {
         // RTIC's by-value `Local` would add.
         let flight = cx.local.flight_slot.write(FlightLoop::new(
             commander,
-            ComposedVehicle::new(Fused::new(source, estimator()), NullActuator),
+            ComposedVehicle::new(Timed::new(Fused::new(source, estimator())), NullActuator),
             CopterGuidance::new(CopterGuidanceConfig::default()),
             CopterStabilizer::new(CopterStabilizerConfig::default()),
             TableMixer::quad_x(),
-            telemetry,
+            Timed::new(telemetry),
         ));
         // The airframe's values, before the saved params load over them: the defaults the link
         // reports, which a ground station's "reset to default" restores.
@@ -650,20 +653,26 @@ mod app {
     ///
     /// Under `hil` it steps only when the host's frame waits, on the frame's `dt`; the longest
     /// tick runs from this task's start (the poll and the step).
+    ///
+    /// Each stepped tick's stages go to `stage_stats` ([`stages`]), which the poll's stage timing
+    /// reply reads.
     #[task(priority = 2, shared = [store], local = [
         flight,
         poller,
         tick_period,
         last_start: Option<u32> = None,
         last_sample: Option<u32> = None,
+        stage_stats: StageStats = StageStats::new(),
     ])]
     async fn flight_step(mut cx: flight_step::Context) {
         let start = DWT::cycle_count();
         guard_estimate(cx.local.flight);
+        let stage_stats = &*cx.local.stage_stats;
         // Free: this task is the store's highest-priority user.
         cx.shared
             .store
-            .lock(|store| poll_link(cx.local.poller, cx.local.flight, store));
+            .lock(|store| poll_link(cx.local.poller, cx.local.flight, store, stage_stats));
+        let polled = DWT::cycle_count();
         #[cfg(feature = "hil")]
         let Some(dt) = cx.local.flight.vehicle().source().sensors().pending_dt() else {
             return;
@@ -685,7 +694,9 @@ mod app {
             Some(last) => cycles_to_duration(start.wrapping_sub(last)),
             None => TICK,
         };
+        let step_start = DWT::cycle_count();
         cx.local.flight.step_timed(dt, elapsed);
+        let step_cycles = DWT::cycle_count().wrapping_sub(step_start);
         #[cfg(all(feature = "link-native", not(feature = "hil")))]
         sd_log::set_armed(cx.local.flight.armed());
         TICKS.fetch_add(1, Ordering::Relaxed);
@@ -693,10 +704,23 @@ mod app {
         let tick_start = TICK_SAMPLE_CYCLES.load(Ordering::Relaxed);
         #[cfg(feature = "hil")]
         let tick_start = start;
-        MAX_TICK_CYCLES.fetch_max(
-            DWT::cycle_count().wrapping_sub(tick_start),
-            Ordering::Relaxed,
-        );
+        let tick_cycles = DWT::cycle_count().wrapping_sub(tick_start);
+        MAX_TICK_CYCLES.fetch_max(tick_cycles, Ordering::Relaxed);
+
+        let flight = &*cx.local.flight;
+        let estimate = flight.vehicle().source().last_cycles();
+        let telemetry = flight.telemetry().last_cycles();
+        let control = step_cycles
+            .saturating_sub(estimate)
+            .saturating_sub(telemetry);
+        let stage_cycles = [
+            start.wrapping_sub(tick_start),
+            polled.wrapping_sub(start),
+            estimate,
+            control,
+            telemetry,
+        ];
+        cx.local.stage_stats.record(tick_cycles, stage_cycles);
     }
 
     /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
@@ -906,11 +930,17 @@ fn snapshot_defaults(poller: &mut Poller, flight: &Flight) {
 fn snapshot_defaults(_poller: &mut Poller, _flight: &Flight) {}
 
 /// Routes the link's waiting frames (commands to the commander's queue), serves params from
-/// `flight`, answers diagnostics requests (the param store's from `store`), takes a bootloader
+/// `flight`, answers diagnostics requests (the param store's from `store`, the stage timing from
+/// `stage_stats`), takes a bootloader
 /// touch on the USB port, and restarts the board once an accepted reboot is due. A receive
 /// error can't happen: the router's buffer holds any frame.
 #[cfg(feature = "link-native")]
-fn poll_link(poller: &mut Poller, flight: &mut Flight, store: &mut param_store::Store) {
+fn poll_link(
+    poller: &mut Poller,
+    flight: &mut Flight,
+    store: &mut param_store::Store,
+    stage_stats: &StageStats,
+) {
     let _ = poller.poll(flight);
     if usb::BOOTLOADER_TOUCH.swap(false, Ordering::Relaxed) {
         // Nobody to tell: a refusal while armed drops the touch.
@@ -918,13 +948,19 @@ fn poll_link(poller: &mut Poller, flight: &mut Flight, store: &mut param_store::
     }
     reboot::restart_if_due(flight.armed());
     while let Some(request) = poller.diagnostics_request() {
-        let reply = diagnostics::answer(request, flight, poller, store);
+        let reply = diagnostics::answer(request, flight, poller, store, stage_stats);
         let _ = poller.reply_diagnostics(reply);
     }
 }
 
 #[cfg(not(feature = "link-native"))]
-fn poll_link(_poller: &mut Poller, _flight: &mut Flight, _store: &mut param_store::Store) {}
+fn poll_link(
+    _poller: &mut Poller,
+    _flight: &mut Flight,
+    _store: &mut param_store::Store,
+    _stage_stats: &StageStats,
+) {
+}
 
 /// Hands the estimator failsafe what the estimate can be trusted for, as of the coming tick,
 /// dropping the link commander's latched arm request while it holds the vehicle disarmed

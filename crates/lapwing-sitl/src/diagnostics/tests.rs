@@ -192,6 +192,10 @@ fn answers_health_with_a_report_and_the_rest_as_a_simulator() {
             DiagnosticsRequest::FlightLog,
             DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()),
         ),
+        (
+            DiagnosticsRequest::StageTiming,
+            DiagnosticsReply::StageTiming(None),
+        ),
     ];
     for (request, reply) in cases {
         let mut built = 0;

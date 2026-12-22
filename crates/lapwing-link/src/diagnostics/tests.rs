@@ -295,6 +295,64 @@ fn log_replies() -> Vec<DiagnosticsReply> {
     replies
 }
 
+/// Stage timing with every row filled and every field at its widest.
+fn largest_stage_timing() -> StageTiming {
+    let row = |stage| StageHealth {
+        stage,
+        mean_run_us: f32::MAX,
+        max_run_us: u32::MAX,
+        in_worst_tick_us: u32::MAX,
+    };
+    let mut stages = heapless::Vec::new();
+    let ids = [
+        StageId::Wait,
+        StageId::Link,
+        StageId::Estimate,
+        StageId::Control,
+        StageId::Telemetry,
+    ];
+    for stage in ids.into_iter().cycle().take(MAX_STAGES) {
+        stages.push(row(stage)).expect("room");
+    }
+    StageTiming {
+        ticks: u32::MAX,
+        worst_tick_us: u32::MAX,
+        stages,
+    }
+}
+
+/// Every stage timing reply: none, empty, one row of each stage, and the largest.
+fn stage_replies() -> Vec<DiagnosticsReply> {
+    let ids = [
+        StageId::Wait,
+        StageId::Link,
+        StageId::Estimate,
+        StageId::Control,
+        StageId::Telemetry,
+    ];
+    let mut replies = vec![
+        DiagnosticsReply::StageTiming(None),
+        DiagnosticsReply::StageTiming(Some(StageTiming::default())),
+        DiagnosticsReply::StageTiming(Some(largest_stage_timing())),
+    ];
+    replies.extend(ids.map(|stage| {
+        let mut timing = StageTiming {
+            ticks: 250,
+            worst_tick_us: 2_000,
+            ..StageTiming::default()
+        };
+        let row = StageHealth {
+            stage,
+            mean_run_us: 12.5,
+            max_run_us: 900,
+            in_worst_tick_us: 850,
+        };
+        timing.stages.push(row).expect("room");
+        DiagnosticsReply::StageTiming(Some(timing))
+    }));
+    replies
+}
+
 #[test]
 fn every_request_round_trips() {
     let requests = [
@@ -311,6 +369,7 @@ fn every_request_round_trips() {
         DiagnosticsRequest::SaveParams,
         DiagnosticsRequest::EraseParams,
         DiagnosticsRequest::FlightLog,
+        DiagnosticsRequest::StageTiming,
     ];
     for request in requests {
         round_trip(&Uplink::Diagnostics(request));
@@ -359,6 +418,7 @@ fn every_reply_round_trips() {
     ];
     replies.extend(store_replies());
     replies.extend(log_replies());
+    replies.extend(stage_replies());
     let causes = [
         ResetCause::PowerOn,
         ResetCause::Brownout,
@@ -403,6 +463,10 @@ fn the_largest_replies_fit_one_frame() {
         largest_log_status(),
     )));
     check!(log <= MAX_FRAME_LEN);
+    let stages = round_trip(&Downlink::Diagnostics(DiagnosticsReply::StageTiming(Some(
+        largest_stage_timing(),
+    ))));
+    check!(stages <= MAX_FRAME_LEN);
 }
 
 /// Every reply reads back from JSON, as the bridge serves it, with the arm blockers by name.
@@ -419,7 +483,8 @@ fn every_reply_round_trips_through_json() {
     ]
     .into_iter()
     .chain(store_replies())
-    .chain(log_replies());
+    .chain(log_replies())
+    .chain(stage_replies());
     for reply in replies {
         let json = serde_json::to_string(&reply).expect("serializes");
         let read: DiagnosticsReply = serde_json::from_str(&json).expect("deserializes");

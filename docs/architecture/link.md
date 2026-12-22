@@ -234,7 +234,8 @@ A companion, or an agent judging a bench check or a flight, asks the flight cont
 is doing (`DiagnosticsRequest::Health`), why it last reset (`CrashReport`), for its sensors'
 newest readings before calibration (`RawSensors`, what a calibration fits), for a reboot
 (`Reboot { to_bootloader }`), or for its param store's state, a save, or an erase
-(`ParamStore`, `SaveParams`, `EraseParams`), and gets one `Downlink::Diagnostics` back. The host takes the
+(`ParamStore`, `SaveParams`, `EraseParams`), for its on-board log's state (`FlightLog`), or for
+where its flight loop's tick spends its time (`StageTiming`), and gets one `Downlink::Diagnostics` back. The host takes the
 requests from `FcPoller::diagnostics_request` between ticks and answers with
 `FcPoller::reply_diagnostics`; the publisher sends the answer on its next tick, as autotune
 reports go.
@@ -259,6 +260,12 @@ reports go.
   strings; the largest report is 440 of `MAX_FRAME_LEN`'s 512 bytes (a test checks it), room for
   two task rows more. Rejected: smaller rows, which save too little (a bus row
   is 12 bytes at most), and buses in a reply of their own, a second request for one report.
+* **Stage timing is a reply of its own.** A `TaskHealth` row times the flight loop's tick whole;
+  `StageTiming` splits it into its stages (wait for the tick, link, estimate, control,
+  telemetry), each with its mean, its longest run, and its time in the longest tick, so a long
+  tick names the stage it went to. Its largest reply is 139 bytes (a test checks it fits).
+  Rejected: a task row per stage, which takes the health report to 11 rows and 553 bytes, past
+  one frame.
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
   can't reboot (a simulator) answers `Unsupported`.

@@ -1,9 +1,10 @@
 //! Diagnostics over the link: a companion asks how the flight controller is doing
 //! ([`HealthReport`]), why it last reset ([`CrashReport`]), what its sensors read before
 //! calibration ([`RawSensors`]), what its param store holds ([`ParamStoreStatus`]), what its
-//! on-board flight log is doing ([`FlightLogStatus`]), for a
-//! reboot, or to save or erase its params ([`DiagnosticsRequest`]), and the flight controller answers each request once
-//! ([`DiagnosticsReply`]). Nothing is sent unasked: a companion restarting mid-flight asks again.
+//! on-board flight log is doing ([`FlightLogStatus`]), where its flight loop's tick spends its
+//! time ([`StageTiming`]), for a reboot, or to save or erase its params ([`DiagnosticsRequest`]),
+//! and the flight controller answers each request once ([`DiagnosticsReply`]). Nothing is sent
+//! unasked: a companion restarting mid-flight asks again.
 //!
 //! Core computes what it owns ([`EstimatorHealth`], each sensor's
 //! [`SensorStatus`](lapwing::estimation::SensorStatus), the [`ArmBlockers`]); the report
@@ -62,6 +63,9 @@ pub enum DiagnosticsRequest {
     EraseParams,
     /// What the on-board flight log is doing: answered with [`DiagnosticsReply::FlightLog`].
     FlightLog,
+    /// Where the flight loop's tick spends its time, stage by stage: answered with
+    /// [`DiagnosticsReply::StageTiming`].
+    StageTiming,
 }
 
 /// The answer to a [`DiagnosticsRequest`]:
@@ -102,6 +106,9 @@ pub enum DiagnosticsReply {
     EraseParams(StoreReply),
     /// The on-board flight log's state.
     FlightLog(FlightLogStatus),
+    /// Each stage's timing in the flight loop's tick; `None` where the host doesn't time its
+    /// stages (a simulator).
+    StageTiming(Option<StageTiming>),
 }
 
 /// What the flight controller's on-board flight log is doing: the answer to
@@ -209,6 +216,82 @@ pub enum LogFault {
     Sync,
     /// Closing it.
     Close,
+}
+
+/// Most [`StageTiming::stages`] rows: the [`StageId`]s, with room for more.
+pub const MAX_STAGES: usize = 8;
+
+/// Where the flight loop's tick spends its time: the answer to
+/// [`DiagnosticsRequest::StageTiming`]. [`TaskHealth`] times the tick whole; this splits it into
+/// its stages ([`StageId`]), each with its mean and longest run since boot, and its share of the
+/// longest tick, so a tick that runs long names the stage it went to.
+///
+/// The worst tick's stage times add up to [`worst_tick_us`](Self::worst_tick_us) less the gaps
+/// the host doesn't time (the host's docs name them). Two stages' [`StageHealth::max_run_us`] may
+/// come from different ticks, so the longest runs can add up to more than any tick.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_link::diagnostics::{DiagnosticsReply, StageHealth, StageId, StageTiming};
+/// use lapwing_link::{Downlink, MAX_FRAME_LEN, Message};
+///
+/// let mut timing = StageTiming { ticks: 15_000, worst_tick_us: 2_100, ..StageTiming::default() };
+/// let estimate = StageHealth {
+///     stage: StageId::Estimate,
+///     mean_run_us: 420.5,
+///     max_run_us: 1_300,
+///     in_worst_tick_us: 1_250,
+/// };
+/// timing.stages.push(estimate).unwrap();
+///
+/// let reply = Downlink::Diagnostics(DiagnosticsReply::StageTiming(Some(timing)));
+/// let mut frame = [0u8; MAX_FRAME_LEN];
+/// let len = reply.encode(&mut frame).unwrap();
+/// assert_eq!(Downlink::decode(&mut frame[..len]), Ok(reply));
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct StageTiming {
+    /// Ticks timed since boot, saturating.
+    pub ticks: u32,
+    /// The longest tick since boot, in µs, saturating: the one
+    /// [`StageHealth::in_worst_tick_us`] splits.
+    pub worst_tick_us: u32,
+    /// Each stage's timing, in tick order.
+    pub stages: heapless::Vec<StageHealth, MAX_STAGES, u8>,
+}
+
+/// A stage of one flight loop tick, in the order a tick runs them: [`StageHealth::stage`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum StageId {
+    /// From the sensor read that completed the tick's sample to the tick's start: the read
+    /// itself, waking the tick, and any higher-priority work that ran first.
+    Wait,
+    /// Serving the link: handing it the estimator's health and
+    /// [`FcPoller::poll`](crate::fc::FcPoller::poll) (routing, params, diagnostics answers).
+    Link,
+    /// The state source's [`state`](lapwing::StateSource::state): the sensor reads and the
+    /// estimator's update.
+    Estimate,
+    /// The rest of the [`FlightLoop`](lapwing::FlightLoop) step: commander, guidance,
+    /// stabilizer, mixer, and actuate.
+    Control,
+    /// The step's [`publish`](lapwing::TelemetryPublisher::publish).
+    Telemetry,
+}
+
+/// One stage's timing since boot: [`StageTiming::stages`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct StageHealth {
+    /// The stage.
+    pub stage: StageId,
+    /// Its mean run since boot, in µs.
+    pub mean_run_us: f32,
+    /// Its longest run since boot, in µs, saturating.
+    pub max_run_us: u32,
+    /// Its run in the longest tick ([`StageTiming::worst_tick_us`]), in µs, saturating.
+    pub in_worst_tick_us: u32,
 }
 
 /// The sensors' newest readings before calibration: what a calibration fits.

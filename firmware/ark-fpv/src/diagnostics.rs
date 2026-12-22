@@ -3,7 +3,8 @@
 //! crash record ([`crash`](crate::crash)); the raw sensor readings; a reboot (into the ROM
 //! DFU bootloader on request, [`reboot`](crate::reboot)), refused while armed; and the param
 //! store's state, a save, and an erase ([`param_store`](crate::param_store)), the last two
-//! refused while armed; and the flight log's state. Under `hil` the board keeps no params and no
+//! refused while armed; the flight log's state; and each stage of the flight loop's tick
+//! ([`stages`](crate::stages)). Under `hil` the board keeps no params and no
 //! log: no store, a save or erase unsupported, and the log unsupported.
 
 use core::sync::atomic::Ordering;
@@ -21,6 +22,7 @@ use crate::{
     Poller, TICKS, TICKS_LAST_SECOND, app, baro, gnss, imu, mag,
     param_store::{self, Store},
     sensors::{self, TaskStats},
+    stages::StageStats,
     usb,
 };
 
@@ -30,6 +32,7 @@ pub fn answer(
     flight: &Flight,
     poller: &Poller,
     store: &mut Store,
+    stage_stats: &StageStats,
 ) -> DiagnosticsReply {
     match request {
         DiagnosticsRequest::Health => DiagnosticsReply::Health(health(flight, poller)),
@@ -53,6 +56,9 @@ pub fn answer(
             DiagnosticsReply::EraseParams(store_job(Job::Erase, flight, store))
         }
         DiagnosticsRequest::FlightLog => DiagnosticsReply::FlightLog(flight_log()),
+        DiagnosticsRequest::StageTiming => {
+            DiagnosticsReply::StageTiming(Some(stage_stats.timing()))
+        }
     }
 }
 

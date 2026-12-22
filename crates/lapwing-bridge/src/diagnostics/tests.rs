@@ -76,6 +76,14 @@ fn settles_a_request_with_the_reply_of_its_kind_only() {
             vec![DiagnosticsReply::ParamStore(None), health_reply()],
             DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()),
         ),
+        (
+            DiagnosticsRequest::StageTiming,
+            vec![
+                DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()),
+                health_reply(),
+            ],
+            DiagnosticsReply::StageTiming(None),
+        ),
     ];
     for (request, others, reply) in cases {
         let now = Instant::now();

@@ -128,6 +128,7 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             DiagnosticsRequest::FlightLog => {
                 DiagnosticsReply::FlightLog(FlightLogStatus::unsupported())
             }
+            DiagnosticsRequest::StageTiming => DiagnosticsReply::StageTiming(None),
         })
     });
     // (case, request, expected status line, expected body)
@@ -185,6 +186,12 @@ fn serves_each_diagnostics_route_with_its_request_and_method() {
             "GET /diagnostics/log HTTP/1.1\r\n\r\n",
             "HTTP/1.1 200 OK",
             r#"{"FlightLog":{"state":"Unsupported","file_number":null,"bytes_written":0,"frames_dropped":0,"write_errors":0,"ring_high_water_bytes":0,"ring_capacity_bytes":0,"longest_write_ms":0,"longest_create_ms":0}}"#,
+        ),
+        (
+            "stage timing",
+            "GET /diagnostics/stages HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"StageTiming":null}"#,
         ),
         (
             "param save fetched",

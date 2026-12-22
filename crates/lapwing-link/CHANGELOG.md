@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`Unsupported`, `NoCard`, `Ready`, `Logging`, `Full`, or `Error` with a `LogFault`), its file
   number and bytes, frames dropped, write errors, the ring's high-water mark and capacity, and
   the longest write and the longest create.
+- `DiagnosticsRequest::StageTiming` (#322), answered with `Option<StageTiming>` (`None` from a
+  host that doesn't time its stages): the ticks timed, the longest tick, and a `StageHealth` row
+  per `StageId` (`Wait`, `Link`, `Estimate`, `Control`, `Telemetry`), each stage's mean and
+  longest run since boot and its time in the longest tick. `MAX_STAGES` is 8.
 
 - `ParamServer::snapshot_defaults` and `FcPoller::snapshot_defaults` (#229): copy the params'
   values when the flight loop is built from its airframe, before saved params load over it;
@@ -75,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rebuilt.
 - **Breaking:** `PROTOCOL_VERSION` 28 (#408): `FlightLogStatus` carries `longest_create_ms`,
   the longest start of a log file. Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 29 (#322): the stage timing's diagnostics request and reply
+  are new variants. Both ends must be rebuilt.
 
 ### Fixed
 
