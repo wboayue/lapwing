@@ -230,10 +230,12 @@ fn hovers_on_realflights_elevon_trim() {
 /// `alia.rs`'s agreement).
 const AGREEMENT: f32 = 0.25;
 
-/// RealFlight run 3's designs: roll and pitch rate P, roll and pitch angle P (#539).
+/// RealFlight's designs: roll and pitch rate P, roll and pitch angle P. Pitch rate's is from a
+/// design run on the square-root thrust curve (#759); the rest are from run 3 (#539), on the
+/// squared curve, which the curve leaves within [`AGREEMENT`].
 const REALFLIGHT_DESIGNS: [(TunedLoop, f32); 4] = [
     (TunedLoop::RollRate, 0.9394),
-    (TunedLoop::PitchRate, 1.6868),
+    (TunedLoop::PitchRate, 2.4818),
     (TunedLoop::Roll, 3.8791),
     (TunedLoop::Pitch, 9.0),
 ];
