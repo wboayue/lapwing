@@ -4,24 +4,26 @@
 //!
 //! Each capture spins the motors (`--motors`, RealFlight channels 0–11) on the ground, then
 //! steps them together to a command c and lifts off. The **step** is the last rise of the
-//! motors' mean command before the model first leaves the ground. In the air, the body-z
+//! motors' mean command before the model first leaves the ground (after RealFlight's reset,
+//! which reads airborne for a row or two before the model settles). In the air, the body-z
 //! specific force (`-acceleration_body_mps2.z`, RealFlight's body frame, z down) over g is the
 //! thrust-to-weight ratio whatever the tilt, so a model whose RealFlight frame is hover-level
 //! (the eXplora's is) reads its thrust axis. Open loop, the model tips within a few tenths of a
 //! second, so only the liftoff **window** counts: airborne rows from `--skip-s` after the step
-//! (spin-up) up to the first row tilted `--max-tilt-deg` or climbing `--max-climb-mps`. Thrust
-//! falls with climb (inflow), so a straight line fitted to the window's T/W against its climb
-//! is read at zero climb.
+//! (past the motors' spin-up: 0.04 s on the QuadCopterX, 0.4 s on the eXplora) up to the first
+//! row tilted `--max-tilt-deg` or moving `--max-axial-mps` up the thrust axis. Thrust falls
+//! with that axial speed (the prop's inflow), so a straight line fitted to the window's T/W
+//! against it is read at zero.
 //!
 //! - **Runs:** per capture, the step's command, the window's rows, its span after the step, its
-//!   climb range, the T/W at zero climb, and the fit's slope (T/W per m/s of climb).
+//!   axial speed range, the T/W at zero axial speed, and the fit's slope (T/W per m/s).
 //! - **Fits** over the runs, of T/W = (c / c_hover)^n: the free log-log fit, and with n fixed
 //!   at 1 (linear) and 2 (quadratic). Each gives n, `c_hover` (the command whose thrust is the
 //!   weight), the rms of its log residuals, and `1/n`, the `thrust_curve_exponent` that
 //!   linearizes thrust in the setpoint. Two runs at different commands at least.
 //!
 //! CSV and JSON (`lapwing_tools::report`) name the run columns `run` (the file stem),
-//! `command`, `rows`, `window_start_s`, `window_end_s`, `climb_min_mps`, `climb_max_mps`,
+//! `command`, `rows`, `window_start_s`, `window_end_s`, `axial_min_mps`, `axial_max_mps`,
 //! `thrust_to_weight`, and `slope_per_mps`, and the fit columns `run` (`free`, `linear`,
 //! `quadratic`), `exponent`, `hover_command`, `rms_log_residual`, and
 //! `thrust_curve_exponent`. CSV prints the fit table under the run table, after a blank line.
@@ -65,9 +67,9 @@ struct Args {
     /// The tilt that closes the window, in degrees.
     #[arg(long, default_value_t = 3.0)]
     max_tilt_deg: f32,
-    /// The climb that closes the window, in m/s.
+    /// The speed up the thrust axis (body z) that closes the window, in m/s.
     #[arg(long, default_value_t = 2.0)]
-    max_climb_mps: f32,
+    max_axial_mps: f32,
     /// Output: markdown tables, CSV, or JSON lines.
     #[arg(long, value_enum, default_value_t)]
     format: Format,
@@ -89,7 +91,7 @@ fn parse_channel(text: &str) -> Result<usize, String> {
 struct Window {
     skip_s: f32,
     max_tilt_deg: f32,
-    max_climb_mps: f32,
+    max_axial_mps: f32,
 }
 
 /// The fewest clean rows a window fits a line through.
@@ -117,8 +119,8 @@ struct Run {
     rows: usize,
     window_start_s: f32,
     window_end_s: f32,
-    climb_min_mps: f32,
-    climb_max_mps: f32,
+    axial_min_mps: f32,
+    axial_max_mps: f32,
     thrust_to_weight: f32,
     slope_per_mps: f32,
 }
@@ -128,7 +130,7 @@ fn main() {
     let window = Window {
         skip_s: args.skip_s,
         max_tilt_deg: args.max_tilt_deg,
-        max_climb_mps: args.max_climb_mps,
+        max_axial_mps: args.max_axial_mps,
     };
     let mut runs_out = Output::new(args.format, RUN_HEADER);
     if let Some(header) = runs_out.header() {
@@ -179,9 +181,12 @@ impl Run {
         let command = |row: &CapturedExchange| {
             motors.iter().map(|&m| row.channels[m]).sum::<f32>() / motors.len() as f32
         };
+        // The first row off the ground after one on it: RealFlight's reset reads airborne for
+        // a row or two before the model settles on the ground.
         let liftoff = capture
-            .iter()
-            .position(|row| !row.state.is_touching_ground)
+            .windows(2)
+            .position(|pair| pair[0].state.is_touching_ground && !pair[1].state.is_touching_ground)
+            .map(|before| before + 1)
             .ok_or(RunError::NeverAirborne)?;
         let step = (1..=liftoff)
             .rev()
@@ -198,15 +203,16 @@ impl Run {
             if after_s < window.skip_s {
                 continue;
             }
-            let climb_mps = -row.state.velocity_world_mps.z;
-            if tilt_deg(row) >= window.max_tilt_deg || climb_mps >= window.max_climb_mps {
+            // Up the thrust axis (RealFlight's body z, down): the prop's inflow at any tilt.
+            let axial_mps = -row.state.velocity_body_mps.z;
+            if tilt_deg(row) >= window.max_tilt_deg || axial_mps >= window.max_axial_mps {
                 break;
             }
             if row.state.is_touching_ground {
                 continue;
             }
             let thrust_to_weight = -row.state.acceleration_body_mps2.z / GRAVITY;
-            points.push((after_s, climb_mps, thrust_to_weight));
+            points.push((after_s, axial_mps, thrust_to_weight));
         }
         if points.len() < MIN_ROWS {
             return Err(RunError::ShortWindow {
@@ -214,16 +220,16 @@ impl Run {
                 rows: points.len(),
             });
         }
-        let climbs = || points.iter().map(|&(_, climb_mps, _)| climb_mps);
+        let axials = || points.iter().map(|&(_, axial_mps, _)| axial_mps);
         let (slope_per_mps, thrust_to_weight) =
-            line_fit(points.iter().map(|&(_, climb_mps, ttw)| (climb_mps, ttw)));
+            line_fit(points.iter().map(|&(_, axial_mps, ttw)| (axial_mps, ttw)));
         Ok(Self {
             command: level,
             rows: points.len(),
             window_start_s: points[0].0,
             window_end_s: points[points.len() - 1].0,
-            climb_min_mps: climbs().fold(f32::INFINITY, f32::min),
-            climb_max_mps: climbs().fold(f32::NEG_INFINITY, f32::max),
+            axial_min_mps: axials().fold(f32::INFINITY, f32::min),
+            axial_max_mps: axials().fold(f32::NEG_INFINITY, f32::max),
             thrust_to_weight,
             slope_per_mps,
         })
@@ -239,8 +245,8 @@ impl Run {
                 json_number(self.window_start_s),
             ),
             ("window_end_s".to_owned(), json_number(self.window_end_s)),
-            ("climb_min_mps".to_owned(), json_number(self.climb_min_mps)),
-            ("climb_max_mps".to_owned(), json_number(self.climb_max_mps)),
+            ("axial_min_mps".to_owned(), json_number(self.axial_min_mps)),
+            ("axial_max_mps".to_owned(), json_number(self.axial_max_mps)),
             (
                 "thrust_to_weight".to_owned(),
                 json_number(self.thrust_to_weight),
@@ -353,7 +359,7 @@ fn fit_with(logs: &[(f32, f32)], exponent: f32, hover_command: f32) -> Fit {
 
 /// The run table's header and separator, one column per [`run_row`] cell.
 const RUN_HEADER: &str =
-    "| Run | Command | Rows | Window after step | Climb | T/W at zero climb | Slope |
+    "| Run | Command | Rows | Window after step | Axial speed | T/W at zero axial speed | Slope |
 |---|---|---|---|---|---|---|";
 
 /// One run table row, in [`RUN_HEADER`]'s order.
@@ -364,8 +370,8 @@ fn run_row(name: &str, run: &Run) -> String {
         run.rows,
         run.window_start_s,
         run.window_end_s,
-        run.climb_min_mps,
-        run.climb_max_mps,
+        run.axial_min_mps,
+        run.axial_max_mps,
         run.thrust_to_weight,
         run.slope_per_mps,
     )

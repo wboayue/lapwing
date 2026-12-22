@@ -1,5 +1,5 @@
 use approx::assert_relative_eq;
-use assert2::{check, let_assert};
+use assert2::{assert, check};
 
 use lapwing_sitl_realflight::realflight_bridge::SimulatorState;
 
@@ -17,7 +17,7 @@ const TIP_DEGPS: f32 = 40.0;
 const WINDOW: Window = Window {
     skip_s: 0.04,
     max_tilt_deg: 3.0,
-    max_climb_mps: 2.0,
+    max_axial_mps: 2.0,
 };
 
 /// A liftoff capture: motors 0 and 1 at 0.5 on the ground for 1 s, then at `command`, thrust
@@ -47,7 +47,7 @@ fn liftoff(command: f32, exponent: f32) -> Vec<CapturedExchange> {
             roll_deg: tilt_deg,
             ..Default::default()
         };
-        state.velocity_world_mps.z = -climb_mps;
+        state.velocity_body_mps.z = -climb_mps;
         state.acceleration_body_mps2.z = if on_ground { -GRAVITY } else { -ttw * GRAVITY };
         let mut channels = [0.0; CHANNEL_COUNT];
         channels[0] = motor;
@@ -62,7 +62,7 @@ fn liftoff(command: f32, exponent: f32) -> Vec<CapturedExchange> {
 fn reads_thrust_at_zero_climb_through_the_inflow_loss() {
     for (command, exponent) in [(0.7, 2.0), (0.9, 2.0), (0.8, 1.0)] {
         let capture = liftoff(command, exponent);
-        let_assert!(Ok(run) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+        assert!(let Ok(run) = Run::from_capture(&capture, &[0, 1], &WINDOW));
         check!(run.command == command);
         assert_relative_eq!(
             run.thrust_to_weight,
@@ -73,19 +73,29 @@ fn reads_thrust_at_zero_climb_through_the_inflow_loss() {
         // The window opens past the spin-up and closes before the tip passes 3°.
         check!(run.window_start_s >= WINDOW.skip_s);
         check!(run.window_end_s < TIP_AFTER_S + 3.0 / TIP_DEGPS);
-        check!(run.climb_min_mps >= 0.0);
+        check!(run.axial_min_mps >= 0.0);
     }
+}
+
+#[test]
+fn skips_the_resets_airborne_rows() {
+    let mut capture = liftoff(0.8, 2.0);
+    for row in &mut capture[..2] {
+        row.state.is_touching_ground = false;
+    }
+    assert!(let Ok(run) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+    check!(run.command == 0.8);
 }
 
 #[test]
 fn window_closes_on_climb() {
     let capture = liftoff(0.8, 2.0);
     let window = Window {
-        max_climb_mps: 1.0,
+        max_axial_mps: 1.0,
         ..WINDOW
     };
-    let_assert!(Ok(run) = Run::from_capture(&capture, &[0, 1], &window));
-    check!(run.climb_max_mps < 1.0);
+    assert!(let Ok(run) = Run::from_capture(&capture, &[0, 1], &window));
+    check!(run.axial_max_mps < 1.0);
     check!(run.window_end_s < TIP_AFTER_S);
 }
 
@@ -93,7 +103,7 @@ fn window_closes_on_climb() {
 fn rejects_a_capture_that_never_lifts_off() {
     // Below hover: thrust never carries the weight.
     let capture = liftoff(0.55, 2.0);
-    let_assert!(Err(RunError::NeverAirborne) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+    assert!(let Err(RunError::NeverAirborne) = Run::from_capture(&capture, &[0, 1], &WINDOW));
 }
 
 #[test]
@@ -102,9 +112,8 @@ fn rejects_a_liftoff_with_no_step() {
     for row in &mut capture {
         row.channels[0] = 0.8;
         row.channels[1] = 0.8;
-        row.state.is_touching_ground = false;
     }
-    let_assert!(Err(RunError::NoStep) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+    assert!(let Err(RunError::NoStep) = Run::from_capture(&capture, &[0, 1], &WINDOW));
 }
 
 #[test]
@@ -114,8 +123,7 @@ fn rejects_a_window_too_short_to_fit() {
         skip_s: TIP_AFTER_S + 0.07,
         ..WINDOW
     };
-    let_assert!(
-        Err(RunError::ShortWindow { rows, .. }) = Run::from_capture(&capture, &[0, 1], &window)
+    assert!(let Err(RunError::ShortWindow { rows, .. }) = Run::from_capture(&capture, &[0, 1], &window)
     );
     check!(rows < MIN_ROWS);
 }
@@ -135,8 +143,8 @@ fn run_at(command: f32, thrust_to_weight: f32) -> Run {
         rows: MIN_ROWS,
         window_start_s: 0.04,
         window_end_s: 0.1,
-        climb_min_mps: 0.0,
-        climb_max_mps: 0.5,
+        axial_min_mps: 0.0,
+        axial_max_mps: 0.5,
         thrust_to_weight,
         slope_per_mps: 0.0,
     }
@@ -150,7 +158,7 @@ fn fits_the_exponent_and_hover_command() {
             .into_iter()
             .map(|c| run_at(c, (c / HOVER_COMMAND).powf(exponent)))
             .collect();
-        let_assert!(Some(fits) = fits(&runs));
+        assert!(let Some(fits) = fits(&runs));
         let (_, free) = fits[0];
         assert_relative_eq!(free.exponent, exponent, max_relative = 1e-4);
         assert_relative_eq!(free.hover_command, HOVER_COMMAND, max_relative = 1e-4);
@@ -160,11 +168,10 @@ fn fits_the_exponent_and_hover_command() {
             1.0 / exponent,
             max_relative = 1e-4
         );
-        let_assert!(Some(&(_, fixed)) = fits.iter().find(|(name, _)| *name == exact));
+        assert!(let Some(&(_, fixed)) = fits.iter().find(|(name, _)| *name == exact));
         assert_relative_eq!(fixed.hover_command, HOVER_COMMAND, max_relative = 1e-4);
         check!(fixed.rms_log_residual < 1e-5);
-        let_assert!(
-            Some(&(_, other)) = fits
+        assert!(let Some(&(_, other)) = fits
                 .iter()
                 .find(|(name, _)| *name != exact && *name != "free")
         );
