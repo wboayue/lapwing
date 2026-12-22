@@ -135,6 +135,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   solution moves the position less: on the synthetic receiver, RMS horizontal error grows from
   1.7 m to 2.3 m. A receiver whose reported accuracy is its error (RTK) wants the floor lowered
   (#862).
+- **Breaking (behavior):** `estimation::synthetic::DEFAULT_GNSS_VELOCITY_ERROR_MPS`, the
+  synthetic receiver's velocity error, is 0.06 m/s (was 0.4), the ARK SAM GPS's down spread
+  held still: 0.4 is the speed accuracy PX4's `SensorGpsSim` reports, not the error it adds
+  (about 0.02 m/s). Simulator flights on the synthetic receiver (the sim, the RealFlight and
+  X-Plane examples) estimate a quieter velocity and climb rate (#923).
+
+### Fixed
+
+- A failsafe land on `FusionNav` with GNSS still fused disarms 1.04–1.05 s after touchdown on
+  the sim, as one with no position does; it waited up to 24.9 s on the ground, armed, while
+  the 0.4 m/s receiver velocity error kept the estimated climb rate out of
+  `TouchdownConfig::stopped_mps` (#923).
 
 ## [0.5.0] - 2026-12-15
 

@@ -35,8 +35,8 @@ pub const DEFAULT_GNSS_VERTICAL_ERROR_M: f32 = 3.9;
 /// 0.02 m/s (`SensorGpsSim`'s `_vel_noise_density`, `_vel_noise_amplitude`, `_vel_markov_time`),
 /// while the 0.4 m/s it sets in `speed_accuracy` (`SensorGpsSim::Run`) is a reported accuracy,
 /// not an error. The error in flight is unmeasured (#856). Higher: the velocity, and through it
-/// the climb rate `FusionNav` estimates, is noisier; at 0.12 m/s and above, a landed copter's
-/// climb rate wanders out of `TouchdownConfig::stopped_mps` and its disarm waits seconds (#923).
+/// the climb rate `FusionNav` estimates, is noisier: from 0.09 m/s, a landed copter's climb
+/// rate wanders out of `TouchdownConfig::stopped_mps` and its disarm can wait seconds (#923).
 pub const DEFAULT_GNSS_VELOCITY_ERROR_MPS: f32 = 0.06;
 
 /// Default [`GnssModelConfig::reported_horizontal_accuracy_m`]: the median the ARK SAM GPS
