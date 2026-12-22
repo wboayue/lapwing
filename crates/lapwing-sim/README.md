@@ -157,7 +157,9 @@ Airframes span the plausible range of multirotors, so a method checked on all of
 fitted to one. Each is an X quad with the hover thrust derived from the model and roll and pitch
 gains from the sim autotune. `quad_x`, `heavy_quad`, and `racer` fly the thrust curve that
 linearizes their quadratic motors, and core's guidance defaults but for 4× core's altitude gains
-(RealFlight's QuadCopterX's, #360). `alia250_hover` flies a curve of 1.5 against its motors'
+(RealFlight's QuadCopterX's, #360). The VTOL airframes' hover sides fly the same curve and
+altitude gains, their thrusts taken from the squared curve their RealFlight counterparts were
+tuned on at the same motor command (#759). `alia250_hover` flies a curve of 1.5 against its motors'
 command^(2/3), on core's altitude gains.
 
 | Airframe | Mass | Motor to motor | Thrust-to-weight | Motor lag | Source |

@@ -136,9 +136,18 @@ impl Subject {
                 FlightRegime::Copter,
             ),
         };
+        let core = PlaneTuneHoldConfig::new(thrust, self.plane_config().trim_airspeed_mps);
+        // The eXplora's thrust trim as the squared thrust curve moved its motors near its cruise
+        // (lapwing-sitl-realflight's `airframes::explora_tune_hold`, #759): 4s³ at 0.85.
+        let trim_scale = match self {
+            Subject::Explora | Subject::ExploraTrimmedAt(_) => 4.0 * 0.85_f32.powi(3),
+            _ => 1.0,
+        };
         PlaneTuneHoldConfig {
             recover_to,
-            ..PlaneTuneHoldConfig::new(thrust, self.plane_config().trim_airspeed_mps)
+            thrust_per_m: core.thrust_per_m * trim_scale,
+            max_thrust_trim: core.max_thrust_trim * trim_scale,
+            ..core
         }
     }
 

@@ -14,9 +14,9 @@ use lapwing::{
 };
 use lapwing_sim::airframes;
 
-use common::fly;
 use common::plane::{ALTITUDE_BAND_M, Interlude, PlanePlant, plane_command, plane_loop};
 use common::tailsitter::{TailsitterPlant, forward, tailsitter_loop};
+use common::{fly, to_squared_curve};
 
 /// Seconds of plane flight on the line before the maneuver: settled at trim airspeed. The
 /// tailsitter reaches the line in plane flight about 22 s after its forward transition begins.
@@ -204,6 +204,20 @@ impl Vehicle {
                 });
                 lead_thrust
             }
+        }
+    }
+
+    /// The thrust curve exponent the vehicle's plane side flies.
+    fn plane_thrust_curve_exponent(self) -> f32 {
+        match self {
+            Vehicle::Plane => airframes::plane().stabilizer.thrust_curve_exponent,
+            Vehicle::Tailsitter => {
+                airframes::tailsitter()
+                    .stabilizer
+                    .plane
+                    .thrust_curve_exponent
+            }
+            Vehicle::Explora => airframes::explora().stabilizer.plane.thrust_curve_exponent,
         }
     }
 
@@ -509,7 +523,8 @@ struct CenteredSticks {
     drift_rad: f32,
     /// Airspeed at the start less at the end, in m/s.
     airspeed_lost_mps: f32,
-    /// The lead's thrust setpoint less cruise thrust: the step down into the hold.
+    /// The lead's thrust setpoint less cruise thrust, both on the squared thrust curve: the step
+    /// down into the hold.
     thrust_step: f32,
 }
 
@@ -542,10 +557,13 @@ fn centered_sticks(vehicle: Vehicle) -> CenteredSticks {
         },
     );
     let (start_mps, end_mps) = airspeeds_mps.unwrap_or((f32::NAN, f32::NAN));
+    // On the squared curve, where RealFlight's steps were measured.
+    let exponent = vehicle.plane_thrust_curve_exponent();
     CenteredSticks {
         drift_rad,
         airspeed_lost_mps: start_mps - end_mps,
-        thrust_step: lead_thrust - cruise_thrust,
+        thrust_step: to_squared_curve(lead_thrust, exponent)
+            - to_squared_curve(cruise_thrust, exponent),
     }
 }
 

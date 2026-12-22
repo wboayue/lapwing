@@ -473,11 +473,21 @@ pub fn all() -> [(&'static str, Airframe); 3] {
     ]
 }
 
-/// The thrust curve exponent the VTOL airframes' hover sides fly: squared, as their RealFlight
-/// counterparts (the eXplora, the Titan Cobra) were tuned on, though 1 / [`QUADRATIC`] would
-/// linearize these motors.
-// TODO(#759): linearize once the RealFlight airframes are.
-const VTOL_THRUST_CURVE_EXPONENT: f32 = QUADRATIC;
+/// The setpoint on core's square-root thrust curve that runs the motors at the command
+/// `squared_setpoint` ran them at on the squared curve: the command goes as √s on one and s² on
+/// the other, so s⁴. The VTOL airframes' thrusts were flown on the squared curve, as their
+/// RealFlight counterparts' were (lapwing-sitl-realflight's `airframes`, #759).
+const fn on_square_root_curve(squared_setpoint: f32) -> f32 {
+    let motor_share = squared_setpoint * squared_setpoint;
+    motor_share * motor_share
+}
+
+/// How fast [`on_square_root_curve`]'s setpoint moves per unit of the squared curve's, at
+/// `squared_setpoint`: 4s³. A thrust per unit of something (a sink gain) flown on the squared
+/// curve, times this, moves the motors as it did there.
+const fn square_root_curve_slope(squared_setpoint: f32) -> f32 {
+    4.0 * squared_setpoint * squared_setpoint * squared_setpoint
+}
 
 /// Principal inertia (roll, pitch, yaw) of a quad with half its mass on a ring through the
 /// motors, in kg·m²: ArduPilot SITL's model when a frame gives none
@@ -509,8 +519,10 @@ const YAW_RATE_P: f32 = 1.5;
 /// [`YAW_RATE_P`] loop (#347).
 const HEADING_P: f32 = 3.5;
 
-/// Altitude gains for the quads: RealFlight's QuadCopterX's (`airframes::quadcopter_x` in
-/// lapwing-sitl-realflight), 4× core's, the hover response flight-checked there (#96).
+/// Altitude gains for the quads and the VTOL hovers: RealFlight's QuadCopterX's
+/// (`airframes::quadcopter_x` in lapwing-sitl-realflight), 4× core's, the hover response
+/// flight-checked there (#96), which the VTOLs flew at core's gains on the squared thrust
+/// curve (#759).
 /// On their linearized motors, at core's gains, a descent from 30 m sinks 0.61 m past its
 /// waypoint; at these, 0.17 m (#360).
 const ALTITUDE_GAINS: Gains = Gains {

@@ -422,3 +422,17 @@ where
         duration_s,
     }
 }
+
+/// A thrust setpoint flown on the squared thrust curve (the RealFlight eXplora's, which its
+/// measured setpoints are on), as the setpoint on a curve of `exponent` that runs the motors at
+/// the same command: (s²)^(1/exponent) (#759).
+pub fn from_squared_curve(squared_setpoint: f32, exponent: f32) -> f32 {
+    libm::powf(squared_setpoint * squared_setpoint, 1.0 / exponent)
+}
+
+/// A thrust setpoint on a curve of `exponent`, as the squared curve's at the same motor command:
+/// [`from_squared_curve`]'s inverse, so a sim setpoint compares with a measured one in the units
+/// it was measured in.
+pub fn to_squared_curve(setpoint: f32, exponent: f32) -> f32 {
+    libm::sqrtf(libm::powf(setpoint, exponent))
+}

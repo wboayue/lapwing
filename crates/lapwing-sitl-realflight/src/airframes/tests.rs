@@ -186,7 +186,7 @@ fn explora_vtol_reads_nose_up_at_realflight_level() {
 }
 
 /// The thrust the RealFlight eXplora's altitude loop needs before its tilt boost, by hover, on
-/// #399's back-ramp runs (`docs/findings/explora-thrust.md`).
+/// #399's back-ramp runs, flown on the squared thrust curve (`docs/findings/explora-thrust.md`).
 const MEASURED_HOVER_THRUSTS: [(&str, f32); 4] = [
     ("sinking 0.7 m/s near still", 0.940),
     ("level span leg at 3 m/s", 0.906),
@@ -201,7 +201,8 @@ const MEASURED_HOVER_THRUSTS: [(&str, f32); 4] = [
 fn explora_vtol_hover_thrust_trims_every_measured_hover_within_the_integral() {
     let altitude = explora_vtol().guidance.hover.altitude;
     let reach_mps2 = altitude.gains.i * altitude.max_integral;
-    for (hover, needed) in MEASURED_HOVER_THRUSTS {
+    for (hover, needed_squared) in MEASURED_HOVER_THRUSTS {
+        let needed = on_square_root_curve(needed_squared);
         let trim_mps2 = lapwing::GRAVITY * (needed / altitude.hover_thrust - 1.0);
         assert!(
             trim_mps2.abs() <= reach_mps2,
@@ -383,11 +384,103 @@ fn titan_cobra_hover_gains_are_the_flown_set() {
             max_rate_radps: 2.0,
         },
         full_scale_rates_radps: Vec3::new(3.0, 3.0, 3.0),
-        thrust_curve_exponent: 2.0,
+        thrust_curve_exponent: 0.5,
         gyro_cutoff_hz: 40.0,
         gyro_notch: NotchConfig::default(),
     };
     assert_eq!(titan_cobra().stabilizer.hover, stabilizer);
+}
+
+/// The eXplora's and the Cobra's thrusts, moved to the square-root curve, run the motors at the
+/// commands they flew on the squared one (#759): each setpoint through its side's curve and the
+/// mixer's thrust factor against the squared curve's setpoint squared through the same factor.
+#[test]
+fn vtol_thrusts_keep_the_motor_commands_flown_on_the_squared_curve() {
+    let explora = explora_vtol();
+    let (hover, plane, transition) = (
+        explora.guidance.hover,
+        explora.guidance.plane,
+        explora.guidance.transition,
+    );
+    let hover_exponent = explora.stabilizer.hover.thrust_curve_exponent;
+    let plane_exponent = explora.stabilizer.plane.thrust_curve_exponent;
+    let factor = MixerConfig::default().thrust_factor;
+    let sink_at_3_mps =
+        hover.thrust.min_thrust + hover.thrust.sink_gain * (3.0 - hover.thrust.sink_limit_mps);
+    // (what, setpoint, its curve's exponent, thrust factor, the squared curve's setpoint)
+    let rows = [
+        (
+            "eXplora hover",
+            hover.altitude.hover_thrust,
+            hover_exponent,
+            factor,
+            0.87,
+        ),
+        (
+            "eXplora floor",
+            hover.thrust.min_thrust,
+            hover_exponent,
+            factor,
+            0.65,
+        ),
+        (
+            "eXplora sink guard at 3 m/s",
+            sink_at_3_mps,
+            hover_exponent,
+            factor,
+            0.95,
+        ),
+        (
+            "eXplora boost ceiling",
+            hover.thrust.max_boost_thrust,
+            hover_exponent,
+            factor,
+            0.9,
+        ),
+        (
+            "eXplora forward transition",
+            transition.forward_thrust,
+            hover_exponent,
+            factor,
+            0.9,
+        ),
+        (
+            "eXplora back transition",
+            transition.back_thrust,
+            hover_exponent,
+            factor,
+            0.75,
+        ),
+        (
+            "eXplora cruise",
+            plane.cruise_thrust,
+            plane_exponent,
+            factor,
+            0.85,
+        ),
+        (
+            "eXplora plane floor",
+            plane.min_thrust,
+            plane_exponent,
+            factor,
+            0.2,
+        ),
+        (
+            "Cobra hover",
+            titan_cobra().guidance.hover.altitude.hover_thrust,
+            titan_cobra().stabilizer.hover.thrust_curve_exponent,
+            COBRA_THRUST_FACTOR,
+            0.79 * (0.9_f32 / COBRA_THRUST_FACTOR).sqrt(),
+        ),
+    ];
+    for (what, setpoint, exponent, factor, squared_setpoint) in rows {
+        let motor = factor * setpoint.powf(exponent);
+        let flown = factor * squared_setpoint * squared_setpoint;
+        assert!(
+            (motor - flown).abs() < 1e-5,
+            "{what}: motor {motor}, flown {flown}"
+        );
+    }
 }
 
 /// The Cobra's lift rotors hover on the motor command they flew at, 0.9 · 0.79² (#433), and a
