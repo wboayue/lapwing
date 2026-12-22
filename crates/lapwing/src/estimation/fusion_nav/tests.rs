@@ -2396,3 +2396,138 @@ fn gnss_trust_follows_the_rejections_with_hysteresis() {
         assert_relative_eq!(trust.clean_s, clean_after_s, max_relative = 1e-5);
     }
 }
+
+/// The parts `filter` reports for one tick of `frame`.
+fn parts_of(filter: &mut FusionNav, frame: &SensorFrame) -> Vec<EstimatePart> {
+    let mut parts = Vec::new();
+    filter.estimate_with(TICK, frame, &mut |part| parts.push(part));
+    parts
+}
+
+#[test]
+fn laps_each_part_that_runs_in_update_order() {
+    use EstimatePart::{Baro, GnssPosition, GnssVelocity, Mag, Output, Predict};
+    let all = still_with(Some(gnss_fix()));
+    let failing_gate = GnssSample {
+        satellites: 0,
+        ..gnss_fix()
+    };
+    // (what, the tick's readings, the parts reported), on a filter aligned at rest.
+    let rows = [
+        (
+            "every sensor",
+            all,
+            vec![Predict, Baro, Mag, GnssPosition, GnssVelocity, Output],
+        ),
+        (
+            "IMU alone",
+            SensorFrame {
+                baro: None,
+                mag: None,
+                ..still_with(None)
+            },
+            vec![Predict, Output],
+        ),
+        (
+            "IMU and barometer",
+            SensorFrame {
+                mag: None,
+                ..still_with(None)
+            },
+            vec![Predict, Baro, Output],
+        ),
+        (
+            "IMU and magnetometer",
+            SensorFrame {
+                baro: None,
+                ..still_with(None)
+            },
+            vec![Predict, Mag, Output],
+        ),
+        (
+            "GNSS alone",
+            SensorFrame {
+                gnss: Some(gnss_fix()),
+                ..SensorFrame::default()
+            },
+            vec![GnssPosition, GnssVelocity, Output],
+        ),
+        (
+            "a fix the gate refuses",
+            SensorFrame {
+                gnss: Some(failing_gate),
+                ..all
+            },
+            vec![Predict, Baro, Mag, Output],
+        ),
+        ("nothing", SensorFrame::default(), vec![Output]),
+    ];
+    for (what, frame, expected) in rows {
+        let mut filter = FusionNav::default();
+        hold(&mut filter, &still_with(None), ALIGN_S);
+        check!(parts_of(&mut filter, &frame) == expected, "{what}");
+    }
+}
+
+#[test]
+fn laps_no_gnss_part_for_a_repeated_fix() {
+    let mut filter = FusionNav::default();
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    let frame = still_with(Some(gnss_fix()));
+    parts_of(&mut filter, &frame);
+    let parts = parts_of(&mut filter, &frame);
+    check!(
+        parts
+            == [
+                EstimatePart::Predict,
+                EstimatePart::Baro,
+                EstimatePart::Mag,
+                EstimatePart::Output
+            ]
+    );
+}
+
+#[test]
+fn laps_the_start_while_aligning_and_on_a_restart() {
+    use EstimatePart::{Baro, Mag, Output, Start};
+    let mut filter = FusionNav::default();
+    // The prime integrates nothing, and a tick without an IMU reading adds nothing to the window.
+    let mut primed = Vec::new();
+    filter.estimate_with(Duration::ZERO, &still_with(None), &mut |part| {
+        primed.push(part)
+    });
+    check!(primed == [Output]);
+    check!(parts_of(&mut filter, &SensorFrame::default()) == [Output]);
+    // While aligning the barometer and magnetometer go into the window, not the filter.
+    check!(parts_of(&mut filter, &still_with(Some(gnss_fix()))) == [Start, Output]);
+
+    hold_on(&mut filter, &still_with(None), ALIGN_S);
+    assert!(filter.is_aligned());
+    let silent = SensorFrame {
+        imu: None,
+        ..still_with(None)
+    };
+    hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
+    // The IMU back from a timeout starts the filter over in place of a predict.
+    check!(parts_of(&mut filter, &still_with(None)) == [Start, Baro, Mag, Output]);
+}
+
+#[test]
+fn estimates_the_same_whether_timed_or_not() {
+    let mut timed = FusionNav::default();
+    let mut untimed = FusionNav::default();
+    for tick in 0..ticks(ALIGN_S + 2.0) {
+        let gnss = (tick % 50 == 0).then_some(GnssSample {
+            latitude_deg: gnss_fix().latitude_deg + (tick / 50) as f64 * NOT_A_REPEAT_DEG,
+            ..gnss_fix()
+        });
+        let frame = still_with(gnss);
+        let dt = if tick == 0 { Duration::ZERO } else { TICK };
+        let mut laps = 0;
+        let a = timed.estimate_with(dt, &frame, &mut |_| laps += 1);
+        let b = untimed.estimate(dt, &frame);
+        check!(format!("{a:?}") == format!("{b:?}"), "tick {tick}");
+        check!(laps > 0);
+    }
+    check!(timed.health() == untimed.health());
+}

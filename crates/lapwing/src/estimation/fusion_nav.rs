@@ -403,6 +403,33 @@ impl FusionNavConfig {
     }
 }
 
+/// A part of one [`FusionNav`] update, in the order an update runs them: what
+/// [`FusionNav::estimate_with`] reports as each ends, for a host to time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EstimatePart {
+    /// Starting the filter: adding a reading to the window it aligns from (and aligning once
+    /// the window is long enough), or starting over after the IMU went silent past
+    /// [`imu_timeout_s`](FusionNavConfig::imu_timeout_s). A restart takes the place of
+    /// [`Predict`](Self::Predict) on its tick.
+    Start,
+    /// Propagating the state and its covariance over the IMU reading's interval. Without GNSS
+    /// it includes the position hold that keeps the tilt bounded (a fuse of the held position
+    /// every 0.2 s): fusion-nav runs it inside its predict, so it can't be timed apart.
+    Predict,
+    /// Fusing the barometer's altitude.
+    Baro,
+    /// Fusing the magnetometer's heading.
+    Mag,
+    /// Fusing a GNSS solution's position (horizontal and height), at the time it was measured.
+    /// The first after the filter starts also places the navigation origin.
+    GnssPosition,
+    /// Fusing the same solution's velocity.
+    GnssVelocity,
+    /// The rest of the update, run every tick: the GNSS trust, the validity, and the state in
+    /// the [frame contract](VehicleState#frame-contract).
+    Output,
+}
+
 /// Attitude, height, and climb rate from the IMU, barometer, and magnetometer, and horizontal
 /// position and velocity from a GNSS receiver, through fusion-nav's 15-state error-state Kalman
 /// filter: the estimator the board flies on.
@@ -592,8 +619,41 @@ impl FusionNav {
         self.heading_innovation.filtered_rad
     }
 
-    /// The update [`Estimator::estimate`] runs.
-    fn update(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+    /// [`Estimator::estimate`], calling `lap` with each part of the update as that part ends:
+    /// a caller that reads a clock at each call gets every part's duration as the time since
+    /// the previous call, or since this call began for the first. A part that doesn't run this
+    /// tick isn't called, so the sequence shows what ran, in [`EstimatePart`]'s order. Each part
+    /// includes the bookkeeping leading up to it since the previous one: the first, the
+    /// readings' checks; [`GnssPosition`](EstimatePart::GnssPosition), the fix-quality gate.
+    /// The update is the same whatever `lap` does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use lapwing::estimation::fusion_nav::{EstimatePart, FusionNav};
+    /// use lapwing::estimation::{ImuSample, SensorFrame};
+    /// use lapwing::{GRAVITY, Vec3};
+    ///
+    /// let frame = SensorFrame {
+    ///     imu: Some(ImuSample {
+    ///         gyro_radps: Vec3::zeros(),
+    ///         specific_force_mps2: Vec3::new(0.0, 0.0, -GRAVITY),
+    ///     }),
+    ///     ..Default::default()
+    /// };
+    /// let mut filter = FusionNav::default();
+    /// let mut parts = Vec::new();
+    /// filter.estimate_with(Duration::from_millis(4), &frame, &mut |part| parts.push(part));
+    /// // Still aligning: the reading goes into the start's window.
+    /// assert_eq!(parts, [EstimatePart::Start, EstimatePart::Output]);
+    /// ```
+    pub fn estimate_with(
+        &mut self,
+        dt: Duration,
+        frame: &SensorFrame,
+        lap: &mut impl FnMut(EstimatePart),
+    ) -> VehicleState {
         let dt_s = dt.as_secs_f32();
         self.time_us = self.time_us.saturating_add(dt.as_micros() as u64);
         let time = Timestamp::from_micros(self.time_us);
@@ -632,11 +692,13 @@ impl FusionNav {
             // Past the timeout the turn that went unseen is unknown: start over from this
             // reading, then fuse the rest of the tick.
             self.restart(nav_imu_sample(time, &self.imu, dt_s));
-            self.fuse(time, None, baro_m, mag_ut);
+            lap(EstimatePart::Start);
+            self.fuse(time, None, baro_m, mag_ut, lap);
         } else if self.is_aligned() {
-            self.fuse(time, nav_imu, baro_m, mag_ut);
+            self.fuse(time, nav_imu, baro_m, mag_ut, lap);
         } else if let Some(nav_imu) = nav_imu {
             self.align(nav_imu);
+            lap(EstimatePart::Start);
         }
         if self.is_aligned()
             && let Some(gnss) = frame.gnss.filter(|gnss| self.passes_gnss_gate(gnss))
@@ -645,7 +707,7 @@ impl FusionNav {
             // toward where the receiver was (74 m on a figure-eight, #812).
             let solution = GnssSolution::of(&gnss);
             if self.last_gnss != Some(solution) {
-                self.fuse_gnss(&gnss);
+                self.fuse_gnss(&gnss, lap);
             }
             self.last_gnss = Some(solution);
         }
@@ -658,7 +720,9 @@ impl FusionNav {
         } else {
             0.0
         };
-        self.state()
+        let state = self.state();
+        lap(EstimatePart::Output);
+        state
     }
 
     /// Adds the tick's readings to the window, and starts the filter once it is long enough.
@@ -794,9 +858,11 @@ impl FusionNav {
         imu: Option<NavImuSample>,
         baro_m: Option<f32>,
         mag_ut: Option<Vec3>,
+        lap: &mut impl FnMut(EstimatePart),
     ) {
         if let Some(imu) = imu {
             let _ = self.filter.predict(imu);
+            lap(EstimatePart::Predict);
         }
         if let Some(altitude_m) = baro_m {
             let noise = AltitudeNoise::from_sigma(self.config.baro_noise_m);
@@ -807,6 +873,7 @@ impl FusionNav {
                 self.baro_age_s = 0.0;
             }
             self.baro_rejected = matches!(fusion, Fusion::Rejected { .. });
+            lap(EstimatePart::Baro);
         }
         if let Some(field) = mag_ut {
             let noise = HeadingNoise::from_sigma(self.config.heading_noise_rad);
@@ -826,6 +893,7 @@ impl FusionNav {
             {
                 self.heading_innovation.update(innovation_rad, &self.config);
             }
+            lap(EstimatePart::Mag);
         }
     }
 
@@ -892,7 +960,7 @@ impl FusionNav {
     /// Fuses a gated GNSS solution's position and velocity, at the time it was measured. Each
     /// outcome is in the filter's diagnostics: a solution older than the filter's history
     /// reaches, or inconsistent with the estimate, changes nothing.
-    fn fuse_gnss(&mut self, gnss: &GnssSample) {
+    fn fuse_gnss(&mut self, gnss: &GnssSample, lap: &mut impl FnMut(EstimatePart)) {
         let config = &self.config;
         let age_us = u64::try_from(gnss.age.as_micros()).unwrap_or(u64::MAX);
         let measured = Timestamp::from_micros(self.time_us.saturating_sub(age_us));
@@ -922,9 +990,11 @@ impl FusionNav {
         let _ = self
             .filter
             .fuse_gnss_geodetic(measured, fix, position_noise, antenna);
+        lap(EstimatePart::GnssPosition);
         let _ = self
             .filter
             .fuse_gnss_velocity(measured, velocity, velocity_noise, antenna);
+        lap(EstimatePart::GnssVelocity);
     }
 
     fn imu_is_fresh(&self) -> bool {
@@ -1004,7 +1074,7 @@ impl FusionNav {
 
 impl Estimator for FusionNav {
     fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
-        self.update(dt, frame)
+        self.estimate_with(dt, frame, &mut |_| {})
     }
 
     /// While the IMU reports: `tilt` once the filter has held it valid for

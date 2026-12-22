@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `tuning::autotune::PLANE_SETTLE_TIMEOUT_S` (40 s): how long a plane autotune stage waits for
   the wing to settle (#945).
+- `FusionNav::estimate_with` and `EstimatePart` (#942): the update, reporting each part
+  (`Start`, `Predict`, `Baro`, `Mag`, `GnssPosition`, `GnssVelocity`, `Output`) as it ends, so
+  a host can time each with its own clock; a part that doesn't run reports nothing.
+  `Estimator::estimate` is the same update.
 - `EstimatorFailsafeConfig::rearm_quiet_s` and `FailsafeConfig::rearm_quiet_s` (param
   `FS_REARM_QUIET`), both defaulting to `commanders::DEFAULT_REARM_QUIET_S` (1 s): how long the
   arm request must stay dropped after the estimator failsafe's land or descend (#925), or the
