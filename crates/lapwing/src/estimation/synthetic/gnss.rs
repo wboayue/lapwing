@@ -29,10 +29,15 @@ pub const DEFAULT_GNSS_HORIZONTAL_ERROR_M: f32 = 1.7;
 /// (`docs/hardware/ark-sam-gps.md`).
 pub const DEFAULT_GNSS_VERTICAL_ERROR_M: f32 = 3.9;
 
-/// Default [`GnssModelConfig::velocity_error_mps`]: the speed accuracy PX4's simulated receiver
-/// reports without RTK corrections (`SensorGpsSim::Run`). A receiver held still spreads only
-/// 0.03–0.06 m/s, which says little of flight (`docs/hardware/ark-sam-gps.md`).
-pub const DEFAULT_GNSS_VELOCITY_ERROR_MPS: f32 = 0.4;
+/// Default [`GnssModelConfig::velocity_error_mps`]: the ARK SAM GPS's (u-blox M10) down velocity
+/// spread held still, 0.057 m/s, its largest axis (north 0.030, east 0.033;
+/// `docs/hardware/ark-sam-gps.md`), on all three. PX4's simulated receiver errs less, about
+/// 0.02 m/s (`SensorGpsSim`'s `_vel_noise_density`, `_vel_noise_amplitude`, `_vel_markov_time`),
+/// while the 0.4 m/s it sets in `speed_accuracy` (`SensorGpsSim::Run`) is a reported accuracy,
+/// not an error. The error in flight is unmeasured (#856). Higher: the velocity, and through it
+/// the climb rate `FusionNav` estimates, is noisier; at 0.12 m/s and above, a landed copter's
+/// climb rate wanders out of `TouchdownConfig::stopped_mps` and its disarm waits seconds (#923).
+pub const DEFAULT_GNSS_VELOCITY_ERROR_MPS: f32 = 0.06;
 
 /// Default [`GnssModelConfig::reported_horizontal_accuracy_m`]: the median the ARK SAM GPS
 /// reports held still, a sixth of its actual spread (`docs/hardware/ark-sam-gps.md`).

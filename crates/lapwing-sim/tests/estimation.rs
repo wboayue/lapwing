@@ -528,16 +528,18 @@ impl LinkedCommander for LandsAt {
     fn sync_regime(&mut self, _regime: FlightRegime) {}
 }
 
+/// Longest from touchdown to disarm on a land, in s: PX4's land detector waits 1 s
+/// (`MulticopterLandDetector::_update_topics`, near the ground) and ArduPilot's
+/// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s with no position (#421), and at most 1.05 s
+/// on a failsafe land with GNSS fused (#923), so 0.45 s of margin.
+const DISARM_WITHIN_S: f32 = 1.5;
+
 #[test]
 fn a_land_with_no_position_descends_level_and_disarms() {
     /// Mean sink from 4 m to 1 m, in m/s: PX4's `MPC_LAND_SPEED` (0.7), the land speed copter
     /// guidance defaults to, ± 0.1. Measured 0.698–0.709 (#421, #728).
     const LAND_SPEED_MPS: f32 = 0.7;
     const SINK_BAND_MPS: f32 = 0.1;
-    /// Longest from touchdown to disarm, in s: PX4's land detector waits 1 s
-    /// (`MulticopterLandDetector::_update_topics`, near the ground) and ArduPilot's
-    /// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s here, so 0.46 s of margin (#421).
-    const DISARM_WITHIN_S: f32 = 1.5;
     /// Change in the estimated heading from the land's start to the disarm, in degrees: guidance
     /// holds it, as PX4's `FlightTaskDescend` keeps its heading. Twice the most measured, 0.49°
     /// (#728); the true heading turns more with the estimate's heading drift
@@ -1407,6 +1409,28 @@ const LANDS_WITHIN_S: f32 = 1.0 + 3.0 * 0.004;
 /// Height under which the vehicle is on the ground, in m (as in the land test).
 const ON_GROUND_M: f32 = 0.03;
 
+/// A 60 m leg north at 3 m/s: its height, and when its GNSS fault starts.
+#[derive(Debug, Clone, Copy)]
+struct Leg {
+    altitude_m: f32,
+    /// In s from the start.
+    fault_at_s: f32,
+}
+
+/// The leg most fault tests fly: at 5 m, the fault at [`FAULT_AT_S`].
+const LOW_LEG: Leg = Leg {
+    altitude_m: 5.0,
+    fault_at_s: FAULT_AT_S,
+};
+
+/// The noisy sensors of `seed`, the GNSS receiver among them.
+fn noisy(seed: u64) -> SensorModelConfig {
+    SensorModelConfig {
+        seed,
+        ..Default::default()
+    }
+}
+
 /// How a 60 m leg north on [`FusionNav`] went through a GNSS fault.
 #[derive(Debug)]
 struct LegFlown {
@@ -1420,37 +1444,44 @@ struct LegFlown {
     landing_s: Option<f32>,
     /// Whether the land asked for no tilt.
     level: bool,
-    /// The true height where it disarmed after landing.
+    /// When the truth first came under [`ON_GROUND_M`] after the land began.
+    touchdown_s: Option<f32>,
+    /// When, and at what true height, it disarmed after landing.
+    disarmed_s: Option<f32>,
     disarmed_at_m: Option<f32>,
     /// The truth's distance from the leg's end at the flight's end, in m.
     from_end_m: f32,
 }
 
-/// A climb, then a leg 60 m north at 5 m and 3 m/s on [`FusionNav`] under the estimator
-/// failsafe, for `seconds`, on the noisy receiver of `seed` with `fault` from [`FAULT_AT_S`]
-/// until `end_s`.
-fn fly_north_through(fault: GnssFaultKind, end_s: f32, seed: u64, seconds: f32) -> LegFlown {
+/// A climb, then `leg` on [`FusionNav`] under the estimator failsafe, for `seconds`, on
+/// `sensors` with `fault` on their GNSS receiver from the leg's fault time until `end_s`.
+fn fly_north_through(
+    leg: Leg,
+    fault: GnssFaultKind,
+    end_s: f32,
+    sensors: SensorModelConfig,
+    seconds: f32,
+) -> LegFlown {
     let leg_end = Vec2::new(60.0, 0.0);
     let north = move |_| {
         ControlInput::Waypoint(WaypointCommand {
             position_m: leg_end,
-            altitude_m: 5.0,
+            altitude_m: leg.altitude_m,
             cruise_speed_mps: 3.0,
             ..Default::default()
         })
     };
     let gnss = GnssModelConfig {
         faults: GnssFaults::NONE.with(GnssFault {
-            start: Duration::from_secs_f32(FAULT_AT_S),
+            start: Duration::from_secs_f32(leg.fault_at_s),
             end: Duration::from_secs_f32(end_s),
             kind: fault,
         }),
-        ..Default::default()
+        ..sensors.gnss.unwrap_or_default()
     };
     let sensors = SensorModelConfig {
         gnss: Some(gnss),
-        seed,
-        ..Default::default()
+        ..sensors
     };
     let plant = Plant::clean(airframes::quad_x());
     let mut flight_loop = sensed_loop_with(
@@ -1467,17 +1498,19 @@ fn fly_north_through(fault: GnssFaultKind, end_s: f32, seed: u64, seconds: f32) 
         flagged_s: None,
         landing_s: None,
         level: true,
+        touchdown_s: None,
+        disarmed_s: None,
         disarmed_at_m: None,
         from_end_m: f32::NAN,
     };
     fly(&mut flight_loop, seconds, |flight_loop, t| {
         let horizontal = flight_loop.vehicle().estimator().health().horizontal;
         let truth = flight_loop.vehicle().truth();
-        if t > 8.0 && t < FAULT_AT_S {
+        if t > 8.0 && t < leg.fault_at_s {
             flown.healthy_before &= horizontal;
             flown.moving_mps = flown.moving_mps.max(truth.velocity_mps.xy().norm());
         }
-        if t >= FAULT_AT_S && !horizontal {
+        if t >= leg.fault_at_s && !horizontal {
             flown.flagged_s.get_or_insert(t);
         }
         if flight_loop.commander().is_landing() {
@@ -1486,7 +1519,11 @@ fn fly_north_through(fault: GnssFaultKind, end_s: f32, seed: u64, seconds: f32) 
                 flown.level &= setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
             }
         }
-        if flown.landing_s.is_some() && flown.disarmed_at_m.is_none() && !flight_loop.armed() {
+        if flown.landing_s.is_some() && truth.position_m.z < ON_GROUND_M {
+            flown.touchdown_s.get_or_insert(t);
+        }
+        if flown.landing_s.is_some() && flown.disarmed_s.is_none() && !flight_loop.armed() {
+            flown.disarmed_s = Some(t);
             flown.disarmed_at_m = Some(truth.position_m.z);
         }
         flown.from_end_m = (truth.position_m.xy() - leg_end).norm();
@@ -1532,7 +1569,7 @@ fn a_fix_lost_mid_leg_is_flagged_and_the_failsafe_lands() {
         GnssFaultKind::Stuck,
     ] {
         for seed in [0, 10] {
-            let flown = fly_north_through(kind, 1000.0, seed, 60.0);
+            let flown = fly_north_through(LOW_LEG, kind, 1000.0, noisy(seed), 60.0);
             let row = format!("{kind:?}, seed {seed}: {flown:?}");
             check_flagged_and_landed(&row, &flown, FLAGGED_WITHIN_S);
         }
@@ -1552,11 +1589,59 @@ fn a_lasting_jump_mid_leg_is_flagged_and_the_failsafe_lands() {
         offset_ned_m: Vec3::new(0.0, 50.0, 0.0),
     };
     for seed in [0, 10] {
-        // 70 s: with GNSS still fused, a copter on the ground may wait 25 s to disarm.
-        let flown = fly_north_through(jump, 1000.0, seed, 70.0);
+        let flown = fly_north_through(LOW_LEG, jump, 1000.0, noisy(seed), 60.0);
         let row = format!("seed {seed}: {flown:?}");
         check_flagged_and_landed(&row, &flown, FLAGGED_WITHIN_S);
     }
+}
+
+/// A failsafe land with GNSS still fused disarms on touchdown, as it does with no position:
+/// the climb rate [`FusionNav`] estimates from the receiver's velocity holds still enough on
+/// the ground for the touchdown detector, on every seed (#923).
+#[test]
+fn a_failsafe_land_with_gnss_fused_disarms_on_touchdown() {
+    let jump = GnssFaultKind::Jump {
+        offset_ned_m: Vec3::new(0.0, 50.0, 0.0),
+    };
+    // From 5 m, and from 30 m: a 43 s descent at the land speed, long enough for a noisy climb
+    // rate to read as stopped in the air. The fault while still on the leg.
+    let legs = [
+        (LOW_LEG, 60.0),
+        (
+            Leg {
+                altitude_m: 30.0,
+                fault_at_s: 25.0,
+            },
+            130.0,
+        ),
+    ];
+    let receivers = std::iter::once(("noise-free".to_string(), SensorModelConfig::noise_free()))
+        .chain((0..10).map(|seed| (format!("seed {seed}"), noisy(seed))));
+    let mut failures = Vec::new();
+    for (what, sensors) in receivers {
+        for (leg, seconds) in legs {
+            let flown = fly_north_through(leg, jump, 1000.0, sensors, seconds);
+            let row = format!("from {} m, {what}", leg.altitude_m);
+            let (Some(_), Some(touchdown_s), Some(disarmed_s), Some(disarmed_m)) = (
+                flown.landing_s,
+                flown.touchdown_s,
+                flown.disarmed_s,
+                flown.disarmed_at_m,
+            ) else {
+                failures.push(format!(
+                    "{row}: should land, touch down, and disarm: {flown:?}"
+                ));
+                continue;
+            };
+            let wait_s = disarmed_s - touchdown_s;
+            if disarmed_m >= ON_GROUND_M || wait_s >= DISARM_WITHIN_S {
+                failures.push(format!(
+                    "{row}: disarmed {disarmed_m:.2} m up, {wait_s:.2} s after touchdown"
+                ));
+            }
+        }
+    }
+    check!(failures.is_empty(), "{failures:#?}");
 }
 
 #[test]
@@ -1568,7 +1653,7 @@ fn a_short_glitch_mid_leg_is_flown_through() {
     // and under the 1.55 s a lost fix takes to flag.
     for kind in [jump, GnssFaultKind::Stuck] {
         for seed in [0, 10] {
-            let flown = fly_north_through(kind, FAULT_AT_S + 1.0, seed, 45.0);
+            let flown = fly_north_through(LOW_LEG, kind, FAULT_AT_S + 1.0, noisy(seed), 45.0);
             let row = format!("{kind:?}, seed {seed}: {flown:?}");
             check!(flown.healthy_before, "{row}");
             check!(flown.moving_mps > 2.0, "{row}: should be on the leg");
