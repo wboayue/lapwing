@@ -21,8 +21,8 @@ use lapwing::tuning::autotune::{
 };
 use lapwing::tuning::{Measurement, WingDesign, WingModel};
 use lapwing::{
-    Command, Commander, FlightLoop, FlightMode, FlightRegime, Guidance, Mixer, Setpoint,
-    Stabilizer, TelemetryPublisher, Vec2, Vehicle, VehicleState,
+    Command, Commander, ControlInput, FlightLoop, FlightMode, FlightRegime, Guidance, Mixer,
+    Setpoint, Stabilizer, TelemetryPublisher, Vec2, Vehicle, VehicleState,
 };
 use lapwing_sim::airframes;
 
@@ -508,6 +508,83 @@ fn a_breach_recovers_per_airframe() {
             run.max_sink_m
         );
     }
+}
+
+/// When the hold's dive starts, in s after it takes over: the dive ends as the run starts,
+/// [`HOLD_LEAD_S`] after the takeover.
+const DIVE_START_S: f32 = HOLD_LEAD_S - 4.0;
+
+/// The hold with its nose put down by `dive_rad` from [`DIVE_START_S`] until the run starts:
+/// the 4 s, 10° dive a pitch step flies, leaving the wing below the height its thrust trim
+/// holds and fast.
+struct DivingHold {
+    inner: LeadThenHold,
+    dive_rad: f32,
+    held_s: f32,
+}
+
+impl Commander for DivingHold {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        let mut command = self.inner.next_command(dt, state);
+        if !*self.inner.holding.borrow() {
+            return command;
+        }
+        let diving = (DIVE_START_S..HOLD_LEAD_S).contains(&self.held_s);
+        self.held_s += dt;
+        if let (true, ControlInput::AbsoluteAttitude(attitude)) = (diving, &mut command.input) {
+            attitude.pitch_rad -= self.dive_rad;
+        }
+        command
+    }
+}
+
+/// After a 10° pitch step's dive the step test still settles and runs: the hold's thrust trim
+/// keeps the airspeed out of the settle band until it climbs back near its start height, which
+/// takes the eXplora about 20 s. RealFlight's eXplora failed `NotSettled` on its first stage
+/// after every design (#945).
+#[test]
+fn the_step_test_settles_after_a_pitch_steps_dive() {
+    let subject = Subject::Explora;
+    let airframe = subject.explora();
+    let config = airframe.stabilizer.plane;
+    let hold_config = PlaneTuneHoldConfig {
+        return_radius_m: 1000.0,
+        ..subject.hold_config()
+    };
+    let hold = Rc::new(RefCell::new(PlaneTuneHold::new(hold_config)));
+    let holding = Rc::new(RefCell::new(false));
+    let lead: Box<dyn Commander> = Box::new(Interlude::new(
+        hover_at(EXPLORA_ALTITUDE_M),
+        20.0,
+        f32::INFINITY,
+        north_line_command(EXPLORA_ALTITUDE_M, config.trim_airspeed_mps),
+    ));
+    let commander = DivingHold {
+        inner: LeadThenHold {
+            lead,
+            hold: hold.clone(),
+            holding: holding.clone(),
+        },
+        // The hold's 1–2° of nose up less 11°: about the 10° nose down of a pitch step.
+        dive_rad: 11f32.to_radians(),
+        held_s: 0.0,
+    };
+    let plant = TailsitterPlant::clean(airframe);
+    let mut flight_loop = tailsitter_pipeline(&plant, commander, ());
+    let plan = [StagePlan::plane_step_test(PlaneLoop::RollRate, &config)];
+    let run = run(
+        &mut flight_loop,
+        (&hold, hold_config),
+        &holding,
+        &plan,
+        PlaneEnvelope::for_plane(&config),
+        (0.0, None, None),
+    );
+    check!(
+        run.events.last() == Some(&AutotuneEvent::Complete),
+        "{:?}",
+        run.events.last()
+    );
 }
 
 /// The Alia 250's largest roll overshoot, as a fraction of the step: its plane spec's
