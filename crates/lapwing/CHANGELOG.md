@@ -26,9 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Magnetometer calibration as params (#844): `MountConfig::mag_calibration`, served by
   `Mounted` as `MAG_HARD_X`/`_Y`/`_Z` (µT, ±300) and `MAG_SOFT_XX`/`_YY`/`_ZZ` (0.5 to 2) and
   `_XY`/`_XZ`/`_YZ` (±0.2, symmetric), applied in the board's axes before the board's rotation
-  and flown from the next sample. `MagCalibration` moves here
+  and flown from the next sample; refused while armed. `MagCalibration` moves here
   (`estimation::mag_calibration`) from `lapwing-drivers`, which re-exports it, and gains
   `validate`.
+- Disarmed-only params: `Param::disarmed_only` (`is_disarmed_only`) and
+  `Params::requires_disarmed` (default `false`); `FlightLoop` refuses such a param while its last
+  tick was armed with the new `ParamError::Armed` (#844).
 - `Sensors::params`/`params_mut` and `StateSource::params`/`params_mut`, default none, as
   `Commander::params`; `Fused` and `ComposedVehicle` forward them, and `FlightLoop` serves the
   vehicle's params after the commander's, so no existing index moves (#843).

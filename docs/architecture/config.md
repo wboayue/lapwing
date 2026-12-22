@@ -193,8 +193,14 @@ and applies it (`--apply`); the flight controller only applies the correction.
   (`lapwing_drivers::boards::ark_fpv::MAG_CALIBRATION`), so the store keeps only a fit that
   differs from it, a ground station's reset restores it, and `fc_diag raw` reports the field in
   the board's axes, before calibration: the axes a fit is in.
-* **When:** from the next sample after a write, unlike the rotation: a fit moves a heading by
-  degrees, not the whole frame, and both PX4 and ArduPilot take a new calibration live.
+* **When:** disarmed only, from the next sample after a write. Each `MAG_` param is
+  `Param::disarmed_only`, and `FlightLoop` refuses one while its last tick was armed
+  (`ParamError::Armed`; the link echoes the value kept, so QGC shows the write refused): a new
+  fit shifts the heading the estimator holds the moment it lands, which in flight reads as the
+  vehicle yawing. Disarmed, it flies with no reboot, unlike the rotation: a fit moves a heading
+  by degrees, not the whole frame. ArduPilot's `CompassCalibrator` likewise fits and accepts
+  only while disarmed. The guard is on the flight controller, so it holds for any writer (QGC,
+  `POST /params`, `fc_diag`), not only `mag-cal --apply`'s own `?require=disarmed`.
 * **Applying a fit:** `fc_diag mag-cal --apply` refuses one whose field is outside 20–70 µT
   (PX4's `mag_calibrate_all`) or whose residual is over 3.2 µT (ArduPilot's "Relaxed"
   `COMPASS_CAL_FIT`; its default, 1.6 µT, refuses the bare ARK FPV's own fit at 2.67 µT, #837),

@@ -391,27 +391,40 @@ impl MountConfig {
     }
 }
 
+/// A hard-iron axis's param, in µT; disarmed only.
+macro_rules! hard_iron_param {
+    ($name:literal, $axis:ident) => {
+        Param::new(
+            $name,
+            |c: &MountConfig| c.mag_calibration.hard_iron_ut.$axis,
+            |c: &mut MountConfig, v| c.mag_calibration.hard_iron_ut.$axis = v,
+        )
+        .disarmed_only()
+    };
+}
+
 /// A soft-iron entry's param: `(row, column)` and its mirror `(column, row)` are one value, so
-/// the matrix stays symmetric whatever is written.
+/// the matrix stays symmetric whatever is written. Disarmed only, as the hard iron's.
 macro_rules! soft_iron_param {
     ($name:literal, $row:literal, $column:literal) => {
         Param::new(
             $name,
-            |c| c.mag_calibration.soft_iron[($row, $column)],
-            |c, v| {
+            |c: &MountConfig| c.mag_calibration.soft_iron[($row, $column)],
+            |c: &mut MountConfig, v| {
                 c.mag_calibration.soft_iron[($row, $column)] = v;
                 c.mag_calibration.soft_iron[($column, $row)] = v;
             },
         )
+        .disarmed_only()
     };
 }
 
 impl ParamTable for MountConfig {
     const PARAMS: &'static [Param<Self>] = &[
         param!("SENS_BOARD_ROT", board_rotation),
-        param!("MAG_HARD_X", mag_calibration.hard_iron_ut.x),
-        param!("MAG_HARD_Y", mag_calibration.hard_iron_ut.y),
-        param!("MAG_HARD_Z", mag_calibration.hard_iron_ut.z),
+        hard_iron_param!("MAG_HARD_X", x),
+        hard_iron_param!("MAG_HARD_Y", y),
+        hard_iron_param!("MAG_HARD_Z", z),
         soft_iron_param!("MAG_SOFT_XX", 0, 0),
         soft_iron_param!("MAG_SOFT_YY", 1, 1),
         soft_iron_param!("MAG_SOFT_ZZ", 2, 2),
@@ -506,7 +519,10 @@ impl ParamMetadata for MountConfig {
 /// stays non-finite, for the estimator to refuse.
 ///
 /// **The calibration flies from the next sample** after it is set: a ground station can fit and
-/// apply it on the bench without a restart. PX4 and ArduPilot take a new calibration live too.
+/// apply it on the bench without a restart. Its params are
+/// [disarmed only](crate::params::Param::disarmed_only): a [`FlightLoop`](crate::FlightLoop)
+/// refuses them while armed, since a new fit turns the heading the estimator holds the moment it
+/// lands. ArduPilot's `CompassCalibrator` likewise runs and accepts a fit only while disarmed.
 ///
 /// **The rotation is read once, at the first [`sample`](Sensors::sample)** (the flight loop's
 /// `prime`, after a board has loaded its saved params). A rotation set later is kept and
