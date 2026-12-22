@@ -221,6 +221,11 @@ fn error(status: &str, why: &str) -> String {
     format!("HTTP/1.1 {status}\r\n\r\n{{\"error\":\"{why}\"}}")
 }
 
+/// The bridge refusing a call `?require=disarmed` while armed, as its `http` writes it.
+fn armed() -> String {
+    "HTTP/1.1 409 Conflict\r\n\r\n{\"error\":\"the vehicle is armed\",\"armed\":true}".to_owned()
+}
+
 /// The bridge's `GET /params` body: `params`, by name, and whether the listing is complete.
 fn listing(params: &[(&str, f32)], complete: bool) -> String {
     let params: Map<String, Value> = params
@@ -335,9 +340,13 @@ fn a_bridge_set_refused_armed_or_unanswered() {
     let partial = r#"{"MAG_HARD_X": {"sent": -28.0, "echo": -28.0, "accepted": true}}"#;
     let rows = [
         // (response, outcome)
+        (armed(), Err(LinkFailure::Armed)),
+        // The text alone isn't the signal.
         (
             error("409 Conflict", "the vehicle is armed"),
-            Err(LinkFailure::Armed),
+            Err(LinkFailure::NoAnswer(
+                "HTTP 409: the vehicle is armed".to_owned(),
+            )),
         ),
         (
             error("409 Conflict", "another call is setting params"),
@@ -496,10 +505,7 @@ fn an_apply_short_of_saved_exits_non_zero() {
     let rows: Vec<(&str, Vec<String>, &str, i32)> = vec![
         (
             "armed",
-            vec![
-                ok(&board_listing()),
-                error("409 Conflict", "the vehicle is armed"),
-            ],
+            vec![ok(&board_listing()), armed()],
             "refused",
             ANSWERED_NO,
         ),

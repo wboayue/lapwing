@@ -164,7 +164,8 @@ pub(crate) struct Clients {
 ///   {"value", "default", "index"}}}`. `POST /params`, a JSON object of param values, sets them
 ///   on the flight controller, without saving: `200` with `{"<name>": {"sent", "echo",
 ///   "accepted"}}`, a rejected value included; `400` for a body or query it can't take; `409`
-///   with another call setting params, or with `?require=disarmed` while armed; `503` with no
+///   with another call setting params, or with `?require=disarmed` while armed (its body then
+///   `{"error", "armed": true}`); `503` with no
 ///   flight controller or a stalled bridge; `504`, with `"unanswered"` and `"params"` beside the
 ///   error, when the flight controller didn't answer for every param.
 /// - `routes`, the host's, answer before any of these, with the request's body: as many bytes
@@ -411,7 +412,14 @@ fn params_response(answer: ParamAnswer) -> Response {
         ParamCallError::NoFlightController | ParamCallError::BridgeStopped => {
             ("503 Service Unavailable", error_body(&why))
         }
-        ParamCallError::Busy | ParamCallError::Armed => ("409 Conflict", error_body(&why)),
+        ParamCallError::Busy => ("409 Conflict", error_body(&why)),
+        // Machine-readable, so a client tells it from a busy bridge without matching the text.
+        ParamCallError::Armed => (
+            "409 Conflict",
+            serde_json::json!({ "error": why, "armed": true })
+                .to_string()
+                .into_bytes(),
+        ),
         ParamCallError::Timeout(_, partial) | ParamCallError::FcReappeared(partial) => {
             let body = PartialBody {
                 error: &why,
