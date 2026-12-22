@@ -29,9 +29,10 @@ pub struct TouchdownConfig {
     /// Vertical speed below this, in m/s either way, counts as stopped. Wider: a landing gear
     /// that bounces, or a noisy vertical speed, still reads as stopped; too wide, and a slow
     /// final sink does too, disarming above the ground. The estimated vertical speed's error at
-    /// rest must sit well inside it, or touchdown waits for a lull in the noise: on `FusionNav`
-    /// at its defaults, a landed copter disarms 1.05 s after touchdown at most with a 0.06 m/s
-    /// GNSS velocity error, and waits up to 3.2 s at 0.12 m/s and 12.6 s at 0.2 m/s (#923).
+    /// rest must sit well inside it, or touchdown waits for a lull in the noise. On `FusionNav`
+    /// at its defaults with a 0.06 m/s GNSS velocity error, a landed copter disarms 1.05 s after
+    /// touchdown on most seeds, but 2 lands from 5 m in 100 wait past 1.5 s (1.86 s at worst);
+    /// waits grow from about 0.07 m/s (3.8 s at worst), to 12.6 s at 0.2 m/s (#923).
     /// Must be positive and below [`DESCENDING_MPS`]. Defaults to [`DEFAULT_STOPPED_MPS`].
     pub stopped_mps: f32,
     /// How long, in seconds, the vehicle must stay stopped after descending to count as down.

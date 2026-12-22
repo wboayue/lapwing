@@ -144,9 +144,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A failsafe land on `FusionNav` with GNSS still fused disarms 1.04–1.05 s after touchdown on
-  the sim, as one with no position does; it waited up to 24.9 s on the ground, armed, while
-  the 0.4 m/s receiver velocity error kept the estimated climb rate out of
-  `TouchdownConfig::stopped_mps` (#923).
+  the sim's seeds 0–9, as one with no position does (2 lands from 5 m in seeds 10–109 wait
+  1.66 and 1.86 s); it waited up to 24.9 s on the ground, armed, while the 0.4 m/s receiver
+  velocity error kept the estimated climb rate out of `TouchdownConfig::stopped_mps` (#923).
 
 ## [0.5.0] - 2026-12-15
 
