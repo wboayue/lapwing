@@ -439,12 +439,13 @@ impl AirspeedSettle {
 }
 
 /// How long a plane stage waits for the wing to settle before it fails `NotSettled`, in s:
-/// long enough for the hold to win back the height a 10° pitch step takes. Off its start
-/// height, the hold's thrust trim holds the airspeed outside the settle's band until the wing
-/// is back within about 6 m, so a 4 s step's 10–14 m takes the wing about 20 s to recover:
-/// RealFlight's eXplora waited 22 s after a dive and 27 s after a climb, and its step test
-/// failed at 20 s after every design (#945). Shorter: a stage after a pitch step fails on a
-/// hold still recovering. Longer: a hold that never settles fails later.
+/// long enough for the hold to win back the height a 10° pitch step takes. Below its start
+/// height the hold's thrust trim keeps the wing fast, outside the settle's band, until it is
+/// back at about that height: after a 4 s dive's 10 m the sim's eXplora came back into the
+/// band 22 s later. RealFlight's eXplora dived 14 m and, 20 s on, was still 3–3.5 m low and
+/// 0.4–0.5 m/s over the band, so its step test failed after every design (#945). Shorter: a
+/// stage after a pitch dive fails on a hold still recovering. Longer: a hold that never
+/// settles fails later.
 pub const PLANE_SETTLE_TIMEOUT_S: f32 = 40.0;
 
 impl PlaneEnvelope {
