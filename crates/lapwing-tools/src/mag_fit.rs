@@ -30,11 +30,13 @@ pub const MIN_SAMPLES: usize = 100;
 /// for turns about one axis only. A third of the full spread still pins all three axes.
 pub const MIN_COVERAGE: f64 = 1.0 / 9.0;
 
-/// Weakest field a fit flies at, in µT: PX4's `mag_calibrate_all` refuses a sphere radius under
-/// 0.2 G. The Earth's field is 25 to 65 µT at the surface; a weaker one is a fit gone wrong.
+/// Weakest field a fit flies at, in µT, itself accepted: PX4's `mag_calibrate_all` refuses a
+/// sphere radius under 0.2 G (`math::isInRange`, both ends inclusive). The Earth's field is 25
+/// to 65 µT at the surface; a weaker one is a fit gone wrong.
 pub const MIN_FIELD_UT: f64 = 20.0;
-/// Strongest field a fit flies at, in µT: PX4's `mag_calibrate_all` refuses 0.7 G and over. A
-/// stronger one is a magnet or steel close by (a desk reads 67 µT, #837).
+/// Strongest field a fit flies at, in µT, itself accepted: PX4's `mag_calibrate_all` refuses
+/// over 0.7 G, as for [`MIN_FIELD_UT`]. A stronger one is a magnet or steel close by (a desk
+/// reads 67 µT, #837).
 pub const MAX_FIELD_UT: f64 = 70.0;
 /// Largest residual a fit flies at, in µT: ArduPilot's "Relaxed" `COMPASS_CAL_FIT` (32 mGauss),
 /// which `CompassCalibrator::fit_acceptable_status` compares with the same RMS distance from
