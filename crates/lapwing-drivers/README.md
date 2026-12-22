@@ -15,7 +15,8 @@ tested on the host against a mock bus. Board crates only wire pins, interrupts, 
 | `ubx` | u-blox's UBX protocol: a byte-at-a-time frame parser (NAV-PVT into a `GnssSample`, ACK, checksum and false-sync counts) and a CFG-VALSET encoder that checks each value's width against its key |
 | `ublox_m10` | u-blox M10 receivers (SAM-M10Q) on an async UART: sets UBX-only NAV-PVT, rate, dynamic model, and constellations in RAM, waits for each acknowledgement, then reads solutions ([spec sheet](../../docs/hardware/ark-sam-gps.md)) |
 | `PressureAltitude` | Height above the pressure where the board booted (standard atmosphere) |
-| `MagCalibration` | Hard- and soft-iron correction in the magnetometer's axes |
+| `MagCalibration` | Hard- and soft-iron correction in the board's axes (re-exported from core `estimation::mag_calibration`, where `Mounted` applies it as the `MAG_` params) |
+| `boards` | Each board's own defaults, host-tested: `ark_fpv`'s magnetometer mounting (`MAG_MOUNT`), its bench fit (`MAG_CALIBRATION`, the `MAG_` params' default), and `mount_config()` |
 | `AxisMap` | A sensor's mounting: which of its axes points forward, right, and down. Refuses a mirror image (re-exported from core `estimation::mount`) |
 | `ImuAverage` | Averages every N IMU samples into one, for a loop slower than the IMU |
 | `flash_store` | Two flash records, A and B: a record's 32-byte header (magic, version, sequence, length, CRC-32s) and payload, written header last; the boot picks the newest valid, so a write cut short leaves the record before it |
