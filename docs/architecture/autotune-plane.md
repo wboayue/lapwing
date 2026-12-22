@@ -23,10 +23,11 @@ Part of the [architecture overview](../../architecture.md).
     and steps started on its swing (±1.7 m/s on the airplane) read 0–2% overshoot where the
     same gains overshot 4–5% from steady flight: the check passed gains the spec failed, and
     the Alia's pitch missed on every row until the settle waited (#534). It waits up to 40 s
-    (`PLANE_SETTLE_TIMEOUT_S`): after a pitch step's 10–14 m, the hold's thrust trim, chasing
-    its start height, keeps the airspeed out of the band until the wing is back within about
-    6 m, which RealFlight's eXplora took 22 s after a dive and 27 s after a climb; at 20 s its
-    step test failed `NotSettled` after every design (#945). Rejected, though each settled
+    (`PLANE_SETTLE_TIMEOUT_S`): below its start height after a pitch step's dive, the hold's
+    thrust trim keeps the wing fast, out of the band, until it is back at about that height.
+    The sim's eXplora came back 22 s after a 10 m dive; RealFlight's dived 14 m and, 20 s on,
+    was still 3–3.5 m low and 0.4–0.5 m/s fast, so its step test failed `NotSettled` after
+    every design (#945). Rejected, though each settled
     the sim's dive in about 4 s: a weaker thrust trim (0.005 per m) or a stronger pitch trim
     (2° per m/s) change the hold every plane flies, which #533 and #534 set; a 5° pitch step
     only for the eXplora leaves the next wing to fail the same way.

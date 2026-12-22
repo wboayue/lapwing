@@ -539,8 +539,8 @@ impl Commander for DivingHold {
 }
 
 /// After a 10° pitch step's dive the step test still settles and runs: the hold's thrust trim
-/// keeps the airspeed out of the settle band until it climbs back near its start height, which
-/// takes the eXplora about 20 s. RealFlight's eXplora failed `NotSettled` on its first stage
+/// keeps the airspeed out of the settle band until it climbs back to about its start height,
+/// 22 s on the sim's eXplora. RealFlight's eXplora failed `NotSettled` on its first stage
 /// after every design (#945).
 #[test]
 fn the_step_test_settles_after_a_pitch_steps_dive() {

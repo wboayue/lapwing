@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tuning::autotune::PLANE_SETTLE_TIMEOUT_S` (40 s): how long a plane autotune stage waits for
+  the wing to settle (#945).
 - `EstimatorFailsafeConfig::rearm_quiet_s` and `FailsafeConfig::rearm_quiet_s` (param
   `FS_REARM_QUIET`), both defaulting to `commanders::DEFAULT_REARM_QUIET_S` (1 s): how long the
   arm request must stay dropped after the estimator failsafe's land or descend (#925), or the
@@ -69,6 +71,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `PlaneEnvelope::for_plane` waits up to `PLANE_SETTLE_TIMEOUT_S`
+  (40 s, was 20 s) for the wing to settle before a plane autotune stage fails `NotSettled`, so
+  a stage after a pitch step's dive waits out the hold's climb back to its start height; a hold
+  that never settles fails 20 s later. RealFlight's eXplora, still 3–3.5 m low and over the
+  airspeed band 20 s after the dive, failed its step test after every design (#945).
 - **Breaking (behavior):** after the estimator failsafe's land or descend disarms the vehicle,
   it re-arms only on an arm request after `rearm_quiet_s` (1 s) without one, not on the next.
   A companion that repeated its request re-armed a landed vehicle 20–130 ms after the disarm,
@@ -152,10 +159,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A plane autotune stage after a pitch step waits for the wing to settle:
-  `PlaneEnvelope::for_plane` waits up to `PLANE_SETTLE_TIMEOUT_S` (40 s, was 20 s). After the
-  pitch verify's dive the hold's thrust trim held RealFlight's eXplora out of the airspeed band
-  for about 22 s, and its step test failed `NotSettled` after every design (#945).
 - A failsafe land on `FusionNav` with GNSS still fused disarms 1.04–1.05 s after touchdown on
   the sim's seeds 0–9, as one with no position does (2 lands from 5 m in seeds 10–109 wait
   1.66 and 1.86 s); it waited up to 24.9 s on the ground, armed, while the 0.4 m/s receiver
