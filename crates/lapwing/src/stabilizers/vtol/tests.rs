@@ -189,3 +189,14 @@ fn tailsitter_param_names_are_unique_and_short() {
     names.dedup();
     check!(names.len() == count);
 }
+
+/// No part's param is disarmed only, so the composite reports none, past its last included.
+/// Which part answers is `params::requires_disarmed_in`'s, tested there.
+#[test]
+fn tailsitter_stabilizer_reports_no_disarmed_only_params() {
+    let composite = TailsitterStabilizer::new(TailsitterStabilizerConfig::default());
+    let disarmed_only: Vec<usize> = (0..=composite.param_count())
+        .filter(|&i| composite.requires_disarmed(i))
+        .collect();
+    check!(disarmed_only.is_empty());
+}

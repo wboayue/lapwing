@@ -8,7 +8,7 @@
 use core::time::Duration;
 
 use crate::controllers::InvalidConfig;
-use crate::params::{ParamError, Params, locate};
+use crate::params::{ParamError, Params, locate, requires_disarmed_in};
 use crate::tuning::{NoProbeBuffer, ProbeBuffer, ProbeConfig, ProbeStatus, Tunable};
 use crate::{
     ActuatorCommand, AttitudeSetpoint, Commander, Configurable, ControlOutput, FlightModeReport,
@@ -659,8 +659,7 @@ where
 
     /// Forwards to the part holding the param.
     fn requires_disarmed(&self, index: usize) -> bool {
-        self.locate_param(index)
-            .is_some_and(|(part, i)| self.param_parts()[part].requires_disarmed(i))
+        requires_disarmed_in(&self.param_parts(), index)
     }
 
     /// Sets the param in the part holding it; [`ParamError::Armed`] for one that

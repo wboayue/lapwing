@@ -318,3 +318,14 @@ fn rejects_an_invalid_config() {
     config.plane.trim_airspeed_mps = 0.0;
     QuadPlaneStabilizer::new(config);
 }
+
+/// No part's param is disarmed only, so the composite reports none, past its last included.
+/// Which part answers is `params::requires_disarmed_in`'s, tested there.
+#[test]
+fn quadplane_stabilizer_reports_no_disarmed_only_params() {
+    let composite = QuadPlaneStabilizer::new(QuadPlaneStabilizerConfig::default());
+    let disarmed_only: Vec<usize> = (0..=composite.param_count())
+        .filter(|&i| composite.requires_disarmed(i))
+        .collect();
+    check!(disarmed_only.is_empty());
+}

@@ -2,7 +2,7 @@
 //! surfaces and pusher on the plane stabilizer.
 
 use crate::controllers::InvalidConfig;
-use crate::params::{ParamError, Params, locate};
+use crate::params::{ParamError, Params, locate, requires_disarmed_in};
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use crate::stabilizers::plane::{PlaneLoop, PlaneStabilizer, PlaneStabilizerConfig};
 use crate::tuning::{ProbeBuffer, ProbeConfig, ProbeStatus, StoppedProbe, Tunable};
@@ -254,6 +254,10 @@ impl Params for QuadPlaneStabilizer {
             (0, i) => self.hover.param_at(i),
             (_, i) => self.plane.param_at(i),
         }
+    }
+
+    fn requires_disarmed(&self, index: usize) -> bool {
+        requires_disarmed_in(&[&self.hover, &self.plane], index)
     }
 
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {

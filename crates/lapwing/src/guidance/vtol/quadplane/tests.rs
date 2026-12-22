@@ -680,3 +680,14 @@ fn plane_guidance_starts_fresh_entering_plane() {
     };
     assert_relative_eq!(entry.pitch_rad, expected.pitch_rad, epsilon = 1e-6);
 }
+
+/// No part's param is disarmed only, so the composite reports none, past its last included.
+/// Which part answers is `params::requires_disarmed_in`'s, tested there.
+#[test]
+fn quadplane_guidance_reports_no_disarmed_only_params() {
+    let composite = primed();
+    let disarmed_only: Vec<usize> = (0..=composite.param_count())
+        .filter(|&i| composite.requires_disarmed(i))
+        .collect();
+    check!(disarmed_only.is_empty());
+}
