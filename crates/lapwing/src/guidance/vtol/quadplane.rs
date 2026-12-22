@@ -8,7 +8,7 @@ use crate::controllers::InvalidConfig;
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
 use crate::math::{DEG, bank_rad, saturate_symmetric, saturate_throttle};
-use crate::params::{ParamError, Params, locate};
+use crate::params::{ParamError, Params, locate, requires_disarmed_in};
 use crate::{
     AttitudeSetpoint, BlendSetpoint, Configurable, ControlInput, FlightMode, FlightModeReport,
     FlightRegime, Guidance, ModeRefusal, PlaneSetpoint, Saturation, Setpoint, VehicleState,
@@ -528,6 +528,10 @@ impl Params for QuadPlaneGuidance {
     fn param_at(&self, index: usize) -> Option<f32> {
         let (part, i) = locate(&self.parts(), index)?;
         self.parts()[part].param_at(i)
+    }
+
+    fn requires_disarmed(&self, index: usize) -> bool {
+        requires_disarmed_in(&self.parts(), index)
     }
 
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {

@@ -454,6 +454,13 @@ pub(crate) fn locate(parts: &[&dyn Params], index: usize) -> Option<(usize, usiz
     None
 }
 
+/// Whether the param at a combined index of `parts` (chained as [`locate`] chains them) may
+/// change only while disarmed: the part's own [`Params::requires_disarmed`]; `false` past the
+/// last. How a composite forwards the question to the part holding the param.
+pub(crate) fn requires_disarmed_in(parts: &[&dyn Params], index: usize) -> bool {
+    locate(parts, index).is_some_and(|(part, i)| parts[part].requires_disarmed(i))
+}
+
 /// Why a param write ([`Params::set_param`], [`Params::set_param_at`]) was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

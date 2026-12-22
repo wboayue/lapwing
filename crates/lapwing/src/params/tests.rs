@@ -693,37 +693,7 @@ fn failsafe_defaults_sit_inside_their_ranges() {
 /// state.
 #[test]
 fn a_disarmed_only_param_says_so() {
-    #[derive(Clone, Copy)]
-    struct Pair {
-        free: f32,
-        locked: f32,
-    }
-    impl ParamTable for Pair {
-        const PARAMS: &'static [Param<Self>] = &[
-            Param::new("FREE", |c| c.free, |c, v| c.free = v),
-            Param::new(
-                "LOCKED",
-                |c: &Pair| c.locked,
-                |c: &mut Pair, v| c.locked = v,
-            )
-            .disarmed_only(),
-        ];
-    }
-    struct Holder(Pair);
-    impl Configurable for Holder {
-        type Config = Pair;
-        fn config(&self) -> &Pair {
-            &self.0
-        }
-        fn set_config(&mut self, config: Pair) -> Result<(), crate::controllers::InvalidConfig> {
-            self.0 = config;
-            Ok(())
-        }
-    }
-    let mut holder = Holder(Pair {
-        free: 0.0,
-        locked: 0.0,
-    });
+    let mut holder = Holder(Pair::default());
     check!(!Pair::PARAMS[0].is_disarmed_only());
     check!(Pair::PARAMS[1].is_disarmed_only());
     check!(!holder.requires_disarmed(0));
@@ -733,6 +703,60 @@ fn a_disarmed_only_param_says_so() {
     check!(holder.0.locked == 1.5);
     check!(!NoArm.requires_disarmed(0));
     check!(ParamError::Armed.to_string() == "param can't change while armed");
+}
+
+/// A composite's index reaches the part holding it: only the chained index of the second
+/// part's `LOCKED` reads disarmed only, before, after, and past the end not.
+#[test]
+fn requires_disarmed_in_asks_the_part_holding_the_param() {
+    let first = Holder(Pair::default());
+    let second = Holder(Pair::default());
+    let parts: [&dyn Params; 3] = [&NoArm, &first, &second];
+    // (combined index, disarmed only): NoArm's X, then FREE, LOCKED twice.
+    let rows = [
+        (0, false),
+        (1, false),
+        (2, true),
+        (3, false),
+        (4, true),
+        (5, false),
+    ];
+    for (index, expected) in rows {
+        check!(requires_disarmed_in(&parts, index) == expected, "{index}");
+    }
+}
+
+/// Two params, the second disarmed only.
+#[derive(Clone, Copy, Default)]
+struct Pair {
+    free: f32,
+    locked: f32,
+}
+
+impl ParamTable for Pair {
+    const PARAMS: &'static [Param<Self>] = &[
+        Param::new("FREE", |c| c.free, |c, v| c.free = v),
+        Param::new(
+            "LOCKED",
+            |c: &Pair| c.locked,
+            |c: &mut Pair, v| c.locked = v,
+        )
+        .disarmed_only(),
+    ];
+}
+
+/// A component holding a [`Pair`], validating nothing.
+struct Holder(Pair);
+
+impl Configurable for Holder {
+    type Config = Pair;
+    fn config(&self) -> &Pair {
+        &self.0
+    }
+    fn set_config(&mut self, config: Pair) -> Result<(), crate::controllers::InvalidConfig> {
+        self.0 = config;
+        Ok(())
+    }
 }
 
 /// A `Params` written by hand, with the trait's defaults.
