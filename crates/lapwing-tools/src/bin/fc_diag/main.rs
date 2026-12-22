@@ -38,7 +38,8 @@
 //!   longest tick's time no stage covers (`untimed`); then the same for each part of the
 //!   estimator's update, with how many ticks it ran on and its mean over those, and the
 //!   `Estimate` stage's time in the longest tick that no part covers (`Sensors`: the sensor
-//!   reads before the update). With `--reset` the flight controller answers with the timing as
+//!   reads and the host's bookkeeping around the update); a part that never ran is left out of
+//!   the table. With `--reset` the flight controller answers with the timing as
 //!   it stood, then zeroes it, armed or not: the next `stages` covers only the ticks since. Not
 //!   timed in SITL.
 //!
@@ -847,7 +848,8 @@ fn untimed_us(timing: &StageTiming) -> u32 {
 }
 
 /// The `Estimate` stage's time in the longest tick, in µs, that none of the estimator's parts
-/// covers: the sensor reads before the update. `None` without parts or an `Estimate` stage.
+/// covers: the sensor reads and the host's bookkeeping around the update. `None` without parts
+/// or an `Estimate` stage.
 /// Rounded down apart as [`untimed_us`] is.
 fn sensors_us(timing: &StageTiming) -> Option<u32> {
     if timing.estimate_parts.is_empty() {

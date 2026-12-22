@@ -277,8 +277,10 @@ pub struct StageTiming {
     /// Each stage's timing, in tick order.
     pub stages: heapless::Vec<StageHealth, MAX_STAGES, u8>,
     /// Each of the estimator's parts' timing, in update order: what the
-    /// [`StageId::Estimate`] stage spends in the estimator, the rest of it being the sensor
-    /// reads before it. Empty where the host doesn't time its estimator's parts.
+    /// [`StageId::Estimate`] stage spends in the estimator. The rest of the stage is the state
+    /// source's own work (the sensor reads, and on a board the timing's bookkeeping), and any
+    /// higher-priority work that preempts a part lands in it. Empty where the host doesn't time
+    /// its estimator's parts.
     pub estimate_parts: heapless::Vec<PartHealth, MAX_ESTIMATE_PARTS, u8>,
 }
 

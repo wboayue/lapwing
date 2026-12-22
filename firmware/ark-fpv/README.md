@@ -111,9 +111,10 @@ splits the loop's tick into its stages: `Wait` (from the IMU read to the tick's 
 the spawn, and any higher-priority work), `Link` (the estimator's health to the failsafe, and the
 link's poll: routing, params, diagnostics answers), `Estimate` (the sensors' reads and the
 estimator's update), `Control` (commander, guidance, stabilizer, mixer, actuate), and `Telemetry` (the
-publisher, the flight log's copy included), each with its mean and longest run since boot and its
-time in the longest tick (`src/stages.rs`). The longest tick is the one the health report's
-FlightLoop longest run times; its stages add up to it less the `untimed` row: `dt`'s
+publisher, the flight log's copy included), each with its mean and longest run since boot or the
+last reset and its time in the longest tick (`src/stages.rs`). Until the first reset the longest
+tick is the one the health report's FlightLoop longest run times (the health report isn't reset);
+its stages add up to it less the `untimed` row: `dt`'s
 computation before the step, and the log's armed flag and the tick count after it. A stage's
 longest run and the longest tick may come from different ticks. The IMU's task, above the flight
 task, preempts it about three times a tick: each read's time lands in whichever of `Link`,
@@ -123,7 +124,9 @@ the estimator's parts (`FusionNav::estimate_with`, timed by `PartTimed`): `Start
 a restart), `Predict` (with the unaided position hold, which runs inside it), `Baro`, `Mag`,
 `GnssPosition`, `GnssVelocity`, and `Output`, each with the ticks it ran on, its mean over those,
 its longest run, and its time in the longest tick; `Sensors` is `Estimate`'s time in that tick
-less the parts (the sensor reads before the update). `just fc-diag stages --reset` reads the
+less the parts: the sensor reads, `Fused`'s sensor stats, and the timing's own bookkeeping. As
+with the stages, an IMU read lands in whichever part it interrupts, so a part's longest run can
+include one. A part with no runs is left out of the table (`--json` keeps it). `just fc-diag stages --reset` reads the
 timing and zeroes it, armed or not, so the next `stages` covers a window: arm, reset, fly, read. `just fc-diag crash` says
 why the board last reset (`RCC_RSR`) and where it panicked or faulted before, kept across the
 reset in RTC backup registers and cleared by the boot that reads it, so it reads the same all
@@ -352,13 +355,14 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     overruns. With a card that has no room left: `log` reads `full` and exits 1, and the loop
     runs on.
 12. Stage timing: armed for a minute (GNSS attached, a card in, `just fc-diag health` polling),
-    `just fc-diag stages` exits 0, its longest tick equals the health report's FlightLoop longest
-    run (both time the same tick, unless a longer one came between the two requests), and
-    `untimed` is under 1% of the longest tick (the first bench read 5 µs of 2,289). The parts
-    in the longest tick add up to within 5% of its `Estimate` time: `Sensors` under 5% of it
-    (the parts and the stage are rounded to µs apart, so a few µs is rounding). `stages --reset`
-    exits 0, and a `stages` right after it counts only the ticks since (a few hundred, not the
-    minute's 15,000).
+    with no `stages --reset` since boot, `just fc-diag stages` exits 0, its longest tick equals
+    the health report's FlightLoop longest run (both time the same tick, unless a longer one came
+    between the two requests), and `untimed` is under 1% of the longest tick (the first bench
+    read 5 µs of 2,289). The parts in the longest tick account for its `Estimate` time but
+    `Sensors`, which stays under 30 µs: the bench read 10 µs of a 2,051 µs longest tick and 10
+    µs of 2,111 µs (about 0.5%, #942), and the bound leaves three times that for the parts' and
+    the stage's µs, each rounded down apart. `stages --reset` exits 0, and a `stages` right
+    after it counts only the ticks since (a few hundred, not the minute's 15,000).
 13. Board rotation, with the board fixed to a box marked with the airframe's forward:
     mounted yawed 90° (arrow to the box's right), `SENS_BOARD_ROT` 2, saved, rebooted (above):
     the box level reads roll and pitch within 2° of level; raising the box's right edge reads

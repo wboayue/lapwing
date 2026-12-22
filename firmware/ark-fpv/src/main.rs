@@ -938,8 +938,9 @@ fn snapshot_defaults(_poller: &mut Poller, _flight: &Flight) {}
 
 /// Routes the link's waiting frames (commands to the commander's queue), serves params from
 /// `flight`, answers diagnostics requests (the param store's from `store`, the stage timing from
-/// `stage_stats`, which a reset zeroes), takes a bootloader touch on the USB port, and restarts the board once an accepted reboot is due. A receive
-/// error can't happen: the router's buffer holds any frame.
+/// `stage_stats`, which a reset zeroes), takes a bootloader touch on the USB port, and restarts
+/// the board once an accepted reboot is due. A receive error can't happen: the router's buffer
+/// holds any frame.
 #[cfg(feature = "link-native")]
 fn poll_link(
     poller: &mut Poller,
