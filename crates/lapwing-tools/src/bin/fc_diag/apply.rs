@@ -223,7 +223,9 @@ pub(crate) enum NotSet {
     /// Nothing was set: the vehicle armed, or the params missing.
     Refused(LinkFailure),
     /// Some params refused their value, so every one was set back to `old`; `restored` says
-    /// whether each echoed its old value back.
+    /// whether each echoed its old value back. A vehicle armed mid-apply refuses the `MAG_`
+    /// writes still to come and the rollback too (the flight controller takes no `MAG_` write
+    /// armed), so it keeps a partial fit: rolled back, `restored` false.
     RolledBack {
         old: Vec<f32>,
         rejected: Vec<&'static str>,
@@ -237,7 +239,9 @@ pub(crate) enum NotSet {
 /// Reads the params `sets` names, sets them all (refused while armed), and compares each echo
 /// with the value sent, bit for bit, as the flight controller echoes a value it takes: the
 /// values read once every param took its own. If any differs, sets every param back to the
-/// value read.
+/// value read. Armed partway through, the flight controller refuses the remaining writes and
+/// the rollback alike, so the vehicle keeps a partial fit: [`NotSet::RolledBack`] with
+/// `restored` false.
 pub(crate) fn apply(link: &mut dyn ParamLink, sets: &[Set]) -> Result<Vec<f32>, NotSet> {
     let names: Vec<&'static str> = sets.iter().map(|&(name, _)| name).collect();
     let old = match link.read(&names) {
@@ -260,7 +264,9 @@ pub(crate) fn apply(link: &mut dyn ParamLink, sets: &[Set]) -> Result<Vec<f32>, 
         return Ok(old);
     }
     let back: Vec<Set> = names.iter().copied().zip(old.iter().copied()).collect();
-    // Not guarded by the arm state: the flight controller must not keep a partial fit.
+    // Not `require_disarmed`, so the bridge doesn't refuse the call whole; the flight controller
+    // still refuses each `MAG_` write armed, so arming mid-apply leaves a partial fit, reported
+    // as rolled back with `restored` false.
     Err(match link.set(&back, false) {
         Ok(echoes) => NotSet::RolledBack {
             restored: differing(&back, &echoes).is_empty(),
