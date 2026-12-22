@@ -1206,7 +1206,6 @@ fn stages_print_each_stage_and_its_share_of_the_longest_tick() {
                  \n\
                  | Estimate part | Runs | Mean per run (µs) | Max (µs) | In longest tick (µs) | Of longest tick (%) |\n\
                  |---|---:|---:|---:|---:|---:|\n\
-                 | Start | 0 | 0.0 | 0 | 0 | 0.0 |\n\
                  | Predict | 15000 | 250.2 | 580 | 260 | 13.0 |\n\
                  | Baro | 7500 | 160.0 | 330 | 100 | 5.0 |\n\
                  | Mag | 1500 | 150.0 | 320 | 90 | 4.5 |\n\
@@ -1222,6 +1221,9 @@ fn stages_print_each_stage_and_its_share_of_the_longest_tick() {
     check!(json["untimed_us"] == 100);
     check!(json["sensors_us"] == 40);
     check!(json["reset"] == false);
+    // A part that never ran is left out of the table, not the JSON.
+    check!(json["stages"]["estimate_parts"][0]["part"] == "Start");
+    check!(json["stages"]["estimate_parts"][0]["runs"] == 0);
     check!(json["stages"]["estimate_parts"][1]["part"] == "Predict");
     check!(json["stages"]["estimate_parts"][1]["runs"] == 15_000);
     check!(json["stages"]["worst_tick_us"] == 2_000);
@@ -1281,6 +1283,24 @@ fn a_reset_says_so_and_shows_the_timing_as_it_stood() {
     let (text, status) = stages_answer(None, true, false);
     check!(status == ANSWERED_NO);
     check!(text == "stages: not timed (a simulator)");
+    let (text, status) = stages_answer(None, true, true);
+    check!(status == ANSWERED_NO);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["reset"] == false);
+    check!(json["stages"].is_null());
+}
+
+/// A part with no runs and no time in the longest tick is left out of the table; either one
+/// shows it.
+#[test]
+fn shows_a_part_that_never_ran_only_when_it_is_in_the_longest_tick() {
+    let mut timing = timing();
+    check!(!stages_text(Some(&timing)).contains("| Start |"));
+    timing.estimate_parts[0].in_worst_tick_us = 5;
+    check!(stages_text(Some(&timing)).contains("| Start | 0 | 0.0 | 0 | 5 | 0.2 |"));
+    timing.estimate_parts[0].in_worst_tick_us = 0;
+    timing.estimate_parts[0].runs = 1;
+    check!(stages_text(Some(&timing)).contains("| Start | 1 |"));
 }
 
 #[test]
