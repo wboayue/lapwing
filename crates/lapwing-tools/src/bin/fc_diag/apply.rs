@@ -331,7 +331,7 @@ impl ParamLink for Bridge<'_> {
         }
     }
 
-    /// `POST /params`, with `?require=disarmed` when asked: a `409` naming the arm state is
+    /// `POST /params`, with `?require=disarmed` when asked: a `409` saying `"armed": true` is
     /// [`LinkFailure::Armed`]; any other error, or a reply missing a param, no answer.
     fn set(&mut self, sets: &[Set], require_disarmed: bool) -> Result<Vec<f32>, LinkFailure> {
         let path = if require_disarmed {
@@ -348,7 +348,7 @@ impl ParamLink for Bridge<'_> {
         let outcomes: Value = match ok_body(&response) {
             Ok(body) => serde_json::from_str(body)
                 .map_err(|e| LinkFailure::NoAnswer(format!("bad reply from the bridge: {e}")))?,
-            Err(AskError::Http { status: 409, why }) if why == ARMED => {
+            Err(AskError::Http { status: 409, .. }) if refused_armed(&response) => {
                 return Err(LinkFailure::Armed);
             }
             Err(error) => return Err(no_answer(error)),
@@ -367,8 +367,14 @@ impl ParamLink for Bridge<'_> {
     }
 }
 
-/// The bridge's error for a call `?require=disarmed` refused (its `ParamCallError::Armed`).
-const ARMED: &str = "the vehicle is armed";
+/// Whether an error response is the bridge refusing an armed vehicle: its body says
+/// `"armed": true`, which a busy bridge's doesn't.
+fn refused_armed(response: &str) -> bool {
+    response
+        .split_once("\r\n\r\n")
+        .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+        .is_some_and(|body| body["armed"] == true)
+}
 
 fn no_answer(error: AskError) -> LinkFailure {
     LinkFailure::NoAnswer(error.to_string())

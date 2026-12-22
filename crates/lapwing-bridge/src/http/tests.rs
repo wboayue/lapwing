@@ -365,6 +365,10 @@ fn param_errors_are_http_errors_with_why() {
             (json["unanswered"] == serde_json::json!(["A", "B"])) == is_partial,
             "{case}"
         );
+        check!(
+            (json["armed"] == true) == case.starts_with("Armed"),
+            "{case}"
+        );
     }
 
     // The pump is gone.
