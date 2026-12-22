@@ -592,6 +592,75 @@ impl FusionNav {
         self.heading_innovation.filtered_rad
     }
 
+    /// The update [`Estimator::estimate`] runs.
+    fn update(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        let dt_s = dt.as_secs_f32();
+        self.time_us = self.time_us.saturating_add(dt.as_micros() as u64);
+        let time = Timestamp::from_micros(self.time_us);
+        self.imu_age_s += dt_s;
+        self.baro_age_s += dt_s;
+        self.heading_innovation.age_s += dt_s;
+
+        let imu = frame.imu.filter(ImuSample::is_usable);
+        // A reading stands for the time since the last one used, so the turn of a dropped one
+        // is in it; the prime's stands for nothing, and has nothing to integrate.
+        let since_last_s = if self.imu_age_s.is_finite() {
+            self.imu_age_s
+        } else {
+            dt_s
+        };
+        let nav_imu = imu
+            .filter(|_| dt_s > 0.0)
+            .map(|imu| nav_imu_sample(time, &imu, since_last_s));
+        let resumed = self.is_aligned() && !self.imu_is_fresh() && nav_imu.is_some();
+        if let Some(imu) = imu {
+            self.imu = imu;
+            self.imu_age_s = 0.0;
+        }
+        let baro_m = frame
+            .baro
+            .filter(BaroSample::is_usable)
+            .map(|baro| baro.altitude_m);
+        let mag_ut = frame
+            .mag
+            .map(|mag| mag.field_ut)
+            .filter(|field| field.iter().all(|c| c.is_finite()));
+        self.baro_m = baro_m.or(self.baro_m);
+        self.mag_ut = mag_ut.or(self.mag_ut);
+
+        if resumed {
+            // Past the timeout the turn that went unseen is unknown: start over from this
+            // reading, then fuse the rest of the tick.
+            self.restart(nav_imu_sample(time, &self.imu, dt_s));
+            self.fuse(time, None, baro_m, mag_ut);
+        } else if self.is_aligned() {
+            self.fuse(time, nav_imu, baro_m, mag_ut);
+        } else if let Some(nav_imu) = nav_imu {
+            self.align(nav_imu);
+        }
+        if self.is_aligned()
+            && let Some(gnss) = frame.gnss.filter(|gnss| self.passes_gnss_gate(gnss))
+        {
+            // A repeat is stale: fused, its velocity passes the gate and pulls the estimate back
+            // toward where the receiver was (74 m on a figure-eight, #812).
+            let solution = GnssSolution::of(&gnss);
+            if self.last_gnss != Some(solution) {
+                self.fuse_gnss(&gnss);
+            }
+            self.last_gnss = Some(solution);
+        }
+        // Before the filter starts nothing has been judged, so nothing is being rejected.
+        let rejecting_for_s = self.gnss_rejecting_for_s();
+        self.gnss_trust.update(dt_s, rejecting_for_s, &self.config);
+        self.validity = self.usable_validity();
+        self.tilt_valid_s = if self.validity.tilt {
+            self.tilt_valid_s + dt_s
+        } else {
+            0.0
+        };
+        self.state()
+    }
+
     /// Adds the tick's readings to the window, and starts the filter once it is long enough.
     fn align(&mut self, imu: NavImuSample) {
         let Some(window) = &mut self.window else {
@@ -935,71 +1004,7 @@ impl FusionNav {
 
 impl Estimator for FusionNav {
     fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
-        let dt_s = dt.as_secs_f32();
-        self.time_us = self.time_us.saturating_add(dt.as_micros() as u64);
-        let time = Timestamp::from_micros(self.time_us);
-        self.imu_age_s += dt_s;
-        self.baro_age_s += dt_s;
-        self.heading_innovation.age_s += dt_s;
-
-        let imu = frame.imu.filter(ImuSample::is_usable);
-        // A reading stands for the time since the last one used, so the turn of a dropped one
-        // is in it; the prime's stands for nothing, and has nothing to integrate.
-        let since_last_s = if self.imu_age_s.is_finite() {
-            self.imu_age_s
-        } else {
-            dt_s
-        };
-        let nav_imu = imu
-            .filter(|_| dt_s > 0.0)
-            .map(|imu| nav_imu_sample(time, &imu, since_last_s));
-        let resumed = self.is_aligned() && !self.imu_is_fresh() && nav_imu.is_some();
-        if let Some(imu) = imu {
-            self.imu = imu;
-            self.imu_age_s = 0.0;
-        }
-        let baro_m = frame
-            .baro
-            .filter(BaroSample::is_usable)
-            .map(|baro| baro.altitude_m);
-        let mag_ut = frame
-            .mag
-            .map(|mag| mag.field_ut)
-            .filter(|field| field.iter().all(|c| c.is_finite()));
-        self.baro_m = baro_m.or(self.baro_m);
-        self.mag_ut = mag_ut.or(self.mag_ut);
-
-        if resumed {
-            // Past the timeout the turn that went unseen is unknown: start over from this
-            // reading, then fuse the rest of the tick.
-            self.restart(nav_imu_sample(time, &self.imu, dt_s));
-            self.fuse(time, None, baro_m, mag_ut);
-        } else if self.is_aligned() {
-            self.fuse(time, nav_imu, baro_m, mag_ut);
-        } else if let Some(nav_imu) = nav_imu {
-            self.align(nav_imu);
-        }
-        if self.is_aligned()
-            && let Some(gnss) = frame.gnss.filter(|gnss| self.passes_gnss_gate(gnss))
-        {
-            // A repeat is stale: fused, its velocity passes the gate and pulls the estimate back
-            // toward where the receiver was (74 m on a figure-eight, #812).
-            let solution = GnssSolution::of(&gnss);
-            if self.last_gnss != Some(solution) {
-                self.fuse_gnss(&gnss);
-            }
-            self.last_gnss = Some(solution);
-        }
-        // Before the filter starts nothing has been judged, so nothing is being rejected.
-        let rejecting_for_s = self.gnss_rejecting_for_s();
-        self.gnss_trust.update(dt_s, rejecting_for_s, &self.config);
-        self.validity = self.usable_validity();
-        self.tilt_valid_s = if self.validity.tilt {
-            self.tilt_valid_s + dt_s
-        } else {
-            0.0
-        };
-        self.state()
+        self.update(dt, frame)
     }
 
     /// While the IMU reports: `tilt` once the filter has held it valid for
