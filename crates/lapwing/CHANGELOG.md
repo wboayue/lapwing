@@ -167,6 +167,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the sim's seeds 0–9, as one with no position does (2 lands from 5 m in seeds 10–109 wait
   1.66 and 1.86 s); it waited up to 24.9 s on the ground, armed, while the 0.4 m/s receiver
   velocity error kept the estimated climb rate out of `TouchdownConfig::stopped_mps` (#923).
+- `FusionNav` without GNSS fuses a barometer whose first reading comes after a start judged in
+  motion: it refused every reading for want of a reference, so `vertical` stayed false and
+  arming was refused for as long as the board ran (#947).
 
 ## [0.5.0] - 2026-12-15
 

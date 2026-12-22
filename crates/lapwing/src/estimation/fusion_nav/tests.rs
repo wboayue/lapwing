@@ -549,6 +549,100 @@ fn trusts_the_height_while_the_barometer_reports() {
     check!(filter.health().vertical);
 }
 
+/// The barometer's first reading this long after the filter starts.
+const BARO_LATE_S: f32 = 1.0;
+
+/// How soon, in s, the height is trusted once the barometer reports: its first reading names
+/// the reference and the next, 20 ms later, is fused; 0.5 s clears that by far.
+const BARO_TRUSTED_WITHIN_S: f32 = 0.5;
+
+#[test]
+fn trusts_the_height_from_a_barometer_that_reports_after_the_start() {
+    // 30 m up, turning about down at `rate_radps` until the filter starts, then still. No GNSS.
+    struct Row {
+        name: &'static str,
+        rate_radps: f32,
+    }
+    let rows = [
+        Row {
+            name: "settled start",
+            rate_radps: 0.0,
+        },
+        // The start reads as in motion and leaves the position unestablished, so fusion-nav
+        // can't read the reference from its estimate (the board's case, #947).
+        Row {
+            name: "start in motion",
+            rate_radps: 0.35,
+        },
+    ];
+    for row in rows {
+        let at = |heading_rad: f32, rate_radps: f32| VehicleState {
+            position_m: Vec3::new(0.0, 0.0, 30.0),
+            attitude: UnitQuaternion::from_euler_angles(0.0, 0.0, heading_rad),
+            angular_velocity_radps: Vec3::new(0.0, 0.0, rate_radps),
+            heading_rad: wrap_angle(heading_rad),
+            ..Default::default()
+        };
+        let without_baro = |frame: SensorFrame| SensorFrame {
+            baro: None,
+            ..frame
+        };
+        let mut filter = FusionNav::default();
+        let mut sensors = SensorModel::new(noise_free_without_gnss());
+        let start = sensors.sample(Duration::ZERO, &at(0.0, row.rate_radps));
+        filter.estimate(Duration::ZERO, &without_baro(start));
+        let mut t_s = 0.0;
+        while !filter.is_aligned() && t_s < 10.0 {
+            t_s += DT;
+            let truth = at(row.rate_radps * t_s, row.rate_radps);
+            filter.estimate(TICK, &without_baro(sensors.sample(TICK, &truth)));
+        }
+        assert!(filter.is_aligned(), "{}: never started", row.name);
+        let moved = !filter.filter().validity().vertical_position;
+        check!(
+            moved == (row.rate_radps > 0.0),
+            "{}: start judged",
+            row.name
+        );
+
+        let still = at(row.rate_radps * t_s, 0.0);
+        for _ in 0..ticks(BARO_LATE_S) {
+            filter.estimate(TICK, &without_baro(sensors.sample(TICK, &still)));
+        }
+        check!(!filter.health().vertical, "{}: no barometer yet", row.name);
+        for _ in 0..ticks(BARO_TRUSTED_WITHIN_S) {
+            filter.estimate(TICK, &sensors.sample(TICK, &still));
+        }
+        check!(
+            filter.health().vertical,
+            "{}: barometer reporting",
+            row.name
+        );
+        let state = held_on(&mut filter, &mut sensors, &still, 10.0);
+        check!(filter.health().vertical, "{}: 10 s on", row.name);
+        check!(
+            (state.position_m.z - 30.0).abs() < 0.1,
+            "{}: {} m",
+            row.name,
+            state.position_m.z
+        );
+    }
+}
+
+/// Carries on from where `filter` is for `seconds` of what `sensors` read in `truth`.
+fn held_on(
+    filter: &mut FusionNav,
+    sensors: &mut SensorModel,
+    truth: &VehicleState,
+    seconds: f32,
+) -> VehicleState {
+    let mut state = VehicleState::default();
+    for _ in 0..ticks(seconds) {
+        state = filter.estimate(TICK, &sensors.sample(TICK, truth));
+    }
+    state
+}
+
 #[test]
 fn without_a_magnetometer_or_barometer_has_tilt_alone() {
     let mut filter = FusionNav::default();
