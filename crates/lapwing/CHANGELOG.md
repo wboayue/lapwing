@@ -75,7 +75,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (40 s, was 20 s) for the wing to settle before a plane autotune stage fails `NotSettled`, so
   a stage after a pitch step's dive waits out the hold's climb back to its start height; a hold
   that never settles fails 20 s later. RealFlight's eXplora, still 3–3.5 m low and over the
-  airspeed band 20 s after the dive, failed its step test after every design (#945).
+  airspeed band when the 20 s settle ran out, failed its step test after every design (#945).
 - **Breaking (behavior):** after the estimator failsafe's land or descend disarms the vehicle,
   it re-arms only on an arm request after `rearm_quiet_s` (1 s) without one, not on the next.
   A companion that repeated its request re-armed a landed vehicle 20–130 ms after the disarm,

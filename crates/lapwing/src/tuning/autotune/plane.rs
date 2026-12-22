@@ -442,8 +442,9 @@ impl AirspeedSettle {
 /// long enough for the hold to win back the height a 10° pitch step takes. Below its start
 /// height the hold's thrust trim keeps the wing fast, outside the settle's band, until it is
 /// back at about that height: after a 4 s dive's 10 m the sim's eXplora came back into the
-/// band 22 s later. RealFlight's eXplora dived 14 m and, 20 s on, was still 3–3.5 m low and
-/// 0.4–0.5 m/s over the band, so its step test failed after every design (#945). Shorter: a
+/// band 22 s later. RealFlight's eXplora dived 14 m and, when the settle's 20 s ran out, was
+/// still 3–3.5 m low and 0.4–0.5 m/s over the band, so its step test failed after every
+/// design (#945). Shorter: a
 /// stage after a pitch dive fails on a hold still recovering. Longer: a hold that never
 /// settles fails later.
 pub const PLANE_SETTLE_TIMEOUT_S: f32 = 40.0;
