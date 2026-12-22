@@ -441,7 +441,9 @@ pub enum EstimatePart {
 ///   health then waits for the filter to converge. One the barometer spread across by more
 ///   than [`window_baro_spread_m`](FusionNavConfig::window_baro_spread_m) starts over: the IMU
 ///   reads a steady climb as rest. Until it starts, the estimate is level, with the raw gyro's
-///   rates and the barometer's altitude, and nothing is healthy, so an arming check refuses.
+///   rates and the barometer's altitude, and nothing is healthy, so an arming check refuses. A
+///   barometer that first reports after the start measures that zero from its first reading,
+///   and is fused from then on.
 /// - **Time** is the sum of the `dt`s it is given, in µs. Each IMU reading stands for the `dt`
 ///   before it; the barometer and magnetometer are fused at the tick they arrive on.
 /// - **Horizontal position and velocity** come from GNSS, and read NaN while the filter doesn't
@@ -832,10 +834,11 @@ impl FusionNav {
         self.reference_the_barometer();
     }
 
-    /// Names the barometer's reading at the origin from its latest one. A window that moved
-    /// sets no reference, and without GNSS the filter never reads one from its position, so the
-    /// barometer would go unfused all flight; a restart keeps the old one, against a position it
-    /// zeroed.
+    /// Names the barometer's reading at the origin from its latest one, if one is held. A
+    /// window that moved sets no reference, and without GNSS the filter never reads one from its
+    /// position, so the barometer would go unfused all flight; a restart keeps the old one,
+    /// against a position it zeroed. Called as the filter starts and restarts, and on the first
+    /// reading the filter refuses for want of one: a start before the barometer's first reading.
     fn reference_the_barometer(&mut self) {
         let Some(altitude_m) = self.baro_m else {
             return;
@@ -871,6 +874,13 @@ impl FusionNav {
                     .fuse_baro_altitude(time, Altitude::from_meters(altitude_m), noise);
             if fusion.is_accepted() || fusion.is_reset() {
                 self.baro_age_s = 0.0;
+            }
+            // Refused for want of a reference only while the position is unestablished (a start
+            // that moved, no GNSS fix since), where fusion-nav can't read one from its estimate:
+            // name it from this reading, and the next is fused against it. A start before the
+            // barometer's first reading named none (#947).
+            if fusion == Fusion::NoReference {
+                self.reference_the_barometer();
             }
             self.baro_rejected = matches!(fusion, Fusion::Rejected { .. });
             lap(EstimatePart::Baro);
