@@ -33,6 +33,9 @@
 //!   card operation that failed), the log file and its bytes, and since boot the frames dropped,
 //!   the card writes that failed, the ring's high-water mark against its capacity, and the longest
 //!   write. Unsupported in SITL.
+//! - `stages`: where the flight loop's tick spends its time: each stage's mean and longest run
+//!   since boot, its time in the longest tick and its share of it, and the longest tick's time no
+//!   stage covers (`untimed`). Not timed in SITL.
 //!
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
@@ -45,13 +48,15 @@
 //! `{"reboot", "accepted"}`, `params` as `{"store"}` (`null`
 //! where params aren't kept), `params-save` and `params-erase` as `{"reply", "activity",
 //! "done"}` (`activity` the store's last state, `null` when refused), `log` as `{"log", "ok"}`
-//! (`log` the bridge's `FlightLogStatus`, `ok` the exit status's verdict), and a failed request as
+//! (`log` the bridge's `FlightLogStatus`, `ok` the exit status's verdict), `stages` as
+//! `{"stages", "untimed_us"}` (`stages` the bridge's `StageTiming`, `null` where stages aren't
+//! timed, and `untimed_us` the longest tick less its stages), and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, or a card write failed |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed |
 //! | 2 | usage error |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse; with `--apply`, a param with no echo (what is set is unknown) |
 //!
@@ -65,6 +70,7 @@
 //! cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no bridge running
 //! cargo run --bin fc_diag -- --json params-save
 //! cargo run --bin fc_diag -- --json log
+//! cargo run --bin fc_diag -- stages
 //! ```
 
 use std::fmt::Write as _;
@@ -76,8 +82,8 @@ use std::time::{Duration, Instant};
 use clap::{Parser, Subcommand};
 use lapwing_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, FlightLogStatus,
-    HealthReport, LogState, ParamStoreStatus, RawSensors, RebootReply, StoreActivity, StoreBoot,
-    StoreReply, TaskHealth,
+    HealthReport, LogState, ParamStoreStatus, RawSensors, RebootReply, StageTiming, StoreActivity,
+    StoreBoot, StoreReply, TaskHealth,
 };
 use lapwing_link::lapwing::estimation::{GnssFix, GnssSample, SensorKind, SensorStatus};
 use lapwing_link::lapwing::nalgebra::Vector3;
@@ -155,6 +161,9 @@ enum Request {
     /// The on-board flight log; exits 1 unless it is ready or logging with no frame dropped and
     /// no card write failed since boot.
     Log,
+    /// Where the flight loop's tick spends its time, stage by stage; exits 1 when the flight
+    /// controller doesn't time its stages.
+    Stages,
 }
 
 impl Args {
@@ -200,6 +209,7 @@ impl Request {
             Request::ParamsSave => DiagnosticsRequest::SaveParams,
             Request::ParamsErase => DiagnosticsRequest::EraseParams,
             Request::Log => DiagnosticsRequest::FlightLog,
+            Request::Stages => DiagnosticsRequest::StageTiming,
         }
     }
 
@@ -215,6 +225,7 @@ impl Request {
             Request::ParamsSave => ("POST", "/diagnostics/params/save"),
             Request::ParamsErase => ("POST", "/diagnostics/params/erase"),
             Request::Log => ("GET", "/diagnostics/log"),
+            Request::Stages => ("GET", "/diagnostics/stages"),
         }
     }
 }
@@ -618,6 +629,10 @@ fn answers(reply: &DiagnosticsReply, request: DiagnosticsRequest) -> bool {
                 DiagnosticsReply::FlightLog(_),
                 DiagnosticsRequest::FlightLog
             )
+            | (
+                DiagnosticsReply::StageTiming(_),
+                DiagnosticsRequest::StageTiming
+            )
     )
 }
 
@@ -765,7 +780,72 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
             };
             (text, if ok { ANSWERED } else { ANSWERED_NO })
         }
+        DiagnosticsReply::StageTiming(timing) => {
+            let text = if as_json {
+                let untimed = timing.as_ref().map(untimed_us);
+                json!({ "stages": timing, "untimed_us": untimed }).to_string()
+            } else {
+                stages_text(timing.as_ref())
+            };
+            (
+                text,
+                if timing.is_some() {
+                    ANSWERED
+                } else {
+                    ANSWERED_NO
+                },
+            )
+        }
     }
+}
+
+/// The longest tick's time, in µs, that none of its stages covers: the host's untimed gaps
+/// between them. Zero when the stages add up to more (each rounds down on its own).
+fn untimed_us(timing: &StageTiming) -> u32 {
+    let staged = timing.stages.iter().fold(0u32, |sum, stage| {
+        sum.saturating_add(stage.in_worst_tick_us)
+    });
+    timing.worst_tick_us.saturating_sub(staged)
+}
+
+/// The stages' timing as a markdown table, a row per stage and one for the untimed gaps, each
+/// with its share of the longest tick.
+fn stages_text(timing: Option<&StageTiming>) -> String {
+    let Some(timing) = timing else {
+        return "stages: not timed (a simulator)".to_owned();
+    };
+    let share = |us: u32| {
+        if timing.worst_tick_us == 0 {
+            "—".to_owned()
+        } else {
+            format!(
+                "{:.1}",
+                100.0 * f64::from(us) / f64::from(timing.worst_tick_us)
+            )
+        }
+    };
+    let mut out = format!(
+        "{} ticks, longest {} µs
+
+| Stage | Mean (µs) | Max (µs) | In longest tick (µs) | Of longest tick (%) |
+|---|---:|---:|---:|---:|
+",
+        timing.ticks, timing.worst_tick_us
+    );
+    for stage in &timing.stages {
+        let _ = writeln!(
+            out,
+            "| {:?} | {:.1} | {} | {} | {} |",
+            stage.stage,
+            stage.mean_run_us,
+            stage.max_run_us,
+            stage.in_worst_tick_us,
+            share(stage.in_worst_tick_us)
+        );
+    }
+    let untimed = untimed_us(timing);
+    let _ = write!(out, "| untimed | | | {untimed} | {} |", share(untimed));
+    out
 }
 
 /// Whether every log since boot is whole: ready or logging, with no frame dropped and no card

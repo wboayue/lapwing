@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GET /diagnostics/params` (the param store's state), `POST /diagnostics/params/save`, and
   `POST /diagnostics/params/erase` (#148).
 - `GET /diagnostics/log` (#408): the on-board flight log's state, `{"FlightLog": {...}}`.
+- `GET /diagnostics/stages` (#322): where the flight loop's tick spends its time, stage by
+  stage, `{"StageTiming": {...}}`; `null` from a flight controller that times no stages (SITL).
 
 - QGC's param metadata carries each param's airframe default (#229), as the flight controller
   reports it: QGC highlights a value off its default and its "Reset To Default" restores it.
@@ -49,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** speaks link `PROTOCOL_VERSION` 28 (#408, #229); update the flight controller with
+- **Breaking:** speaks link `PROTOCOL_VERSION` 29 (#408, #229, #322); update the flight controller with
   it.
 - **Breaking:** `BridgeConfig::metadata` and `ComponentMetadata` are gone (#229): the bridge
   builds the metadata from `BridgeArgs::start` and rebuilds it with the flight controller's

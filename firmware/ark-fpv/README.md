@@ -106,7 +106,17 @@ loop never waits on the bus; a full transmit queue drops the newest frame, count
 publisher's `send_errors`. Params are served between ticks. `just fc-diag health` reports the flight
 loop's and the IMU's rates, their longest runs (the loop's from the IMU read that completed its
 sample to the step's end, in µs), overruns, each sensor task's and bus's counters, the USB task's
-polls and longest poll, and the heartbeat's runs and late wakes (slips). `just fc-diag crash` says
+polls and longest poll, and the heartbeat's runs and late wakes (slips). `just fc-diag stages`
+splits the loop's tick into its stages: `Wait` (from the IMU read to the tick's start: the read,
+the spawn, and any higher-priority work), `Link` (the estimator's health to the failsafe, and the
+link's poll: routing, params, diagnostics answers), `Estimate` (the sensors' reads and the
+estimator's update), `Control` (commander, guidance, stabilizer, mixer, actuate), and `Telemetry` (the
+publisher, the flight log's copy included), each with its mean and longest run since boot and its
+time in the longest tick (`src/stages.rs`). The longest tick is the one the health report's
+FlightLoop longest run times; its stages add up to it less the `untimed` row: `dt`'s
+computation before the step, and the log's armed flag and the tick count after it. A stage's
+longest run and the longest tick may come from different ticks. Under `hil`, `Wait` is 0 and the
+ticks run from the task's start, as the health report's do. `just fc-diag crash` says
 why the board last reset (`RCC_RSR`) and where it panicked or faulted before, kept across the
 reset in RTC backup registers and cleared by the boot that reads it, so it reads the same all
 that boot. A panic or fault restarts the board once it has run 10 s; earlier, it stops with red
@@ -333,7 +343,11 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     file after it. With no card: `log` reads `no card` and exits 1, and an armed minute shows no
     overruns. With a card that has no room left: `log` reads `full` and exits 1, and the loop
     runs on.
-12. Board rotation, with the board fixed to a box marked with the airframe's forward:
+12. Stage timing: armed for a minute (GNSS attached, a card in, `just fc-diag health` polling),
+    `just fc-diag stages` exits 0, its longest tick equals the health report's FlightLoop longest
+    run (both time the same tick, unless a longer one came between the two requests), and the
+    stages and `untimed` add up to it.
+13. Board rotation, with the board fixed to a box marked with the airframe's forward:
     mounted yawed 90° (arrow to the box's right), `SENS_BOARD_ROT` 2, saved, rebooted (above):
     the box level reads roll and pitch within 2° of level; raising the box's right edge reads
     negative roll, and its nose positive pitch; the box's nose to north, east, south, and west

@@ -4,7 +4,7 @@ use std::thread;
 use assert2::check;
 use lapwing_link::diagnostics::{
     BusId, CrashReport, FaultFrame, FaultRecord, LinkHealth, LogFault, PanicLocation, ResetCause,
-    StoreFailure, StoreSlot, TaskId,
+    StageHealth, StageId, StoreFailure, StoreSlot, TaskId,
 };
 use lapwing_link::lapwing::commanders::ArmBlocker;
 use lapwing_link::lapwing::estimation::{SensorStats, SensorStatsConfig};
@@ -509,6 +509,7 @@ fn asks_the_bridge_on_each_route() {
             "POST /diagnostics/params/erase HTTP/1.1",
         ),
         (Request::Log, "GET /diagnostics/log HTTP/1.1"),
+        (Request::Stages, "GET /diagnostics/stages HTTP/1.1"),
     ];
     for (request, line) in cases {
         let (addr, served) = bridge("HTTP/1.1 200 OK\r\n\r\n{\"CrashReport\":null}");
@@ -570,6 +571,7 @@ fn each_command_asks_its_link_request() {
         (Request::ParamsSave, DiagnosticsRequest::SaveParams),
         (Request::ParamsErase, DiagnosticsRequest::EraseParams),
         (Request::Log, DiagnosticsRequest::FlightLog),
+        (Request::Stages, DiagnosticsRequest::StageTiming),
     ];
     for (command, request) in cases {
         check!(command.link_request() == request, "{command:?}");
@@ -587,6 +589,7 @@ fn a_reply_answers_only_its_own_kind() {
         DiagnosticsReply::SaveParams(StoreReply::Started),
         DiagnosticsReply::EraseParams(StoreReply::Started),
         DiagnosticsReply::FlightLog(FlightLogStatus::unsupported()),
+        DiagnosticsReply::StageTiming(None),
     ];
     let requests = [
         DiagnosticsRequest::Health,
@@ -599,6 +602,7 @@ fn a_reply_answers_only_its_own_kind() {
         DiagnosticsRequest::SaveParams,
         DiagnosticsRequest::EraseParams,
         DiagnosticsRequest::FlightLog,
+        DiagnosticsRequest::StageTiming,
     ];
     for (i, reply) in replies.iter().enumerate() {
         for (j, request) in requests.iter().enumerate() {
@@ -1113,4 +1117,84 @@ fn log_prints_the_state_the_file_and_the_counters() {
     );
     let json: Value = serde_json::from_str(&text).expect("JSON");
     check!(json["log"]["state"]["Error"] == "Create");
+}
+
+/// A board's stages: a 2,000 µs longest tick, 1,900 µs of it in stages, 100 µs untimed.
+fn timing() -> StageTiming {
+    let row = |stage, mean_run_us, max_run_us, in_worst_tick_us| StageHealth {
+        stage,
+        mean_run_us,
+        max_run_us,
+        in_worst_tick_us,
+    };
+    let stages = [
+        row(StageId::Wait, 40.3, 300, 100),
+        row(StageId::Link, 20.0, 1_000, 900),
+        row(StageId::Estimate, 400.0, 800, 700),
+        row(StageId::Control, 150.5, 250, 150),
+        row(StageId::Telemetry, 60.0, 90, 50),
+    ];
+    StageTiming {
+        ticks: 15_000,
+        worst_tick_us: 2_000,
+        stages: lapwing_link::heapless::Vec::from_array(stages),
+    }
+}
+
+#[test]
+fn stages_print_each_stage_and_its_share_of_the_longest_tick() {
+    let (text, status) = answer(&DiagnosticsReply::StageTiming(Some(timing())), false);
+    check!(status == ANSWERED);
+    check!(
+        text == "15000 ticks, longest 2000 µs\n\n\
+                 | Stage | Mean (µs) | Max (µs) | In longest tick (µs) | Of longest tick (%) |\n\
+                 |---|---:|---:|---:|---:|\n\
+                 | Wait | 40.3 | 300 | 100 | 5.0 |\n\
+                 | Link | 20.0 | 1000 | 900 | 45.0 |\n\
+                 | Estimate | 400.0 | 800 | 700 | 35.0 |\n\
+                 | Control | 150.5 | 250 | 150 | 7.5 |\n\
+                 | Telemetry | 60.0 | 90 | 50 | 2.5 |\n\
+                 | untimed | | | 100 | 5.0 |"
+    );
+
+    let (text, status) = answer(&DiagnosticsReply::StageTiming(Some(timing())), true);
+    check!(status == ANSWERED);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["untimed_us"] == 100);
+    check!(json["stages"]["worst_tick_us"] == 2_000);
+    check!(json["stages"]["stages"][2]["stage"] == "Estimate");
+    check!(json["stages"]["stages"][2]["in_worst_tick_us"] == 700);
+}
+
+#[test]
+fn stages_before_a_tick_show_no_share() {
+    let (text, status) = answer(
+        &DiagnosticsReply::StageTiming(Some(StageTiming::default())),
+        false,
+    );
+    check!(status == ANSWERED);
+    check!(text.ends_with("| untimed | | | 0 | — |"));
+}
+
+/// Stages that add up past the longest tick (each rounded down apart) leave no untimed time.
+#[test]
+fn stages_past_the_longest_tick_leave_none_untimed() {
+    let over = StageTiming {
+        worst_tick_us: 1_000,
+        ..timing()
+    };
+    check!(untimed_us(&over) == 0);
+    check!(untimed_us(&timing()) == 100);
+}
+
+#[test]
+fn stages_not_timed_exit_1() {
+    let (text, status) = answer(&DiagnosticsReply::StageTiming(None), false);
+    check!(status == ANSWERED_NO);
+    check!(text == "stages: not timed (a simulator)");
+    let (text, status) = answer(&DiagnosticsReply::StageTiming(None), true);
+    check!(status == ANSWERED_NO);
+    let json: Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["stages"].is_null());
+    check!(json["untimed_us"].is_null());
 }

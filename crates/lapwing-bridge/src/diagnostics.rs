@@ -190,6 +190,7 @@ enum Kind {
     SaveParams,
     EraseParams,
     FlightLog,
+    StageTiming,
 }
 
 impl Kind {
@@ -203,6 +204,7 @@ impl Kind {
             DiagnosticsRequest::SaveParams => Kind::SaveParams,
             DiagnosticsRequest::EraseParams => Kind::EraseParams,
             DiagnosticsRequest::FlightLog => Kind::FlightLog,
+            DiagnosticsRequest::StageTiming => Kind::StageTiming,
         }
     }
 
@@ -216,6 +218,7 @@ impl Kind {
             DiagnosticsReply::SaveParams(_) => Kind::SaveParams,
             DiagnosticsReply::EraseParams(_) => Kind::EraseParams,
             DiagnosticsReply::FlightLog(_) => Kind::FlightLog,
+            DiagnosticsReply::StageTiming(_) => Kind::StageTiming,
         }
     }
 }
