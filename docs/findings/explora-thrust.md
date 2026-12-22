@@ -4,9 +4,9 @@
 `flights/explora_back_ramp.csv` runs 1–5 (#399), and `flights/explora_loops.csv` runs 2–3
 (#630). **Data:** #651.
 
-Thrust setpoints (`sp_thrust`), the median over each steady leg (|climb| < 0.3 m/s). The
-recorder's `thrust` column is after the stabilizer's squared thrust curve, `sp²`: 0.863 cruise
-reads 0.745 there, which is where an earlier "level thrust 0.76" came from (#342).
+Thrust setpoints (`sp_thrust`) flown on `thrust_curve_exponent` 2, the median over each steady
+leg (|climb| < 0.3 m/s); the motor command is 0.9 · sp². The recorder's `thrust` column is after
+that squared curve, `sp²`: 0.863 cruise reads 0.745 there, which is where an earlier "level thrust 0.76" came from (#342).
 
 | Leg | Setpoint |
 |---|---|
@@ -39,8 +39,9 @@ Two runs on 2026-12-09 (same script, Eli Field, calm, #662) read the same loop t
 
 #123's joystick hops hovered at 0.88–0.89 too.
 
-**Takeoff** at setpoint 1.0 (motors 0.9) climbs at 3.0 m/s² over its first 0.8 s, T/W 1.31
-against 1/0.88² = 1.29 for thrust linear in motor command (1.67 if quadratic).
+**Takeoff** at setpoint 1.0 (motors 0.9) climbs at 3.0 m/s² over its first 0.8 s, T/W 1.31,
+which includes the motors' 0.1 s spin-up and the climb's inflow: the static curve is near
+quadratic ([vtol-thrust-curves.md](vtol-thrust-curves.md)).
 
 **Back ramps** (sink guard on, from 14 m/s at 80 m), height gained by the handover, its speed
 and climb, the most elevon:
