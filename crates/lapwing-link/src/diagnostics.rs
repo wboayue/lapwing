@@ -262,6 +262,10 @@ pub struct StageTiming {
 }
 
 /// A stage of one flight loop tick, in the order a tick runs them: [`StageHealth::stage`].
+///
+/// A stage's time includes any higher-priority work that preempted it: on the ARK FPV, the IMU's
+/// reads land in whichever of [`Link`](Self::Link), [`Estimate`](Self::Estimate),
+/// [`Control`](Self::Control), or [`Telemetry`](Self::Telemetry) they interrupt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum StageId {

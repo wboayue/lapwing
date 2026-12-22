@@ -264,8 +264,8 @@ reports go.
   `StageTiming` splits it into its stages (wait for the tick, link, estimate, control,
   telemetry), each with its mean, its longest run, and its time in the longest tick, so a long
   tick names the stage it went to. Its largest reply is 139 bytes (a test checks it fits).
-  Rejected: a task row per stage, which takes the health report to 11 rows and 553 bytes, past
-  one frame.
+  Rejected: a task row per stage, which takes the health report's seven task rows to 12 and
+  its largest encoding to about 581 bytes, past one frame (10 rows already take about 525).
 * **Reboots are refused while armed,** with no override (ArduPilot's
   `GCS_MAVLINK::handle_preflight_reboot` reboots armed on a force value), and a host that
   can't reboot (a simulator) answers `Unsupported`.

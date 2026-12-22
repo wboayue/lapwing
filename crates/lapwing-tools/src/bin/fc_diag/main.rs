@@ -800,7 +800,8 @@ fn answer(reply: &DiagnosticsReply, as_json: bool) -> (String, i32) {
 }
 
 /// The longest tick's time, in µs, that none of its stages covers: the host's untimed gaps
-/// between them. Zero when the stages add up to more (each rounds down on its own).
+/// between them. Each stage's µs and the tick's are rounded down apart, which inflates this by up
+/// to about 1 µs a stage; the saturation at zero is defensive.
 fn untimed_us(timing: &StageTiming) -> u32 {
     let staged = timing.stages.iter().fold(0u32, |sum, stage| {
         sum.saturating_add(stage.in_worst_tick_us)
