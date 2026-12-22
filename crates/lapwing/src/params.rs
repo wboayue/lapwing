@@ -191,7 +191,8 @@
 //!
 //! Served by [`Mounted`](crate::estimation::mount::Mounted) sensors, a board's, after the
 //! commander's. The rotation is read once, at the first sample, so a new value flies from the
-//! next boot; the calibration flies from the next sample.
+//! next boot; the calibration flies from the next sample, and its params are refused while
+//! armed ([`Param::disarmed_only`]).
 //!
 //! | Name | Field |
 //! |---|---|
@@ -237,11 +238,13 @@ mod tests;
 /// Longest param name in bytes: MAVLink's `param_id` field.
 pub const MAX_NAME_LEN: usize = 16;
 
-/// One named `f32` field of a config `C`: how to read it and how to write it, unvalidated.
+/// One named `f32` field of a config `C`: how to read it and how to write it, unvalidated, and
+/// whether it may change only while the vehicle is disarmed.
 pub struct Param<C> {
     name: &'static str,
     get: fn(&C) -> f32,
     set: fn(&mut C, f32),
+    disarmed_only: bool,
 }
 
 impl<C> Param<C> {
@@ -271,7 +274,49 @@ impl<C> Param<C> {
     /// assert!((config.roll_trim_rad - core::f32::consts::FRAC_PI_2).abs() < 1e-6);
     /// ```
     pub const fn new(name: &'static str, get: fn(&C) -> f32, set: fn(&mut C, f32)) -> Self {
-        Self { name, get, set }
+        Self {
+            name,
+            get,
+            set,
+            disarmed_only: false,
+        }
+    }
+
+    /// The same param, settable only while the vehicle is disarmed: a
+    /// [`FlightLoop`](crate::FlightLoop) refuses it armed with [`ParamError::Armed`], for a value
+    /// that would upset a flight if it changed in one (a magnetometer calibration, which turns
+    /// the heading the moment it lands).
+    ///
+    /// ```
+    /// use lapwing::params::{Param, ParamTable};
+    ///
+    /// #[derive(Clone, Copy)]
+    /// struct OffsetConfig {
+    ///     offset: f32,
+    /// }
+    ///
+    /// impl ParamTable for OffsetConfig {
+    ///     const PARAMS: &'static [Param<Self>] = &[Param::new(
+    ///         "OFFSET",
+    ///         |c: &OffsetConfig| c.offset,
+    ///         |c: &mut OffsetConfig, v| c.offset = v,
+    ///     )
+    ///     .disarmed_only()];
+    /// }
+    ///
+    /// assert!(OffsetConfig::PARAMS[0].is_disarmed_only());
+    /// ```
+    pub const fn disarmed_only(self) -> Self {
+        Self {
+            disarmed_only: true,
+            ..self
+        }
+    }
+
+    /// Whether the param may change only while the vehicle is disarmed
+    /// ([`disarmed_only`](Self::disarmed_only)).
+    pub fn is_disarmed_only(&self) -> bool {
+        self.disarmed_only
     }
 
     /// The param's name, e.g. `"STAB_RATE_RLL_P"`.
@@ -325,6 +370,13 @@ pub trait Params {
     /// the config is unchanged.
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError>;
 
+    /// Whether the param at `index` may change only while the vehicle is disarmed
+    /// ([`Param::disarmed_only`]); `false` out of range. The component doesn't know the arm
+    /// state: a [`FlightLoop`](crate::FlightLoop) refuses such a write while armed.
+    fn requires_disarmed(&self, _index: usize) -> bool {
+        false
+    }
+
     /// The index of the param called `name`, or `None` if there is no such param. On a
     /// duplicate name, the first index.
     fn param_index(&self, name: &str) -> Option<usize> {
@@ -369,6 +421,12 @@ where
         T::Config::PARAMS.get(index).map(|p| p.get(self.config()))
     }
 
+    fn requires_disarmed(&self, index: usize) -> bool {
+        T::Config::PARAMS
+            .get(index)
+            .is_some_and(Param::is_disarmed_only)
+    }
+
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {
         let param = T::Config::PARAMS.get(index).ok_or(ParamError::Unknown)?;
         if !value.is_finite() {
@@ -406,6 +464,9 @@ pub enum ParamError {
     NotFinite,
     /// The new config failed validation.
     Invalid(InvalidConfig),
+    /// The param may change only while disarmed ([`Param::disarmed_only`]), and the vehicle is
+    /// armed.
+    Armed,
 }
 
 impl fmt::Display for ParamError {
@@ -414,6 +475,7 @@ impl fmt::Display for ParamError {
             ParamError::Unknown => f.write_str("unknown param"),
             ParamError::NotFinite => f.write_str("param value must be finite"),
             ParamError::Invalid(e) => write!(f, "invalid param value: {e}"),
+            ParamError::Armed => f.write_str("param can't change while armed"),
         }
     }
 }

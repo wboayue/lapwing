@@ -687,3 +687,68 @@ fn failsafe_defaults_sit_inside_their_ranges() {
         assert_relative_eq!(flight_loop.param(name).unwrap(), value, max_relative = 1e-6);
     }
 }
+
+/// A param marked disarmed only says so through its table; others, and an index past the
+/// table, don't. The component itself still takes the write: only a flight loop knows the arm
+/// state.
+#[test]
+fn a_disarmed_only_param_says_so() {
+    #[derive(Clone, Copy)]
+    struct Pair {
+        free: f32,
+        locked: f32,
+    }
+    impl ParamTable for Pair {
+        const PARAMS: &'static [Param<Self>] = &[
+            Param::new("FREE", |c| c.free, |c, v| c.free = v),
+            Param::new(
+                "LOCKED",
+                |c: &Pair| c.locked,
+                |c: &mut Pair, v| c.locked = v,
+            )
+            .disarmed_only(),
+        ];
+    }
+    struct Holder(Pair);
+    impl Configurable for Holder {
+        type Config = Pair;
+        fn config(&self) -> &Pair {
+            &self.0
+        }
+        fn set_config(&mut self, config: Pair) -> Result<(), crate::controllers::InvalidConfig> {
+            self.0 = config;
+            Ok(())
+        }
+    }
+    let mut holder = Holder(Pair {
+        free: 0.0,
+        locked: 0.0,
+    });
+    check!(!Pair::PARAMS[0].is_disarmed_only());
+    check!(Pair::PARAMS[1].is_disarmed_only());
+    check!(!holder.requires_disarmed(0));
+    check!(holder.requires_disarmed(1));
+    check!(!holder.requires_disarmed(2));
+    check!(holder.set_param("LOCKED", 1.5).is_ok());
+    check!(holder.0.locked == 1.5);
+    check!(!NoArm.requires_disarmed(0));
+    check!(ParamError::Armed.to_string() == "param can't change while armed");
+}
+
+/// A `Params` written by hand, with the trait's defaults.
+struct NoArm;
+
+impl Params for NoArm {
+    fn param_count(&self) -> usize {
+        1
+    }
+    fn param_name(&self, _index: usize) -> Option<&'static str> {
+        Some("X")
+    }
+    fn param_at(&self, _index: usize) -> Option<f32> {
+        Some(0.0)
+    }
+    fn set_param_at(&mut self, _index: usize, _value: f32) -> Result<(), ParamError> {
+        Ok(())
+    }
+}

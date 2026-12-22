@@ -827,3 +827,90 @@ fn only_a_mounted_board_serves_the_board_rotation() {
     check!(board.set_param("SENS_BOARD_ROT", 3.0).is_err());
     check!(StateSource::params(board.vehicle()).is_some());
 }
+
+/// A commander whose arm switch a test flips between ticks.
+struct ArmSwitch {
+    arm: bool,
+}
+
+impl crate::Commander for ArmSwitch {
+    fn next_command(&mut self, _dt: f32, _state: &crate::VehicleState) -> Command {
+        let input = crate::ControlInput::Attitude(Default::default());
+        if self.arm {
+            Command::armed(input)
+        } else {
+            Command::disarmed(input)
+        }
+    }
+}
+
+/// A board's flight loop with an arm switch.
+fn switched_board_loop()
+-> FlightLoop<ArmSwitch, BoardVehicle, CopterGuidance, CopterStabilizer, TableMixer<4>, ()> {
+    let sensors = Mounted::new(Quiet, MountConfig::default()).expect("default");
+    FlightLoop::new(
+        ArmSwitch { arm: true },
+        ComposedVehicle::new(
+            Fused::new(sensors, ComplementaryFilter::default()),
+            NullVehicle::new(),
+        ),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        (),
+    )
+}
+
+/// Armed, the flight loop refuses every `MAG_` write and keeps the calibration, while other
+/// params (a gain, the latched rotation) still take theirs; once a tick has flown disarmed, the
+/// same write lands.
+#[test]
+fn the_flight_loop_refuses_a_calibration_while_armed() {
+    let mut board = switched_board_loop();
+    board.prime();
+    board.step(Duration::from_millis(4));
+    check!(board.armed());
+    let names: Vec<&str> = MountConfig::PARAMS
+        .iter()
+        .map(|param| param.name())
+        .filter(|name| name.starts_with("MAG_"))
+        .collect();
+    check!(names.len() == 9);
+    for &name in &names {
+        let before = board.param(name);
+        check!(
+            board.set_param(name, 0.1) == Err(ParamError::Armed),
+            "{name}"
+        );
+        check!(board.param(name) == before, "{name}");
+        let index = board.param_index(name).expect("served");
+        check!(board.requires_disarmed(index), "{name}");
+    }
+    check!(
+        board.vehicle().source().sensors().config().mag_calibration == MagCalibration::default()
+    );
+    check!(board.set_param("SENS_BOARD_ROT", 2.0).is_ok());
+    check!(board.set_param("STAB_RATE_RLL_P", 0.2).is_ok());
+    let gain = board.param_index("STAB_RATE_RLL_P").expect("served");
+    check!(!board.requires_disarmed(gain));
+    check!(!board.requires_disarmed(board.param_count()));
+
+    board.commander_mut().arm = false;
+    board.step(Duration::from_millis(4));
+    check!(!board.armed());
+    check!(board.set_param("MAG_HARD_X", 12.5).is_ok());
+    check!(board.set_param("MAG_SOFT_XY", 0.1).is_ok());
+    let calibration = board.vehicle().source().sensors().config().mag_calibration;
+    check!(calibration.hard_iron_ut.x == 12.5);
+    check!(calibration.soft_iron[(1, 0)] == 0.1);
+}
+
+/// Before the first tick (the saved params loading at boot), the loop reads disarmed: a saved
+/// calibration loads.
+#[test]
+fn a_saved_calibration_loads_before_the_first_tick() {
+    let mut board = switched_board_loop();
+    check!(!board.armed());
+    check!(board.set_param("MAG_HARD_Y", -55.0).is_ok());
+    check!(board.param("MAG_HARD_Y") == Some(-55.0));
+}

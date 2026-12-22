@@ -341,7 +341,8 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     arrow forward, and `SENS_BOARD_ROT` 8. Set it back to 0, save, and reboot after.
 13. Magnetometer calibration, with the board fixed where it flies (a box, the vehicle):
     `fc_diag mag-cal --apply` (below) exits 0 with `saved`. Armed from QGC, `mag-cal --apply`
-    exits 1, `refused`, and `curl http://127.0.0.1:14580/params` shows the nine unchanged;
+    exits 1, `refused`, and `curl http://127.0.0.1:14580/params` shows the nine unchanged; a
+    `MAG_HARD_X` edit in QGC while armed is refused, its old value kept;
     `fc_diag health` meanwhile shows no overruns. Power the board off and on: `fc_diag raw` reads
     the field, `fc_diag health` shows Mag near 50 Hz, and the heading reads within 15° of a phone
     compass at north, east, south, and west (check 5).
@@ -369,7 +370,8 @@ default to the bare board's bench fit (`lapwing_drivers::boards::ark_fpv::MAG_CA
    fit that fails its check, armed, a param rejected (all nine set back to their old values), or
    the save refused; exit 3: the board stopped answering mid-apply (`curl
    http://127.0.0.1:14580/params` shows what it holds).
-4. The fit flies at once. Power the board off and on, then run check 5 above: `fc_diag params`
+4. The fit flies at once. The board refuses a `MAG_` param while armed, from any writer
+   (QGC included), keeping the value it had. Power the board off and on, then run check 5 above: `fc_diag params`
    reads the record loaded with the nine applied, and the heading reads within 15° of a phone
    compass at north, east, south, and west. Without `--apply`, `mag-cal` only prints the fit and
    its params.

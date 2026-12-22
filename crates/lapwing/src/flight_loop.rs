@@ -657,7 +657,18 @@ where
         self.param_parts()[part].param_at(i)
     }
 
+    /// Forwards to the part holding the param.
+    fn requires_disarmed(&self, index: usize) -> bool {
+        self.locate_param(index)
+            .is_some_and(|(part, i)| self.param_parts()[part].requires_disarmed(i))
+    }
+
+    /// Sets the param in the part holding it; [`ParamError::Armed`] for one that
+    /// [`requires_disarmed`](Params::requires_disarmed) while the last tick was armed.
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {
+        if self.armed && self.requires_disarmed(index) {
+            return Err(ParamError::Armed);
+        }
         match self.locate_param(index).ok_or(ParamError::Unknown)? {
             (GUIDANCE_PARAMS, i) => self.guidance.set_param_at(i, value),
             (STABILIZER_PARAMS, i) => self.stabilizer.set_param_at(i, value),
