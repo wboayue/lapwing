@@ -159,10 +159,11 @@ pub fn quadplane() -> QuadPlaneAirframe {
         lateral: LateralControllerConfig {
             // Uncapped legs reach 20 m/s, which the linear position loop doesn't start braking
             // for until 40 m out: a 300 m leg overshoots 14.3 m linear and stops 1.9 m short at
-            // 1.2 m/s², the RealFlight Titan Cobra's. Harder braking pitches the wing up at
+            // 1.2 m/s², the RealFlight Titan Cobra's. Here harder braking pitches the wing up at
             // speed, and the altitude loop sheds the rotor thrust its lift takes over: the
             // Cobra-like fit passes its waypoints 4.6 m at 1.2, 5.9 m at 1.5
-            // (`tests/quadplane_waypoints.rs`, #488, #759).
+            // (`tests/quadplane_waypoints.rs`, #488, #759). The RealFlight Cobra shows no such
+            // loss, stopping 2.8 m short at 1.2 on the same gains (#954).
             brake_mps2: 1.2,
             ..CopterGuidanceConfig::default().lateral
         },

@@ -347,3 +347,7 @@ the tail. The air from above in a climb meets the wing and tail broadside (α �
 pitch moment noses the quadplane up as it climbs out; core's default rate gains don't hold it.
 Without forward thrust, copter flight at speed fights the wing: nose down it sinks, and tail
 first at 10 m/s it flips ([#427](https://github.com/wboayue/lapwing/issues/427)).
+Braking an uncapped copter leg nose-up at about 17 m/s, its wing takes the weight and the
+altitude loop sheds rotor thrust, so on 4× core's altitude gains the Cobra-like fit stops
+4.4–4.6 m past a 300 m leg's end at 1.2 m/s², where the RealFlight Cobra stops 2.8 m short
+([#954](https://github.com/wboayue/lapwing/issues/954)).
