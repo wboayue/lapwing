@@ -71,6 +71,49 @@ fn liftoff(command: f32, exponent: f32, spin_up_s: f32) -> Vec<CapturedExchange>
     rows
 }
 
+/// Writes `rows` as a capture CSV named `name` in the temp directory, as
+/// `channel-sweep-realflight` records one, and returns its path.
+fn capture_file(name: &str, rows: &[CapturedExchange]) -> PathBuf {
+    use lapwing_sitl_realflight::capture::{write_header, write_row};
+    use lapwing_sitl_realflight::realflight_bridge::ControlInputs;
+    let path = std::env::temp_dir().join(format!("thrust_curve-{}-{name}.csv", process::id()));
+    let mut out = Vec::new();
+    write_header(&mut out).expect("header");
+    for row in rows {
+        let control = ControlInputs {
+            channels: row.channels,
+        };
+        write_row(&mut out, &row.state, &control).expect("row");
+    }
+    std::fs::write(&path, out).expect("capture written");
+    path
+}
+
+#[test]
+fn reads_a_capture_file_as_its_rows() {
+    let capture = liftoff(0.9, 2.0, 0.05);
+    let path = capture_file("liftoff", &capture);
+    let read_run = read(&path, &[0, 1], &WINDOW);
+    std::fs::remove_file(&path).expect("capture removed");
+    assert!(let Ok(run) = read_run);
+    assert!(let Ok(expected) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+    assert_relative_eq!(
+        run.thrust_to_weight,
+        expected.thrust_to_weight,
+        max_relative = 1e-4
+    );
+    check!(run.rows == expected.rows);
+}
+
+#[test]
+fn rejects_a_missing_capture_file() {
+    let path = std::env::temp_dir().join(format!("thrust_curve-{}-missing.csv", process::id()));
+    check!(matches!(
+        read(&path, &[0, 1], &WINDOW),
+        Err(RunError::Open(_))
+    ));
+}
+
 #[test]
 fn reads_static_thrust_through_the_spin_up_and_the_inflow_loss() {
     // (command, exponent, spin-up time constant in s): a slow spin-up on a slow liftoff, a
@@ -124,6 +167,20 @@ fn skips_the_resets_airborne_rows() {
     }
     assert!(let Ok(run) = Run::from_capture(&capture, &[0, 1], &WINDOW));
     check!(run.command == 0.8);
+}
+
+#[test]
+fn skips_a_bounce_in_the_window() {
+    let mut capture = liftoff(0.9, 2.0, 0.05);
+    assert!(let Ok(clean) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+    // A row inside the window back on the ground, past the first rows the window starts on.
+    let liftoff_row = capture
+        .iter()
+        .position(|row| !row.state.is_touching_ground)
+        .expect("lifts off");
+    capture[liftoff_row + 5].state.is_touching_ground = true;
+    assert!(let Ok(bounced) = Run::from_capture(&capture, &[0, 1], &WINDOW));
+    check!(bounced.rows == clean.rows - 1);
 }
 
 #[test]
@@ -260,4 +317,19 @@ fn parses_only_real_channels() {
     check!(parse_channel("11") == Ok(11));
     check!(parse_channel("12").is_err());
     check!(parse_channel("x").is_err());
+}
+
+/// Each table row has a cell per header column, and CSV and JSON a field per figure.
+#[test]
+fn rows_fill_their_tables() {
+    let columns = |table: &str| table.lines().next().expect("header").matches('|').count();
+    let run = run_at(0.9, 2.25);
+    check!(run_row("run", &run).matches('|').count() == columns(RUN_HEADER));
+    check!(run.fields().len() == 10);
+    let runs = [run_at(0.7, 1.36), run];
+    assert!(let Some(fits) = fits(&runs));
+    for (name, fit) in fits {
+        check!(fit_row(name, &fit).matches('|').count() == columns(FIT_HEADER));
+        check!(fit.fields().len() == 4);
+    }
 }

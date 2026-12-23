@@ -1,4 +1,5 @@
 use super::*;
+use assert2::check;
 use lapwing::Mixer;
 use lapwing::Vec3;
 use lapwing::commanders::TouchdownConfig;
@@ -479,6 +480,78 @@ fn vtol_thrusts_keep_the_motor_commands_flown_on_the_squared_curve() {
         assert!(
             (motor - flown).abs() < 1e-5,
             "{what}: motor {motor}, flown {flown}"
+        );
+    }
+}
+
+/// Each thrust gain moved to the square-root curve (thrust per unit of an error) moves the motors
+/// near its setpoint as core's default did on the squared curve: the motor command's change for
+/// a small error matches within 1% (#759).
+#[test]
+fn vtol_thrust_gains_move_the_motors_as_on_the_squared_curve() {
+    let explora = explora_vtol();
+    let hold = explora_tune_hold(14.0);
+    let core_hold = PlaneTuneHoldConfig::new(explora.guidance.plane.cruise_thrust, 14.0);
+    let plane_exponent = explora.stabilizer.plane.thrust_curve_exponent;
+    let hover_exponent = explora.stabilizer.hover.thrust_curve_exponent;
+    // (what, gain, its curve's exponent, core's gain on the squared curve, the squared curve's
+    // setpoint it works near)
+    let rows = [
+        (
+            "climb thrust per rad",
+            explora.guidance.plane.climb_thrust_per_rad,
+            plane_exponent,
+            PlaneGuidanceConfig::default().climb_thrust_per_rad,
+            EXPLORA_CRUISE_THRUST_SQUARED,
+        ),
+        (
+            "back sink gain",
+            explora.guidance.transition.back_sink_gain,
+            hover_exponent,
+            TransitionConfig::default().back_sink_gain,
+            EXPLORA_BACK_THRUST_SQUARED,
+        ),
+        (
+            "tune hold thrust per m",
+            hold.thrust_per_m,
+            plane_exponent,
+            core_hold.thrust_per_m,
+            EXPLORA_CRUISE_THRUST_SQUARED,
+        ),
+        (
+            "tune hold thrust trim limit",
+            hold.max_thrust_trim,
+            plane_exponent,
+            core_hold.max_thrust_trim,
+            EXPLORA_CRUISE_THRUST_SQUARED,
+        ),
+    ];
+    for (what, gain, exponent, core_gain, squared_setpoint) in rows {
+        // An error small enough that both curves are straight across the thrust it asks for.
+        let error = 1e-3 / core_gain;
+        let setpoint = on_square_root_curve(squared_setpoint);
+        let motor_step = (setpoint + gain * error).powf(exponent) - setpoint.powf(exponent);
+        let flown_step = (squared_setpoint + core_gain * error).powi(2) - squared_setpoint.powi(2);
+        check!(
+            (motor_step / flown_step - 1.0).abs() < 0.01,
+            "{what}: motor step {motor_step}, flown {flown_step}"
+        );
+    }
+}
+
+/// The VTOL hovers fly 4× core's altitude gains on the square-root curve: on their near-quadratic
+/// props the squared curve made the loop answer 4× harder at hover than its gains (#360, #759).
+#[test]
+fn vtol_hovers_fly_four_times_cores_altitude_gains() {
+    let core = CopterGuidanceConfig::default().altitude.gains;
+    let rows = [
+        ("eXplora", explora_vtol().guidance.hover.altitude.gains),
+        ("Titan Cobra", titan_cobra().guidance.hover.altitude.gains),
+    ];
+    for (what, gains) in rows {
+        check!(
+            (gains.p, gains.i, gains.d) == (4.0 * core.p, 4.0 * core.i, 4.0 * core.d),
+            "{what}: {gains:?}"
         );
     }
 }
