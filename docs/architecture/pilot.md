@@ -3,8 +3,8 @@ Part of the [architecture overview](../../architecture.md).
 ## Pilot
 
 The link has one peer, so one companion program owns it: the pilot (`lapwing-pilot`). It hosts
-every companion job on the link as a `Service` in one process: the MAVLink bridge and the mission
-service today, planners ([#772](https://github.com/wboayue/lapwing/issues/772)) planned. A
+every companion job on the link as a `Service` in one process: the MAVLink bridge, the mission
+service, and the arm service today, planners ([#772](https://github.com/wboayue/lapwing/issues/772)) planned. A
 `Hub` reads the link, writes the flight log, hands every downlink to every service, and steps each
 in turn on one thread; a service does its own I/O without blocking, and a slow job (vision) runs on
 its own thread behind a channel its service polls. A step-polled service on one thread keeps the hub
@@ -20,9 +20,13 @@ translation.
 * **A service claims control; the default takes it back.** The bridge is the default source; the
   mission service claims control while a mission commands the vehicle (flying, paused, or holding at
   a plan's end) and the vehicle is armed, after a start the ground station or an agent sent, and
-  while an agent's start arms it. The hub re-picks
+  while an agent's start arms it; the arm service, below it, while it arms, holds, or disarms the
+  vehicle for an agent. The hub re-picks
   after each service steps, so a ground station taking over (a stick moved on purpose, an offboard
-  setpoint, a command) stops the mission and its own command goes out in that pass. A fixed priority
+  setpoint, a command) stops the mission, releases the arm service's hold, and its own command
+  goes out in that pass. A service that stops being the active source is told
+  (`Service::control_lost`), so one that sends control only while it holds it (the arm service's
+  idle command) stops before a later claim could send it to a vehicle another source flies. A fixed priority
   list was rejected: the mission must yield to a deliberate act, not to QGC's virtual joystick
   streaming centered sticks, and only the bridge can tell them apart.
 * **An agent drives it unattended.** One command (`just pilot`), `GET /status` and
@@ -39,9 +43,26 @@ translation.
   within 5 s. After a land touches down, the flight controller refuses arm requests until none
   has come for `FS_REARM_QUIET` (1 s; [link failsafe](link.md#link-failsafe), **Landing**), and
   each refused one restarts that quiet: a start within it repeats its arm for the 5 s and stops
-  unarmed, and a start after it arms. Separate arm and disarm routes, as MAVSDK's `Action`
-  plugin offers, were rejected: between an arm and a start no source would heartbeat an armed
-  vehicle on the ground, and the flight controller's failsafe would act on it.
+  unarmed, and a start after it arms.
+* **An agent arms with no ground station.** `POST /arm` and `POST /disarm`, as MAVSDK's `Action`
+  plugin offers arm and disarm apart from a mission, go through the arm service, which is the
+  source that heartbeats the armed vehicle: it asks the flight controller's health first (its
+  blockers refuse the arm at once, nothing sent; the link has no arm ack, so the blockers come
+  from `HealthReport`), then sends a heartbeat, an arm, and a neutral command (level, zero
+  throttle) every 100 ms until the heartbeat shows the vehicle armed, and holds it there, at
+  idle, for `hold_s` (120 s by default, an hour at most), then disarms it: a deadman for an agent
+  that stopped. The heartbeats come first because the flight controller's `FailsafeCommander`
+  hands over from its fallback only after 1 s of a fresh link and drops an arm latched before,
+  and the command because a link that has flown a stream (QGC's sticks) stays fresh only on
+  commands. The hold ends on the flight controller disarming or going quiet, a ground station
+  taking over, or a mission's claim. A disarm is refused while guidance reads the vehicle in the
+  air, as ArduCopter's `AP_Arming_Copter::disarm` and PX4's `Commander::disarm` refuse a ground
+  station's unless forced. An arm route with no holder was rejected: no source would heartbeat
+  the armed vehicle, and every armed bench would run in the flight controller's link failsafe.
+  So was the bridge heartbeating the flight controller with no ground station while an HTTP arm
+  stands: "QGC gone, failsafe" would then hold only sometimes. A hold with no end was rejected
+  for the deadman, and an arm ack carrying the blockers for a link change (a `PROTOCOL_VERSION`
+  bump and firmware flash) the health request already covers.
 
 A router with one process per job, as `mavlink-router` serves MAVLink clients
 (`Mainloop::route_msg` writes a message to each endpoint whose `Endpoint::accept_msg` has seen
