@@ -1,8 +1,8 @@
 //! Asks the flight controller for its diagnostics through the pilot's HTTP server
 //! (`lapwing-pilot`, the bridge's `/diagnostics/*`): its health, its crash report, or a
-//! reboot. With `--serial <path>` it asks the board on that port directly instead, as
-//! `just fw-flash` does to put it in DFU; that fails while a pilot holds the port, which it opens
-//! exclusively.
+//! reboot; and arms or disarms it (the pilot's `POST /arm`, `POST /disarm`). With
+//! `--serial <path>` it asks the board on that port directly instead, as `just fw-flash` does
+//! to put it in DFU; that fails while a pilot holds the port, which it opens exclusively.
 //!
 //! - `health`: the health report as markdown tables (uptime and versions, the estimate's
 //!   health, arm blockers, each sensor, each task, each bus, the link's counters), then a
@@ -42,6 +42,14 @@
 //!   the table. With `--reset` the flight controller answers with the timing as
 //!   it stood, then zeroes it, armed or not: the next `stages` covers only the ticks since. Not
 //!   timed in SITL.
+//! - `arm`, `disarm`: arm or disarm the vehicle through the pilot, waiting `--timeout-s` plus
+//!   10 s for its answer. The pilot checks the arm blockers first, arms, and holds the arm for
+//!   `--hold-s` (120, the pilot takes 1 to 3600), heartbeating the flight controller at idle,
+//!   then disarms it; the hold ends sooner on a disarm, a ground station or a mission taking
+//!   control, or the pilot stopping. An arm again while it holds restarts the hold. A disarm is
+//!   refused while the vehicle is in the air. One line: `armed: held 120 s, then disarmed`,
+//!   `refused: EstimatorTilt`, `disarmed`. Not with `--serial`: only the pilot keeps
+//!   heartbeating an armed vehicle (exit 2).
 //!
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
@@ -58,14 +66,17 @@
 //! `{"stages", "untimed_us", "sensors_us", "reset"}` (`stages` the bridge's `StageTiming`,
 //! `null` where stages aren't timed, `untimed_us` the longest tick less its stages, `sensors_us`
 //! the `Estimate` stage in it less the estimator's parts, `null` without parts, and `reset`
-//! whether `--reset` zeroed it), and a failed request as
+//! whether `--reset` zeroed it), `arm` and `disarm` as the pilot's answer (`result` one of
+//! `armed`, `already_armed`, `disarmed`, `already_disarmed`, `refused`, `flying`, `busy`,
+//! `no_flight_controller`, `no_answer`; `armed`, `hold_s`, `blockers` by name, `error`) plus
+//! `http_status`, and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed |
-//! | 2 | usage error |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing, armed or disarmed (or already) |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm in the air, or a mission commanding the vehicle |
+//! | 2 | usage error: also `arm` or `disarm` with `--serial`, or a `--hold-s` the pilot refuses |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse; with `--apply`, a param with no echo (what is set is unknown) |
 //!
 //! ```text
@@ -80,6 +91,8 @@
 //! cargo run --bin fc_diag -- --json log
 //! cargo run --bin fc_diag -- stages
 //! cargo run --bin fc_diag -- stages --reset
+//! cargo run --bin fc_diag -- arm --hold-s 300   # through the pilot, held 5 minutes
+//! cargo run --bin fc_diag -- --json disarm
 //! ```
 
 use std::fmt::Write as _;
@@ -88,7 +101,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::process;
 use std::time::{Duration, Instant};
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use lapwing_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, FlightLogStatus,
     HealthReport, LogState, ParamStoreStatus, RawSensors, RebootReply, StageId, StageTiming,
@@ -178,6 +191,17 @@ enum Request {
         #[arg(long)]
         reset: bool,
     },
+    /// Arm the vehicle through the pilot, which holds the arm, then disarms it; exits 1 when
+    /// refused (an arm blocker, a mission flying). Needs the pilot: not with `--serial`.
+    Arm {
+        /// How long the pilot holds the arm before it disarms the vehicle, in s (the pilot
+        /// takes 1 to 3600).
+        #[arg(long = "hold-s", value_name = "S", default_value = "120")]
+        hold_s: u32,
+    },
+    /// Disarm the vehicle through the pilot; exits 1 when refused (in the air, a mission
+    /// flying). Needs the pilot: not with `--serial`.
+    Disarm,
 }
 
 impl Args {
@@ -207,9 +231,9 @@ enum Via<'a> {
 }
 
 impl Request {
-    /// What goes over the link.
-    fn link_request(self) -> DiagnosticsRequest {
-        match self {
+    /// What goes over the link; `None` for `arm` and `disarm`, which only the pilot serves.
+    fn link_request(self) -> Option<DiagnosticsRequest> {
+        let request = match self {
             Request::Health => DiagnosticsRequest::Health,
             Request::Crash => DiagnosticsRequest::CrashReport,
             Request::Raw | Request::MagCal { .. } => DiagnosticsRequest::RawSensors,
@@ -225,7 +249,9 @@ impl Request {
             Request::Log => DiagnosticsRequest::FlightLog,
             Request::Stages { reset: false } => DiagnosticsRequest::StageTiming,
             Request::Stages { reset: true } => DiagnosticsRequest::StageTimingReset,
-        }
+            Request::Arm { .. } | Request::Disarm => return None,
+        };
+        Some(request)
     }
 
     /// The bridge route's method and path.
@@ -242,6 +268,8 @@ impl Request {
             Request::Log => ("GET", "/diagnostics/log"),
             Request::Stages { reset: false } => ("GET", "/diagnostics/stages"),
             Request::Stages { reset: true } => ("POST", "/diagnostics/stages/reset"),
+            Request::Arm { .. } => ("POST", "/arm"),
+            Request::Disarm => ("POST", "/disarm"),
         }
     }
 }
@@ -262,11 +290,18 @@ fn parse_timeout(s: &str) -> Result<Duration, String> {
 const ANSWERED: i32 = 0;
 /// Exit status: answered no (unhealthy, refused, unsupported).
 const ANSWERED_NO: i32 = 1;
+/// Exit status: a usage error, as clap exits for a malformed command line.
+const USAGE: i32 = 2;
 /// Exit status: no answer.
 const NO_ANSWER: i32 = 3;
 
 fn main() {
     let args = Args::parse();
+    if let Some(why) = needs_the_pilot(&args) {
+        Args::command()
+            .error(clap::error::ErrorKind::ArgumentConflict, why)
+            .exit();
+    }
     let (text, status) = match args.command {
         Request::MagCal {
             duration_s,
@@ -279,6 +314,7 @@ fn main() {
             apply,
         ),
         Request::ParamsSave | Request::ParamsErase => store_action(&args),
+        Request::Arm { .. } | Request::Disarm => arm_switch(&args),
         // The reply doesn't say it was reset; the request does.
         request @ Request::Stages { reset: true } => match ask(args.via(), request, args.timeout) {
             Ok(DiagnosticsReply::StageTiming(timing)) => {
@@ -294,6 +330,87 @@ fn main() {
     };
     println!("{text}");
     process::exit(status);
+}
+
+/// Why `args` is a usage error: `arm` or `disarm` with `--serial`. An arm needs a source that
+/// heartbeats the flight controller for as long as it holds, which only the pilot is.
+fn needs_the_pilot(args: &Args) -> Option<&'static str> {
+    let switches = matches!(args.command, Request::Arm { .. } | Request::Disarm);
+    (switches && args.serial.is_some())
+        .then_some("arm and disarm go through the pilot, not --serial")
+}
+
+/// How much longer than `--timeout-s` an arm or a disarm may take: the pilot's own wait for
+/// its arm service (10 s: a health report, the arm, and a second report).
+const ARM_ROUTE_WAIT: Duration = Duration::from_secs(10);
+
+/// Arms or disarms the vehicle through the pilot (`POST /arm?hold_s=<n>`, `POST /disarm`).
+fn arm_switch(args: &Args) -> (String, i32) {
+    let (method, path) = args.command.route();
+    let target = match args.command {
+        Request::Arm { hold_s } => format!("{path}?hold_s={hold_s}"),
+        _ => path.to_owned(),
+    };
+    let response = http(
+        &args.bridge,
+        method,
+        &target,
+        "",
+        args.timeout + ARM_ROUTE_WAIT,
+    );
+    match response.and_then(|response| status_and_body(&response)) {
+        Ok((status, body)) => arm_text(status, body, args.json),
+        Err(error) => failure(&error, args.json),
+    }
+}
+
+/// The text for the pilot's answer to an arm or disarm (HTTP `status`, JSON `body`) and its exit
+/// status: [`ANSWERED`] for `200` (armed, disarmed, already so), [`ANSWERED_NO`] for `409`
+/// (refused, flying, busy), [`USAGE`] for `400` (a hold out of range), [`NO_ANSWER`] for the
+/// rest (no flight controller, no answer).
+fn arm_text(status: u16, body: Value, as_json: bool) -> (String, i32) {
+    let exit = match status {
+        200 => ANSWERED,
+        409 => ANSWERED_NO,
+        400 => USAGE,
+        _ => NO_ANSWER,
+    };
+    if as_json {
+        let mut json = body;
+        if let Some(object) = json.as_object_mut() {
+            object.insert("http_status".to_owned(), Value::from(status));
+        }
+        return (json.to_string(), exit);
+    }
+    let result = body["result"].as_str().unwrap_or("no result");
+    let error = body["error"].as_str().unwrap_or("no reason given");
+    let text = match (result, body["hold_s"].as_u64()) {
+        ("armed" | "already_armed", Some(hold_s)) => {
+            format!(
+                "{}: held {hold_s} s, then disarmed",
+                result.replace('_', " ")
+            )
+        }
+        ("armed" | "already_armed" | "disarmed" | "already_disarmed", _) => {
+            result.replace('_', " ")
+        }
+        ("refused", _) => {
+            let blockers: Vec<_> = body["blockers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if blockers.is_empty() {
+                format!("refused: {error}")
+            } else {
+                format!("refused: {}", blockers.join(", "))
+            }
+        }
+        ("flying" | "busy", _) => format!("{result}: {error}"),
+        _ => format!("fc_diag: HTTP {status}: {error}"),
+    };
+    (text, exit)
 }
 
 /// Reads the magnetometer at `rate_hz` for `duration`, then fits its calibration, and with
@@ -594,9 +711,11 @@ fn ask_serial(
         path: path.to_owned(),
         why,
     };
+    let link_request = request
+        .link_request()
+        .ok_or_else(|| serial("only the pilot arms and disarms".to_owned()))?;
     let mut link = SerialLink::open(path, baud).map_err(|e| serial(e.to_string()))?;
     let mut buf = [0u8; MAX_FRAME_LEN];
-    let link_request = request.link_request();
     link.send_message(&Uplink::Diagnostics(link_request), &mut buf)
         .map_err(|e| serial(e.to_string()))?;
     let start = Instant::now();
@@ -707,8 +826,8 @@ fn parse_response(response: &str) -> Result<DiagnosticsReply, AskError> {
     serde_json::from_str(body).map_err(|e| AskError::BadResponse(e.to_string()))
 }
 
-/// A `200` response's body, or the error a non-`200` names.
-fn ok_body(response: &str) -> Result<&str, AskError> {
+/// A response's status code and body.
+fn split_response(response: &str) -> Result<(u16, &str), AskError> {
     let bad = |why: &str| AskError::BadResponse(why.to_owned());
     let (head, body) = response
         .split_once("\r\n\r\n")
@@ -719,6 +838,19 @@ fn ok_body(response: &str) -> Result<&str, AskError> {
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse().ok())
         .ok_or_else(|| bad("no status code"))?;
+    Ok((status, body))
+}
+
+/// A response's status code and JSON body, whatever the status.
+fn status_and_body(response: &str) -> Result<(u16, Value), AskError> {
+    let (status, body) = split_response(response)?;
+    let body = serde_json::from_str(body).map_err(|e| AskError::BadResponse(e.to_string()))?;
+    Ok((status, body))
+}
+
+/// A `200` response's body, or the error a non-`200` names.
+fn ok_body(response: &str) -> Result<&str, AskError> {
+    let (status, body) = split_response(response)?;
     if status != 200 {
         let why = serde_json::from_str::<Value>(body)
             .ok()
