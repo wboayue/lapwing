@@ -257,6 +257,59 @@ fn distrusts_the_height_once_the_barometer_is_rejected() {
     check!(healthy_until_s < limit_s, "healthy to {healthy_until_s} s");
 }
 
+/// A barometer the gate keeps rejecting is adopted after fusion-nav's height recovery (5 s): the
+/// adoption measures the height, so it is trusted again from that tick.
+#[test]
+fn trusts_the_height_from_the_tick_a_rejected_barometer_is_adopted() {
+    let mut filter = FusionNav::default();
+    let level = still_with(None);
+    hold(&mut filter, &level, ALIGN_S);
+    let mut jumped = level;
+    if let Some(baro) = jumped.baro.as_mut() {
+        baro.altitude_m += 50.0;
+    }
+    let mut seconds = 0.0;
+    while filter.filter().diagnostics().baro_altitude.recovered == 0 {
+        filter.estimate(TICK, &jumped);
+        seconds += DT;
+        assert!(seconds < 10.0, "never adopted");
+        if (seconds - 2.0).abs() < DT / 2.0 {
+            check!(!filter.health().vertical);
+        }
+    }
+    check!(filter.health().vertical);
+}
+
+/// Without GNSS fusion-nav fuses a held position inside the predict every 0.2 s, at the cost of a
+/// fuse: that tick fuses nothing more, and a fix arriving on it waits for the next.
+#[test]
+fn a_predict_that_held_the_position_takes_the_ticks_fuse() {
+    use EstimatePart::{GnssPosition, Output, Predict};
+    let held = |filter: &FusionNav| {
+        let hold = &filter.filter().diagnostics().position_hold;
+        hold.accepted + hold.rejected + hold.refused
+    };
+    let mut filter = aligned_with_nothing_waiting(1);
+    let imu = level_imu_only();
+    let first = held(&filter);
+    let mut seconds = 0.0;
+    while held(&filter) == first {
+        filter.estimate(TICK, &imu);
+        seconds += DT;
+        assert!(seconds < 60.0, "never held");
+    }
+    // The next hold 0.2 s on.
+    hold_on(&mut filter, &imu, 0.2 - 1.5 * DT);
+    let before = held(&filter);
+    let fix = SensorFrame {
+        gnss: Some(gnss_fix()),
+        ..imu
+    };
+    check!(parts_of(&mut filter, &fix) == [Predict, Output]);
+    check!(held(&filter) == before + 1);
+    check!(parts_of(&mut filter, &imu) == [Predict, GnssPosition, Output]);
+}
+
 #[test]
 fn measures_the_gyro_bias_at_rest() {
     let mut filter = FusionNav::default();
@@ -2678,6 +2731,98 @@ fn fuses_the_longest_waiting_readings_up_to_the_limit_each_tick() {
     }
 }
 
+/// A GNSS solution's place in line is when it was measured, its age before it arrived, so it
+/// goes ahead of a barometer and magnetometer read every tick: at a receiver's rate they share
+/// the ticks between, but solutions every other tick leave them little.
+#[test]
+fn shares_the_ticks_between_gnss_solutions() {
+    const TICKS: usize = 1000;
+    // (a solution every so many ticks, barometer, magnetometer, and GNSS fuses over the ticks).
+    let rows = [(50, 480, 480, 40), (10, 400, 400, 200), (2, 38, 38, 924)];
+    for (every, baro, mag, gnss) in rows {
+        let mut filter = aligned_with_nothing_waiting(1);
+        let mut fused = (0, 0, 0);
+        for tick in 0..TICKS {
+            let fix = (tick % every == 0).then_some(GnssSample {
+                latitude_deg: gnss_fix().latitude_deg + (tick + 1) as f64 * NOT_A_REPEAT_DEG,
+                ..gnss_fix()
+            });
+            for part in parts_of(&mut filter, &still_with(fix)) {
+                match part {
+                    EstimatePart::Baro => fused.0 += 1,
+                    EstimatePart::Mag => fused.1 += 1,
+                    EstimatePart::GnssPosition | EstimatePart::GnssVelocity => fused.2 += 1,
+                    _ => {}
+                }
+            }
+        }
+        check!(fused == (baro, mag, gnss), "a solution every {every} ticks");
+    }
+}
+
+/// A reading that waited is judged against the state when it was measured: with GNSS solutions
+/// every other tick the barometer and magnetometer wait several ticks, through a climb at up to
+/// 15 m/s and a turn at 1 rad/s.
+#[test]
+fn fuses_a_waiting_reading_at_the_time_it_was_measured() {
+    let climbing = |t_s: f32| {
+        let climb_s = (t_s - ALIGN_S).max(0.0);
+        let up_mps2 = if t_s > ALIGN_S { 5.0 } else { 0.0 };
+        VehicleState {
+            position_m: Vec3::new(0.0, 0.0, 0.5 * up_mps2 * climb_s * climb_s),
+            velocity_mps: Vec3::new(0.0, 0.0, up_mps2 * climb_s),
+            acceleration_mps2: Vec3::new(0.0, 0.0, up_mps2),
+            ..Default::default()
+        }
+    };
+    let turning = |t_s: f32| {
+        let turn_s = (t_s - ALIGN_S).max(0.0);
+        let rate_radps = if t_s > ALIGN_S { 1.0 } else { 0.0 };
+        VehicleState {
+            attitude: UnitQuaternion::from_euler_angles(0.0, 0.0, turn_s),
+            angular_velocity_radps: Vec3::new(0.0, 0.0, rate_radps),
+            heading_rad: wrap_angle(turn_s),
+            ..Default::default()
+        }
+    };
+    let innovation = |source: &::fusion_nav::prelude::SourceHealth| {
+        source
+            .innovation
+            .and_then(|innovation| innovation.values().first().copied())
+            .map_or(0.0, f32::abs)
+    };
+    // Measured: 2 mm and 0.21°; fused at the tick they're fused on, 93 mm and 0.43°.
+    type Truth = fn(f32) -> VehicleState;
+    let rows: [(&str, Truth, f32, f32); 2] = [
+        ("climbing", climbing, 0.01, 0.01_f32.to_radians()),
+        ("turning", turning, 0.01, 0.3_f32.to_radians()),
+    ];
+    for (what, truth, baro_band_m, mag_band_rad) in rows {
+        let mut sensors = SensorModel::new(SensorModelConfig {
+            gnss: Some(GnssModelConfig {
+                interval: Duration::from_millis(8),
+                lag: Duration::from_millis(20),
+                ..GnssModelConfig::noise_free()
+            }),
+            ..SensorModelConfig::noise_free()
+        });
+        let mut filter = FusionNav::default();
+        let (mut baro_m, mut mag_rad) = (0.0_f32, 0.0_f32);
+        for tick in 0..=ticks(ALIGN_S + 3.0) {
+            let t_s = tick as f32 * DT;
+            let dt = if tick == 0 { Duration::ZERO } else { TICK };
+            filter.estimate(dt, &sensors.sample(dt, &truth(t_s)));
+            if t_s > ALIGN_S + 0.5 {
+                let diagnostics = filter.filter().diagnostics();
+                baro_m = baro_m.max(innovation(&diagnostics.baro_altitude));
+                mag_rad = mag_rad.max(innovation(&diagnostics.mag_heading));
+            }
+        }
+        check!(baro_m < baro_band_m, "{what}: {baro_m} m");
+        check!(mag_rad < mag_band_rad, "{what}: {}°", mag_rad.to_degrees());
+    }
+}
+
 /// A newer reading replaces a waiting one: the newer value is the one fused.
 #[test]
 fn fuses_the_newest_of_a_sources_waiting_readings() {
@@ -2790,9 +2935,13 @@ fn laps_the_start_while_aligning_and_on_a_restart() {
         filter.estimate(TICK, &silent);
     }
     assert!(filter.pending.slots[1].is_some() && filter.pending.slots[0].is_none());
-    // The IMU back from a timeout starts the filter over in place of a predict and the fuses,
-    // and drops what waited from before the start.
+    // The IMU back from a timeout starts the filter over in place of a predict, which takes the
+    // one fuse, and drops what waited from before the start. The restart's tilt is uncertain
+    // past the position hold's bar, so the next predict holds, which takes that tick's fuse.
     check!(parts_of(&mut filter, &still_with(None)) == [Start, Output]);
+    let holds = filter.filter().diagnostics().position_hold.accepted;
+    check!(parts_of(&mut filter, &still_with(None)) == [Predict, Output]);
+    check!(filter.filter().diagnostics().position_hold.accepted == holds + 1);
     check!(parts_of(&mut filter, &still_with(None)) == [Predict, Baro, Output]);
 }
 

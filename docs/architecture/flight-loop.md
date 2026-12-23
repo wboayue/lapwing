@@ -85,11 +85,17 @@ supplies pacing.
   most `max_fuses_per_tick` (1) readings a tick, the one waiting longest first, each at the time
   it was measured: fusion-nav's history (32 entries 10 ms apart, `LATENCY_HORIZON` 0.3 s)
   judges a reading against the state when it was taken, and on the synthesized sensors at
-  250 Hz a barometer or magnetometer reading waits at most 12 ms, a GNSS solution 4 ms. A
+  250 Hz a barometer or magnetometer reading waits at most 16 ms, a GNSS solution 8 ms (12 and
+  4 ms but for a position hold's tick in an unaided spell). A
   solution's position and velocity are two fuses: together they cost 1,391 µs. A source's newer
   reading replaces its waiting one and keeps its place in line, so at most one reading per
-  source waits and a source read every tick still gets its turn. A restart fuses the
-  magnetometer for its heading, which takes its tick's fuse. On the sim (20 seeds, 250 and
+  source waits, and a barometer and magnetometer both read every tick take turns. A GNSS
+  solution's place is when it was measured, its age before it arrived, so it goes ahead of
+  both: at a receiver's rate (a solution every 20 ticks or more) they take the ticks between,
+  but solutions every 2 ticks left them 38 fuses each in 1,000 ticks. A restart's magnetometer heading and a
+  predict that ran fusion-nav's position hold (an update every 0.2 s while nothing aids the
+  filter: 565–579 µs against 267 µs) each count as one of the tick's fuses, so the first GNSS
+  fuse after an unaided spell waits out a hold's tick. On the sim (20 seeds, 250 and
   500 Hz: hover, figure-eights with and without GNSS, a start turning, a takeoff from the
   start) every error's RMS stays within 2% of fusing everything on its tick, and each trust
   comes at most 8 ms later. PX4's `ekf2` fuses every due source in one filter step
