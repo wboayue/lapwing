@@ -77,6 +77,33 @@ supplies pacing.
   still works); `health` with a healthy default (an estimator that forgot it would pass an arming
   check); raw pressure in `BaroSample` (every estimator would repeat the conversion and need a
   ground reference).
+* **FusionNav fuses one reading a tick.** On the ARK FPV a fuse costs about as much as the
+  predict (fusion-nav's Joseph-form update is two dense 15×15 products): at worst GNSS position
+  772 µs, GNSS velocity 619 µs, barometer 313 µs, magnetometer 321 µs, against the predict's
+  267 µs. A tick that took a predict, a barometer or magnetometer reading, and both halves of a
+  GNSS solution ran the estimate 2,001 µs, past a 2 ms tick (#942). So `FusionNav` fuses at
+  most `max_fuses_per_tick` (1) readings a tick, the one waiting longest first, each at the time
+  it was measured: fusion-nav's history (32 entries 10 ms apart, `LATENCY_HORIZON` 0.3 s)
+  judges a reading against the state when it was taken, and on the synthesized sensors at
+  250 Hz a barometer or magnetometer reading waits at most 12 ms, a GNSS solution 4 ms. A
+  solution's position and velocity are two fuses: together they cost 1,391 µs. A source's newer
+  reading replaces its waiting one and keeps its place in line, so at most one reading per
+  source waits and a source read every tick still gets its turn. A restart fuses the
+  magnetometer for its heading, which takes its tick's fuse. On the sim (20 seeds, 250 and
+  500 Hz: hover, figure-eights with and without GNSS, a start turning, a takeoff from the
+  start) every error's RMS stays within 2% of fusing everything on its tick, and each trust
+  comes at most 8 ms later. PX4's `ekf2` fuses every due source in one filter step
+  (`Ekf::update`, `controlFusionModes`); ArduPilot's EKF3 does too, except that with an IMU
+  period under 5 ms a step that fused the magnetometer leaves position, velocity, height, and
+  the other sources to the next step, at most once (`NavEKF3_core::SelectVelPosFusion`,
+  `magFusePerformed`). Rejected: two a tick (both GNSS halves together keep the worst near
+  1,700 µs); GNSS first (the same as longest waiting, since a solution's age puts it first);
+  a fixed source order, and a newer reading going to the back of the line (on a figure-eight
+  with the barometer and magnetometer read every tick at 250 Hz, the first starved every source
+  behind the barometer, GNSS never trusted and the heading RMS 1.68° against 0.40°, and the
+  second starved the magnetometer, 0.51°); a filter step
+  at a lower rate with an output predictor at the loop's (fusion-nav has no output predictor:
+  ours to build, for the same bound).
 * <a id="estimator-failsafe"></a>**Estimator failsafe**: `commanders::EstimatorFailsafe` wraps any
   commander, and the application hands it the health between ticks (`Sensed::health` in
   simulation), as it does the autotune's stale state. It refuses an arm request until the tilt,

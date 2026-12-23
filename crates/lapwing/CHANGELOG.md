@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FusionNavConfig::max_fuses_per_tick` (`DEFAULT_MAX_FUSES_PER_TICK`, 1): the most readings
+  `FusionNav` fuses on one tick (#942).
 - `tuning::autotune::PLANE_SETTLE_TIMEOUT_S` (40 s): how long a plane autotune stage waits for
   the wing to settle (#945).
 - `FusionNav::estimate_with` and `EstimatePart` (#942): the update, reporting each part
@@ -75,6 +77,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `FusionNav` fuses at most one reading a tick (#942): a barometer
+  altitude, a magnetometer heading, a GNSS position, or a GNSS velocity, the one waiting
+  longest first, each at the time it was measured. The rest wait for later ticks (a GNSS
+  solution's velocity fuses the tick after its position), and a source's newer reading replaces
+  its waiting one. On the ARK FPV all of a tick's fuses together ran the estimate past a 2 ms
+  tick. A restart after an IMU timeout fuses nothing else on its tick. `EstimatePart`s report
+  the fuses in the order they ran.
+- **Breaking:** `FusionNavConfig` has a new field, `max_fuses_per_tick`: struct literals add it
+  or end in `..Default::default()` (#942).
 - **Breaking (behavior):** `PlaneEnvelope::for_plane` waits up to `PLANE_SETTLE_TIMEOUT_S`
   (40 s, was 20 s) for the wing to settle before a plane autotune stage fails `NotSettled`, so
   a stage after a pitch step's dive waits out the hold's climb back to its start height; a hold
