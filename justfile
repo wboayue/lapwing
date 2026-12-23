@@ -198,7 +198,7 @@ fly-autotune *ARGS:
 link-pilot *ARGS:
     cargo run --bin link_pilot -- {{ARGS}}
 
-# The companion's program: owns the flight controller's link and serves QGC through the bridge (`--json`: events on stdout; `GET /status`, `GET /events`), e.g. `just pilot --gcs udpout:192.168.1.20:14550`
+# The companion's program: owns the flight controller's link and serves QGC through the bridge (`--json`: events on stdout; `GET /status`, `GET /events`; `POST /arm`, `POST /disarm` with no QGC), e.g. `just pilot --gcs udpout:192.168.1.20:14550`
 pilot *ARGS:
     cargo run -p lapwing-pilot -- {{ARGS}}
 
@@ -206,7 +206,7 @@ pilot *ARGS:
 bridge *ARGS:
     cargo run -p lapwing-pilot -- {{ARGS}}
 
-# The flight controller's diagnostics through `just bridge`: health, crash, raw, reboot, dfu, mag-cal, params, params-save, params-erase, log, stages (`--reset`: zeroed after the read) (`--json`: as data); e.g. `just fc-diag health`
+# The flight controller's diagnostics through `just bridge`: health, crash, raw, reboot, dfu, mag-cal, params, params-save, params-erase, log, stages (`--reset`: zeroed after the read), arm (held `--hold-s`, 120, then disarmed), disarm (`--json`: as data); e.g. `just fc-diag health`
 fc-diag *ARGS:
     cargo run --bin fc_diag -- {{ARGS}}
 

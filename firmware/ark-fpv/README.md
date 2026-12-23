@@ -49,8 +49,8 @@ A `features` argument replaces the default features. `just fw-build bench-armed`
 build --release --no-default-features --features bench-armed` here) builds without the link and
 arms the stub `HoldCommander`, so each tick runs guidance, the stabilizer, and the mixer instead
 of the disarmed short path; use it to check loop timing on the board (blue LED). Flash is the
-same as the stub's disarmed build. Never ship it with real ESC output. With the link, arm from
-the ground station instead (no motors are driven); `bench-armed` and `link-native` together
+same as the stub's disarmed build. Never ship it with real ESC output. With the link, arm through
+the pilot (`just fc-diag arm`) or from the ground station instead (no motors are driven); `bench-armed` and `link-native` together
 fail to build.
 
 | Feature | Default | What it does |
@@ -95,7 +95,9 @@ again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. 
 the bridge's heartbeats, which it sends only while a ground station is connected ([bridge
 README](../../crates/lapwing-bridge/README.md)): the board holds until a ground station (QGC)
 connects, however long the pilot has run, and takes commands a second after
-([#836](https://github.com/wboayue/lapwing/issues/836)). Unplugging and replugging the cable
+([#836](https://github.com/wboayue/lapwing/issues/836)), or until an agent arms it through the
+pilot (`just fc-diag arm`), whose hold heartbeats it ([pilot
+README](../../crates/lapwing-pilot/README.md#arming-for-an-agent)). Unplugging and replugging the cable
 (on battery power) or restarting the pilot reconnects without a reboot. The board writes only while
 a host program has the port open (DTR set: the pilot sets it when it opens the port and clears it
 when it closes), dropping frames as they queue otherwise, so a reconnected pilot starts from
@@ -317,10 +319,13 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
    power, `just fc-diag raw` reads a 3D fix with 8 or more satellites and a horizontal accuracy
    under 3 m, and `just fc-diag health` shows `gnss` at 5 Hz. Held still, the position wanders
    a few meters, well past the accuracy it reports ([measured](../../docs/hardware/ark-sam-gps.md#measured)).
-8. Arming, from QGC through the pilot: turn the board through every axis, about half a turn a
-   second, for 15 s, then set it down still. While `just fc-diag health` lists
-   `EstimatorHeading` (about 10 s after it's set down), an arm is refused and the board stays
-   disarmed; once the blockers clear, an arm arms. Disarm after. A reboot doesn't open this
+8. Arming, through the pilot with no QGC (`just fc-diag arm`, `just fc-diag disarm`; QGC's arm
+   works the same): turn the board through every axis, about half a turn a second, for 15 s,
+   then set it down still. While `just fc-diag health` lists `EstimatorHeading` (about 10 s
+   after it's set down), `just fc-diag arm` exits 1 naming it and the board stays disarmed;
+   once the blockers clear, it exits 0 (`armed: held 120 s, then disarmed`), and `just fc-diag
+   health` and `curl http://127.0.0.1:14580/status` read armed (`fc.armed`, `active_source`
+   `arm`). `just fc-diag disarm` exits 0, and both read disarmed. A reboot doesn't open this
    window: the tilt blocker clears about 2 s after boot, before the pilot's link to the
    rebooted board is back (about 4 s).
 9. Crash record: after `just fw-flash`, `just fc-diag crash` reads `reset: Watchdog, no panic or
@@ -334,7 +339,7 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     `boot: empty`. Change a param in QGC: it shows "Params saved". Reboot: `params` reads `boot:
     loaded`, 1 applied, and QGC shows the new value. Save and reboot 20 times (`params-save`,
     `reboot`): each boot loads the save before it, the sectors alternating, and `just fc-diag
-    health` shows no overruns. Armed from QGC, `params-save` is refused, and an edit made while
+    health` shows no overruns. Armed (`just fc-diag arm`, or from QGC), `params-save` is refused, and an edit made while
     armed is not saved, however long the board stays armed, until disarm. `just fw-flash` keeps
     the record. Power the board off and on: the record loads. On a `just fw-flash
     link-native,bench-param-fault` build, with two or more params changed (a payload of two
@@ -344,8 +349,9 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     save (mid-erase, after the erase, mid-payload, before the header, the header unreadable), with
     `just fc-diag crash` showing a software reset and no fault; the sixth saves. Reflash the
     default build after.
-11. Flight log, with a FAT32 card: `just fc-diag log` reads `ready` within 3 s of boot. Arm from
-    QGC, wait 10 minutes, disarm: `log` reads `ready`, the new file's bytes, 0 frames dropped,
+11. Flight log, with a FAT32 card: `just fc-diag log` reads `ready` within 3 s of boot. Arm
+    (`just fc-diag arm --hold-s 900`, or from QGC), wait 10 minutes, disarm (`just fc-diag
+    disarm`): `log` reads `ready`, the new file's bytes, 0 frames dropped,
     0 write errors, and `just fc-diag health` shows 0 overruns and a FlightLoop longest run
     within 100 µs of a build without the log on the same board (`main`'s, armed as long). Copy
     the file to the computer: `log_to_csv --json` counts about 250 records a second and
@@ -354,7 +360,7 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     file after it. With no card: `log` reads `no card` and exits 1, and an armed minute shows no
     overruns. With a card that has no room left: `log` reads `full` and exits 1, and the loop
     runs on.
-12. Stage timing: armed for a minute (GNSS attached, a card in, `just fc-diag health` polling),
+12. Stage timing: armed for a minute (`just fc-diag arm`; GNSS attached, a card in, `just fc-diag health` polling),
     with no `stages --reset` since boot, `just fc-diag stages` exits 0, its longest tick equals
     the health report's FlightLoop longest run (both time the same tick, unless a longer one came
     between the two requests), and `untimed` is under 1% of the longest tick (the first bench
@@ -370,7 +376,7 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     reads within 15° of a phone compass each (as check 5). Repeat with the board upside down,
     arrow forward, and `SENS_BOARD_ROT` 8. Set it back to 0, save, and reboot after.
 13. Magnetometer calibration, with the board fixed where it flies (a box, the vehicle):
-    `fc_diag mag-cal --apply` (below) exits 0 with `saved`. Armed from QGC, `mag-cal --apply`
+    `fc_diag mag-cal --apply` (below) exits 0 with `saved`. Armed (`just fc-diag arm`, or from QGC), `mag-cal --apply`
     exits 1, `refused`, and `curl http://127.0.0.1:14580/params` shows the nine unchanged; a
     `MAG_HARD_X` edit in QGC while armed is refused, its old value kept;
     `fc_diag health` meanwhile shows no overruns. Power the board off and on: `fc_diag raw` reads

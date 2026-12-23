@@ -11,9 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `GET /params` and `POST /params` on the HTTP server (#844), the bridge's: read and set the flight
   controller's params from a script.
+- `POST /arm?hold_s=<n>` and `POST /disarm` (#953), through a new `arm` service: an agent arms
+  the vehicle with no ground station (refused at once, naming the blockers, while arm blockers
+  stand), the service holds the arm, heartbeating the flight controller at idle, for `hold_s`
+  (default 120 s, 1 to 3600) and then disarms it; the hold ends sooner on a disarm, the ground
+  station taking over, or a mission starting. A disarm is refused while the vehicle is in the
+  air. `fc_diag arm` and `fc_diag disarm` call them.
+- `Service::control_lost`, called on the service that stops being the active source (#953);
+  nothing by default.
 
 ### Changed
 
+- **Breaking:** `status::Api::new` takes the arm service's `ArmSwitch` as well (#953).
 - A start that doesn't arm logs that, after a touchdown, the flight controller refuses a start
   within `FS_REARM_QUIET` (1 s), each repeated arm restarting it (#933).
 - **Breaking (behavior):** a mission's plane legs fly through their waypoints, turning onto the
