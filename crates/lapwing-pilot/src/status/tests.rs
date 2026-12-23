@@ -11,6 +11,8 @@ use crate::events::{Event, MissionStatus};
 use crate::mission::{MissionService, Settings};
 use crate::service::Service;
 
+mod arm;
+
 const SETTINGS: Settings = Settings {
     cruise_speed_mps: 5.0,
     return_altitude_m: 15.0,
@@ -49,7 +51,11 @@ fn api() -> Api {
     };
     shared.events.push(Event::Lost, 1.0);
     shared.events.push(Event::Armed { armed: true }, 2.0);
-    Api::new(Arc::new(Mutex::new(shared)), mission().1)
+    Api::new(
+        Arc::new(Mutex::new(shared)),
+        mission().1,
+        ArmSwitch::default(),
+    )
 }
 
 fn json_of(response: Option<Response>) -> (&'static str, serde_json::Value) {
@@ -107,6 +113,12 @@ fn refuses_bad_requests_and_leaves_other_paths() {
         ("PUT", "/mission/pause", "", "405 Method Not Allowed"),
         ("GET", "/mission/continue", "", "405 Method Not Allowed"),
         ("DELETE", "/mission/clear", "", "405 Method Not Allowed"),
+        ("GET", "/arm", "", "405 Method Not Allowed"),
+        ("PUT", "/disarm", "", "405 Method Not Allowed"),
+        ("POST", "/arm", "hold_s=0", "400 Bad Request"),
+        ("POST", "/arm", "hold_s=3601", "400 Bad Request"),
+        ("POST", "/arm", "hold_s=1.5", "400 Bad Request"),
+        ("POST", "/arm", "hold_s=-1", "400 Bad Request"),
     ];
     for (method, path, query, expected) in cases {
         let (status, json) = json_of(api.route(method, path, query, b""));
@@ -115,6 +127,89 @@ fn refuses_bad_requests_and_leaves_other_paths() {
     }
     check!(api.route("GET", "/diagnostics/health", "", b"").is_none());
     check!(api.route("GET", "/", "", b"").is_none());
+}
+
+#[test]
+fn answers_each_arm_outcome_with_its_status() {
+    use lapwing_link::lapwing::commanders::{ArmBlocker, ArmBlockers};
+    let tilt: ArmBlockers = [ArmBlocker::EstimatorTilt].into_iter().collect();
+    let hold = std::time::Duration::from_secs(120);
+    // (outcome, status, body less any error)
+    let cases = [
+        (
+            ArmOutcome::Armed { hold },
+            "200 OK",
+            serde_json::json!({"result": "armed", "armed": true, "hold_s": 120}),
+        ),
+        (
+            ArmOutcome::AlreadyArmed { hold: Some(hold) },
+            "200 OK",
+            serde_json::json!({"result": "already_armed", "armed": true, "hold_s": 120}),
+        ),
+        (
+            ArmOutcome::AlreadyArmed { hold: None },
+            "200 OK",
+            serde_json::json!({"result": "already_armed", "armed": true, "hold_s": null}),
+        ),
+        (
+            ArmOutcome::Disarmed,
+            "200 OK",
+            serde_json::json!({"result": "disarmed", "armed": false}),
+        ),
+        (
+            ArmOutcome::AlreadyDisarmed,
+            "200 OK",
+            serde_json::json!({"result": "already_disarmed", "armed": false}),
+        ),
+        (
+            ArmOutcome::Refused(tilt),
+            "409 Conflict",
+            serde_json::json!({"result": "refused", "armed": false, "blockers": ["EstimatorTilt"]}),
+        ),
+        (
+            ArmOutcome::Refused(ArmBlockers::default()),
+            "409 Conflict",
+            serde_json::json!({"result": "refused", "armed": false, "blockers": []}),
+        ),
+        (
+            ArmOutcome::Flying,
+            "409 Conflict",
+            serde_json::json!({"result": "flying", "armed": true}),
+        ),
+        (
+            ArmOutcome::Busy("why"),
+            "409 Conflict",
+            serde_json::json!({"result": "busy"}),
+        ),
+        (
+            ArmOutcome::NoFlightController,
+            "503 Service Unavailable",
+            serde_json::json!({"result": "no_flight_controller"}),
+        ),
+        (
+            ArmOutcome::NoAnswer("why"),
+            "504 Gateway Timeout",
+            serde_json::json!({"result": "no_answer"}),
+        ),
+    ];
+    for (outcome, expected, body) in cases {
+        let (status, mut json) = json_of(Some(arm_response(outcome)));
+        check!(status == expected, "{outcome:?}");
+        let error = json.as_object_mut().and_then(|json| json.remove("error"));
+        check!(
+            error.is_some() == !expected.starts_with("200"),
+            "{outcome:?}"
+        );
+        check!(json == body, "{outcome:?}");
+    }
+    let (_, json) = json_of(Some(arm_response(ArmOutcome::Refused(tilt))));
+    let (_, quiet) = json_of(Some(arm_response(ArmOutcome::Refused(
+        ArmBlockers::default(),
+    ))));
+    check!(
+        json["error"] != quiet["error"],
+        "a refusal with no blocker says why"
+    );
 }
 
 /// A plan file of `items`, as QGC saves one.
@@ -157,7 +252,11 @@ fn post(api: &Api, path: &str, query: &str, body: &str) -> (&'static str, serde_
 #[test]
 fn an_uploaded_plan_starts_arming_pauses_continues_and_clears() {
     let (mut service, plan) = mission();
-    let api = Api::new(Arc::new(Mutex::new(Shared::default())), plan.clone());
+    let api = Api::new(
+        Arc::new(Mutex::new(Shared::default())),
+        plan.clone(),
+        ArmSwitch::default(),
+    );
 
     let (status, json) = post(&api, "/mission/start", "", "");
     check!((status, json) == ("409 Conflict", serde_json::json!({"error": "no home yet"})));
@@ -221,7 +320,11 @@ fn an_uploaded_plan_starts_arming_pauses_continues_and_clears() {
 #[test]
 fn refuses_a_plan_it_cannot_fly_and_keeps_the_last() {
     let (_service, plan) = mission();
-    let api = Api::new(Arc::new(Mutex::new(Shared::default())), plan.clone());
+    let api = Api::new(
+        Arc::new(Mutex::new(Shared::default())),
+        plan.clone(),
+        ArmSwitch::default(),
+    );
     post(&api, "/mission", "", &plan_file(ITEMS));
     // (case, body, error)
     let cases = [

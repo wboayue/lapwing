@@ -974,6 +974,7 @@ dependencies = [
  "assert2",
  "clap",
  "env_logger",
+ "lapwing",
  "lapwing-bridge",
  "lapwing-link",
  "lapwing-mavlink",

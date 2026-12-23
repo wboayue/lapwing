@@ -1,8 +1,9 @@
 //! What `GET /status` answers: [`Status`], and the HTTP routes the pilot adds to the bridge's
-//! server ([`Api`]): status, events, and the mission.
+//! server ([`Api`]): status, events, the mission, and arming.
 
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use lapwing_bridge::http::{Response, Routes, error_body, method_not_allowed};
 use lapwing_bridge::{MissionRefused, Missions};
@@ -11,9 +12,10 @@ use lapwing_mavlink::FlatEarth;
 use lapwing_mavlink::mission::MissionItem;
 use serde::Serialize;
 
+use crate::arm::{ArmOutcome, ArmSwitch, DEFAULT_HOLD, MAX_HOLD, MIN_HOLD};
 use crate::events::{EventLog, EventPage, MissionStatus};
 use crate::fc::FcHeartbeat;
-use crate::mission::MissionPlan;
+use crate::mission::{MISSION, MissionPlan};
 use crate::plan;
 
 #[cfg(test)]
@@ -104,7 +106,22 @@ pub struct Shared {
 /// - `POST /mission/pause`, `POST /mission/continue`: pauses or continues the mission
 ///   flying; its [`MissionStatus`]. `409` with no mission flying;
 /// - `POST /mission/clear`: empties the plan; `{"items": 0}`. `409` while a mission commands
-///   the vehicle.
+///   the vehicle;
+/// - `POST /arm?hold_s=<n>`: arms the vehicle and holds the arm for `n` seconds (1 to 3600,
+///   default 120; `400` outside), then disarms it ([`ArmService`](crate::arm::ArmService));
+///   `POST /disarm`: disarms it. Each waits for the flight controller (about 1.5 s for an arm
+///   with nothing blocking it, 10 s at most; the server answers no other request meanwhile)
+///   and answers `{"result", ...}`:
+///
+///   | Result | Status | Also |
+///   |---|---|---|
+///   | `armed`, `already_armed` | `200` | `"armed": true`, `hold_s` (`null`: armed by another source, which keeps it) |
+///   | `disarmed`, `already_disarmed` | `200` | `"armed": false` |
+///   | `refused`: the flight controller didn't arm | `409` | `"armed": false`, `blockers` by name (none: the re-arm quiet after a touchdown, or its link not handed over), `error` |
+///   | `flying`: a disarm while the vehicle is in the air | `409` | `"armed": true`, `error` |
+///   | `busy`: a mission commands the vehicle, another request is pending, or control was taken mid-request | `409` | `error` |
+///   | `no_flight_controller` | `503` | `error` |
+///   | `no_answer`: the flight controller or the pilot didn't answer in time | `504` | `error` |
 ///
 /// Another method on any of these paths is `405`.
 ///
@@ -114,6 +131,7 @@ pub struct Shared {
 /// use std::sync::{Arc, Mutex};
 ///
 /// use lapwing_bridge::http::Routes;
+/// use lapwing_pilot::arm::{ArmConfig, ArmService};
 /// use lapwing_pilot::status::{Api, Shared};
 /// use lapwing_pilot::{DEFAULT_CRUISE_SPEED_MPS, DEFAULT_RETURN_ALTITUDE_M, MissionService, Settings};
 ///
@@ -122,7 +140,8 @@ pub struct Shared {
 ///     return_altitude_m: DEFAULT_RETURN_ALTITUDE_M,
 /// };
 /// let (_service, plan) = MissionService::new(None, settings);
-/// let api = Api::new(Arc::new(Mutex::new(Shared::default())), plan);
+/// let (_arm, switch) = ArmService::new(ArmConfig::default());
+/// let api = Api::new(Arc::new(Mutex::new(Shared::default())), plan, switch);
 /// let (status, body) = api.route("GET", "/status", "", b"").expect("a pilot route");
 /// assert_eq!(status, "200 OK");
 /// assert_eq!(body, br#"{"fc":null,"position":null,"active_source":null,"services":[],"mission":null}"#);
@@ -133,12 +152,19 @@ pub struct Shared {
 pub struct Api {
     shared: Arc<Mutex<Shared>>,
     plan: MissionPlan,
+    arm: ArmSwitch,
 }
 
+/// How long `POST /arm` and `POST /disarm` wait for the arm service: past its longest request
+/// (a 2 s health report, a 5 s arm, a second 2 s report), so only a pilot not stepping runs it
+/// out.
+const ARM_WAIT: Duration = Duration::from_secs(10);
+
 impl Api {
-    /// Routes over `shared`, which the pilot's loop updates, and the mission's `plan`.
-    pub fn new(shared: Arc<Mutex<Shared>>, plan: MissionPlan) -> Self {
-        Self { shared, plan }
+    /// Routes over `shared`, which the pilot's loop updates, the mission's `plan`, and the arm
+    /// service's `arm` switch.
+    pub fn new(shared: Arc<Mutex<Shared>>, plan: MissionPlan, arm: ArmSwitch) -> Self {
+        Self { shared, plan, arm }
     }
 
     fn shared(&self) -> MutexGuard<'_, Shared> {
@@ -177,6 +203,40 @@ impl Api {
         self.mission(started)
     }
 
+    /// `POST /arm?hold_s=<n>`.
+    fn arm(&self, query: &str) -> Response {
+        let hold = match number(query, "hold_s") {
+            Ok(None) => DEFAULT_HOLD,
+            Ok(Some(s)) if (MIN_HOLD.as_secs()..=MAX_HOLD.as_secs()).contains(&s) => {
+                Duration::from_secs(s)
+            }
+            Ok(Some(s)) => {
+                let why = format!(
+                    "hold_s={s} is outside {}..={} s",
+                    MIN_HOLD.as_secs(),
+                    MAX_HOLD.as_secs()
+                );
+                return ("400 Bad Request", error_body(&why));
+            }
+            Err(why) => return ("400 Bad Request", error_body(&why)),
+        };
+        self.arm_request(|| self.arm.arm(hold))
+    }
+
+    /// Sends an arm or disarm request unless a mission commands the vehicle, and answers its
+    /// outcome.
+    fn arm_request(&self, submit: impl FnOnce() -> Receiver<ArmOutcome>) -> Response {
+        if self.shared().status.active_source == Some(MISSION) {
+            return arm_response(ArmOutcome::Busy("a mission commands the vehicle"));
+        }
+        let outcome = submit()
+            .recv_timeout(ARM_WAIT)
+            .unwrap_or(ArmOutcome::NoAnswer(
+                "the pilot's arm service didn't answer",
+            ));
+        arm_response(outcome)
+    }
+
     /// The mission's status after `done`, or why it was refused.
     fn mission(&self, done: Result<(), MissionRefused>) -> Response {
         match done {
@@ -199,16 +259,83 @@ impl Routes for Api {
             ("POST", "/mission/pause") => self.mission(self.plan.clone().pause(true)),
             ("POST", "/mission/continue") => self.mission(self.plan.clone().pause(false)),
             ("POST", "/mission/clear") => self.replace(Vec::new()),
+            ("POST", "/arm") => self.arm(query),
+            ("POST", "/disarm") => self.arm_request(|| self.arm.disarm()),
             (_, "/status" | "/events") => method_not_allowed("GET"),
             (
                 _,
                 "/mission" | "/mission/start" | "/mission/pause" | "/mission/continue"
-                | "/mission/clear",
+                | "/mission/clear" | "/arm" | "/disarm",
             ) => method_not_allowed("POST"),
             _ => return None,
         };
         Some(response)
     }
+}
+
+/// The HTTP answer to an arm or disarm's `outcome`: see [`Api`].
+fn arm_response(outcome: ArmOutcome) -> Response {
+    let hold_s = |hold: Option<Duration>| hold.map(|hold| hold.as_secs());
+    let (status, body) = match outcome {
+        ArmOutcome::Armed { hold } => (
+            "200 OK",
+            serde_json::json!({"result": "armed", "armed": true, "hold_s": hold.as_secs()}),
+        ),
+        ArmOutcome::AlreadyArmed { hold } => (
+            "200 OK",
+            serde_json::json!({"result": "already_armed", "armed": true, "hold_s": hold_s(hold)}),
+        ),
+        ArmOutcome::Disarmed => (
+            "200 OK",
+            serde_json::json!({"result": "disarmed", "armed": false}),
+        ),
+        ArmOutcome::AlreadyDisarmed => (
+            "200 OK",
+            serde_json::json!({"result": "already_disarmed", "armed": false}),
+        ),
+        ArmOutcome::Refused(blockers) => {
+            let error = if blockers.is_empty() {
+                "the flight controller didn't arm and names no blocker: the re-arm quiet after \
+                 a touchdown (FS_REARM_QUIET), or its link not handed over yet"
+            } else {
+                "the flight controller refuses to arm: its arm blockers stand"
+            };
+            (
+                "409 Conflict",
+                serde_json::json!({
+                    "result": "refused",
+                    "armed": false,
+                    "blockers": blockers,
+                    "error": error,
+                }),
+            )
+        }
+        ArmOutcome::Flying => (
+            "409 Conflict",
+            serde_json::json!({
+                "result": "flying",
+                "armed": true,
+                "error": "the vehicle is in the air: land it first",
+            }),
+        ),
+        ArmOutcome::Busy(why) => (
+            "409 Conflict",
+            serde_json::json!({"result": "busy", "error": why}),
+        ),
+        ArmOutcome::NoFlightController => (
+            "503 Service Unavailable",
+            serde_json::json!({
+                "result": "no_flight_controller",
+                "error": "no flight controller on the link",
+            }),
+        ),
+        ArmOutcome::NoAnswer(why) => (
+            "504 Gateway Timeout",
+            serde_json::json!({"result": "no_answer", "error": why}),
+        ),
+    };
+    // A JSON value always serializes.
+    (status, serde_json::to_vec(&body).unwrap_or_default())
 }
 
 /// `200` with `value` as JSON.
