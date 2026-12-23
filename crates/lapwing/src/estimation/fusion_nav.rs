@@ -295,10 +295,11 @@ pub struct FusionNavConfig {
     pub gnss_retrust_s: f32,
     /// Most readings fused on one tick: a barometer altitude, a magnetometer heading, and a
     /// GNSS solution's position and its velocity count one each, as do fusion-nav's position
-    /// hold inside a predict and a restart's magnetometer heading. The rest wait for a later
-    /// tick, the longest waiting first, and each is fused at the time it was measured. Higher: readings wait
-    /// less, and a tick that fuses several runs longer (each fuse costs about as much as the
-    /// predict). Must be at least 1. Defaults to [`DEFAULT_MAX_FUSES_PER_TICK`].
+    /// hold inside a predict (an accepted one) and a restart's magnetometer heading. The rest
+    /// wait for a later tick, the longest waiting first, and each is fused at the time it was
+    /// measured. Higher: readings wait less, and a tick that fuses several runs longer (each
+    /// fuse costs about as much as the predict). Must be at least 1. Defaults to
+    /// [`DEFAULT_MAX_FUSES_PER_TICK`].
     pub max_fuses_per_tick: u8,
 }
 
@@ -917,22 +918,21 @@ impl FusionNav {
     /// while nothing aids the filter it fuses a held position every 0.2 s (`Eskf::predict`'s
     /// `hold_if_unaided`), an update as costly as a fuse of ours, so the tick has one fuse fewer
     /// to spare. On the ARK FPV a predict that held ran 565–579 µs against 267 µs (#942).
+    ///
+    /// Only an accepted hold counts. fusion-nav gates before it forms the gain (its `update`), so
+    /// a rejected hold costs one 2 × 2 factorization and solve, not the gain and Joseph-form
+    /// covariance that make a fuse cost what it does; a refused one is a numerical failure.
     fn predict_held(&mut self, imu: NavImuSample) -> bool {
-        let judged = |filter: &Eskf| {
-            let hold = &filter.diagnostics().position_hold;
-            [hold.accepted, hold.rejected, hold.refused]
-                .into_iter()
-                .fold(0_u32, u32::wrapping_add)
-        };
-        let before = judged(&self.filter);
+        let accepted = |filter: &Eskf| filter.diagnostics().position_hold.accepted;
+        let before = accepted(&self.filter);
         let _ = self.filter.predict(imu);
-        judged(&self.filter) != before
+        accepted(&self.filter) != before
     }
 
-    /// Fuses up to `fuses` of the waiting readings, the longest waiting first, each at the time it was measured: fusion-nav keeps
-    /// the state of the last [`LATENCY_HORIZON`] (its `History`, 32 entries 10 ms apart), so a
-    /// reading a few ticks old is judged against where the vehicle was when it was taken. Each
-    /// outcome is in the filter's diagnostics.
+    /// Fuses up to `fuses` of the waiting readings, the longest waiting first, each at the time
+    /// it was measured: fusion-nav keeps the state of the last [`LATENCY_HORIZON`] (its
+    /// `History`, 32 entries 10 ms apart), so a reading a few ticks old is judged against where
+    /// the vehicle was when it was taken. Each outcome is in the filter's diagnostics.
     ///
     /// [`LATENCY_HORIZON`]: ::fusion_nav::prelude::LATENCY_HORIZON
     fn fuse_pending(&mut self, fuses: u8, lap: &mut impl FnMut(EstimatePart)) {

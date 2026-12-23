@@ -82,9 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longest first, each at the time it was measured. The rest wait for later ticks (a GNSS
   solution's velocity fuses the tick after its position), and a source's newer reading replaces
   its waiting one. On the ARK FPV all of a tick's fuses together ran the estimate past a 2 ms
-  tick. A restart after an IMU timeout, and a predict that ran fusion-nav's position hold, count as one
-  of the tick's fuses. `EstimatePart`s report
-  the fuses in the order they ran.
+  tick. A restart after an IMU timeout, and a predict in which fusion-nav accepted its position
+  hold, count as one of the tick's fuses. `EstimatePart`s report the fuses in the order they
+  ran.
 - **Breaking:** `FusionNavConfig` has a new field, `max_fuses_per_tick`: struct literals add it
   or end in `..Default::default()` (#942).
 - **Breaking (behavior):** `PlaneEnvelope::for_plane` waits up to `PLANE_SETTLE_TIMEOUT_S`
