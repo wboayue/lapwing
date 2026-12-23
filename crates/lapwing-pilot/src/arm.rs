@@ -317,6 +317,24 @@ impl ArmService {
         self.claiming = false;
     }
 
+    /// A ground station took control ([`ArmSwitch::release`]): ends the control the service
+    /// holds and an arm still at its health check, which would otherwise claim control from the
+    /// ground station on a clear report. Unlike [`Service::control_lost`], which also comes when
+    /// the service's own claim drops (a hold that ended, then an arm request in the same pass),
+    /// a release is always the ground station's deliberate act.
+    fn taken_over(&mut self) {
+        match std::mem::take(&mut self.state) {
+            State::Checking { reply, .. } => {
+                info!("arm: arm dropped at its health check: {TAKEN_OVER}");
+                answer(&reply, ArmOutcome::Busy(TAKEN_OVER));
+            }
+            state => {
+                self.state = state;
+                self.end_control(TAKEN_OVER);
+            }
+        }
+    }
+
     /// The state after `state` at `now`, queuing what giving up an arm sends; whether it sent
     /// control.
     fn advance(&mut self, state: State, now: Instant, to_fc: &mut Vec<Uplink>) -> (State, bool) {
@@ -556,7 +574,7 @@ impl Service for ArmService {
             (std::mem::take(&mut inbox.released), inbox.request.take())
         };
         if released {
-            self.end_control(TAKEN_OVER);
+            self.taken_over();
         }
         let state = std::mem::take(&mut self.state);
         let (state, gave_up) = self.advance(state, now, to_fc);
