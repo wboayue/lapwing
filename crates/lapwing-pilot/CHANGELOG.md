@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the vehicle with no ground station (refused at once, naming the blockers, while arm blockers
   stand), the service holds the arm, heartbeating the flight controller at idle, for `hold_s`
   (default 120 s, 1 to 3600) and then disarms it; the hold ends sooner on a disarm, the ground
-  station taking over, or a mission starting. A disarm is refused while the vehicle is in the
-  air. `fc_diag arm` and `fc_diag disarm` call them.
+  station taking over, or a mission starting. A disarm is refused while guidance reads the vehicle in the
+  air (`landed` false, reported only in altitude-hold, waypoint, and land flight; in attitude or
+  rate flight it goes through, as QGC's does). `fc_diag arm` and `fc_diag disarm` call them.
 - `Service::control_lost`, called on the service that stops being the active source (#953);
   nothing by default.
 

@@ -57,7 +57,8 @@ translation.
   commands. The hold ends on the flight controller disarming or going quiet, a ground station
   taking over, or a mission's claim. A disarm is refused while guidance reads the vehicle in the
   air, as ArduCopter's `AP_Arming_Copter::disarm` and PX4's `Commander::disarm` refuse a ground
-  station's unless forced. An arm route with no holder was rejected: no source would heartbeat
+  station's unless forced; only altitude-hold, waypoint, and land flight read the ground, so in
+  attitude or rate flight a disarm goes through, as the bridge passes QGC's. An arm route with no holder was rejected: no source would heartbeat
   the armed vehicle, and every armed bench would run in the flight controller's link failsafe.
   So was the bridge heartbeating the flight controller with no ground station while an HTTP arm
   stands: "QGC gone, failsafe" would then hold only sometimes. A hold with no end was rejected

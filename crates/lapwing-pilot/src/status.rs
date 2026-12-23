@@ -118,7 +118,7 @@ pub struct Shared {
 ///   | `armed`, `already_armed` | `200` | `"armed": true`, `hold_s` (`null`: armed by another source, which keeps it) |
 ///   | `disarmed`, `already_disarmed` | `200` | `"armed": false` |
 ///   | `refused`: the flight controller didn't arm | `409` | `"armed": false`, `blockers` by name (none: the re-arm quiet after a touchdown, or its link not handed over), `error` |
-///   | `flying`: a disarm while the vehicle is in the air | `409` | `"armed": true`, `error` |
+///   | `flying`: a disarm while guidance reads the vehicle in the air (`landed` false: only altitude-hold, waypoint, and land flight report it; in attitude or rate flight a disarm goes through) | `409` | `"armed": true`, `error` |
 ///   | `busy`: a mission commands the vehicle, another request is pending, or control was taken mid-request | `409` | `error` |
 ///   | `no_flight_controller` | `503` | `error` |
 ///   | `no_answer`: the flight controller or the pilot didn't answer in time | `504` | `error` |
