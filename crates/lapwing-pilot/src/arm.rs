@@ -85,7 +85,8 @@ pub enum ArmOutcome {
     /// when it didn't arm in time and names no blocker: the re-arm quiet after a touchdown
     /// (`FS_REARM_QUIET`), or its link not handed over yet.
     Refused(ArmBlockers),
-    /// A disarm refused: the flight controller reads the vehicle in the air.
+    /// A disarm refused: guidance reads the vehicle in the air (`landed` false), which only
+    /// altitude-hold, waypoint, and land flight report.
     Flying,
     /// Not tried: a mission commands the vehicle, another request is pending, or a ground
     /// station or mission took control mid-request. Says which.
@@ -195,7 +196,9 @@ const TAKEN_OVER: &str = "a ground station or a mission took control";
 ///   vehicle, still armed.
 /// - **Disarm:** refused ([`Flying`](ArmOutcome::Flying)) while the heartbeat reads the
 ///   vehicle in the air (`landed` false), as ArduCopter's `AP_Arming_Copter::disarm` and PX4's
-///   `Commander::disarm` refuse a ground station's disarm in flight unless forced; otherwise it
+///   `Commander::disarm` refuse a ground station's disarm in flight unless forced. Only
+///   altitude-hold, waypoint, and land flight read the ground: in attitude and rate flight
+///   `landed` is unknown and a disarm goes through, as the bridge passes QGC's. Otherwise it
 ///   claims control and sends a heartbeat and a disarm every 100 ms until the heartbeat shows
 ///   the vehicle disarmed, for up to 5 s.
 ///
