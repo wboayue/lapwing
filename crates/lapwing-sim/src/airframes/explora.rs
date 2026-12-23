@@ -81,12 +81,12 @@ pub fn explora() -> TailsitterAirframe {
     const PROP_DIAMETER_M: f32 = 0.254;
     /// Hover thrust setpoint measured in RealFlight near still, on the squared thrust curve
     /// (`docs/findings/explora-thrust.md`): motor command 0.9 · 0.88².
-    const HOVER_THRUST_SQUARED: f32 = 0.88;
+    const HOVER_THRUST_ON_SQUARED_CURVE: f32 = 0.88;
     /// `explora_vtol()`'s cruise thrust on the squared curve (#124).
-    const CRUISE_THRUST_SQUARED: f32 = 0.85;
+    const CRUISE_THRUST_ON_SQUARED_CURVE: f32 = 0.85;
     /// `explora_vtol()`'s back ramp thrust on the squared curve: a clean ramp in RealFlight
     /// (elevons at most 0.23, #399) and here. Lower: less zoom climb, nearer the stall.
-    const BACK_THRUST_SQUARED: f32 = 0.75;
+    const BACK_THRUST_ON_SQUARED_CURVE: f32 = 0.75;
     /// Airspeed at which full-command thrust reaches 0, in m/s: fitted to RealFlight's back
     /// ramps and cruise thrust (`docs/findings/explora-thrust.md`), past the 21 m/s a 4.5"
     /// pitch at 1000 rpm/V on 11.1 V screws forward unloaded. Lower: less zoom climb on the
@@ -119,7 +119,8 @@ pub fn explora() -> TailsitterAirframe {
     // Each motor's static thrust, so hover lands on the measured motor command: the squared
     // curve's setpoint squared, through the mixer's thrust factor, and the quadratic motor gives
     // the command squared of its full thrust.
-    let hover_command = HOVER_THRUST_SQUARED * HOVER_THRUST_SQUARED * mixer_config.thrust_factor;
+    let hover_command =
+        HOVER_THRUST_ON_SQUARED_CURVE * HOVER_THRUST_ON_SQUARED_CURVE * mixer_config.thrust_factor;
     let hover_fraction = hover_command * hover_command;
     let max_thrust_n = MASS_KG * GRAVITY / motor_count(&mixer) / hover_fraction;
     let wing = FixedWingModel {
@@ -260,10 +261,10 @@ pub fn explora() -> TailsitterAirframe {
     );
     let plane_defaults = PlaneGuidanceConfig::default();
     guidance.plane = PlaneGuidanceConfig {
-        cruise_thrust: on_square_root_curve(CRUISE_THRUST_SQUARED),
+        cruise_thrust: on_square_root_curve(CRUISE_THRUST_ON_SQUARED_CURVE),
         min_thrust: on_square_root_curve(plane_defaults.min_thrust),
         climb_thrust_per_rad: plane_defaults.climb_thrust_per_rad
-            * square_root_curve_slope(CRUISE_THRUST_SQUARED),
+            * square_root_curve_slope(CRUISE_THRUST_ON_SQUARED_CURVE),
         tecs: TecsConfig {
             min_airspeed_mps: plane_stabilizer.min_airspeed_mps,
             max_airspeed_mps: plane_stabilizer.max_airspeed_mps,
@@ -272,9 +273,9 @@ pub fn explora() -> TailsitterAirframe {
         ..PlaneGuidanceConfig::default()
     };
     guidance.transition.min_airspeed_mps = plane_stabilizer.min_airspeed_mps;
-    guidance.transition.back_thrust = on_square_root_curve(BACK_THRUST_SQUARED);
-    guidance.transition.back_sink_gain =
-        TransitionConfig::default().back_sink_gain * square_root_curve_slope(BACK_THRUST_SQUARED);
+    guidance.transition.back_thrust = on_square_root_curve(BACK_THRUST_ON_SQUARED_CURVE);
+    guidance.transition.back_sink_gain = TransitionConfig::default().back_sink_gain
+        * square_root_curve_slope(BACK_THRUST_ON_SQUARED_CURVE);
     TailsitterAirframe {
         model,
         mixer,

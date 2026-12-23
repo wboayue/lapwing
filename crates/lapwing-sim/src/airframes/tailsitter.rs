@@ -213,10 +213,10 @@ pub fn tailsitter() -> TailsitterAirframe {
             back_done_rad: 20f32.to_radians(),
             // 0.6 on the squared curve, and core's forward thrust and back sink guard as it
             // flew them.
-            back_thrust: on_square_root_curve(BACK_THRUST_SQUARED),
+            back_thrust: on_square_root_curve(BACK_THRUST_ON_SQUARED_CURVE),
             forward_thrust: on_square_root_curve(TransitionConfig::default().forward_thrust),
             back_sink_gain: TransitionConfig::default().back_sink_gain
-                * square_root_curve_slope(BACK_THRUST_SQUARED),
+                * square_root_curve_slope(BACK_THRUST_ON_SQUARED_CURVE),
             ..TransitionConfig::default()
         },
     };
@@ -233,4 +233,4 @@ pub fn tailsitter() -> TailsitterAirframe {
 
 /// The back transition's thrust as flown on the squared thrust curve: a slow nose-up at
 /// below-cruise thrust (#343).
-const BACK_THRUST_SQUARED: f32 = 0.6;
+const BACK_THRUST_ON_SQUARED_CURVE: f32 = 0.6;

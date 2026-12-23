@@ -467,7 +467,8 @@ direction error, speed ratio.
   that stalls nose-high, not a setting to lean on.
 
 **Method.** Fly the transition mission with `--record`, start below cruise thrust, and step
-`TRAN_VT_THR` by 0.05. In the ToCopter ticks (`mode` 3) and at the switch to 0, read:
+`TRAN_VT_THR` by about 0.08 near the eXplora's 0.316 (0.75 → 0.70 on the squared curve is
+0.316 → 0.240). In the ToCopter ticks (`mode` 3) and at the switch to 0, read:
 
 - `climb_mps` at the handover: below `-TRAN_VT_SINK_LIM` means it handed over sinking.
 - `sp_thrust` above `TRAN_VT_THR`: the guard is acting.

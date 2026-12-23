@@ -179,15 +179,15 @@ const fn square_root_curve_slope(squared_setpoint: f32) -> f32 {
 
 /// The eXplora's thrusts as flown on the squared curve: hover, the floor, the tilt boost's
 /// ceiling, plane cruise, and the transitions (each one's flights are at its use).
-const EXPLORA_HOVER_THRUST_SQUARED: f32 = 0.87;
-const EXPLORA_MIN_THRUST_SQUARED: f32 = 0.65;
-const EXPLORA_MAX_BOOST_THRUST_SQUARED: f32 = 0.9;
-const EXPLORA_CRUISE_THRUST_SQUARED: f32 = 0.85;
-const EXPLORA_FORWARD_THRUST_SQUARED: f32 = 0.9;
-const EXPLORA_BACK_THRUST_SQUARED: f32 = 0.75;
+const EXPLORA_HOVER_THRUST_ON_SQUARED_CURVE: f32 = 0.87;
+const EXPLORA_MIN_THRUST_ON_SQUARED_CURVE: f32 = 0.65;
+const EXPLORA_MAX_BOOST_THRUST_ON_SQUARED_CURVE: f32 = 0.9;
+const EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE: f32 = 0.85;
+const EXPLORA_FORWARD_THRUST_ON_SQUARED_CURVE: f32 = 0.9;
+const EXPLORA_BACK_THRUST_ON_SQUARED_CURVE: f32 = 0.75;
 /// The eXplora's sink guard as flown on the squared curve: past `sink_limit_mps` (1 m/s),
 /// 0.15 per m/s, so 0.95 at a 3 m/s sink; mapped, it keeps the floor and the 3 m/s point.
-const EXPLORA_SINK_GAIN_SQUARED: f32 = 0.15;
+const EXPLORA_SINK_GAIN_ON_SQUARED_CURVE: f32 = 0.15;
 const EXPLORA_SINK_SPAN_MPS: f32 = 2.0;
 
 /// The eXplora's plane airspeeds, in m/s: least and most (guesses until plane flights measure
@@ -256,7 +256,7 @@ pub fn explora_vtol()
                     // ±1 m/s² (0.8 near still, −0.95 belly first). Higher: belly-first legs
                     // ride high past the integral's reach; lower: still holds sag past it
                     // (`docs/findings/explora-thrust.md`). Here 0.573: motor 0.681.
-                    hover_thrust: on_square_root_curve(EXPLORA_HOVER_THRUST_SQUARED),
+                    hover_thrust: on_square_root_curve(EXPLORA_HOVER_THRUST_ON_SQUARED_CURVE),
                     gains: SQUARE_ROOT_ALTITUDE_GAINS,
                     ..CopterGuidanceConfig::default().altitude
                 },
@@ -267,16 +267,18 @@ pub fn explora_vtol()
                 // 1 m/s sink (0.65 + 0.15 · 2 m/s = 0.95 at 3 m/s on the squared curve; here
                 // 0.179 + 0.318 · 2 = 0.815).
                 thrust: ThrustLimits {
-                    min_thrust: on_square_root_curve(EXPLORA_MIN_THRUST_SQUARED),
+                    min_thrust: on_square_root_curve(EXPLORA_MIN_THRUST_ON_SQUARED_CURVE),
                     sink_limit_mps: 1.0,
                     sink_gain: (on_square_root_curve(
-                        EXPLORA_MIN_THRUST_SQUARED
-                            + EXPLORA_SINK_GAIN_SQUARED * EXPLORA_SINK_SPAN_MPS,
-                    ) - on_square_root_curve(EXPLORA_MIN_THRUST_SQUARED))
+                        EXPLORA_MIN_THRUST_ON_SQUARED_CURVE
+                            + EXPLORA_SINK_GAIN_ON_SQUARED_CURVE * EXPLORA_SINK_SPAN_MPS,
+                    ) - on_square_root_curve(EXPLORA_MIN_THRUST_ON_SQUARED_CURVE))
                         / EXPLORA_SINK_SPAN_MPS,
                     // At full boost the motor pair saturates and differential thrust (view
                     // roll) can only push one way, so a roll can't be stopped (#123).
-                    max_boost_thrust: on_square_root_curve(EXPLORA_MAX_BOOST_THRUST_SQUARED),
+                    max_boost_thrust: on_square_root_curve(
+                        EXPLORA_MAX_BOOST_THRUST_ON_SQUARED_CURVE,
+                    ),
                 },
                 // A new leg along the span asked for 20° of view roll in one tick, which
                 // differential thrust overshot to 35°; shaped at 1 m/s², the request starts at
@@ -325,12 +327,12 @@ pub fn explora_vtol()
             plane: PlaneGuidanceConfig {
                 // Level cruise held at 14–15 m/s with the stick at 0.85–0.89 on the squared
                 // curve (#124): motor 0.650.
-                cruise_thrust: on_square_root_curve(EXPLORA_CRUISE_THRUST_SQUARED),
+                cruise_thrust: on_square_root_curve(EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE),
                 // Core's 0.2 floor as the squared curve flew it: motor 0.036.
                 min_thrust: on_square_root_curve(PlaneGuidanceConfig::default().min_thrust),
                 // Core's, as the squared curve moved the motors near cruise.
                 climb_thrust_per_rad: PlaneGuidanceConfig::default().climb_thrust_per_rad
-                    * square_root_curve_slope(EXPLORA_CRUISE_THRUST_SQUARED),
+                    * square_root_curve_slope(EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE),
                 tecs: TecsConfig {
                     min_airspeed_mps: EXPLORA_MIN_AIRSPEED_MPS,
                     max_airspeed_mps: EXPLORA_MAX_AIRSPEED_MPS,
@@ -355,16 +357,16 @@ pub fn explora_vtol()
                 min_airspeed_mps: EXPLORA_MIN_AIRSPEED_MPS,
                 // More than hover (0.87 on the squared curve, as this 0.9): lift drops as the
                 // nose tilts over, until the wing flies.
-                forward_thrust: on_square_root_curve(EXPLORA_FORWARD_THRUST_SQUARED),
+                forward_thrust: on_square_root_curve(EXPLORA_FORWARD_THRUST_ON_SQUARED_CURVE),
                 // Below cruise, so the slow nose-up turns speed into a slowdown more than a
                 // climb: on the squared curve, 0.75 is the lowest thrust that hands over
                 // without sinking, climbing 9 m (18 m at 0.84; at 0.6 the elevons lost the
                 // propwash and the nose wallowed, #343).
-                back_thrust: on_square_root_curve(EXPLORA_BACK_THRUST_SQUARED),
+                back_thrust: on_square_root_curve(EXPLORA_BACK_THRUST_ON_SQUARED_CURVE),
                 // Core's sink guard on the ramp, as the squared curve moved the motors near
                 // the back thrust.
                 back_sink_gain: TransitionConfig::default().back_sink_gain
-                    * square_root_curve_slope(EXPLORA_BACK_THRUST_SQUARED),
+                    * square_root_curve_slope(EXPLORA_BACK_THRUST_ON_SQUARED_CURVE),
                 ..Default::default()
             },
         },
@@ -504,7 +506,7 @@ pub fn explora_tune_hold(trim_airspeed_mps: f32) -> PlaneTuneHoldConfig {
         explora_vtol().guidance.plane.cruise_thrust,
         trim_airspeed_mps,
     );
-    let slope = square_root_curve_slope(EXPLORA_CRUISE_THRUST_SQUARED);
+    let slope = square_root_curve_slope(EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE);
     PlaneTuneHoldConfig {
         thrust_per_m: core.thrust_per_m * slope,
         max_thrust_trim: core.max_thrust_trim * slope,

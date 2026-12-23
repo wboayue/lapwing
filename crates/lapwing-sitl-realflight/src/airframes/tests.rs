@@ -502,28 +502,28 @@ fn vtol_thrust_gains_move_the_motors_as_on_the_squared_curve() {
             explora.guidance.plane.climb_thrust_per_rad,
             plane_exponent,
             PlaneGuidanceConfig::default().climb_thrust_per_rad,
-            EXPLORA_CRUISE_THRUST_SQUARED,
+            EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE,
         ),
         (
             "back sink gain",
             explora.guidance.transition.back_sink_gain,
             hover_exponent,
             TransitionConfig::default().back_sink_gain,
-            EXPLORA_BACK_THRUST_SQUARED,
+            EXPLORA_BACK_THRUST_ON_SQUARED_CURVE,
         ),
         (
             "tune hold thrust per m",
             hold.thrust_per_m,
             plane_exponent,
             core_hold.thrust_per_m,
-            EXPLORA_CRUISE_THRUST_SQUARED,
+            EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE,
         ),
         (
             "tune hold thrust trim limit",
             hold.max_thrust_trim,
             plane_exponent,
             core_hold.max_thrust_trim,
-            EXPLORA_CRUISE_THRUST_SQUARED,
+            EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE,
         ),
     ];
     for (what, gain, exponent, core_gain, squared_setpoint) in rows {
