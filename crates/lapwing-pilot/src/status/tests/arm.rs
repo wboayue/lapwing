@@ -219,16 +219,23 @@ impl<'a> Rig<'a> {
     }
 
     /// `POST <path>?<query>` answered while both sides step: its status and JSON body.
+    ///
+    /// Deterministic in synthetic time: passes run only once the request reaches the arm
+    /// service, and stop at the pass that sends its outcome, however the OS schedules the
+    /// route's thread. A route that answers without the service (a mission commanding, a bad
+    /// query, a request already pending) runs no pass.
     fn post(&mut self, path: &'static str, query: &'static str) -> (&'static str, Value) {
         let api = self.api.clone();
+        let submitted = self.switch.submitted();
+        let answered = self.switch.answered();
         let (status, body) = thread::scope(|scope| {
             let route = scope.spawn(move || api.route("POST", path, query, b""));
-            // Until the request reaches the arm service, or the route answers without one.
-            while !self.switch.pending() && !route.is_finished() {
-                thread::yield_now();
-            }
             let mut passes = 0;
-            while !route.is_finished() {
+            while self.switch.answered() == answered && !route.is_finished() {
+                if self.switch.submitted() == submitted {
+                    thread::yield_now();
+                    continue;
+                }
                 assert!(
                     passes < MAX_PASSES,
                     "{path}: no answer in {MAX_PASSES} passes"

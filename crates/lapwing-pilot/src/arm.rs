@@ -1,6 +1,8 @@
 //! Arms and disarms the flight controller for an agent (`POST /arm`, `POST /disarm`), and
 //! holds the arm: see [`ArmService`] and [`ArmSwitch`].
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -109,9 +111,23 @@ enum Request {
 #[derive(Debug, Default)]
 struct Inbox {
     /// The request not yet taken by the service, and where its outcome goes.
-    request: Option<(Request, Sender<ArmOutcome>)>,
+    request: Option<(Request, Reply)>,
     /// A ground station took control: the service drops its claim at once.
     released: bool,
+    /// Requests the service has been handed, for a test to wait on.
+    #[cfg(test)]
+    submitted: usize,
+    /// Outcomes sent, for a test to stop stepping on.
+    #[cfg(test)]
+    answers: Arc<AtomicUsize>,
+}
+
+/// Where a request's outcome goes.
+#[derive(Debug)]
+struct Reply {
+    outcome: Sender<ArmOutcome>,
+    #[cfg(test)]
+    answers: Arc<AtomicUsize>,
 }
 
 /// The [`ArmService`]'s handle, for the HTTP server's thread and the ground station's
@@ -147,13 +163,21 @@ impl ArmSwitch {
     }
 
     fn submit(&self, request: Request) -> Receiver<ArmOutcome> {
-        let (reply, outcome) = mpsc::channel();
+        let (sender, outcome) = mpsc::channel();
         let mut inbox = self.lock();
+        let reply = Reply {
+            outcome: sender,
+            #[cfg(test)]
+            answers: Arc::clone(&inbox.answers),
+        };
         if inbox.request.is_some() {
-            // The receiver is right here, so the send can't fail.
-            let _ = reply.send(ArmOutcome::Busy(PENDING));
+            answer(&reply, ArmOutcome::Busy(PENDING));
         } else {
             inbox.request = Some((request, reply));
+            #[cfg(test)]
+            {
+                inbox.submitted += 1;
+            }
         }
         outcome
     }
@@ -162,6 +186,18 @@ impl ArmSwitch {
     #[cfg(test)]
     pub(crate) fn pending(&self) -> bool {
         self.lock().request.is_some()
+    }
+
+    /// How many requests the service has been handed.
+    #[cfg(test)]
+    pub(crate) fn submitted(&self) -> usize {
+        self.lock().submitted
+    }
+
+    /// How many outcomes have been sent, busy ones at submission among them.
+    #[cfg(test)]
+    pub(crate) fn answered(&self) -> usize {
+        self.lock().answers.load(Ordering::SeqCst)
     }
 }
 
@@ -248,26 +284,23 @@ enum State {
     Checking {
         since: Instant,
         hold: Duration,
-        reply: Sender<ArmOutcome>,
+        reply: Reply,
     },
     /// Asking the flight controller to arm since `since`.
     Arming {
         since: Instant,
         hold: Duration,
-        reply: Sender<ArmOutcome>,
+        reply: Reply,
     },
     /// Gave up an arm and asked the health again, at `since`, for why.
-    Explaining {
-        since: Instant,
-        reply: Sender<ArmOutcome>,
-    },
+    Explaining { since: Instant, reply: Reply },
     /// Holding the arm until `until`.
     Holding { until: Instant },
     /// Asking the flight controller to disarm since `since`: for a request, or for the hold's
     /// end (no reply).
     Disarming {
         since: Instant,
-        reply: Option<Sender<ArmOutcome>>,
+        reply: Option<Reply>,
     },
 }
 
@@ -451,7 +484,7 @@ impl ArmService {
         &mut self,
         state: State,
         request: Request,
-        reply: Sender<ArmOutcome>,
+        reply: Reply,
         now: Instant,
         to_fc: &mut Vec<Uplink>,
     ) -> State {
@@ -544,8 +577,10 @@ const NO_DISARM: &str = "the flight controller's heartbeat didn't show the vehic
 
 /// Sends `outcome` to whoever asked; one who stopped waiting (the HTTP route timed out) misses
 /// it.
-fn answer(reply: &Sender<ArmOutcome>, outcome: ArmOutcome) {
-    let _ = reply.send(outcome);
+fn answer(reply: &Reply, outcome: ArmOutcome) {
+    #[cfg(test)]
+    reply.answers.fetch_add(1, Ordering::SeqCst);
+    let _ = reply.outcome.send(outcome);
 }
 
 impl Service for ArmService {
