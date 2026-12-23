@@ -1304,6 +1304,8 @@ fn gnss_innovation_variances(sample: GnssSample) -> (f32, [f32; 3]) {
         ..sample
     };
     filter.estimate(TICK, &still_with(Some(sample)));
+    // One fuse a tick: the position on the fix's, the velocity on the next.
+    filter.estimate(TICK, &still_with(None));
     let diagnostics = filter.filter().diagnostics();
     let variances = |source: &::fusion_nav::prelude::SourceHealth| {
         source
@@ -2026,6 +2028,8 @@ fn distrusts_gnss_whose_velocity_was_never_accepted() {
         ..gnss_fix()
     };
     filter.estimate(TICK, &still_with(Some(fast)));
+    // One fuse a tick: the position on the fix's, the velocity on the next.
+    filter.estimate(TICK, &still_with(None));
     let velocity = &filter.filter().diagnostics().gnss_velocity;
     check!(velocity.accepted == 0 && velocity.consecutive_rejections == 1);
     check!(filter.gnss_rejecting_for_s() == Some(f32::INFINITY));
@@ -2262,12 +2266,19 @@ fn rejects_an_invalid_config() {
             },
             "gnss_retrust_s",
         ),
+        (
+            FusionNavConfig {
+                max_fuses_per_tick: 0,
+                ..default
+            },
+            "max_fuses_per_tick",
+        ),
     ] {
         check!(config.validate().map_err(|e| e.field) == Err(field));
     }
     check!(default.validate().is_ok());
     // On the limits: the timeout just under the recovery, past it with recovery off, no
-    // retrust wait.
+    // retrust wait, one fuse a tick.
     for config in [
         FusionNavConfig {
             gnss_rejection_timeout_s: 6.9,
@@ -2280,6 +2291,10 @@ fn rejects_an_invalid_config() {
         },
         FusionNavConfig {
             gnss_retrust_s: 0.0,
+            ..default
+        },
+        FusionNavConfig {
+            max_fuses_per_tick: 1,
             ..default
         },
     ] {
@@ -2498,6 +2513,18 @@ fn parts_of(filter: &mut FusionNav, frame: &SensorFrame) -> Vec<EstimatePart> {
     parts
 }
 
+/// A filter aligned at rest on `max_fuses_per_tick`, with no reading left waiting.
+fn aligned_with_nothing_waiting(max_fuses_per_tick: u8) -> FusionNav {
+    let mut filter = FusionNav::new(FusionNavConfig {
+        max_fuses_per_tick,
+        ..Default::default()
+    });
+    hold(&mut filter, &still_with(None), ALIGN_S);
+    hold_on(&mut filter, &level_imu_only(), 4.0 * DT);
+    assert!(filter.pending.slots.iter().all(Option::is_none));
+    filter
+}
+
 #[test]
 fn laps_each_part_that_runs_in_update_order() {
     use EstimatePart::{Baro, GnssPosition, GnssVelocity, Mag, Output, Predict};
@@ -2506,24 +2533,31 @@ fn laps_each_part_that_runs_in_update_order() {
         satellites: 0,
         ..gnss_fix()
     };
-    // (what, the tick's readings, the parts reported), on a filter aligned at rest.
+    const ROOM_FOR_ALL: u8 = 4;
+    // (what, fuses a tick, the tick's readings, the parts reported), on a filter aligned at
+    // rest. The fix was measured its age ago, before the barometer and magnetometer.
     let rows = [
         (
-            "every sensor",
+            "every sensor, one fuse a tick",
+            DEFAULT_MAX_FUSES_PER_TICK,
             all,
-            vec![Predict, Baro, Mag, GnssPosition, GnssVelocity, Output],
+            vec![Predict, GnssPosition, Output],
+        ),
+        (
+            "every sensor, room for all",
+            ROOM_FOR_ALL,
+            all,
+            vec![Predict, GnssPosition, GnssVelocity, Baro, Mag, Output],
         ),
         (
             "IMU alone",
-            SensorFrame {
-                baro: None,
-                mag: None,
-                ..still_with(None)
-            },
+            ROOM_FOR_ALL,
+            level_imu_only(),
             vec![Predict, Output],
         ),
         (
             "IMU and barometer",
+            ROOM_FOR_ALL,
             SensorFrame {
                 mag: None,
                 ..still_with(None)
@@ -2532,6 +2566,7 @@ fn laps_each_part_that_runs_in_update_order() {
         ),
         (
             "IMU and magnetometer",
+            ROOM_FOR_ALL,
             SensorFrame {
                 baro: None,
                 ..still_with(None)
@@ -2540,6 +2575,7 @@ fn laps_each_part_that_runs_in_update_order() {
         ),
         (
             "GNSS alone",
+            ROOM_FOR_ALL,
             SensorFrame {
                 gnss: Some(gnss_fix()),
                 ..SensorFrame::default()
@@ -2548,25 +2584,171 @@ fn laps_each_part_that_runs_in_update_order() {
         ),
         (
             "a fix the gate refuses",
+            ROOM_FOR_ALL,
             SensorFrame {
                 gnss: Some(failing_gate),
                 ..all
             },
             vec![Predict, Baro, Mag, Output],
         ),
-        ("nothing", SensorFrame::default(), vec![Output]),
+        (
+            "nothing",
+            ROOM_FOR_ALL,
+            SensorFrame::default(),
+            vec![Output],
+        ),
     ];
-    for (what, frame, expected) in rows {
-        let mut filter = FusionNav::default();
-        hold(&mut filter, &still_with(None), ALIGN_S);
+    for (what, max_fuses_per_tick, frame, expected) in rows {
+        let mut filter = aligned_with_nothing_waiting(max_fuses_per_tick);
         check!(parts_of(&mut filter, &frame) == expected, "{what}");
     }
 }
 
 #[test]
-fn laps_no_gnss_part_for_a_repeated_fix() {
+fn fuses_the_longest_waiting_readings_up_to_the_limit_each_tick() {
+    use EstimatePart::{Baro, GnssPosition, GnssVelocity, Mag, Output, Predict};
+    let all = still_with(Some(gnss_fix()));
+    let imu = level_imu_only();
+    let baro_and_mag = still_with(None);
+    // (what, fuses a tick, each tick's readings, the parts each reports), on a filter aligned at
+    // rest with nothing waiting.
+    let rows = [
+        (
+            "one a tick: the fix's position, its velocity, then the rest",
+            1,
+            vec![all, imu, imu, imu, imu],
+            vec![
+                vec![Predict, GnssPosition, Output],
+                vec![Predict, GnssVelocity, Output],
+                vec![Predict, Baro, Output],
+                vec![Predict, Mag, Output],
+                vec![Predict, Output],
+            ],
+        ),
+        (
+            "two a tick",
+            2,
+            vec![all, imu, imu],
+            vec![
+                vec![Predict, GnssPosition, GnssVelocity, Output],
+                vec![Predict, Baro, Mag, Output],
+                vec![Predict, Output],
+            ],
+        ),
+        (
+            "the most a tick takes",
+            u8::MAX,
+            vec![all, imu],
+            vec![
+                vec![Predict, GnssPosition, GnssVelocity, Baro, Mag, Output],
+                vec![Predict, Output],
+            ],
+        ),
+        (
+            "a newer reading replaces the waiting one: one barometer fuse for two readings",
+            1,
+            vec![all, baro_and_mag, imu, imu, imu],
+            vec![
+                vec![Predict, GnssPosition, Output],
+                vec![Predict, GnssVelocity, Output],
+                vec![Predict, Baro, Output],
+                vec![Predict, Mag, Output],
+                vec![Predict, Output],
+            ],
+        ),
+        (
+            "more readings than fuses: each source in turn",
+            1,
+            vec![baro_and_mag; 4],
+            vec![
+                vec![Predict, Baro, Output],
+                vec![Predict, Mag, Output],
+                vec![Predict, Baro, Output],
+                vec![Predict, Mag, Output],
+            ],
+        ),
+    ];
+    for (what, max_fuses_per_tick, frames, expected) in rows {
+        let mut filter = aligned_with_nothing_waiting(max_fuses_per_tick);
+        let parts: Vec<_> = frames
+            .iter()
+            .map(|frame| parts_of(&mut filter, frame))
+            .collect();
+        check!(parts == expected, "{what}");
+    }
+}
+
+/// A newer reading replaces a waiting one: the newer value is the one fused.
+#[test]
+fn fuses_the_newest_of_a_sources_waiting_readings() {
+    let mut filter = aligned_with_nothing_waiting(1);
+    let fix = SensorFrame {
+        mag: None,
+        ..still_with(Some(gnss_fix()))
+    };
+    // The fix takes this tick's fuse, its velocity the next: the barometer waits two ticks.
+    filter.estimate(TICK, &fix);
+    let mut higher = still_with(None);
+    higher.mag = None;
+    if let Some(baro) = higher.baro.as_mut() {
+        baro.altitude_m += 1.0;
+    }
+    filter.estimate(TICK, &higher);
+    let accepted = filter.filter().diagnostics().baro_altitude.accepted;
+    filter.estimate(TICK, &level_imu_only());
+    let baro = &filter.filter().diagnostics().baro_altitude;
+    check!(baro.accepted == accepted + 1);
+    let innovation_m = baro
+        .innovation
+        .and_then(|innovation| innovation.values().first().copied())
+        .expect("an innovation");
+    // The older reading agreed with the estimate; the newer reads 1 m higher.
+    check!((innovation_m.abs() - 1.0).abs() < 0.1, "{innovation_m} m");
+}
+
+/// The window already holds the readings of the tick the filter starts on: fused as well they
+/// would count twice.
+#[test]
+fn fuses_nothing_on_the_tick_it_starts() {
     let mut filter = FusionNav::default();
-    hold(&mut filter, &still_with(None), ALIGN_S);
+    filter.estimate(Duration::ZERO, &still_with(None));
+    let mut parts = Vec::new();
+    while !filter.is_aligned() {
+        parts = parts_of(&mut filter, &still_with(None));
+        check!(filter.is_aligned() || parts == [EstimatePart::Start, EstimatePart::Output]);
+    }
+    check!(parts == [EstimatePart::Start, EstimatePart::Output]);
+    check!(filter.pending.slots.iter().all(Option::is_none));
+}
+
+/// The fix is the antenna's: the first places the origin under the IMU, 1 m behind an antenna
+/// 1 m forward of it on a vehicle facing north.
+#[test]
+fn places_the_origin_under_the_imu_from_the_antennas_fix() {
+    let origin_to_fix_north_m = |antenna_m: Vec3| {
+        let mut filter = FusionNav::new(FusionNavConfig {
+            gnss_antenna_m: antenna_m,
+            ..Default::default()
+        });
+        hold(&mut filter, &still_with(None), ALIGN_S);
+        filter.estimate(TICK, &still_with(Some(gnss_fix())));
+        let fix = gnss_fix();
+        let origin = filter.filter().origin().expect("an origin");
+        let fix =
+            Geodetic::from_degrees(fix.latitude_deg, fix.longitude_deg, f64::from(fix.height_m));
+        origin.to_ned(fix).to_array()[0]
+    };
+    let at_imu_m = origin_to_fix_north_m(Vec3::zeros());
+    let forward_m = origin_to_fix_north_m(Vec3::new(1.0, 0.0, 0.0));
+    check!(
+        (forward_m - at_imu_m - 1.0).abs() < 0.05,
+        "{at_imu_m} m, {forward_m} m"
+    );
+}
+
+#[test]
+fn laps_no_gnss_part_for_a_repeated_fix() {
+    let mut filter = aligned_with_nothing_waiting(4);
     let frame = still_with(Some(gnss_fix()));
     parts_of(&mut filter, &frame);
     let parts = parts_of(&mut filter, &frame);
@@ -2583,7 +2765,7 @@ fn laps_no_gnss_part_for_a_repeated_fix() {
 
 #[test]
 fn laps_the_start_while_aligning_and_on_a_restart() {
-    use EstimatePart::{Baro, Mag, Output, Start};
+    use EstimatePart::{Baro, Output, Predict, Start};
     let mut filter = FusionNav::default();
     // The prime integrates nothing, and a tick without an IMU reading adds nothing to the window.
     let mut primed = Vec::new();
@@ -2597,13 +2779,21 @@ fn laps_the_start_while_aligning_and_on_a_restart() {
 
     hold_on(&mut filter, &still_with(None), ALIGN_S);
     assert!(filter.is_aligned());
+    // Through the silence the barometer and magnetometer outrun the one fuse a tick, so one is
+    // always waiting; leave the magnetometer, which would go before the barometer.
     let silent = SensorFrame {
         imu: None,
         ..still_with(None)
     };
     hold_on(&mut filter, &silent, 2.0 * DEFAULT_IMU_TIMEOUT_S);
-    // The IMU back from a timeout starts the filter over in place of a predict.
-    check!(parts_of(&mut filter, &still_with(None)) == [Start, Baro, Mag, Output]);
+    if filter.pending.slots[0].is_some() {
+        filter.estimate(TICK, &silent);
+    }
+    assert!(filter.pending.slots[1].is_some() && filter.pending.slots[0].is_none());
+    // The IMU back from a timeout starts the filter over in place of a predict and the fuses,
+    // and drops what waited from before the start.
+    check!(parts_of(&mut filter, &still_with(None)) == [Start, Output]);
+    check!(parts_of(&mut filter, &still_with(None)) == [Predict, Baro, Output]);
 }
 
 #[test]
