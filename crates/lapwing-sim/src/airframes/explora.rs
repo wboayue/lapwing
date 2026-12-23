@@ -38,8 +38,9 @@ use crate::{PropWash, TailsitterModel};
 /// - Winglets: two small fins, which turn the wing into the air and damp its yaw far less than
 ///   the Aerosonde's tail.
 ///
-/// Its thrust is RealFlight's (`docs/findings/explora-thrust.md`): it hovers at setpoint 0.88
-/// and flies level at 14 m/s on 0.86, and its prop loses thrust with airspeed faster at part
+/// Its thrust is RealFlight's (`docs/findings/explora-thrust.md`): on the squared thrust curve
+/// RealFlight's was flown on, it hovers at setpoint 0.88 and flies level at 14 m/s on 0.86 (0.60
+/// and 0.55 on the square-root curve it flies, at the same motor commands), and its prop loses thrust with airspeed faster at part
 /// throttle, so its back ramps climb as RealFlight's do. Also matched to RealFlight (#342,
 /// run 0): a level nose-up moment of 0.09, and default-gain roll doublets at 30°/s peaking near
 /// 3.2×.
@@ -58,7 +59,7 @@ use crate::{PropWash, TailsitterModel};
 /// gyro noise. The hand tune's and the autotuned gains' step tests end within 0.1 of their
 /// finals there and rise within a factor of 2 of their times (half within 20%), and the design
 /// search designs within 25% of RealFlight's gains (roll rate 0.83 against 0.94, pitch rate
-/// 2.09 against 1.69). Its rates fit as RealFlight's do, in the hover view: differential thrust
+/// 2.34 against 2.48 on the square-root curve, #759). Its rates fit as RealFlight's do, in the hover view: differential thrust
 /// (roll) on 9 ticks of pure delay and no lag, the elevons (pitch) on 2.
 ///
 /// # Examples

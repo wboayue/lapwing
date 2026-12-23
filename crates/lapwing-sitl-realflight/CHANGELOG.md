@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command, s⁴ (the eXplora's hover 0.87 → 0.573, the Cobra's 0.838 → 0.493), and the hover
   altitude gains to 4× core's, which keeps the hover's response. The tilt boost now asks for
   the thrust a tilt needs: the squared curve raised it to the fourth power.
- - 2026-12-15
+
+## [0.5.0] - 2026-12-15
 
 ### Changed
 

@@ -325,8 +325,10 @@ fitted to RealFlight's hover trim and stalled ramps
 moment grows as V^0.5, fitted to RealFlight's centered-sticks drift, where RealFlight's replayed
 moment grows as V¹; below 7 m/s, as V² again, where RealFlight's keeps growing as V¹
 ([#666](https://github.com/wboayue/lapwing/issues/666)). Its
-static thrust goes with the motor command squared, where RealFlight's goes about linearly (a
-full-thrust takeoff at 3.0 m/s², against about 6.5 here), and a hover leg at 3 m/s costs it
+static thrust goes with the motor command squared, as RealFlight's nearly does (command^1.77,
+[vtol-thrust-curves](../../docs/findings/vtol-thrust-curves.md)), but a full-thrust takeoff
+climbs at about 6.5 m/s² here against RealFlight's 3.0, which takes in the motors' spin-up and
+the climb's inflow ([explora-thrust](../../docs/findings/explora-thrust.md)), and a hover leg at 3 m/s costs it
 1% less thrust than still, where RealFlight's costs 3% more. Its hover descents hold
 or swing the nose as RealFlight's do on the same pitch tune, fitted on the autotuned hover and
 one soft pitch tune from 1.5 to 3 m/s of sink, not past it
