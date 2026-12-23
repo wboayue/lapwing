@@ -517,6 +517,24 @@ fn a_release_with_nothing_held_does_not_block_the_next_arm() {
     check!(bench.service.claims_control());
 }
 
+/// A ground station's takeover while the arm waits for its health report drops the arm: a
+/// clear report must not then claim control from the ground station.
+#[test]
+fn a_takeover_while_checking_drops_the_arm() {
+    let mut bench = Bench::heard(false, None);
+    let outcome = bench.switch.arm(HOLD);
+    check!(bench.step(0) == [HEALTH]);
+    bench.switch.release();
+    bench.hear(10, &health(&[]));
+    for at_ms in [20, 120, 220] {
+        check!(bench.step(at_ms) == [], "{at_ms} ms: nothing sent");
+        check!(!bench.service.claims_control(), "{at_ms} ms");
+    }
+    check!(outcome.try_recv() == Ok(ArmOutcome::Busy(TAKEN_OVER)));
+}
+
+/// Losing control at the check is not a takeover: the hub also says so when the service's own
+/// claim drops, as when a hold ends and an arm request comes in the same pass.
 #[test]
 fn losing_control_while_checking_keeps_the_request() {
     let mut bench = Bench::heard(false, None);
