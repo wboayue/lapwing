@@ -478,6 +478,11 @@ fn a_second_request_while_one_is_pending_is_busy() {
         checking.try_recv() == Ok(ArmOutcome::Busy(PENDING)),
         "while it checks"
     );
+    check!(
+        bench.switch.submitted() == 2,
+        "the busy one at submission isn't handed over"
+    );
+    check!(bench.switch.answered() == 2, "both busy answers");
     check!(first.try_recv() == Err(TryRecvError::Empty));
 }
 
