@@ -92,10 +92,12 @@ supplies pacing.
   source waits, and a barometer and magnetometer both read every tick take turns. A GNSS
   solution's place is when it was measured, its age before it arrived, so it goes ahead of
   both: at a receiver's rate (a solution every 20 ticks or more) they take the ticks between,
-  but solutions every 2 ticks left them 38 fuses each in 1,000 ticks. A restart's magnetometer heading and a
-  predict that ran fusion-nav's position hold (an update every 0.2 s while nothing aids the
-  filter: 565–579 µs against 267 µs) each count as one of the tick's fuses, so the first GNSS
-  fuse after an unaided spell waits out a hold's tick. On the sim (20 seeds, 250 and
+  but solutions every 2 ticks left them 38 fuses each in 1,000 ticks. A restart's
+  magnetometer heading and a predict in which fusion-nav accepted its position hold (an update
+  every 0.2 s while nothing aids the filter: 565–579 µs against 267 µs) each count as one of
+  the tick's fuses, so the first GNSS fuse after an unaided spell waits out a hold's tick. A
+  rejected hold doesn't count: fusion-nav's `update` gates before it forms the gain, so it
+  stops at a 2 × 2 factorization. On the sim (20 seeds, 250 and
   500 Hz: hover, figure-eights with and without GNSS, a start turning, a takeoff from the
   start) every error's RMS stays within 2% of fusing everything on its tick, and each trust
   comes at most 8 ms later. PX4's `ekf2` fuses every due source in one filter step

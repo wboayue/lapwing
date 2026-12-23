@@ -285,10 +285,7 @@ fn trusts_the_height_from_the_tick_a_rejected_barometer_is_adopted() {
 #[test]
 fn a_predict_that_held_the_position_takes_the_ticks_fuse() {
     use EstimatePart::{GnssPosition, Output, Predict};
-    let held = |filter: &FusionNav| {
-        let hold = &filter.filter().diagnostics().position_hold;
-        hold.accepted + hold.rejected + hold.refused
-    };
+    let held = |filter: &FusionNav| filter.filter().diagnostics().position_hold.accepted;
     let mut filter = aligned_with_nothing_waiting(1);
     let imu = level_imu_only();
     let first = held(&filter);

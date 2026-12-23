@@ -335,7 +335,7 @@ pub enum EstimatePartId {
     Start,
     /// Propagating the state and its covariance over the IMU reading; without GNSS it includes
     /// the position hold that keeps the tilt bounded, which the estimator can't time apart
-    /// (`FusionNav` counts a predict that held as one of its tick's fuses).
+    /// (`FusionNav` counts a predict whose hold was accepted as one of its tick's fuses).
     Predict,
     /// Fusing the barometer.
     Baro,
