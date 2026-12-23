@@ -47,7 +47,8 @@
 //!   `--hold-s` (120, the pilot takes 1 to 3600), heartbeating the flight controller at idle,
 //!   then disarms it; the hold ends sooner on a disarm, a ground station or a mission taking
 //!   control, or the pilot stopping. An arm again while it holds restarts the hold. A disarm is
-//!   refused while the vehicle is in the air. One line: `armed: held 120 s, then disarmed`,
+//!   refused while guidance reads the vehicle in the air (`landed` false: altitude-hold, waypoint,
+//!   and land flight only; in attitude or rate flight it goes through). One line: `armed: held 120 s, then disarmed`,
 //!   `refused: EstimatorTilt`, `disarmed`. Not with `--serial`: only the pilot keeps
 //!   heartbeating an armed vehicle (exit 2).
 //!
@@ -75,7 +76,7 @@
 //! | Status | Meaning |
 //! |---|---|
 //! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing, armed or disarmed (or already) |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm in the air, or a mission commanding the vehicle or another arm or disarm pending |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm while `landed` reads false, or a mission commanding the vehicle or another arm or disarm pending |
 //! | 2 | usage error: also `arm` or `disarm` with `--serial`, or a `--hold-s` the pilot refuses |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse; with `--apply`, a param with no echo (what is set is unknown) |
 //!
@@ -121,6 +122,7 @@ mod tests;
 
 /// Ask the flight controller for its diagnostics through the bridge.
 #[derive(Parser)]
+#[command(name = "fc_diag")]
 struct Args {
     /// The bridge's HTTP server (its `--http-bind`).
     #[arg(long, default_value = "127.0.0.1:14580")]
@@ -199,7 +201,7 @@ enum Request {
         #[arg(long = "hold-s", value_name = "S", default_value = "120")]
         hold_s: u32,
     },
-    /// Disarm the vehicle through the pilot; exits 1 when refused (in the air, a mission
+    /// Disarm the vehicle through the pilot; exits 1 when refused (guidance reads it in the air, a mission
     /// flying). Needs the pilot: not with `--serial`.
     Disarm,
 }

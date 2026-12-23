@@ -1361,6 +1361,10 @@ fn arm_and_disarm_need_the_pilot() {
         args.command == Request::Arm { hold_s: 120 },
         "two minutes by default"
     );
+    check!(
+        Args::command().get_name() == "fc_diag",
+        "usage errors name the program"
+    );
     let error = ask(
         Via::Serial {
             path: "/dev/null",
