@@ -63,6 +63,12 @@ pub trait Service {
     fn claims_control(&self) -> bool {
         false
     }
+
+    /// Called when the service stops being the active source: another service claimed control,
+    /// or the service's own claim dropped. A service that sends control only while it holds it
+    /// (an arm held) stops here, so nothing it queues later reaches the flight controller on a
+    /// later claim. Nothing by default.
+    fn control_lost(&mut self) {}
 }
 
 /// What one [`Service::step`] did.

@@ -65,7 +65,8 @@ pub struct UnknownService(pub String);
 ///    [claims control](Service::claims_control), asked after each service steps, else the
 ///    [default](Self::set_active)), whose heartbeats keep the flight controller's
 ///    link fresh; params, autotune, and diagnostics from any service. With no active source,
-///    no control reaches the flight controller and its link failsafe flies;
+///    no control reaches the flight controller and its link failsafe flies. A service that
+///    stops being the active source is told ([`Service::control_lost`]);
 /// 4. flushes the flight log after a pass that received link messages, so stopping loses at
 ///    most one pass.
 ///
@@ -251,20 +252,25 @@ where
     }
 
     /// Makes the first service claiming control the active source, else the default, recording
-    /// an [`Event::Source`] when that changes it.
+    /// an [`Event::Source`] when that changes it and telling the service that stopped being
+    /// active ([`Service::control_lost`]).
     fn update_active(&mut self) {
         let active = self
             .services
             .iter()
             .position(|s| s.claims_control())
             .or(self.default_source);
-        if active != self.active
-            && let Some(index) = active
-        {
+        if active == self.active {
+            return;
+        }
+        if let Some(index) = active {
             self.events.push(Event::Source {
                 from: self.active.map(|i| self.services[i].name()),
                 to: self.services[index].name(),
             });
+        }
+        if let Some(previous) = self.active {
+            self.services[previous].control_lost();
         }
         self.active = active;
     }
