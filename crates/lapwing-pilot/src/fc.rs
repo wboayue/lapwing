@@ -16,6 +16,16 @@ mod tests;
 /// `fc_timeout`, so the pilot and the ground station see the link drop together.
 pub const DEFAULT_FC_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How often a source commanding the vehicle (a mission, an arm held) sends the flight
+/// controller its control and a link heartbeat: 10 Hz, as the bridge forwards a ground
+/// station's setpoints, well inside the link's staleness timeout.
+pub const CONTROL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How long a source that asks the flight controller to arm waits for its heartbeat to show the
+/// vehicle armed before it gives up: long enough for a few link heartbeats (each 0.5 s at most
+/// apart) and the arm itself.
+pub const ARM_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The flight controller's latest `Downlink::Heartbeat`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct FcHeartbeat {
