@@ -294,8 +294,9 @@ pub struct FusionNavConfig {
     /// be non-negative and finite. Defaults to [`DEFAULT_GNSS_RETRUST_S`].
     pub gnss_retrust_s: f32,
     /// Most readings fused on one tick: a barometer altitude, a magnetometer heading, and a
-    /// GNSS solution's position and its velocity count one each. The rest wait for a later
-    /// tick, oldest first, and each is fused at the time it was measured. Higher: readings wait
+    /// GNSS solution's position and its velocity count one each, as do fusion-nav's position
+    /// hold inside a predict and a restart's magnetometer heading. The rest wait for a later
+    /// tick, the longest waiting first, and each is fused at the time it was measured. Higher: readings wait
     /// less, and a tick that fuses several runs longer (each fuse costs about as much as the
     /// predict). Must be at least 1. Defaults to [`DEFAULT_MAX_FUSES_PER_TICK`].
     pub max_fuses_per_tick: u8,
@@ -433,7 +434,7 @@ pub enum EstimatePart {
     /// Starting the filter: adding a reading to the window it aligns from (and aligning once
     /// the window is long enough), or starting over after the IMU went silent past
     /// [`imu_timeout_s`](FusionNavConfig::imu_timeout_s). A restart takes the place of
-    /// [`Predict`](Self::Predict) and the fuses on its tick.
+    /// [`Predict`](Self::Predict) on its tick, and counts as one of its fuses.
     Start,
     /// Propagating the state and its covariance over the IMU reading's interval. Without GNSS
     /// it includes the position hold that keeps the tilt bounded (a fuse of the held position
@@ -473,10 +474,12 @@ pub enum EstimatePart {
 ///   [`max_fuses_per_tick`](FusionNavConfig::max_fuses_per_tick) a tick (one by default): a
 ///   fuse costs about as much as the predict, and all of a tick's together outran a 2 ms tick
 ///   on the board. The rest wait for later ticks, the longest waiting first, and a source's
-///   newer reading replaces its older one still waiting, in its place in line. fusion-nav
+///   newer reading replaces its older one still waiting, in its place in line. A GNSS
+///   solution's place is when it was measured, so it goes first: at a receiver's rate the
+///   barometer and magnetometer take the ticks between. fusion-nav
 ///   judges a waiting reading against the state when it was measured (its history reaches back
 ///   `LATENCY_HORIZON`, 0.3 s): with the synthesized sensors at 250 Hz a barometer or
-///   magnetometer reading waits up to 12 ms, a GNSS solution 4 ms (#942).
+///   magnetometer reading waits up to 16 ms, a GNSS solution 8 ms (#942).
 /// - **Horizontal position and velocity** come from GNSS, and read NaN while the filter doesn't
 ///   hold them as valid: the controllers fly level on them. Without GNSS the filter holds its
 ///   own position to keep the tilt bounded; that position stays invalid.
@@ -726,15 +729,18 @@ impl FusionNav {
 
         // The window takes the barometer and magnetometer of the tick the filter starts on.
         let was_aligned = self.is_aligned();
+        let mut fuses = self.config.max_fuses_per_tick;
         if resumed {
             // Past the timeout the turn that went unseen is unknown: start over from this
-            // reading. The start fuses the magnetometer for its heading, which is the tick's
-            // fuse; its readings wait for the next.
+            // reading. The start fuses the magnetometer for its heading, one of the tick's fuses.
             self.restart(nav_imu_sample(time, &self.imu, dt_s));
             lap(EstimatePart::Start);
+            fuses = fuses.saturating_sub(1);
         } else if was_aligned {
             if let Some(imu) = nav_imu {
-                let _ = self.filter.predict(imu);
+                if self.predict_held(imu) {
+                    fuses = fuses.saturating_sub(1);
+                }
                 lap(EstimatePart::Predict);
             }
         } else if let Some(nav_imu) = nav_imu {
@@ -763,9 +769,7 @@ impl FusionNav {
             }
             self.last_gnss = Some(solution);
         }
-        if !resumed {
-            self.fuse_pending(lap);
-        }
+        self.fuse_pending(fuses, lap);
         // Before the filter starts nothing has been judged, so nothing is being rejected.
         let rejecting_for_s = self.gnss_rejecting_for_s();
         self.gnss_trust.update(dt_s, rejecting_for_s, &self.config);
@@ -909,15 +913,30 @@ impl FusionNav {
         );
     }
 
-    /// Fuses up to [`max_fuses_per_tick`](FusionNavConfig::max_fuses_per_tick) of the waiting
-    /// readings, the longest waiting first, each at the time it was measured: fusion-nav keeps
+    /// Predicts over `imu`, and says whether fusion-nav's position hold fused inside the predict:
+    /// while nothing aids the filter it fuses a held position every 0.2 s (`Eskf::predict`'s
+    /// `hold_if_unaided`), an update as costly as a fuse of ours, so the tick has one fuse fewer
+    /// to spare. On the ARK FPV a predict that held ran 565–579 µs against 267 µs (#942).
+    fn predict_held(&mut self, imu: NavImuSample) -> bool {
+        let judged = |filter: &Eskf| {
+            let hold = &filter.diagnostics().position_hold;
+            [hold.accepted, hold.rejected, hold.refused]
+                .into_iter()
+                .fold(0_u32, u32::wrapping_add)
+        };
+        let before = judged(&self.filter);
+        let _ = self.filter.predict(imu);
+        judged(&self.filter) != before
+    }
+
+    /// Fuses up to `fuses` of the waiting readings, the longest waiting first, each at the time it was measured: fusion-nav keeps
     /// the state of the last [`LATENCY_HORIZON`] (its `History`, 32 entries 10 ms apart), so a
     /// reading a few ticks old is judged against where the vehicle was when it was taken. Each
     /// outcome is in the filter's diagnostics.
     ///
     /// [`LATENCY_HORIZON`]: ::fusion_nav::prelude::LATENCY_HORIZON
-    fn fuse_pending(&mut self, lap: &mut impl FnMut(EstimatePart)) {
-        for _ in 0..self.config.max_fuses_per_tick {
+    fn fuse_pending(&mut self, fuses: u8, lap: &mut impl FnMut(EstimatePart)) {
+        for _ in 0..fuses {
             let Some((measured, reading)) = self.pending.take_longest_waiting() else {
                 return;
             };
@@ -947,7 +966,8 @@ impl FusionNav {
         let fusion =
             self.filter
                 .fuse_baro_altitude(measured, Altitude::from_meters(altitude_m), noise);
-        if fusion.is_accepted() || fusion.is_reset() {
+        // `is_accepted` counts an adoption past the recovery timeout too: it measured the height.
+        if fusion.is_accepted() {
             self.baro_age_s = 0.0;
         }
         // Refused for want of a reference only while the position is unestablished (a start
@@ -1343,10 +1363,12 @@ const SOURCES: usize = 4;
 /// The readings waiting for a fuse, at most one per source, each with the time it was measured.
 /// A source's newer reading replaces one still waiting: it measures the same thing later, so
 /// the older one adds nothing the newer doesn't, and the wait stays bounded however far the
-/// readings outrun the fuses. The newer reading keeps the older one's place in line, so a source
-/// that reports every tick still gets its turn: with a barometer and a magnetometer both read
-/// every tick and one fuse a tick, the magnetometer was never fused when each new reading went
-/// to the back.
+/// readings outrun the fuses. The newer reading keeps the older one's place in line, so a
+/// barometer and a magnetometer both read every tick take turns: with each new reading sent to
+/// the back, the magnetometer was never fused. A GNSS solution's place is when it was measured,
+/// its age before it arrived, so it goes ahead of both; they take the ticks between solutions,
+/// which at a receiver's rate (every 20 ticks or more at 250 Hz) is nearly all of them, and with
+/// a solution every 2 ticks only 38 in 1,000 each.
 #[derive(Debug, Clone, Copy, Default)]
 struct PendingReadings {
     slots: [Option<Waiting>; SOURCES],

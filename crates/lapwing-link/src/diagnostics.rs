@@ -276,7 +276,7 @@ pub struct StageTiming {
     pub worst_tick_us: u32,
     /// Each stage's timing, in tick order.
     pub stages: heapless::Vec<StageHealth, MAX_STAGES, u8>,
-    /// Each of the estimator's parts' timing, in update order: what the
+    /// Each of the estimator's parts' timing, in [`EstimatePartId`] order: what the
     /// [`StageId::Estimate`] stage spends in the estimator. The rest of the stage is the state
     /// source's own work (the sensor reads, and on a board the timing's bookkeeping), and any
     /// higher-priority work that preempts a part lands in it. Empty where the host doesn't time
@@ -321,10 +321,12 @@ pub struct StageHealth {
     pub in_worst_tick_us: u32,
 }
 
-/// A part of the estimator's update, in the order an update runs them: [`PartHealth::part`].
-/// Each runs only on the ticks that need it (a fuse on a tick with that sensor's new reading),
-/// and its time is from the end of the part before it, so a tick's parts add up to the
-/// estimator's update.
+/// A part of the estimator's update: [`PartHealth::part`]. An update starts or predicts first and
+/// hands on its output last; the fuses between run in whatever order the estimator picks them
+/// (`FusionNav` fuses the reading waiting longest, one a tick by default). Each runs only on
+/// the ticks that need it (a fuse on a tick its estimator picks that sensor's reading, which can
+/// be ticks after it arrived), and its time is from the end of the part before it, so a tick's
+/// parts add up to the estimator's update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum EstimatePartId {
@@ -332,7 +334,8 @@ pub enum EstimatePartId {
     /// went silent.
     Start,
     /// Propagating the state and its covariance over the IMU reading; without GNSS it includes
-    /// the position hold that keeps the tilt bounded, which the estimator can't time apart.
+    /// the position hold that keeps the tilt bounded, which the estimator can't time apart
+    /// (`FusionNav` counts a predict that held as one of its tick's fuses).
     Predict,
     /// Fusing the barometer.
     Baro,

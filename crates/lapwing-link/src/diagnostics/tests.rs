@@ -333,7 +333,7 @@ fn largest_stage_timing() -> StageTiming {
     }
 }
 
-/// Every estimator part, in update order.
+/// Every estimator part, in declaration order.
 const PART_IDS: [EstimatePartId; 7] = [
     EstimatePartId::Start,
     EstimatePartId::Predict,

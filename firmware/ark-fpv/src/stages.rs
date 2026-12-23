@@ -104,11 +104,12 @@ impl<P: TelemetryPublisher> TelemetryPublisher for Timed<P> {
     }
 }
 
-/// Parts of an estimator update, in update order: start, predict, baro, mag, GNSS position, GNSS
-/// velocity, output.
+/// Parts of an estimator update, one slot each: start, predict, baro, mag, GNSS position, GNSS
+/// velocity, output. Each runs at most once an update; the fuses run in the order the estimator
+/// picks them.
 pub const PARTS: usize = 7;
 
-/// Each part's cycles in one update, in update order; `None` for a part that didn't run.
+/// Each part's cycles in one update, by slot; `None` for a part that didn't run.
 pub type PartCycles = [Option<u32>; PARTS];
 
 /// The board's estimator with its update timed part by part
@@ -158,7 +159,7 @@ impl Estimator for PartTimed {
     }
 }
 
-/// `part`'s place in update order: its slot in [`PartCycles`].
+/// `part`'s slot in [`PartCycles`].
 const fn part_index(part: EstimatePart) -> usize {
     match part {
         EstimatePart::Start => 0,
