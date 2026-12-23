@@ -588,7 +588,13 @@ fn each_command_asks_its_link_request() {
         ),
     ];
     for (command, request) in cases {
-        check!(command.link_request() == request, "{command:?}");
+        check!(command.link_request() == Some(request), "{command:?}");
+    }
+    for command in [Request::Arm { hold_s: 120 }, Request::Disarm] {
+        check!(
+            command.link_request() == None,
+            "{command:?}: the pilot's only"
+        );
     }
 }
 
@@ -1334,4 +1340,162 @@ fn stages_not_timed_exit_1() {
     let json: Value = serde_json::from_str(&text).expect("JSON");
     check!(json["stages"].is_null());
     check!(json["untimed_us"].is_null());
+}
+
+#[test]
+fn arm_and_disarm_need_the_pilot() {
+    // (command line, usage error)
+    let cases = [
+        (vec!["fc_diag", "arm"], false),
+        (vec!["fc_diag", "disarm"], false),
+        (vec!["fc_diag", "--serial", "/dev/x", "arm"], true),
+        (vec!["fc_diag", "--serial", "/dev/x", "disarm"], true),
+        (vec!["fc_diag", "--serial", "/dev/x", "health"], false),
+    ];
+    for (line, usage) in cases {
+        let args = Args::try_parse_from(&line).expect("parses");
+        check!(needs_the_pilot(&args).is_some() == usage, "{line:?}");
+    }
+    let args = Args::try_parse_from(["fc_diag", "arm"]).expect("parses");
+    check!(
+        args.command == Request::Arm { hold_s: 120 },
+        "two minutes by default"
+    );
+    let error = ask(
+        Via::Serial {
+            path: "/dev/null",
+            baud: SERIAL_BAUD,
+        },
+        Request::Arm { hold_s: 120 },
+        Duration::from_millis(10),
+    )
+    .expect_err("not over serial");
+    check!(error.to_string().contains("only the pilot"));
+}
+
+#[test]
+fn an_arm_answer_prints_and_exits_by_its_status() {
+    // (status, body, text, exit)
+    let cases = [
+        (
+            200,
+            json!({"result": "armed", "armed": true, "hold_s": 120}),
+            "armed: held 120 s, then disarmed",
+            ANSWERED,
+        ),
+        (
+            200,
+            json!({"result": "already_armed", "armed": true, "hold_s": null}),
+            "already armed",
+            ANSWERED,
+        ),
+        (
+            200,
+            json!({"result": "disarmed", "armed": false}),
+            "disarmed",
+            ANSWERED,
+        ),
+        (
+            200,
+            json!({"result": "already_disarmed", "armed": false}),
+            "already disarmed",
+            ANSWERED,
+        ),
+        (
+            409,
+            json!({"result": "refused", "blockers": ["EstimatorTilt", "EstimatorHeading"], "error": "e"}),
+            "refused: EstimatorTilt, EstimatorHeading",
+            ANSWERED_NO,
+        ),
+        (
+            409,
+            json!({"result": "refused", "blockers": [], "error": "the re-arm quiet"}),
+            "refused: the re-arm quiet",
+            ANSWERED_NO,
+        ),
+        (
+            409,
+            json!({"result": "flying", "error": "land it first"}),
+            "flying: land it first",
+            ANSWERED_NO,
+        ),
+        (
+            409,
+            json!({"result": "busy", "error": "a mission commands the vehicle"}),
+            "busy: a mission commands the vehicle",
+            ANSWERED_NO,
+        ),
+        (
+            400,
+            json!({"error": "hold_s=0 is outside 1..=3600 s"}),
+            "fc_diag: HTTP 400: hold_s=0 is outside 1..=3600 s",
+            USAGE,
+        ),
+        (
+            503,
+            json!({"result": "no_flight_controller", "error": "no flight controller on the link"}),
+            "fc_diag: HTTP 503: no flight controller on the link",
+            NO_ANSWER,
+        ),
+        (
+            504,
+            json!({"result": "no_answer", "error": "silent"}),
+            "fc_diag: HTTP 504: silent",
+            NO_ANSWER,
+        ),
+    ];
+    for (status, body, text, exit) in cases {
+        check!(
+            arm_text(status, body.clone(), false) == (text.to_owned(), exit),
+            "{body}"
+        );
+        let (json_text, json_exit) = arm_text(status, body.clone(), true);
+        let mut json: Value = serde_json::from_str(&json_text).expect("JSON");
+        check!(json_exit == exit, "{body}");
+        check!(json["http_status"] == status, "{body}");
+        json.as_object_mut()
+            .expect("an object")
+            .remove("http_status");
+        check!(json == body, "{body}: the pilot's body");
+    }
+}
+
+#[test]
+fn arms_and_disarms_on_the_pilots_routes() {
+    // (command, request line, response, exit)
+    let cases = [
+        (
+            Request::Arm { hold_s: 30 },
+            "POST /arm?hold_s=30 HTTP/1.1",
+            "HTTP/1.1 200 OK\r\n\r\n{\"result\":\"armed\",\"armed\":true,\"hold_s\":30}",
+            ANSWERED,
+        ),
+        (
+            Request::Disarm,
+            "POST /disarm HTTP/1.1",
+            "HTTP/1.1 409 Conflict\r\n\r\n{\"result\":\"flying\",\"error\":\"x\"}",
+            ANSWERED_NO,
+        ),
+        (
+            Request::Disarm,
+            "POST /disarm HTTP/1.1",
+            "HTTP/1.1 200 OK\r\n\r\nnot json",
+            NO_ANSWER,
+        ),
+    ];
+    for (command, line, response, exit) in cases {
+        let (addr, served) = bridge(response);
+        let args = Args {
+            bridge: addr,
+            serial: None,
+            timeout: Duration::from_secs(2),
+            store_wait: Duration::from_secs(1),
+            json: false,
+            command,
+        };
+        let (text, status) = arm_switch(&args);
+        check!(status == exit, "{command:?}: {text}");
+        let got = served.join().expect("server");
+        check!(got.starts_with(line), "{command:?}: {got}");
+    }
 }
