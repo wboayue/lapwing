@@ -277,7 +277,7 @@ fn cobra_like() -> QuadPlaneAirframe {
 /// Unshaped, an uncapped leg out and back stops within 5 m of both waypoints, braking along
 /// the curve at `GUID_LAT_BRK` (#488): the linear position loop starts braking `2 · v` out,
 /// which at 17–20 m/s overshot 14.3 and 12.2 m on the quadplane and 19.9 and 17.6 m on the
-/// Cobra-like fit. At 1.5 m/s² they stop 1.6 m short and on the point, and 1.9 and 1.8 m past.
+/// Cobra-like fit. At 1.2 m/s² they stop 1.9 m short and on the point, and 4.4 and 4.6 m past.
 #[test]
 fn brakes_uncapped_legs_in_time_unshaped() {
     let quadplane: fn() -> QuadPlaneAirframe = airframes::quadplane;

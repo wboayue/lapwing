@@ -19,7 +19,7 @@ use crate::quadplane_model::{LiftRotors, QuadPlaneModel};
 use crate::start::Start;
 
 use super::plane::{aerosonde_inertia, cruise_thrust, plane};
-use super::{VTOL_THRUST_CURVE_EXPONENT, hover_thrust, max_thrust_n, x_moment_arm_m};
+use super::{ALTITUDE_GAINS, hover_thrust, max_thrust_n, x_moment_arm_m};
 use crate::motors::QUADRATIC;
 
 /// A simulated quadplane: its physics, the mixer that drives its lift rotors, pusher, and
@@ -140,7 +140,6 @@ pub fn quadplane() -> QuadPlaneAirframe {
             pitch_gains: angle,
             ..defaults.attitude
         },
-        thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
         ..defaults
     };
     let mixer_config = MixerConfig::default();
@@ -154,13 +153,18 @@ pub fn quadplane() -> QuadPlaneAirframe {
                 QUADRATIC,
                 hover_stabilizer.thrust_curve_exponent,
             ),
+            gains: ALTITUDE_GAINS,
             ..CopterGuidanceConfig::default().altitude
         },
         lateral: LateralControllerConfig {
             // Uncapped legs reach 20 m/s, which the linear position loop doesn't start braking
-            // for until 40 m out: a 300 m leg overshoots 14.3 m linear, stops 1.6 m short at
-            // 1.5 m/s², and overshoots 2.2 m at 2.5 (`tests/quadplane_waypoints.rs`, #488).
-            brake_mps2: 1.5,
+            // for until 40 m out: a 300 m leg overshoots 14.3 m linear and stops 1.9 m short at
+            // 1.2 m/s², the RealFlight Titan Cobra's. Here harder braking pitches the wing up at
+            // speed, and the altitude loop sheds the rotor thrust its lift takes over: the
+            // Cobra-like fit passes its waypoints 4.6 m at 1.2, 5.9 m at 1.5
+            // (`tests/quadplane_waypoints.rs`, #488, #759). The RealFlight Cobra shows no such
+            // loss, stopping 2.8 m short at 1.2 on the same gains (#954).
+            brake_mps2: 1.2,
             ..CopterGuidanceConfig::default().lateral
         },
         ..CopterGuidanceConfig::default()

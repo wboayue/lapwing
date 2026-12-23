@@ -16,6 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as one that loses its fix (the default).
 - `hil-realflight` example (#243): QuadCopterX flown by a board's `hil` firmware over USB, the
   companion relayed, the board restarted at start and disarmed at stop (`just fly-hil`).
+- `airframes::explora_tune_hold` (#759): the eXplora's plane tune hold, its thrust trim scaled
+  to the square-root thrust curve, which `plane-autotune-realflight` flies.
+
+### Changed
+
+- **Breaking (behavior):** `airframes::explora_vtol` and `airframes::titan_cobra` fly core's
+  square-root thrust curve (`thrust_curve_exponent` 0.5), not 2 (#759): their RealFlight props
+  go as motor command^1.77 and ^1.83, near quadratic (`docs/findings/vtol-thrust-curves.md`),
+  so 2 made thrust go as setpoint^3.5–3.7. Each thrust they flew (hover, floors, the sink guard,
+  the tilt boost's ceiling, cruise, the transitions) moves to the setpoint that keeps its motor
+  command, s⁴ (the eXplora's hover 0.87 → 0.573, the Cobra's 0.838 → 0.493), and the hover
+  altitude gains to 4× core's, which keeps the hover's response. The tilt boost now asks for
+  the thrust a tilt needs: the squared curve raised it to the fourth power.
 
 ## [0.5.0] - 2026-12-15
 

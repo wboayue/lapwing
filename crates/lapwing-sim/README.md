@@ -157,7 +157,9 @@ Airframes span the plausible range of multirotors, so a method checked on all of
 fitted to one. Each is an X quad with the hover thrust derived from the model and roll and pitch
 gains from the sim autotune. `quad_x`, `heavy_quad`, and `racer` fly the thrust curve that
 linearizes their quadratic motors, and core's guidance defaults but for 4× core's altitude gains
-(RealFlight's QuadCopterX's, #360). `alia250_hover` flies a curve of 1.5 against its motors'
+(RealFlight's QuadCopterX's, #360). The VTOL airframes' hover sides fly the same curve and
+altitude gains, their thrusts taken from the squared curve their RealFlight counterparts were
+tuned on at the same motor command (#759). `alia250_hover` flies a curve of 1.5 against its motors'
 command^(2/3), on core's altitude gains.
 
 | Airframe | Mass | Motor to motor | Thrust-to-weight | Motor lag | Source |
@@ -323,8 +325,10 @@ fitted to RealFlight's hover trim and stalled ramps
 moment grows as V^0.5, fitted to RealFlight's centered-sticks drift, where RealFlight's replayed
 moment grows as V¹; below 7 m/s, as V² again, where RealFlight's keeps growing as V¹
 ([#666](https://github.com/wboayue/lapwing/issues/666)). Its
-static thrust goes with the motor command squared, where RealFlight's goes about linearly (a
-full-thrust takeoff at 3.0 m/s², against about 6.5 here), and a hover leg at 3 m/s costs it
+static thrust goes with the motor command squared, as RealFlight's nearly does (command^1.77,
+[vtol-thrust-curves](../../docs/findings/vtol-thrust-curves.md)), but a full-thrust takeoff
+climbs at about 6.5 m/s² here against RealFlight's 3.0, which takes in the motors' spin-up and
+the climb's inflow ([explora-thrust](../../docs/findings/explora-thrust.md)), and a hover leg at 3 m/s costs it
 1% less thrust than still, where RealFlight's costs 3% more. Its hover descents hold
 or swing the nose as RealFlight's do on the same pitch tune, fitted on the autotuned hover and
 one soft pitch tune from 1.5 to 3 m/s of sink, not past it
@@ -343,3 +347,7 @@ the tail. The air from above in a climb meets the wing and tail broadside (α �
 pitch moment noses the quadplane up as it climbs out; core's default rate gains don't hold it.
 Without forward thrust, copter flight at speed fights the wing: nose down it sinks, and tail
 first at 10 m/s it flips ([#427](https://github.com/wboayue/lapwing/issues/427)).
+Braking an uncapped copter leg nose-up at about 17 m/s, its wing takes the weight and the
+altitude loop sheds rotor thrust, so on 4× core's altitude gains the Cobra-like fit stops
+4.4–4.6 m past a 300 m leg's end at 1.2 m/s², where the RealFlight Cobra stops 2.8 m short
+([#954](https://github.com/wboayue/lapwing/issues/954)).

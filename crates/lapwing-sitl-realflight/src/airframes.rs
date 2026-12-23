@@ -6,7 +6,8 @@
 
 use std::f32::consts::PI;
 
-use lapwing::commanders::ManeuverConfig;
+use lapwing::FlightRegime;
+use lapwing::commanders::{ManeuverConfig, PlaneTuneHoldConfig};
 use lapwing::controllers::{
     AltitudeControllerConfig, AttitudeControllerConfig, BodyRateControllerConfig, Gains,
     LateralControllerConfig, PlaneRateControllerConfig, RateGains,
@@ -97,11 +98,7 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
                 // squared thrust curve flew at 4× core's gains' strength on its quadratic props
                 // (#360). Near ArduPilot's defaults, `PSC_POSZ_P` 1 into `PSC_VELZ_P` 5 (P 5,
                 // D 5). Lower: softer holds, deeper sinks braking a descent onto a waypoint.
-                gains: Gains {
-                    p: 6.0,
-                    i: 0.8,
-                    d: 8.0,
-                },
+                gains: SQUARE_ROOT_ALTITUDE_GAINS,
                 ..CopterGuidanceConfig::default().altitude
             },
             ..CopterGuidanceConfig::default()
@@ -151,9 +148,47 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
     }
 }
 
-/// The thrust curve exponent the eXplora and the Titan Cobra fly on both sides: squared, the
-/// motor command the linear setpoint's square, which their gains and thrusts were tuned on.
-const VTOL_THRUST_CURVE_EXPONENT: f32 = 2.0;
+/// 4× core's altitude gains, for an airframe on the square-root thrust curve whose hover was
+/// flown on the squared one: the squared curve made thrust go as setpoint⁴ on quadratic props,
+/// so the altitude loop answered 4× harder at hover than its gains say, and these give the same
+/// response on thrust linear in the setpoint (#360, #759). Near ArduPilot's defaults,
+/// `PSC_POSZ_P` 1 into `PSC_VELZ_P` 5 (P 5, D 5). Lower: softer holds, deeper sinks braking a
+/// descent onto a waypoint.
+const SQUARE_ROOT_ALTITUDE_GAINS: Gains = Gains {
+    p: 6.0,
+    i: 0.8,
+    d: 8.0,
+};
+
+/// The setpoint on core's square-root thrust curve that runs the motors at the command
+/// `squared_setpoint` ran them at on the squared curve: the command goes as √s on one and s² on
+/// the other, so s⁴. The eXplora's and the Titan Cobra's thrusts were flown on the squared
+/// curve, and their RealFlight props are near quadratic (command^1.77–1.83,
+/// `docs/findings/vtol-thrust-curves.md`), which the square root linearizes.
+const fn on_square_root_curve(squared_setpoint: f32) -> f32 {
+    let motor_share = squared_setpoint * squared_setpoint;
+    motor_share * motor_share
+}
+
+/// How fast [`on_square_root_curve`]'s setpoint moves per unit of the squared curve's, at
+/// `squared_setpoint`: 4s³. A thrust per unit of something (a sink gain) flown on the squared
+/// curve, times this, moves the motors as it did there.
+const fn square_root_curve_slope(squared_setpoint: f32) -> f32 {
+    4.0 * squared_setpoint * squared_setpoint * squared_setpoint
+}
+
+/// The eXplora's thrusts as flown on the squared curve: hover, the floor, the tilt boost's
+/// ceiling, plane cruise, and the transitions (each one's flights are at its use).
+const EXPLORA_HOVER_THRUST_ON_SQUARED_CURVE: f32 = 0.87;
+const EXPLORA_MIN_THRUST_ON_SQUARED_CURVE: f32 = 0.65;
+const EXPLORA_MAX_BOOST_THRUST_ON_SQUARED_CURVE: f32 = 0.9;
+const EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE: f32 = 0.85;
+const EXPLORA_FORWARD_THRUST_ON_SQUARED_CURVE: f32 = 0.9;
+const EXPLORA_BACK_THRUST_ON_SQUARED_CURVE: f32 = 0.75;
+/// The eXplora's sink guard as flown on the squared curve: past `sink_limit_mps` (1 m/s),
+/// 0.15 per m/s, so 0.95 at a 3 m/s sink; mapped, it keeps the floor and the 3 m/s point.
+const EXPLORA_SINK_GAIN_ON_SQUARED_CURVE: f32 = 0.15;
+const EXPLORA_SINK_SPAN_MPS: f32 = 2.0;
 
 /// The eXplora's plane airspeeds, in m/s: least and most (guesses until plane flights measure
 /// them, #124).
@@ -171,10 +206,14 @@ const EXPLORA_MAX_AIRSPEED_MPS: f32 = 25.0;
 ///   model has no other surfaces, so sending them 0.0 is harmless (#271).
 /// - **Body rotation:** +90° pitch. RealFlight's frame for this model is hover-level (sitting
 ///   on its tail reads level), and the vehicle's is the airplane's, so hover reads pitch 90°.
+/// - **Thrust:** core's square-root curve, which linearizes its near-quadratic props
+///   (`docs/findings/vtol-thrust-curves.md`); each thrust below was flown on the squared curve
+///   and keeps its motor command here (its setpoint to the fourth power), and the altitude loop's
+///   gains keep its hover response.
 /// - **Thrust limits:** the elevons hold the nose up only in the propwash, and a sink turns
-///   the airflow against it (flight data: #123). A floor (0.65, below the 0.87 hover) and a
-///   sink guard (past 1 m/s) keep the propwash; the tilt boost stops at 0.9, leaving motor
-///   headroom for differential thrust. Waypoint descents are held to 2 m/s, where the nose
+///   the airflow against it (flight data: #123). A floor (motor 0.38, below the 0.68 hover) and
+///   a sink guard (past 1 m/s) keep the propwash; the tilt boost stops at motor 0.73, leaving
+///   motor headroom for differential thrust. Waypoint descents are held to 2 m/s, where the nose
 ///   tracks its setpoint as at 1.5 m/s (#653).
 ///
 /// Fly it with [`TailsitterGuidance`](lapwing::guidance::vtol::TailsitterGuidance) and
@@ -211,27 +250,35 @@ pub fn explora_vtol()
             hover: CopterGuidanceConfig {
                 altitude: AltitudeControllerConfig {
                     // The thrust the altitude loop needs, before its tilt boost, depends on
-                    // the hover: 0.94 sinking slowly near still, 0.91 on a level 3 m/s
-                    // leg along the span, 0.79 belly first at the 27° tilt cap, where the
-                    // wing's face lifts. 0.87 leaves each within the integral's ±1 m/s²
-                    // (0.8 near still, −0.95 belly first). Higher: belly-first legs ride high
-                    // past the integral's reach; lower: still holds sag past it
-                    // (`docs/findings/explora-thrust.md`).
-                    hover_thrust: 0.87,
+                    // the hover: on the squared curve, 0.94 sinking slowly near still, 0.91 on
+                    // a level 3 m/s leg along the span, 0.79 belly first at the 27° tilt cap,
+                    // where the wing's face lifts. 0.87 there leaves each within the integral's
+                    // ±1 m/s² (0.8 near still, −0.95 belly first). Higher: belly-first legs
+                    // ride high past the integral's reach; lower: still holds sag past it
+                    // (`docs/findings/explora-thrust.md`). Here 0.573: motor 0.681.
+                    hover_thrust: on_square_root_curve(EXPLORA_HOVER_THRUST_ON_SQUARED_CURVE),
+                    gains: SQUARE_ROOT_ALTITUDE_GAINS,
                     ..CopterGuidanceConfig::default().altitude
                 },
                 // The elevons hold the nose up only in the propwash, and a sink of a few m/s
                 // turns the airflow against it and drops the nose, whatever the floor. The
-                // floor keeps some propwash (0.65 is 56% of hover thrust force, which goes as
-                // its square); the sink guard brings thrust back toward hover past a 1 m/s
-                // sink (0.65 + 0.15 · 2 m/s = 0.95 at 3 m/s).
+                // floor keeps some propwash (0.65 on the squared curve, motor 0.380, about a
+                // third of hover thrust); the sink guard brings thrust back toward hover past a
+                // 1 m/s sink (0.65 + 0.15 · 2 m/s = 0.95 at 3 m/s on the squared curve; here
+                // 0.179 + 0.318 · 2 = 0.815).
                 thrust: ThrustLimits {
-                    min_thrust: 0.65,
+                    min_thrust: on_square_root_curve(EXPLORA_MIN_THRUST_ON_SQUARED_CURVE),
                     sink_limit_mps: 1.0,
-                    sink_gain: 0.15,
+                    sink_gain: (on_square_root_curve(
+                        EXPLORA_MIN_THRUST_ON_SQUARED_CURVE
+                            + EXPLORA_SINK_GAIN_ON_SQUARED_CURVE * EXPLORA_SINK_SPAN_MPS,
+                    ) - on_square_root_curve(EXPLORA_MIN_THRUST_ON_SQUARED_CURVE))
+                        / EXPLORA_SINK_SPAN_MPS,
                     // At full boost the motor pair saturates and differential thrust (view
                     // roll) can only push one way, so a roll can't be stopped (#123).
-                    max_boost_thrust: 0.9,
+                    max_boost_thrust: on_square_root_curve(
+                        EXPLORA_MAX_BOOST_THRUST_ON_SQUARED_CURVE,
+                    ),
                 },
                 // A new leg along the span asked for 20° of view roll in one tick, which
                 // differential thrust overshot to 35°; shaped at 1 m/s², the request starts at
@@ -278,8 +325,14 @@ pub fn explora_vtol()
                 ..CopterGuidanceConfig::default()
             },
             plane: PlaneGuidanceConfig {
-                // Level cruise held at 14–15 m/s with the stick at 0.85–0.89 (#124).
-                cruise_thrust: 0.85,
+                // Level cruise held at 14–15 m/s with the stick at 0.85–0.89 on the squared
+                // curve (#124): motor 0.650.
+                cruise_thrust: on_square_root_curve(EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE),
+                // Core's 0.2 floor as the squared curve flew it: motor 0.036.
+                min_thrust: on_square_root_curve(PlaneGuidanceConfig::default().min_thrust),
+                // Core's, as the squared curve moved the motors near cruise.
+                climb_thrust_per_rad: PlaneGuidanceConfig::default().climb_thrust_per_rad
+                    * square_root_curve_slope(EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE),
                 tecs: TecsConfig {
                     min_airspeed_mps: EXPLORA_MIN_AIRSPEED_MPS,
                     max_airspeed_mps: EXPLORA_MAX_AIRSPEED_MPS,
@@ -302,14 +355,18 @@ pub fn explora_vtol()
                 // The plane side's minimum airspeed: completing at 45° and 1.5 m/s, the wing
                 // sank 6 m while it gained speed (#124).
                 min_airspeed_mps: EXPLORA_MIN_AIRSPEED_MPS,
-                // More than hover (0.87): lift drops as the nose tilts over, until the wing
-                // flies.
-                forward_thrust: 0.9,
-                // Below cruise (0.85), so the slow nose-up turns speed into a slowdown more than
-                // a climb: the lowest thrust that hands over without sinking, climbing 9 m
-                // (18 m at 0.84; at 0.6 the elevons lost the propwash and the nose wallowed,
-                // #343).
-                back_thrust: 0.75,
+                // More than hover (0.87 on the squared curve, as this 0.9): lift drops as the
+                // nose tilts over, until the wing flies.
+                forward_thrust: on_square_root_curve(EXPLORA_FORWARD_THRUST_ON_SQUARED_CURVE),
+                // Below cruise, so the slow nose-up turns speed into a slowdown more than a
+                // climb: on the squared curve, 0.75 is the lowest thrust that hands over
+                // without sinking, climbing 9 m (18 m at 0.84; at 0.6 the elevons lost the
+                // propwash and the nose wallowed, #343).
+                back_thrust: on_square_root_curve(EXPLORA_BACK_THRUST_ON_SQUARED_CURVE),
+                // Core's sink guard on the ramp, as the squared curve moved the motors near
+                // the back thrust.
+                back_sink_gain: TransitionConfig::default().back_sink_gain
+                    * square_root_curve_slope(EXPLORA_BACK_THRUST_ON_SQUARED_CURVE),
                 ..Default::default()
             },
         },
@@ -349,11 +406,8 @@ pub fn explora_vtol()
                     max_rate_radps: Vec2::new(2.0, 2.0),
                     ..AttitudeControllerConfig::default()
                 },
-                // Squared, which its hover, transition thrusts, and gains were flown on. Its
-                // props read about linear (`docs/findings/explora-thrust.md`), which 1 would
-                // linearize.
-                // TODO(#759): measure its curve and linearize it.
-                thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
+                // Core's square root, which linearizes its props (command^1.77,
+                // `docs/findings/vtol-thrust-curves.md`).
                 // The default 40 Hz gyro low-pass, which the autotune tuned on (#539).
                 ..Default::default()
             },
@@ -389,7 +443,7 @@ pub fn explora_vtol()
                 time_constant_s: Vec2::new(0.226, 0.226),
                 // The hover side's thrust curve, so a handoff keeps the motor commands
                 // continuous.
-                thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
+                thrust_curve_exponent: CopterStabilizerConfig::default().thrust_curve_exponent,
                 // A guess until plane flights measure it (#124).
                 trim_airspeed_mps: 14.0,
                 min_airspeed_mps: EXPLORA_MIN_AIRSPEED_MPS,
@@ -433,6 +487,34 @@ pub fn explora_maneuvers() -> ManeuverConfig {
     }
 }
 
+/// The plane tune hold the eXplora's plane autotune flies (`plane-autotune-realflight`): its
+/// cruise thrust, the pitch trimmed toward `trim_airspeed_mps`, and a hover to recover to. The
+/// thrust trim is core's as the squared thrust curve moved the motors near cruise, so the hold
+/// holds its height as it did in the autotunes its plane gains come from (#535, #759).
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sitl_realflight::airframes;
+///
+/// let hold = airframes::explora_tune_hold(14.0);
+/// assert_eq!(hold.thrust, airframes::explora_vtol().guidance.plane.cruise_thrust);
+/// assert!(hold.validate().is_ok());
+/// ```
+pub fn explora_tune_hold(trim_airspeed_mps: f32) -> PlaneTuneHoldConfig {
+    let core = PlaneTuneHoldConfig::new(
+        explora_vtol().guidance.plane.cruise_thrust,
+        trim_airspeed_mps,
+    );
+    let slope = square_root_curve_slope(EXPLORA_CRUISE_THRUST_ON_SQUARED_CURVE);
+    PlaneTuneHoldConfig {
+        thrust_per_m: core.thrust_per_m * slope,
+        max_thrust_trim: core.max_thrust_trim * slope,
+        recover_to: FlightRegime::Copter,
+        ..core
+    }
+}
+
 /// The share of the full pusher the Titan Cobra's forward thrust gain (1.2) and core's
 /// transition pusher defaults are flown at: the pusher commands of its flights (#433, #448).
 const COBRA_PUSHER_SHARE: f32 = 0.9;
@@ -451,8 +533,10 @@ const COBRA_MIXER: MixerConfig = MixerConfig {
 };
 
 /// The motor command the Titan Cobra's lift rotors hover at: linear thrust 0.79 at the default
-/// thrust factor, 0.9 · 0.79², from a steady 0.7 m/s descent (#433). ArduPilot's hover, 0.322
-/// of full thrust (`Q_M_THST_HOVER`), agrees: √0.322 = 0.57 on RealFlight's squared props.
+/// thrust factor on the squared curve, 0.9 · 0.79², from a steady 0.7 m/s descent (#433).
+/// ArduPilot's hover, 0.322 of full thrust (`Q_M_THST_HOVER`), agrees: √0.322 = 0.57 on
+/// RealFlight's squared props, and so do its open-loop liftoffs, 0.555
+/// (`docs/findings/vtol-thrust-curves.md`).
 const COBRA_HOVER_MOTOR: f32 = 0.9 * 0.79 * 0.79;
 
 /// The Titan Cobra's plane airspeeds, in m/s: `ARSPD_FBW_MIN` 11 and `ARSPD_FBW_MAX` 18.
@@ -542,8 +626,9 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
             hover: CopterGuidanceConfig {
                 altitude: AltitudeControllerConfig {
                     // The linear thrust that runs the lift rotors at the hover command through
-                    // the squared thrust curve and the mixer's thrust factor.
-                    hover_thrust: (COBRA_HOVER_MOTOR / COBRA_THRUST_FACTOR).sqrt(),
+                    // the square-root thrust curve and the mixer's thrust factor: 0.493.
+                    hover_thrust: (COBRA_HOVER_MOTOR / COBRA_THRUST_FACTOR).powi(2),
+                    gains: SQUARE_ROOT_ALTITUDE_GAINS,
                     ..defaults.hover.altitude
                 },
                 lateral: LateralControllerConfig {
@@ -621,10 +706,8 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                     max_rate_radps: Vec2::new(3.0, 3.0),
                     ..AttitudeControllerConfig::default()
                 },
-                // Squared, which its hover thrust and gains were flown on; its lift rotors'
-                // curve is unmeasured.
-                // TODO(#759): measure its curve and linearize it.
-                thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
+                // Core's square root, which linearizes its lift rotors (command^1.83,
+                // `docs/findings/vtol-thrust-curves.md`).
                 ..Default::default()
             },
             plane: PlaneStabilizerConfig {

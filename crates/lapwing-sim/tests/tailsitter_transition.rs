@@ -31,7 +31,7 @@ use common::transition::{
 };
 use common::{
     ARRIVAL_UNDERSHOOT_M, CALM_ALTITUDE_M, CALM_ANGLE_DEG, CALM_HORIZONTAL_M, HOVER_SETTLE_S, TICK,
-    fly, hover_at, waypoint,
+    fly, from_squared_curve, hover_at, to_squared_curve, waypoint,
 };
 
 /// When the back transition is requested: 23 s into plane flight, settled on the line.
@@ -473,7 +473,8 @@ fn sink_guard_catches_a_stalling_back_ramp() {
 }
 
 /// The RealFlight eXplora's thrust setpoints on #399's back-ramp runs, the median over each
-/// steady leg: hovering near still, and level at 14 m/s (`docs/findings/explora-thrust.md`).
+/// steady leg: hovering near still, and level at 14 m/s, on the squared thrust curve
+/// (`docs/findings/explora-thrust.md`).
 const EXPLORA_HOVER_THRUST: f32 = 0.88;
 const EXPLORA_CRUISE_THRUST: f32 = 0.863;
 
@@ -495,12 +496,18 @@ fn explora_hovers_and_cruises_on_realflights_thrust() {
     let plant = TailsitterPlant::clean(airframe);
     let mut flight_loop = tailsitter_loop(&plant, forward(&airframe));
     let (mut hover, mut cruise) = (Vec::new(), Vec::new());
+    // Read on the squared curve, where RealFlight's were.
+    let (hover_exponent, plane_exponent) = (
+        airframe.stabilizer.hover.thrust_curve_exponent,
+        airframe.stabilizer.plane.thrust_curve_exponent,
+    );
     fly(&mut flight_loop, BACK_AT_S, |flight_loop, t| {
-        let thrust = flight_loop.setpoint().thrust();
+        let setpoint = flight_loop.setpoint().thrust();
         if (FORWARD_AT_S - EXPLORA_LEG_S..FORWARD_AT_S).contains(&t) {
+            let thrust = to_squared_curve(setpoint, hover_exponent);
             hover.push(thrust);
         } else if t >= BACK_AT_S - EXPLORA_LEG_S {
-            cruise.push(thrust);
+            cruise.push(to_squared_curve(setpoint, plane_exponent));
         }
     });
 
@@ -536,7 +543,7 @@ const CLEAN_ELEVON: f32 = 0.63;
 /// stalling ramps (#399).
 const STALLED_ELEVON: f32 = 0.99;
 
-/// The RealFlight eXplora's back ramps (#399), each `TRAN_VT_THR`, and whether it stalled
+/// The RealFlight eXplora's back ramps (#399), each `TRAN_VT_THR` on the squared curve, and whether it stalled
 /// nose-high with the elevons at full deflection. The sim hovers and cruises on RealFlight's
 /// thrust ([`explora_hovers_and_cruises_on_realflights_thrust`]), so the setpoints carry over.
 const EXPLORA_BACK_RAMPS: [(&str, f32, bool); 3] = [
@@ -583,11 +590,13 @@ impl TelemetryPublisher for RampWorst {
     }
 }
 
-/// `explora()`'s back ramp at `back_thrust`, with the sink guard off.
-fn fly_explora_back_ramp(back_thrust: f32) -> RampWorst {
+/// `explora()`'s back ramp at `squared_back_thrust` (on the squared thrust curve, as RealFlight's
+/// were flown), with the sink guard off.
+fn fly_explora_back_ramp(squared_back_thrust: f32) -> RampWorst {
     let mut airframe = airframes::explora();
+    let exponent = airframe.stabilizer.hover.thrust_curve_exponent;
     let transition = &mut airframe.guidance.transition;
-    transition.back_thrust = back_thrust;
+    transition.back_thrust = from_squared_curve(squared_back_thrust, exponent);
     transition.back_sink_limit_mps = 0.0;
     let plant = TailsitterPlant::clean(airframe);
     let commander = forward_and_back(&airframe, BACK_AT_S, BACK_HOVER_NORTH_M);

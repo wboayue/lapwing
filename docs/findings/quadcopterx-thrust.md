@@ -18,9 +18,10 @@ The log-log fit is T/W = (c / 0.580)^1.85. A quadratic fits with an rms log resi
 (hover at 0.594), a linear one 0.125 (hover at 0.445). The quadratic hover agrees with the
 closed-loop ones: mean motor 0.606 (`airframes::quadcopter_x`) and 0.584 over #736's runs.
 
-The eXplora differs: its takeoff reads about linear ([explora-thrust.md](explora-thrust.md)).
+The eXplora and the Titan Cobra read 1.77 and 1.83 ([vtol-thrust-curves.md](vtol-thrust-curves.md)).
 
 **So:** the QuadCopterX's props are quadratic, and the `thrust_curve_exponent` that linearizes
 them is 0.5
-([`DEFAULT_THRUST_CURVE_EXPONENT`](../../crates/lapwing/src/stabilizers/copter.rs)). The
-same liftoff-window method measures another airframe's curve (#759).
+([`DEFAULT_THRUST_CURVE_EXPONENT`](../../crates/lapwing/src/stabilizers/copter.rs)). A
+model whose motors spin up slower, or which climbs hard in its spin-up, needs both fitted at once
+(`thrust_curve`, [vtol-thrust-curves.md](vtol-thrust-curves.md)).

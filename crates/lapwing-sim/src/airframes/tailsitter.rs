@@ -20,7 +20,7 @@ use crate::fixed_wing::{AeroCoefficients, FixedWingModel};
 use crate::tailsitter_model::{PropWash, TailsitterModel};
 
 use super::plane::{cruise_thrust, plane};
-use super::{VTOL_THRUST_CURVE_EXPONENT, hover_thrust};
+use super::{ALTITUDE_GAINS, hover_thrust, on_square_root_curve, square_root_curve_slope};
 use crate::motors::QUADRATIC;
 
 /// A simulated tailsitter: its physics, the mixer that drives its motors and elevons, and the
@@ -138,7 +138,6 @@ pub fn tailsitter() -> TailsitterAirframe {
             max_rate_radps: Vec2::new(2.0, 2.0),
             ..AttitudeControllerConfig::default()
         },
-        thrust_curve_exponent: VTOL_THRUST_CURVE_EXPONENT,
         ..CopterStabilizerConfig::default()
     };
     let thrust_curve_exponent = hover_stabilizer.thrust_curve_exponent;
@@ -154,6 +153,13 @@ pub fn tailsitter() -> TailsitterAirframe {
         ..airplane.stabilizer
     };
     let mixer_config = MixerConfig::default();
+    let cruise = cruise_thrust(
+        &model.wing,
+        &mixer,
+        &mixer_config,
+        thrust_curve_exponent,
+        plane_stabilizer.trim_airspeed_mps,
+    );
     let guidance = TailsitterGuidanceConfig {
         hover: CopterGuidanceConfig {
             altitude: AltitudeControllerConfig {
@@ -165,6 +171,7 @@ pub fn tailsitter() -> TailsitterAirframe {
                     QUADRATIC,
                     thrust_curve_exponent,
                 ),
+                gains: ALTITUDE_GAINS,
                 ..CopterGuidanceConfig::default().altitude
             },
             // The eXplora's: unshaped, a hover leg along the span at 3 m/s overshoots its speed
@@ -188,13 +195,12 @@ pub fn tailsitter() -> TailsitterAirframe {
             ..CopterGuidanceConfig::default()
         },
         plane: PlaneGuidanceConfig {
-            cruise_thrust: cruise_thrust(
-                &model.wing,
-                &mixer,
-                &mixer_config,
-                thrust_curve_exponent,
-                plane_stabilizer.trim_airspeed_mps,
-            ),
+            cruise_thrust: cruise,
+            // The plane's floor and climb thrust as the squared curve flew them, its slope
+            // taken at cruise.
+            min_thrust: on_square_root_curve(airplane.guidance.min_thrust),
+            climb_thrust_per_rad: airplane.guidance.climb_thrust_per_rad
+                * square_root_curve_slope(libm::sqrtf(libm::sqrtf(cruise))),
             ..airplane.guidance
         },
         transition: TransitionConfig {
@@ -205,7 +211,12 @@ pub fn tailsitter() -> TailsitterAirframe {
             // catches a ramp that stalls (#343).
             back_rate_radps: 25f32.to_radians(),
             back_done_rad: 20f32.to_radians(),
-            back_thrust: 0.6,
+            // 0.6 on the squared curve, and core's forward thrust and back sink guard as it
+            // flew them.
+            back_thrust: on_square_root_curve(BACK_THRUST_ON_SQUARED_CURVE),
+            forward_thrust: on_square_root_curve(TransitionConfig::default().forward_thrust),
+            back_sink_gain: TransitionConfig::default().back_sink_gain
+                * square_root_curve_slope(BACK_THRUST_ON_SQUARED_CURVE),
             ..TransitionConfig::default()
         },
     };
@@ -219,3 +230,7 @@ pub fn tailsitter() -> TailsitterAirframe {
         },
     }
 }
+
+/// The back transition's thrust as flown on the squared thrust curve: a slow nose-up at
+/// below-cruise thrust (#343).
+const BACK_THRUST_ON_SQUARED_CURVE: f32 = 0.6;

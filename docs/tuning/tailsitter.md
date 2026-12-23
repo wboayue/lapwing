@@ -85,29 +85,42 @@ Each step assumes the ones before it:
 9. Plane rate loop (acro) and maneuvers
 
 Params in degrees are marked (deg); thrusts are linear (before the thrust curve), in [0, 1].
+The eXplora's thrusts were tuned on a squared thrust curve (`STAB_THR_EXPO` 2) and it now flies
+the square root, which linearizes its props
+([findings](../findings/vtol-thrust-curves.md), [#759](https://github.com/wboayue/lapwing/issues/759)):
+a setpoint *s* on the squared curve is *s*⁴ on the square root, at the same motor command. The
+tables below give the values it flies; the flight tables quote the squared curve's, as flown.
 
 ## 1. Hover thrust
 
 | Param | Field | eXplora |
 |---|---|---|
-| `GUID_ALT_HOVER` | `hover.altitude.hover_thrust` | 0.87 |
-| `STAB_THR_EXPO` | `hover.thrust_curve_exponent` | 2 (default 0.5, #759) |
+| `GUID_ALT_HOVER` | `hover.altitude.hover_thrust` | 0.573 (0.87 squared) |
+| `STAB_THR_EXPO` | `hover.thrust_curve_exponent` | 0.5 (default) |
+| `GUID_ALT_P`, `_I`, `_D` | `hover.altitude.gains` | 6, 0.8, 8 (4× core's) |
 
 - **What it does:** the altitude loop feeds it forward, so the integral only trims what's left.
 - **Measure it:** hold a level hover and read the mean motor command. Through the thrust curve
   and the mixer's thrust factor *k*, hover thrust = (mean motor / *k*)^(1/expo).
   - **Before the tilt boost:** the loop asks for hover thrust / (cos roll · cos pitch) when
     tilted, so on a leaning hover read `sp_thrust` · cos(`view_roll`) · cos(`view_pitch`).
-  - **A tailsitter's need varies with the hover.** The eXplora's loop thrust is 0.94 sinking
-    slowly near still, 0.91 on a level 3 m/s leg along the span, and 0.79 belly first at its
-    27° tilt cap, where the wing's face lifts it ([findings](../findings/explora-thrust.md)).
-    0.87 leaves each within the integral's reach (`GUID_ALT_I` × `GUID_ALT_IMAX`, ±1 m/s² by
-    default, about ±0.09 of thrust): +0.8 m/s² near still, −0.95 belly first. On RealFlight
-    (#662) the span leg's integral settled at +0.02 at 0.88 and the belly-first leg's at −0.095,
-    past the reach; at 0.84, +0.07 and −0.05, with near still past it.
+  - **A tailsitter's need varies with the hover.** The eXplora's loop thrust, on the squared
+    curve, is 0.94 sinking slowly near still, 0.91 on a level 3 m/s leg along the span, and
+    0.79 belly first at its 27° tilt cap, where the wing's face lifts it
+    ([findings](../findings/explora-thrust.md)); 0.78, 0.67, and 0.38 on the square root.
+    0.573 leaves each within the integral's reach (`GUID_ALT_I` × `GUID_ALT_IMAX`, ±4 m/s² on
+    its gains): +3.6 m/s² near still, −3.3 belly first. On RealFlight (#662, squared curve)
+    the span leg's integral settled at +0.02 at 0.88 and the belly-first leg's at −0.095, past
+    the reach; at 0.84, +0.07 and −0.05, with near still past it.
 - **The exponent** linearizes the motors: 1/*n* for thrust that goes as command^*n*, 0.5 for
-  props, so the altitude loop answers as hard at any throttle. The eXplora flies 2, which its
-  gains and transition thrusts were tuned on ([#759](https://github.com/wboayue/lapwing/issues/759)).
+  props, so the altitude loop answers as hard at any throttle. The eXplora's props go as
+  command^1.77 ([findings](../findings/vtol-thrust-curves.md)); 0.5 leaves thrust going as the
+  setpoint^0.89.
+- **The altitude gains** set how hard the loop answers. Moving a hover tuned on the squared
+  curve to the square root, multiply them by 4: on quadratic props the squared curve made
+  thrust go as setpoint⁴, so the loop answered 4× harder at hover than its gains. The tilt
+  boost (hover thrust / cos tilt) does change: on the squared curve it went as boost⁴, and a
+  tilted hover got far more thrust than it needed.
 - **Symptom when wrong:** waypoint holds settle off target at first, then creep onto it as the
   integral winds.
 - **The integral's band** (`GUID_ALT_IBAND`, `hover.altitude.integration_band_m`, 1 m): the
@@ -183,18 +196,18 @@ The axes are the hover view's:
 
 | Param | Field | eXplora |
 |---|---|---|
-| `GUID_THR_MIN` | `hover.thrust.min_thrust` | 0.65 |
+| `GUID_THR_MIN` | `hover.thrust.min_thrust` | 0.179 (0.65 squared) |
 | `GUID_SINK_LIM` | `hover.thrust.sink_limit_mps` | 1.0 m/s |
-| `GUID_SINK_GAIN` | `hover.thrust.sink_gain` | 0.15 per m/s |
-| `GUID_BOOST_MAX` | `hover.thrust.max_boost_thrust` | 0.9 |
+| `GUID_SINK_GAIN` | `hover.thrust.sink_gain` | 0.318 per m/s (0.15 squared) |
+| `GUID_BOOST_MAX` | `hover.thrust.max_boost_thrust` | 0.656 (0.9 squared) |
 
-- **Floor:** keeps prop wash over the elevons. 0.65 gives 60% of hover thrust force, since
-  force goes as thrust²; a throttle at idle still passes through. Keep it below
+- **Floor:** keeps prop wash over the elevons. 0.179 gives about a third of hover thrust,
+  since thrust is linear in the setpoint; a throttle at idle still passes through. Keep it below
   `GUID_ALT_HOVER`, or waypoint flight can't descend and a landing never touches down.
   While it holds thrust up, a waypoint or land descent doesn't speed up, so a floor near
   hover slows the descent instead of sinking past `GUID_DESC_MAX` (#814).
 - **Sink guard:** adds thrust to piloted flight past the sink limit:
-  0.65 + 0.15 × 2 = 0.95 at 3 m/s. Waypoint flight limits its own descent
+  0.179 + 0.318 × 2 = 0.815 at 3 m/s (0.95 on the squared curve). Waypoint flight limits its own descent
   ([step 5](#5-hover-descent-rate)), with its altitude target at most 1 m below the vehicle
   (`GUID_ALT_LEASH`), so a hover handed over still climbing doesn't sink past it.
 - **Boost ceiling:** caps the tilt boost, so the motors keep headroom for differential thrust.
@@ -397,12 +410,14 @@ direction error, speed ratio.
 
 | Param | Field | eXplora |
 |---|---|---|
-| `PGUID_CRUISE` | `plane.cruise_thrust` | 0.85 |
+| `PGUID_CRUISE` | `plane.cruise_thrust` | 0.522 (0.85 squared) |
+| `PGUID_THR_MIN` | `plane.min_thrust` | 0.0016 (core's 0.2 squared) |
+| `PGUID_CLMB_THR` | `plane.climb_thrust_per_rad` | 1.23 (core's 0.5 squared, at cruise) |
 | `PSTAB_ASPD_TRIM`, `_MIN`, `_MAX` | `plane.trim_airspeed_mps`, … | 14, 9, 25 m/s |
-| `PSTAB_THR_EXPO` | `plane.thrust_curve_exponent` | 2, the same as `STAB_THR_EXPO` |
+| `PSTAB_THR_EXPO` | `plane.thrust_curve_exponent` | 0.5, the same as `STAB_THR_EXPO` |
 
 - **Cruise thrust:** the throttle that holds level flight at trim airspeed. The eXplora held
-  14–15 m/s with the stick at 0.85–0.89.
+  14–15 m/s with the stick at 0.85–0.89 on the squared curve, 0.52–0.63 on the square root.
 - **Thrust curve:** match the hover side's, so a handoff keeps the motor commands continuous.
 - **Airspeeds:** still guesses until plane flights measure them. `PGUID_ASPD_MIN` and `_MAX`
   (`plane.tecs`) take the same values: waypoint flight's total energy control holds its speed
@@ -414,7 +429,7 @@ direction error, speed ratio.
 |---|---|---|
 | `TRAN_MIN_HGT` | `transition.min_height_m` | 20 m |
 | `TRAN_FW_MIN_HGT` | `transition.plane_min_height_m` | 15 m |
-| `TRAN_FW_THR` | `transition.forward_thrust` | 0.9 |
+| `TRAN_FW_THR` | `transition.forward_thrust` | 0.656 (0.9 squared) |
 | `TRAN_ASPD_MIN` | `transition.min_airspeed_mps` | 9 m/s |
 | `TRAN_FW_RATE`, `TRAN_FW_DONE`, `TRAN_FW_MAX` (deg) | `forward_rate_radps`, … | 50°/s, 45°, 80° (defaults) |
 
@@ -439,9 +454,9 @@ direction error, speed ratio.
 |---|---|---|
 | `TRAN_VT_RATE` (deg) | `transition.back_rate_radps` | 25°/s |
 | `TRAN_VT_DONE` (deg) | `transition.back_done_rad` | 20° |
-| `TRAN_VT_THR` | `transition.back_thrust` | 0.75 |
+| `TRAN_VT_THR` | `transition.back_thrust` | 0.316 (0.75 squared) |
 | `TRAN_VT_SINK_LIM` | `transition.back_sink_limit_mps` | 1 m/s (default) |
-| `TRAN_VT_SINK_GN` | `transition.back_sink_gain` | 0.4 per m/s (default) |
+| `TRAN_VT_SINK_GN` | `transition.back_sink_gain` | 0.675 per m/s (core's 0.4 squared, at the back thrust) |
 
 **Where the climb comes from.** The nose-up turns the plane's speed into height: v²/2g, about
 11 m from 15 m/s. Ramp thrust decides how much of that speed is bled off rather than climbed.
@@ -452,7 +467,8 @@ direction error, speed ratio.
   that stalls nose-high, not a setting to lean on.
 
 **Method.** Fly the transition mission with `--record`, start below cruise thrust, and step
-`TRAN_VT_THR` by 0.05. In the ToCopter ticks (`mode` 3) and at the switch to 0, read:
+`TRAN_VT_THR` by about 0.08 near the eXplora's 0.316 (0.75 → 0.70 on the squared curve is
+0.316 → 0.240). In the ToCopter ticks (`mode` 3) and at the switch to 0, read:
 
 - `climb_mps` at the handover: below `-TRAN_VT_SINK_LIM` means it handed over sinking.
 - `sp_thrust` above `TRAN_VT_THR`: the guard is acting.
@@ -464,7 +480,7 @@ Lower the thrust while the climb is too high and the handover isn't sinking. Rai
 guard acts, the nose wallows, or the roll limit (`TRAN_ROLL_MAX`) cuts the ramp short. Keep
 the lowest thrust that hands over without sinking.
 
-eXplora (#343), 25°/s to 20°, back request at about 29.5 m and 13.9 m/s:
+eXplora (#343, squared curve), 25°/s to 20°, back request at about 29.5 m and 13.9 m/s:
 
 | `TRAN_VT_THR` | Back transition | Climb rate at handover | Guard | Peak climb | Note |
 |---|---|---|---|---|---|
@@ -558,7 +574,9 @@ flight hides them behind the attitude loop.
 
 `just fly-plane-autotune` (`plane-autotune-realflight --airframe explora`) flies
 `flights/explora_plane_tune.csv` into plane flight at 100 m and hands over to a tune hold
-(`PlaneTuneHold`) on the level leg, at the thrust the leg flew level on. It fits roll, then
+(`PlaneTuneHold`) on the level leg, at the thrust the leg flew level on, trimming it with
+height as core's hold did on the squared thrust curve (`airframes::explora_tune_hold`,
+[#759](https://github.com/wboayue/lapwing/issues/759)). It fits roll, then
 pitch, from a square wave on each rate loop, designs P, I, FF, and the time constant from the
 fit (`StagePlan::plane_design`), and checks them on attitude steps. Then it flies home in
 plane, transitions back, hovers over the start, and lands there. It prints the gains as an

@@ -273,7 +273,7 @@ fn main() -> ExitCode {
                     view: tailsitter_rotation(),
                 },
             };
-            run(&args, pipeline, airframe.guidance.plane.cruise_thrust)
+            run(&args, pipeline, airframes::explora_tune_hold)
         }
         Model::TitanCobra => {
             let mut airframe = airframes::titan_cobra();
@@ -288,7 +288,13 @@ fn main() -> ExitCode {
                 mixer: airframe.mixer,
                 columns: QuadPlaneColumns,
             };
-            run(&args, pipeline, airframe.guidance.plane.cruise_thrust)
+            let cruise_thrust = airframe.guidance.plane.cruise_thrust;
+            run(&args, pipeline, move |trim_airspeed_mps| {
+                PlaneTuneHoldConfig {
+                    recover_to: FlightRegime::Copter,
+                    ..PlaneTuneHoldConfig::new(cruise_thrust, trim_airspeed_mps)
+                }
+            })
         }
     }
 }
@@ -326,9 +332,14 @@ struct Pipeline<G, S, M, C> {
     columns: C,
 }
 
-/// Wires `pipeline` to the script, the hold, and the link, and flies the run: the hold starts
-/// on `cruise_thrust` until the level leg measures its own.
-fn run<G, S, M, C>(args: &Args, pipeline: Pipeline<G, S, M, C>, cruise_thrust: f32) -> ExitCode
+/// Wires `pipeline` to the script, the hold, and the link, and flies the run: the hold is
+/// `hold`'s at the plane side's trim airspeed, on its cruise thrust until the level leg
+/// measures its own.
+fn run<G, S, M, C>(
+    args: &Args,
+    pipeline: Pipeline<G, S, M, C>,
+    hold: impl FnOnce(f32) -> PlaneTuneHoldConfig,
+) -> ExitCode
 where
     G: Guidance + Params,
     S: Stabilizer + Params + SideTunable<PlaneSide> + Tunable<TunedLoop>,
@@ -390,10 +401,7 @@ where
 
     // The hold, plan, and envelope read the plane side as the params left it.
     let plane = *SideConfig::<PlaneSide>::side(flight_loop.stabilizer().config());
-    let hold = PlaneTuneHoldConfig {
-        recover_to: FlightRegime::Copter,
-        ..PlaneTuneHoldConfig::new(cruise_thrust, plane.trim_airspeed_mps)
-    };
+    let hold = hold(plane.trim_airspeed_mps);
     let plan = plan(args, &plane);
     let autotune =
         PlaneAutotune::new(&plan, PlaneEnvelope::for_plane(&plane)).expect("valid autotune plan");

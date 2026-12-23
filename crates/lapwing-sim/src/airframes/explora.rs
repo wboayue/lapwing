@@ -5,6 +5,7 @@ use core::f32::consts::PI;
 use lapwing::GRAVITY;
 use lapwing::controllers::{Gains, PlaneRateControllerConfig, RateGains};
 use lapwing::guidance::plane::{PlaneGuidanceConfig, TecsConfig};
+use lapwing::guidance::vtol::TransitionConfig;
 use lapwing::mixers::MixerConfig;
 use lapwing::stabilizers::copter::{CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ};
 use lapwing::stabilizers::plane::PlaneStabilizerConfig;
@@ -13,7 +14,7 @@ use lapwing::{Vec2, Vec3};
 
 use super::plane::{aerosonde_inertia, plane};
 use super::tailsitter::{TailsitterAirframe, tailsitter};
-use super::{hover_thrust, motor_count};
+use super::{hover_thrust, motor_count, on_square_root_curve, square_root_curve_slope};
 use crate::fixed_wing::{AeroCoefficients, FixedWingModel, PitchTrimKnee, ThrustFalloff};
 use crate::motors::QUADRATIC;
 use crate::{PropWash, TailsitterModel};
@@ -37,8 +38,9 @@ use crate::{PropWash, TailsitterModel};
 /// - Winglets: two small fins, which turn the wing into the air and damp its yaw far less than
 ///   the Aerosonde's tail.
 ///
-/// Its thrust is RealFlight's (`docs/findings/explora-thrust.md`): it hovers at setpoint 0.88
-/// and flies level at 14 m/s on 0.86, and its prop loses thrust with airspeed faster at part
+/// Its thrust is RealFlight's (`docs/findings/explora-thrust.md`): on the squared thrust curve
+/// RealFlight's was flown on, it hovers at setpoint 0.88 and flies level at 14 m/s on 0.86 (0.60
+/// and 0.55 on the square-root curve it flies, at the same motor commands), and its prop loses thrust with airspeed faster at part
 /// throttle, so its back ramps climb as RealFlight's do. Also matched to RealFlight (#342,
 /// run 0): a level nose-up moment of 0.09, and default-gain roll doublets at 30°/s peaking near
 /// 3.2×.
@@ -57,7 +59,7 @@ use crate::{PropWash, TailsitterModel};
 /// gyro noise. The hand tune's and the autotuned gains' step tests end within 0.1 of their
 /// finals there and rise within a factor of 2 of their times (half within 20%), and the design
 /// search designs within 25% of RealFlight's gains (roll rate 0.83 against 0.94, pitch rate
-/// 2.09 against 1.69). Its rates fit as RealFlight's do, in the hover view: differential thrust
+/// 2.34 against 2.48 on the square-root curve, #759). Its rates fit as RealFlight's do, in the hover view: differential thrust
 /// (roll) on 9 ticks of pure delay and no lag, the elevons (pitch) on 2.
 ///
 /// # Examples
@@ -77,10 +79,14 @@ pub fn explora() -> TailsitterAirframe {
     /// Motors' distance from the centerline, from the `.rfvehicle`, in m.
     const MOTOR_ARM_M: f32 = 0.325;
     const PROP_DIAMETER_M: f32 = 0.254;
-    /// Hover thrust setpoint measured in RealFlight, near still (`docs/findings/explora-thrust.md`).
-    const HOVER_THRUST: f32 = 0.88;
-    /// `explora_vtol()`'s cruise thrust (#124).
-    const CRUISE_THRUST: f32 = 0.85;
+    /// Hover thrust setpoint measured in RealFlight near still, on the squared thrust curve
+    /// (`docs/findings/explora-thrust.md`): motor command 0.9 · 0.88².
+    const HOVER_THRUST_ON_SQUARED_CURVE: f32 = 0.88;
+    /// `explora_vtol()`'s cruise thrust on the squared curve (#124).
+    const CRUISE_THRUST_ON_SQUARED_CURVE: f32 = 0.85;
+    /// `explora_vtol()`'s back ramp thrust on the squared curve: a clean ramp in RealFlight
+    /// (elevons at most 0.23, #399) and here. Lower: less zoom climb, nearer the stall.
+    const BACK_THRUST_ON_SQUARED_CURVE: f32 = 0.75;
     /// Airspeed at which full-command thrust reaches 0, in m/s: fitted to RealFlight's back
     /// ramps and cruise thrust (`docs/findings/explora-thrust.md`), past the 21 m/s a 4.5"
     /// pitch at 1000 rpm/V on 11.1 V screws forward unloaded. Lower: less zoom climb on the
@@ -110,11 +116,11 @@ pub fn explora() -> TailsitterAirframe {
     let inertia_scale = Vec3::new(29.0, 19.0, 6.1);
     let mut inertia_kgm2 = aerosonde_inertia(MASS_KG, SPAN_M).component_mul(&inertia_scale);
     inertia_kgm2.x *= ROLL_INERTIA_SHARE;
-    // Each motor's static thrust, so hover lands on the measured setpoint: the setpoint through
-    // the stabilizer's curve and the mixer's thrust factor is the motor command, and the
-    // quadratic motor gives the command squared of its full thrust.
+    // Each motor's static thrust, so hover lands on the measured motor command: the squared
+    // curve's setpoint squared, through the mixer's thrust factor, and the quadratic motor gives
+    // the command squared of its full thrust.
     let hover_command =
-        libm::powf(HOVER_THRUST, thrust_curve_exponent) * mixer_config.thrust_factor;
+        HOVER_THRUST_ON_SQUARED_CURVE * HOVER_THRUST_ON_SQUARED_CURVE * mixer_config.thrust_factor;
     let hover_fraction = hover_command * hover_command;
     let max_thrust_n = MASS_KG * GRAVITY / motor_count(&mixer) / hover_fraction;
     let wing = FixedWingModel {
@@ -253,8 +259,12 @@ pub fn explora() -> TailsitterAirframe {
         QUADRATIC,
         thrust_curve_exponent,
     );
+    let plane_defaults = PlaneGuidanceConfig::default();
     guidance.plane = PlaneGuidanceConfig {
-        cruise_thrust: CRUISE_THRUST,
+        cruise_thrust: on_square_root_curve(CRUISE_THRUST_ON_SQUARED_CURVE),
+        min_thrust: on_square_root_curve(plane_defaults.min_thrust),
+        climb_thrust_per_rad: plane_defaults.climb_thrust_per_rad
+            * square_root_curve_slope(CRUISE_THRUST_ON_SQUARED_CURVE),
         tecs: TecsConfig {
             min_airspeed_mps: plane_stabilizer.min_airspeed_mps,
             max_airspeed_mps: plane_stabilizer.max_airspeed_mps,
@@ -263,9 +273,9 @@ pub fn explora() -> TailsitterAirframe {
         ..PlaneGuidanceConfig::default()
     };
     guidance.transition.min_airspeed_mps = plane_stabilizer.min_airspeed_mps;
-    // `explora_vtol`'s back ramp thrust: a clean ramp in RealFlight (elevons at most 0.23,
-    // #399) and here. Lower: less zoom climb, nearer the stall.
-    guidance.transition.back_thrust = 0.75;
+    guidance.transition.back_thrust = on_square_root_curve(BACK_THRUST_ON_SQUARED_CURVE);
+    guidance.transition.back_sink_gain = TransitionConfig::default().back_sink_gain
+        * square_root_curve_slope(BACK_THRUST_ON_SQUARED_CURVE);
     TailsitterAirframe {
         model,
         mixer,

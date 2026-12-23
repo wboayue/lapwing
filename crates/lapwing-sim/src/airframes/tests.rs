@@ -292,3 +292,60 @@ fn quadcopter_x_hover_thrust_nearly_carries_the_weight() {
         max_relative = 0.02
     );
 }
+
+/// Each tailsitter thrust gain moved to the square-root curve moves the motors near its setpoint
+/// as the gain it was flown at did on the squared curve: the motor command's change for a small
+/// error matches within 1% (#759). The squared curve's setpoint is the flown one's fourth root,
+/// the motor command they share.
+#[test]
+fn tailsitter_thrust_gains_move_the_motors_as_on_the_squared_curve() {
+    use lapwing::guidance::plane::PlaneGuidanceConfig;
+    use lapwing::guidance::vtol::TransitionConfig;
+    let core_back_sink_gain = TransitionConfig::default().back_sink_gain;
+    let explora = explora();
+    let tailsitter = tailsitter();
+    // (what, gain, its curve's exponent, the squared curve's gain, the setpoint it works near)
+    let rows = [
+        (
+            "eXplora climb thrust per rad",
+            explora.guidance.plane.climb_thrust_per_rad,
+            explora.stabilizer.plane.thrust_curve_exponent,
+            PlaneGuidanceConfig::default().climb_thrust_per_rad,
+            explora.guidance.plane.cruise_thrust,
+        ),
+        (
+            "eXplora back sink gain",
+            explora.guidance.transition.back_sink_gain,
+            explora.stabilizer.hover.thrust_curve_exponent,
+            core_back_sink_gain,
+            explora.guidance.transition.back_thrust,
+        ),
+        (
+            "tailsitter climb thrust per rad",
+            tailsitter.guidance.plane.climb_thrust_per_rad,
+            tailsitter.stabilizer.plane.thrust_curve_exponent,
+            plane().guidance.climb_thrust_per_rad,
+            tailsitter.guidance.plane.cruise_thrust,
+        ),
+        (
+            "tailsitter back sink gain",
+            tailsitter.guidance.transition.back_sink_gain,
+            tailsitter.stabilizer.hover.thrust_curve_exponent,
+            core_back_sink_gain,
+            tailsitter.guidance.transition.back_thrust,
+        ),
+    ];
+    for (what, gain, exponent, squared_gain, setpoint) in rows {
+        check!(exponent == 0.5, "{what}: exponent {exponent}");
+        let squared_setpoint = libm::sqrtf(libm::sqrtf(setpoint));
+        // An error small enough that both curves are straight across the thrust it asks for.
+        let error = 1e-3 / squared_gain;
+        let motor_step = (setpoint + gain * error).powf(exponent) - setpoint.powf(exponent);
+        let flown_step =
+            (squared_setpoint + squared_gain * error).powi(2) - squared_setpoint.powi(2);
+        check!(
+            (motor_step / flown_step - 1.0).abs() < 0.01,
+            "{what}: motor step {motor_step}, flown {flown_step}"
+        );
+    }
+}

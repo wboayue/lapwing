@@ -52,10 +52,11 @@ cargo run --bin fc_diag -- --serial /dev/cu.usbmodem2101 dfu   # no pilot runnin
 | [`lap_stats`](src/bin/lap_stats/main.rs) | Plane lap metrics per recording: plane time, peak sink, handoff dip, roll and pitch tracking RMS, peak bank, touchdown distance, and which clock timed them |
 | [`flip_stats`](src/bin/flip_stats/main.rs) | A copter's recovery from a body-rate stream cut mid-flip (`link_pilot --flip-degps`) per recording: the rate, stream to hold, tilt at the hold, height lost, time to level within 10°, peak roll and pitch rate after the hold, and the slowest second's row count |
 | [`estimator_stats`](src/bin/estimator_stats/main.rs) | An estimator's error against the truth per recording: tilt, heading, height, climb, horizontal, each flag's health, and the worst airborne second's tick count; a recording without truth (a flight log) gives the health alone |
+| [`thrust_curve`](src/bin/thrust_curve/main.rs) | A RealFlight model's thrust against motor command from open-loop liftoff captures (`channel-sweep-realflight --script`): per run the step's command, its liftoff window, the spin-up time constant, the static thrust-to-weight and the inflow loss; then the fit of thrust-to-weight = (command / hover command)^n, free, linear and quadratic, with the `thrust_curve_exponent` 1/n that linearizes it |
 | [`log_to_csv`](src/bin/log_to_csv.rs) | Turns a flight log (`link_pilot --log`, the pilot's `--log`) into a recorder CSV, the estimation columns included (the estimate and its health, the truth NaN), and reports records, interval, losses, bad frames, and each message kind's count and rate |
 | [`check_frames`](src/bin/check_frames.rs) | Checks a simulator capture against the `VehicleState` frame contract: body rates, gravity at rest, velocity, vertical drift |
 
-`lap_stats`, `flip_stats`, and `estimator_stats` print a markdown table to paste on an issue or
+`lap_stats`, `flip_stats`, `estimator_stats`, and `thrust_curve` print a markdown table to paste on an issue or
 PR, or data with `--format csv|json`. `watch_run` exits with a status per ending, so a script
 can tell a landing from a limit:
 
@@ -69,7 +70,8 @@ can tell a landing from a limit:
 | 5 | past `--timeout-s` |
 | 6 | the example exited on its own |
 
-`log_to_csv` exits 1 when the log holds no record it can read.
+`log_to_csv` exits 1 when the log holds no record it can read. `thrust_curve` exits 1 when a
+capture has no liftoff window or the runs can't be fitted.
 
 ```bash
 RUST_LOG=info ./target/release/examples/<example> ... --record run.csv > run.log 2>&1 &
@@ -77,6 +79,7 @@ cargo run --release --bin watch_run -- --pid $! --csv run.csv --floor-m 100 --ra
 cargo run --release --bin lap_stats -- lap-branch.csv lap-main.csv
 cargo run --release --bin estimator_stats -- --format json run-*.csv
 cargo run --release --bin log_to_csv -- flight.log flight.csv --json
+cargo run --release --bin thrust_curve -- --motors 4,5 explora-*.capture.csv
 cargo run --bin check_frames -- --pitch-deg 90 explora.csv   # eXplora: hover-level is nose up
 cargo run --bin check_frames -- --sim xplane xplane-capture.csv
 ```

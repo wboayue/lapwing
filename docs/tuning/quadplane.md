@@ -172,6 +172,16 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   | Pitch angle | 0.01 / 2292 / 2515 ms / 0.98 | 0.03 / 1837 / 2071 ms / 1.01 |
 
 **Worked example (Titan Cobra in RealFlight):**
+- **Thrust curve:** its lift props go as motor command^1.83
+  ([findings](../findings/vtol-thrust-curves.md)), so it flies the square-root curve
+  (`STAB_THR_EXPO` 0.5), which leaves thrust going as the setpoint^0.92. Its thrusts were tuned
+  on the squared curve: a setpoint *s* there is *s*⁴ on the square root at the same motor
+  command, so hover thrust (`GUID_ALT_HOVER`) 0.838 flies as 0.493. The altitude gains
+  (`GUID_ALT_P`, `_I`, `_D`) are 4× core's, 6, 0.8, 8: on near-quadratic props the squared curve
+  made the loop answer 4× harder at hover than its gains
+  ([tailsitter guide](tailsitter.md#1-hover-thrust),
+  [#759](https://github.com/wboayue/lapwing/issues/759)). The motor commands quoted below are
+  unchanged.
 - **Hover:** nose-heavy on its lift rotors, a level hover holds front motors at 0.61 and rear
   at 0.54. At thrust factor 0.9 that trim took 0.37 of the nose-up range, and nose-up pitch
   steps clipped; 0.8 doubles each motor's travel per unit moment, so the trim takes 0.18–0.19.
@@ -190,11 +200,14 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   ([finding](../findings/titan-cobra-hover-roll-in.md)); a shorter window for its angle steps
   is [#781](https://github.com/wboayue/lapwing/issues/781).
 - **Copter legs:** an uncapped 300 m leg (`flights/cobra_out_back.csv`) reaches 16.7 m/s;
-  the linear loop overshot it 15–20 m. `GUID_LAT_BRK` 1.5, which stops a sim model fitted to
-  its coast and top speed within 1.9 m, took one stop 5.5 m past: the velocity I kept the
+  the linear loop overshot it 15–20 m. `GUID_LAT_BRK` 1.5 took one stop 5.5 m past: the velocity I kept the
   pusher on until the Cobra ran 1.5 m/s over the curve, and its pitch trailed the setpoint by
   8–10°. 1.2 stops every leg from 3 m short to 0.1 m past
-  ([#488](https://github.com/wboayue/lapwing/issues/488)). Judge such legs only on
+  ([#488](https://github.com/wboayue/lapwing/issues/488)), and on the square-root curve the
+  300 m leg stops 2.8 m short, as on the squared curve
+  ([#759](https://github.com/wboayue/lapwing/issues/759)). The sim's quadplane flies 1.2 too;
+  its model fitted to the Cobra's coast and top speed goes 4.4–4.6 m past at 1.2 and 5.9 m at
+  1.5 on the 4× altitude gains, where RealFlight shows no such loss. Judge such legs only on
   runs that hold 245 ticks/s while braking: at RealFlight's 120 the shaped legs
   (`GUID_LAT_ACC` 1) overshot 16–36 m, and at 250 stopped within 1.3 m.
 - **Surfaces:** ArduPilot's parameter file reverses none; the probe confirmed each axis at
