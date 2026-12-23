@@ -28,6 +28,8 @@ thiserror.workspace = true
 [dev-dependencies]
 # The flight-controller side of the link, for end-to-end tests.
 lapwing-link = { path = "../lapwing-link", features = ["serial", "testing"] }
+# The flight controller's flight loop on a vehicle that reports nothing, for the arm routes' tests.
+lapwing = { path = "../lapwing", features = ["testing"] }
 lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.5.0", features = ["testing"] }
 assert2.workspace = true
 # The serial link test's pseudo-terminal pair.

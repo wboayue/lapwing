@@ -13,6 +13,7 @@
 //!   an agent reads (`GET /status`, `GET /events`, `--json`).
 //! - [`run`]: the program.
 
+pub mod arm;
 pub mod events;
 pub mod fc;
 mod hub;

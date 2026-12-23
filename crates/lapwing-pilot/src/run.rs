@@ -16,6 +16,7 @@ use log::{error, info, warn};
 use signal_hook::consts::{SIGINT, SIGTERM};
 use thiserror::Error;
 
+use crate::arm::{ArmConfig, ArmService, YieldingMissions};
 use crate::events::{Event, MissionStatus};
 use crate::hub::{FlightLog, Hub};
 use crate::idle::IdleBackoff;
@@ -39,12 +40,13 @@ pub const EXIT_START_FAILED: u8 = 1;
 pub const EXIT_FORCED: u8 = 3;
 
 /// The companion's one program: owns the flight controller's link and hosts the ground-station
-/// bridge and the mission service on it.
+/// bridge, the mission service, and the arm service on it.
 #[derive(Debug, Parser)]
 #[command(
     version,
     after_help = "Routes: GET /status, GET /events?since=<seq>, POST /mission (a QGC plan file), \
-                  POST /mission/{start,pause,continue,clear}, GET and POST /params, \
+                  POST /mission/{start,pause,continue,clear}, POST /arm?hold_s=<n> (held n s, \
+                  default 120, then disarmed), POST /disarm, GET and POST /params, \
                   /diagnostics/* on --http-bind.\n\
                   Exit status: 0 stopped by SIGTERM or SIGINT (the vehicle left to its link \
                   failsafe), 1 couldn't start, 2 a malformed command line, 3 a second signal \
@@ -147,11 +149,16 @@ fn serve(args: &Args) -> Result<(), RunError> {
     };
     let earth = args.bridge.earth().map_err(StartError::from)?;
     let (mission, plan) = MissionService::new(earth, settings);
+    let (arm, switch) = ArmService::new(ArmConfig::default());
     let progress = plan.clone();
+    let api = Api::new(Arc::clone(&shared), plan.clone(), switch.clone());
     let gcs = args
         .bridge
-        .start(Some(Box::new(Api::new(Arc::clone(&shared), plan.clone()))))?
-        .with_missions(Box::new(plan));
+        .start(Some(Box::new(api)))?
+        .with_missions(Box::new(YieldingMissions {
+            missions: plan,
+            arm: switch,
+        }));
     info!("pilot on link {addr}");
 
     let mut hub = Hub::new(link_rx, link_tx);
@@ -163,6 +170,8 @@ fn serve(args: &Args) -> Result<(), RunError> {
     }
     hub.add_service(Box::new(gcs));
     hub.add_service(Box::new(mission));
+    // After the mission: a mission's claim outranks an arm held.
+    hub.add_service(Box::new(arm));
     hub.set_active(GCS)
         .unwrap_or_else(|_| unreachable!("the gcs service was just added"));
 
