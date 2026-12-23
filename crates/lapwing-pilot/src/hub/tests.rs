@@ -67,6 +67,8 @@ fn param() -> Downlink {
 struct Seen {
     downlinks: Vec<Downlink>,
     steps: usize,
+    /// Times it stopped being the active source.
+    lost: usize,
 }
 
 /// A service that records what it is handed and queues `sends` every pass.
@@ -138,6 +140,10 @@ impl Service for Probe {
 
     fn claims_control(&self) -> bool {
         self.claim.get()
+    }
+
+    fn control_lost(&mut self) {
+        self.seen.borrow_mut().lost += 1;
     }
 }
 
@@ -320,6 +326,59 @@ fn a_claim_dropped_by_an_earlier_service_hands_back_control_in_that_pass() {
 
     check!(uplinks(&mut fc) == [arm]);
     check!(hub.status(Instant::now()).active_source == Some("gcs"));
+}
+
+/// A claiming probe named `name` and what it saw.
+fn watched(name: &'static str, claim: &Rc<Cell<bool>>) -> (Box<dyn Service>, Rc<RefCell<Seen>>) {
+    let seen = Rc::new(RefCell::new(Seen::default()));
+    let probe = Probe {
+        name,
+        sends: vec![HEARTBEAT],
+        seen: Rc::clone(&seen),
+        claim: Rc::clone(claim),
+        releases: None,
+    };
+    (Box::new(probe), seen)
+}
+
+/// Each service that stops being the active source hears so once, whether another claimed
+/// control or its own claim dropped; a pass that changes nothing tells no one.
+#[test]
+fn the_service_that_loses_control_is_told() {
+    let loopback = Loopback::new();
+    let (mut hub, _fc) = hub(&loopback);
+    let (gcs_claim, mission_claim, arm_claim) = (Rc::default(), Rc::default(), Rc::default());
+    let (gcs, gcs_seen) = watched("gcs", &gcs_claim);
+    let (mission, mission_seen) = watched("mission", &mission_claim);
+    let (arm, arm_seen) = watched("arm", &arm_claim);
+    hub.add_service(gcs);
+    hub.add_service(mission);
+    hub.add_service(arm);
+    hub.set_active("gcs").expect("gcs is hosted");
+    let now = Instant::now();
+    hub.step(now);
+
+    // (claims set before the pass (mission, arm), active after it, times lost (gcs, mission, arm))
+    let passes = [
+        ((false, false), "gcs", (0, 0, 0)),
+        ((false, true), "arm", (1, 0, 0)),
+        ((false, true), "arm", (1, 0, 0)),
+        ((true, true), "mission", (1, 0, 1)),
+        ((false, true), "arm", (1, 1, 1)),
+        ((false, false), "gcs", (1, 1, 2)),
+    ];
+    for (pass, ((mission, arm), active, lost)) in passes.into_iter().enumerate() {
+        mission_claim.set(mission);
+        arm_claim.set(arm);
+        hub.step(now);
+        check!(hub.status(now).active_source == Some(active), "pass {pass}");
+        let seen = (
+            gcs_seen.borrow().lost,
+            mission_seen.borrow().lost,
+            arm_seen.borrow().lost,
+        );
+        check!(seen == lost, "pass {pass}");
+    }
 }
 
 #[test]
