@@ -4,7 +4,7 @@
 mod sequencer;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use lapwing_bridge::{MissionBusy, MissionProgress, MissionRefused, Missions};
 use lapwing_link::lapwing::home::Home;
@@ -13,7 +13,7 @@ use lapwing_link::{Control, Downlink, Uplink};
 use lapwing_mavlink::FlatEarth;
 use lapwing_mavlink::mission::MissionItem;
 
-use crate::fc::DEFAULT_FC_TIMEOUT;
+use crate::fc::{ARM_TIMEOUT, CONTROL_INTERVAL, DEFAULT_FC_TIMEOUT};
 use crate::service::{Service, ServiceActivity};
 pub use sequencer::Settings;
 use sequencer::{Order, Sequencer, Vehicle, place};
@@ -23,15 +23,6 @@ mod tests;
 
 /// The mission service's name.
 pub const MISSION: &str = "mission";
-
-/// How often a mission sends the flight controller its order and a link heartbeat: 10 Hz, as
-/// the bridge forwards a ground station's setpoints, well inside the link's staleness timeout.
-const ORDER_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How long a [start that arms](MissionPlan::start_arming) waits for the flight controller to
-/// report the vehicle armed before it disarms it and stops the mission: long enough for a few
-/// link heartbeats (each 0.5 s at most apart) and the arm itself.
-const ARM_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The default horizontal speed, in m/s: PX4's `MPC_XY_CRUISE` default.
 pub const DEFAULT_CRUISE_SPEED_MPS: f32 = 5.0;
@@ -297,7 +288,7 @@ impl Service for MissionService {
         if !disarm
             && self
                 .last_order
-                .is_some_and(|last| now.saturating_duration_since(last) < ORDER_INTERVAL)
+                .is_some_and(|last| now.saturating_duration_since(last) < CONTROL_INTERVAL)
         {
             return ServiceActivity::default();
         }
