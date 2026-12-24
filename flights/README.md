@@ -50,8 +50,9 @@ switch mid-maneuver reads like a loop's fault there. Judge the change on the iso
 `explora_plane_tune.csv`, `explora_plane_tune_18.csv`, `cobra_plane_tune.csv`,
 `alia_plane_tune.csv`.
 
-**Measurements** (data for a fit, not a pass or fail): `alia_plane_probe.csv`,
-`cobra_probe.csv`, `explora_span_drag.csv`, `explora_wind_cal.csv`, `explora_wind_check.csv`.
+**Measurements and estimator checks** (data for a fit or a probe, or the wind estimate's
+check): `alia_plane_probe.csv`, `cobra_probe.csv` (surface directions), `explora_span_drag.csv`,
+`explora_wind_cal.csv`, `explora_wind_check.csv`.
 
 **Demonstrations:** `alia_honolulu_coast.csv`, `alia_vegas_strip.csv` (and
 `alia_vegas_strip.plan`, the same route as a QGC mission).

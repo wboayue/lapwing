@@ -3,9 +3,9 @@
 # (flights/README.md). Climb to 30 m over the start (GUID_CLIMB_MAX and its brake, #958), a
 # 100 m leg north at 7 m/s that stops on its waypoint (the lean, cruise, and stop), a 15 m step
 # down (GUID_DESC_MAX) and back up, a diagonal leg home climbing 10 m, a 10 m climb that switches
-# mid-brake to a waypoint 10 m north and 0.4 m under it (the figure-eight's second leg, on
-# purpose), and straight down to 30 m for a 20 s hover. Run with --end land; the 100 m leg north
-# needs a clear field that way.
+# mid-brake to a waypoint 10 m north and 0.4 m under it (like the figure-eight's switch onto its
+# second leg, on purpose), and straight down to 30 m for a 20 s hover. Run with --end land; the
+# 100 m leg north needs a clear field that way.
 # Coordinates are m north and east of where the vehicle starts, altitudes m above it.
 x,y,altitude,cruise_speed,regime,heading,hold_s
 0.00,0.00,30.0,3.0,,,10

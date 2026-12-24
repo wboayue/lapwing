@@ -104,7 +104,8 @@ cargo run --example joystick_events           # every gilrs event as CSV, gamepa
 
 Add `-p <crate>` to scope any command. The flight pipeline has no CLI and there is no `cargo
 bench` target. `just --list` shows each recipe's flags; flight scripts are `flights/*.csv`, each
-saying in its header what it flies; the backend READMEs give each example's usage.
+saying in its header what it flies, and `flights/README.md` says which to fly for which change;
+the backend READMEs give each example's usage.
 
 ## Architecture
 
