@@ -369,7 +369,7 @@ const SWITCH_CRUISE_MPS: f32 = 7.0;
 const SWITCH_THRUST_STEP: f32 = 0.01;
 
 /// A route that switches to a waypoint just under the climb's while the climb brakes onto it
-/// sheds the climb at `climb_decel_mps2` instead of braking onto the new waypoint at once, as
+/// sheds the climb at `descent_accel_mps2` instead of braking onto the new waypoint at once, as
 /// the figure-eight's second leg does, so thrust moves without a step: braking at once cut
 /// `quadcopter_x`'s thrust from 0.44 to 0.30 in one tick (#958).
 #[test]

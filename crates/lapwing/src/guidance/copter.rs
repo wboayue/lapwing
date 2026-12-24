@@ -1141,9 +1141,11 @@ impl CopterGuidance {
     /// waypoint as [`descent_rate_mps`](Self::descent_rate_mps) does, leashed `altitude_leash_m`
     /// above the vehicle so a vehicle that can't keep up isn't pulled harder the longer it
     /// lags. A climb too fast to stop on the waypoint, as when the route switches to a lower
-    /// one mid-brake, slows at `climb_decel_mps2` and carries the target past it, where
+    /// one mid-brake, slows at `descent_accel_mps2` and carries the target past it, where
     /// [`descend_toward`](Self::descend_toward) brings it back; braking onto the new waypoint
-    /// at once cut the sim QuadCopter X's thrust from 0.44 to 0.30 in one tick (#958). Without
+    /// at once cut the sim QuadCopter X's thrust from 0.44 to 0.30 in one tick, and slowing at
+    /// `climb_decel_mps2` (2.5 m/s²) put the sim Quail X4's least motor at 0.09 against 0.12
+    /// (#958). Without
     /// the limit, a waypoint 40 m above climbed the sim QuadCopter X at 14 m/s and braking it
     /// drove a motor to 0.53 against its 0.60 hover (#958).
     fn climb_toward(
@@ -1159,8 +1161,8 @@ impl CopterGuidance {
         let step_m = (start_m + rate_mps * dt).min(altitude_m + self.config.altitude_leash_m);
         let velocity_mps = if waypoint_m > step_m {
             self.climb_braking_mps(waypoint_m - step_m)
-                .min(rate_mps)
                 .max(shed_mps)
+                .min(rate_mps)
         } else {
             rate_mps
         };
@@ -1170,11 +1172,11 @@ impl CopterGuidance {
         }
     }
 
-    /// The slowest the target's climb may be this tick, in m/s: the last tick's less
-    /// `climb_decel_mps2 · dt` (negative once it is shed), so slowing a climb cuts thrust no
-    /// faster than shedding a latched one does.
+    /// The slowest braking may make the target's climb this tick, in m/s: the last tick's less
+    /// `descent_accel_mps2 · dt` (negative once it is shed), the deceleration the braking curve
+    /// stops on a waypoint with, so braking onto a nearer waypoint cuts thrust no faster.
     fn shed_climb_mps(&self, dt: f32) -> f32 {
-        -self.descent_speed_mps - self.config.climb_decel_mps2 * dt
+        -self.descent_speed_mps - self.config.descent_accel_mps2 * dt
     }
 
     /// The fastest climb toward a waypoint `height_m` above the target that `descent_accel_mps2`
@@ -1189,7 +1191,7 @@ impl CopterGuidance {
     /// most `max_climb_mps`, a descent stopping at once (which only adds thrust). A latched
     /// climb past `max_climb_mps`, as a tailsitter handed over climbing, is shed at
     /// `climb_decel_mps2` instead of cut at once, which would cut thrust as #462's did. Either
-    /// way at most `braking_mps`, but no slower than [`shed_climb_mps`](Self::shed_climb_mps).
+    /// way at most `braking_mps`, or [`shed_climb_mps`](Self::shed_climb_mps) if that is faster.
     fn ramped_climb_mps(&self, dt: f32, braking_mps: f32) -> f32 {
         let config = &self.config;
         // `max` drops a descent: a climb starts from rest.
@@ -1199,7 +1201,7 @@ impl CopterGuidance {
         } else {
             (last_mps + config.descent_accel_mps2 * dt).min(config.max_climb_mps)
         };
-        ramped_mps.min(braking_mps).max(self.shed_climb_mps(dt))
+        ramped_mps.min(braking_mps.max(self.shed_climb_mps(dt)))
     }
 
     /// Where a descent's target moves from: the latched altitude target, or with none latched

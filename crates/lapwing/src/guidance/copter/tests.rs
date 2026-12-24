@@ -3001,7 +3001,7 @@ fn descent_holds_its_speed_while_the_floor_holds_thrust_up() {
 /// A climb's target speeds up at `descent_accel_mps2` to `max_climb_mps` from the last tick's
 /// climb, stops a descent at once, sheds a latched climb past the limit at `climb_decel_mps2`
 /// (not cut to it at once: #462's thrust cut), and gives way to a slower limit, the braking
-/// onto the waypoint, no faster than that shed (#958).
+/// onto the waypoint, slowing at most at `descent_accel_mps2` (#958).
 #[test]
 fn climb_speeds_up_to_its_limit_and_sheds_a_faster_one() {
     const DT: f32 = 0.01;
@@ -3018,9 +3018,9 @@ fn climb_speeds_up_to_its_limit_and_sheds_a_faster_one() {
         (5.0, f32::INFINITY, 5.0 - shed_mps), // past the limit: shed
         (max_mps + shed_mps / 2.0, f32::INFINITY, max_mps), // shed onto the limit, not under
         (5.0, 0.5, 5.0 - shed_mps),      // braking past the shed: shed
-        (1.0, 0.5, 1.0 - shed_mps),
-        (1.0, 1.0 - shed_mps / 2.0, 1.0 - shed_mps / 2.0), // braking within the shed
-        (0.0, 0.0, 0.0),                                   // at the waypoint: stays at rest
+        (1.0, 0.5, 1.0 - step_mps),      // braking slows it a step a tick
+        (1.0, 1.0 - step_mps / 2.0, 1.0 - step_mps / 2.0), // braking within a step
+        (0.0, 0.0, 0.0),                 // at the waypoint: stays at rest
     ];
     for (row, (climb_mps, limit_mps, expected_mps)) in cases.into_iter().enumerate() {
         let (mut guidance, _) = guidance_at(60.0);
