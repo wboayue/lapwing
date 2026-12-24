@@ -1104,8 +1104,8 @@ impl CopterGuidance {
             self.descent_speed_mps = 0.0;
             return level;
         };
-        // `>` is false for NaN: a non-finite waypoint takes the descent branch, which passes it
-        // through.
+        // `>` is false for NaN, and `is_finite` sends +inf here too: both take the descent
+        // branch, which passes NaN and +inf through and descends toward -inf at the limit.
         let target = if waypoint_m > start_m && waypoint_m.is_finite() {
             self.climb_toward(dt, start_m, waypoint_m, altitude_m)
         } else {
@@ -1117,8 +1117,8 @@ impl CopterGuidance {
                 altitude_m,
                 self.config.altitude_leash_m,
             );
-            // `<` is false for NaN: a non-finite waypoint passes through, and the altitude
-            // loop holds hover on it.
+            // `<` is false for NaN and +inf: they pass through, and the altitude loop holds
+            // hover on them; -inf descends at the limit.
             if waypoint_m < step_m {
                 AltitudeTarget {
                     altitude_m: step_m,
