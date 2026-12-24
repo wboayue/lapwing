@@ -2152,9 +2152,9 @@ fn waypoint_at(altitude_m: f32) -> ControlInput {
     })
 }
 
-/// How far a descent's target has dropped, or a climb's risen, after `ticks` ticks of `dt`
-/// from hover, far from its waypoint and off the leash: its rate rises by `DEFAULT_DESCENT_ACCEL_MPS2 · dt` a tick,
-/// up to `limit_mps`.
+/// How far a descent's target has dropped, or a climb's risen, after `ticks` ticks of `dt` from
+/// hover, far from its waypoint and off the leash: its rate rises by `DEFAULT_DESCENT_ACCEL_MPS2 ·
+/// dt` a tick, up to `limit_mps`.
 fn ramped_drop_m(ticks: usize, dt: f32, limit_mps: f32) -> f32 {
     (1..=ticks)
         .map(|tick| (DEFAULT_DESCENT_ACCEL_MPS2 * tick as f32 * dt).min(limit_mps) * dt)
@@ -2643,9 +2643,9 @@ fn point_mass_route_lands_softly_and_disarms() {
     assert!(follower.is_complete());
 }
 
-/// `max_descent_mps`, `max_climb_mps`, and `heading_rate_radps` must be positive and finite; `land_speed_mps`
-/// must also exceed the touchdown detector's `DESCENDING_MPS`, or a land would never be seen
-/// to descend and disarm.
+/// `max_descent_mps`, `max_climb_mps`, and `heading_rate_radps` must be positive and finite;
+/// `land_speed_mps` must also exceed the touchdown detector's `DESCENDING_MPS`, or a land would
+/// never be seen to descend and disarm.
 #[test]
 fn rejects_descent_and_heading_rates_out_of_range() {
     for value in [0.0, -1.0, f32::NAN, f32::INFINITY] {

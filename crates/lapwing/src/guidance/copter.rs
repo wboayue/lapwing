@@ -261,15 +261,15 @@ pub struct CopterGuidanceConfig {
     /// touchdown detector's [`DESCENDING_MPS`] (0.2 m/s), so the detector sees the descent and
     /// the land ends in a disarm. Defaults to [`DEFAULT_LAND_SPEED_MPS`].
     pub land_speed_mps: f32,
-    /// Deceleration, in m/s², at which a waypoint or land target latched while the vehicle
-    /// climbs sheds that climb: all of it below the vehicle's waypoint or on a land, down to
-    /// [`max_climb_mps`](Self::max_climb_mps) above it. The target starts moving up at the vehicle's climb rate (a
-    /// sink starts it at rest, as ArduPilot's tailsitter does,
-    /// `AC_PosControl::D_init_controller_no_descent`), so the altitude loop doesn't cut thrust
-    /// to stop the climb at once: on a tailsitter handed over from a back transition, that cut
-    /// let the climb die and the hover fall past the descent limit (#462). Higher: stops the
-    /// climb lower, cuts more thrust doing it; a climb of v rises about v² / (2 · this) further.
-    /// Must be positive and finite. Defaults to [`DEFAULT_CLIMB_DECEL_MPS2`].
+    /// Deceleration, in m/s², at which a waypoint or land target latched while the vehicle climbs
+    /// sheds that climb: all of it below the vehicle's waypoint or on a land, down to
+    /// [`max_climb_mps`](Self::max_climb_mps) above it. The target starts moving up at the
+    /// vehicle's climb rate (a sink starts it at rest, as ArduPilot's tailsitter does,
+    /// `AC_PosControl::D_init_controller_no_descent`), so the altitude loop doesn't cut thrust to
+    /// stop the climb at once: on a tailsitter handed over from a back transition, that cut let the
+    /// climb die and the hover fall past the descent limit (#462). Higher: stops the climb lower,
+    /// cuts more thrust doing it; a climb of v rises about v² / (2 · this) further. Must be
+    /// positive and finite. Defaults to [`DEFAULT_CLIMB_DECEL_MPS2`].
     pub climb_decel_mps2: f32,
     /// How far, in meters, a descending altitude target (waypoint or land) may run below the
     /// vehicle. A vehicle still climbing when the descent begins, as a tailsitter handed over
@@ -438,15 +438,14 @@ impl ThrustLimits {
 }
 
 impl Default for CopterGuidanceConfig {
-    /// The controller defaults (flight-checked on RealFlight's QuadCopterX), a 50 Hz lateral
-    /// loop, a 27° waypoint tilt cap, 45° at full stick, a 3 m/s descent and climb limit, a climb under
-    /// way when a descent starts shed at 2.5 m/s², a 0.7 m/s land, waypoint legs over 3 m
-    /// turned to face along them at 60°/s, a waypoint's heading turned to at 60°/s, the
-    /// heading yielded after 1 s stuck over 30° off yawing toward it under 0.1 rad/s, full yaw
-    /// stick at 1 rad/s, an idle throttle of 0.05, a 1 m altitude leash, the
-    /// [`AltitudeHoldConfig`] and [`GroundConfig`] defaults, no wind heading (80° off the wind when on), the wind
-    /// estimated from 1 m up, a 0.3 m/s feedforward hold band, no thrust floor or sink guard,
-    /// and no boost ceiling.
+    /// The controller defaults (flight-checked on RealFlight's QuadCopterX), a 50 Hz lateral loop,
+    /// a 27° waypoint tilt cap, 45° at full stick, a 3 m/s descent and climb limit, a climb under
+    /// way when a descent starts shed at 2.5 m/s², a 0.7 m/s land, waypoint legs over 3 m turned to
+    /// face along them at 60°/s, a waypoint's heading turned to at 60°/s, the heading yielded after
+    /// 1 s stuck over 30° off yawing toward it under 0.1 rad/s, full yaw stick at 1 rad/s, an idle
+    /// throttle of 0.05, a 1 m altitude leash, the [`AltitudeHoldConfig`] and [`GroundConfig`]
+    /// defaults, no wind heading (80° off the wind when on), the wind estimated from 1 m up, a 0.3
+    /// m/s feedforward hold band, no thrust floor or sink guard, and no boost ceiling.
     fn default() -> Self {
         CopterGuidanceConfig {
             altitude: AltitudeControllerConfig::default(),
@@ -488,19 +487,19 @@ impl Default for CopterGuidanceConfig {
 
 impl CopterGuidanceConfig {
     /// Checks both loop configs ([`AltitudeControllerConfig::validate`],
-    /// [`LateralControllerConfig::validate`]; errors carry the loop as their `section`), the
-    /// thrust limits ([`ThrustLimits::validate`], section `thrust`), the climb stick
+    /// [`LateralControllerConfig::validate`]; errors carry the loop as their `section`), the thrust
+    /// limits ([`ThrustLimits::validate`], section `thrust`), the climb stick
     /// ([`AltitudeHoldConfig::validate`], section `altitude_hold`), the ground reading
-    /// ([`GroundConfig::validate`], section `ground`), that
-    /// `navigation_period_s`, `max_stick_angles_rad`, and `stick_yaw_rate_radps` are
-    /// non-negative and finite, that `idle_throttle` is in `[0, 1)`, that `max_tilt_rad` is in
-    /// `(0, π/2)`, that `max_descent_mps`, `max_climb_mps`, `descent_accel_mps2`, `climb_decel_mps2`,
-    /// `altitude_leash_m`, and `heading_rate_radps` are positive and finite, that
-    /// `land_speed_mps` is finite and above [`DESCENDING_MPS`], that
-    /// `wind_heading_from_wind_rad` is in `[0, π]`, and that `waypoint_yaw_radps`,
-    /// `waypoint_yaw_min_leg_m`, `heading_yield_rad`, `heading_yield_rate_radps`, `heading_yield_s`,
-    /// `wind_heading_min_mps`, `wind_heading_max_sd_rad`, `wind_heading_deadband_rad`,
-    /// `airborne_height_m`, and `feedforward_hold_band_mps` are non-negative and finite.
+    /// ([`GroundConfig::validate`], section `ground`), that `navigation_period_s`,
+    /// `max_stick_angles_rad`, and `stick_yaw_rate_radps` are non-negative and finite, that
+    /// `idle_throttle` is in `[0, 1)`, that `max_tilt_rad` is in `(0, π/2)`, that
+    /// `max_descent_mps`, `max_climb_mps`, `descent_accel_mps2`, `climb_decel_mps2`,
+    /// `altitude_leash_m`, and `heading_rate_radps` are positive and finite, that `land_speed_mps`
+    /// is finite and above [`DESCENDING_MPS`], that `wind_heading_from_wind_rad` is in `[0, π]`,
+    /// and that `waypoint_yaw_radps`, `waypoint_yaw_min_leg_m`, `heading_yield_rad`,
+    /// `heading_yield_rate_radps`, `heading_yield_s`, `wind_heading_min_mps`,
+    /// `wind_heading_max_sd_rad`, `wind_heading_deadband_rad`, `airborne_height_m`, and
+    /// `feedforward_hold_band_mps` are non-negative and finite.
     ///
     /// # Examples
     ///
@@ -595,11 +594,11 @@ pub struct CopterGuidance {
 
     altitude: AltitudeController,
     lateral: LateralController,
-    /// Where the altitude loop is steered, in meters: the waypoint's altitude, or on the way
-    /// to it, slewed at the descent or climb limit and leashed `altitude_leash_m` below or
-    /// above the vehicle; in altitude-hold flight, moved at the climb stick's rate and leashed above or
-    /// below it. `None` until waypoint, land, or altitude-hold flight latches it from the
-    /// vehicle's altitude; carried over among the three.
+    /// Where the altitude loop is steered, in meters: the waypoint's altitude, or on the way to it,
+    /// slewed at the descent or climb limit and leashed `altitude_leash_m` below or above the
+    /// vehicle; in altitude-hold flight, moved at the climb stick's rate and leashed above or below
+    /// it. `None` until waypoint, land, or altitude-hold flight latches it from the vehicle's
+    /// altitude; carried over among the three.
     altitude_target_m: Option<f32>,
     /// How fast the altitude target last descended, in m/s, negative while it climbs (0 when
     /// level). Latched from the vehicle's climb. Waypoint and land flight raise it toward the
@@ -1258,12 +1257,13 @@ impl CopterGuidance {
     }
 
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
-    /// target; `goal_m` is the highest altitude the flight is headed for (a climb's waypoint,
-    /// above its slewed target), which reads whether a landed vehicle lifts off. A descending target that the vehicle doesn't follow reads a touchdown; a target
-    /// stopped at a waypoint doesn't, so waypoint flight aims a waypoint at the known ground's
-    /// height below it ([`aim_waypoint`](Self::aim_waypoint)). On the
-    /// ground ([`update_ground`](Self::update_ground)), a target within the ground margin above
-    /// the vehicle idles the motors, and one past it lifts the vehicle off.
+    /// target; `goal_m` is the highest altitude the flight is headed for (a climb's waypoint, above
+    /// its slewed target), which reads whether a landed vehicle lifts off. A descending target that
+    /// the vehicle doesn't follow reads a touchdown; a target stopped at a waypoint doesn't, so
+    /// waypoint flight aims a waypoint at the known ground's height below it
+    /// ([`aim_waypoint`](Self::aim_waypoint)). On the ground
+    /// ([`update_ground`](Self::update_ground)), a target within the ground margin above the
+    /// vehicle idles the motors, and one past it lifts the vehicle off.
     fn fly_to(
         &mut self,
         dt: f32,
@@ -1277,15 +1277,15 @@ impl CopterGuidance {
 
         // A climb starts with the goal the ground margin above the vehicle (a quarter of the
         // leash): read from the goal, since a slewed climb's target starts on the vehicle and is
-        // dropped each tick the vehicle idles. A landed vehicle under a waypoint within it idles on the ground, where the
-        // target crossing the altitude estimate's noise would flip it between idle and a
-        // spool-up. Once lifting off, any target above keeps the climb until the vehicle rises
-        // the margin and reads airborne, so it doesn't idle short of a waypoint just past the
+        // dropped each tick the vehicle idles. A landed vehicle under a waypoint within it idles on
+        // the ground, where the target crossing the altitude estimate's noise would flip it between
+        // idle and a spool-up. Once lifting off, any target above keeps the climb until the vehicle
+        // rises the margin and reads airborne, so it doesn't idle short of a waypoint just past the
         // margin and fall back (verifier's probe: a 0.28 m waypoint flipped 59 times). Only a
-        // descending target reads a touchdown: a level one below the vehicle is an overshoot
-        // it sinks back from, slower than `stopped_mps` when something else holds it up (a
-        // tailsitter's wing in wind on its belly). `>` and `<` are false for NaN: an unknown
-        // target or altitude neither takes off nor touches down.
+        // descending target reads a touchdown: a level one below the vehicle is an overshoot it
+        // sinks back from, slower than `stopped_mps` when something else holds it up (a
+        // tailsitter's wing in wind on its belly). `>` and `<` are false for NaN: an unknown target
+        // or altitude neither takes off nor touches down.
         let margin_m = if self.ground.lifting_off() {
             0.0
         } else {
