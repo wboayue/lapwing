@@ -1597,8 +1597,6 @@ fn tilt_for_acceleration_points_thrust_along_the_demand() {
     }
 }
 
-/// The drag feedforward pushes against the drag model's drag on a leg's speed past the hold
-/// band, through the wind, in the thrust frame of the heading: none without a model, none for
 /// The hold band is the one passed: a 0.8 m/s correction in still air under a 1 m/s band gets
 /// no push, and under the default band one against it.
 #[test]
@@ -1608,12 +1606,11 @@ fn drag_feedforward_leaves_corrections_under_the_band() {
         ..Default::default()
     };
     let commanded_mps = Vec2::new(0.8, 0.0);
-    let wide = drag_feedforward_mps2(&momentum, 1.0, commanded_mps, Vec2::zeros(), 0.0);
+    let wide = drag_feedforward_mps2(&momentum, 1.0, commanded_mps, 0.0);
     let default = drag_feedforward_mps2(
         &momentum,
         DEFAULT_FEEDFORWARD_HOLD_BAND_MPS,
         commanded_mps,
-        Vec2::zeros(),
         0.0,
     );
     assert!(wide.norm() < 1e-6, "{wide:?}");
@@ -1621,8 +1618,10 @@ fn drag_feedforward_leaves_corrections_under_the_band() {
     approx::assert_relative_eq!(default.x, 0.25, epsilon = 1e-5);
 }
 
-/// a hold's correction in still air, the wind's drag on a hold in wind, and nothing along an
-/// axis without a coefficient.
+/// The drag feedforward pushes against the drag model's drag on a leg's speed past the hold
+/// band, as through still air, in the thrust frame of the heading: none without a model, none
+/// for a hold's correction or a hold, nothing along an axis without a coefficient, and none for
+/// a non-finite command. A band of zero still divides by nothing at a standstill.
 #[test]
 fn drag_feedforward_pushes_against_a_legs_drag() {
     let momentum = WindConfig {
@@ -1633,61 +1632,93 @@ fn drag_feedforward_pushes_against_a_legs_drag() {
         ballistic_kgpm2: Vec2::new(2.0, 0.0),
         ..Default::default()
     };
-    let band = DEFAULT_FEEDFORWARD_HOLD_BAND_MPS;
+    let default_band = DEFAULT_FEEDFORWARD_HOLD_BAND_MPS;
     let k = 0.5 * crate::estimation::wind::AIR_DENSITY_KGPM3 / 2.0;
-    // (case, drag model, commanded north/east m/s, wind north/east m/s, heading, expected push)
+    // (case, drag model, hold band m/s, commanded north/east m/s, heading, expected push)
     let cases = [
         (
             "no model",
             WindConfig::default(),
+            default_band,
             Vec2::new(3.0, 0.0),
-            Vec2::zeros(),
             0.0,
             Vec2::zeros(),
         ),
         (
             "leg north",
             momentum,
+            default_band,
             Vec2::new(2.0, 0.0),
-            Vec2::zeros(),
             0.0,
-            Vec2::new(0.5 * (2.0 - band), 0.0),
+            Vec2::new(0.5 * (2.0 - default_band), 0.0),
         ),
         (
             "hold correction, 0.25 m/s",
             momentum,
+            default_band,
             Vec2::new(0.25, 0.0),
+            0.0,
+            Vec2::zeros(),
+        ),
+        (
+            "hold",
+            momentum,
+            default_band,
             Vec2::zeros(),
             0.0,
             Vec2::zeros(),
         ),
         (
-            "hold in an east wind",
+            "hold, no band",
             momentum,
-            Vec2::zeros(),
-            Vec2::new(0.0, 2.0),
             0.0,
-            Vec2::new(0.0, -1.0),
+            Vec2::zeros(),
+            0.0,
+            Vec2::zeros(),
         ),
         (
             "belly-first leg east, facing east",
             belly_only,
+            default_band,
             Vec2::new(0.0, 2.0),
-            Vec2::zeros(),
             FRAC_PI_2,
-            Vec2::new(0.0, k * (2.0 - band).powi(2)),
+            Vec2::new(0.0, k * (2.0 - default_band).powi(2)),
         ),
         (
             "leg north along the span, facing east",
             belly_only,
+            default_band,
             Vec2::new(2.0, 0.0),
-            Vec2::zeros(),
             FRAC_PI_2,
             Vec2::zeros(),
         ),
+        (
+            "NaN command",
+            momentum,
+            default_band,
+            Vec2::new(f32::NAN, 0.0),
+            0.0,
+            Vec2::zeros(),
+        ),
+        (
+            "infinite command",
+            momentum,
+            default_band,
+            Vec2::new(f32::INFINITY, 0.0),
+            0.0,
+            Vec2::zeros(),
+        ),
+        (
+            "negative infinite command",
+            momentum,
+            default_band,
+            Vec2::new(0.0, f32::NEG_INFINITY),
+            0.0,
+            Vec2::zeros(),
+        ),
     ];
-    for (case, wind, commanded_mps, wind_mps, heading_rad, expected) in cases {
-        let push = drag_feedforward_mps2(&wind, band, commanded_mps, wind_mps, heading_rad);
+    for (case, wind, band, commanded_mps, heading_rad, expected) in cases {
+        let push = drag_feedforward_mps2(&wind, band, commanded_mps, heading_rad);
         assert!(
             (push - expected).norm() < 1e-5,
             "{case}: {push:?}, expected {expected:?}"
@@ -3410,6 +3441,36 @@ fn turns_a_wingtip_into_the_wind_while_holding_or_landing() {
         assert2::check!(
             (heading_deg - expected_deg).abs() < 0.5,
             "{case}: {heading_deg}°"
+        );
+    }
+}
+
+/// A hold on its waypoint doesn't lean on the wind estimate: as the estimate of a 2 m/s east
+/// wind builds, the tilt stays level, leaving the wind to the lateral loop's I term. Leaning
+/// on the estimate is a loop through the vehicle's own measured push, which held RealFlight's
+/// eXplora in a 2.4 Hz pitch cycle (#949).
+#[test]
+fn a_holds_tilt_does_not_follow_the_wind_estimate() {
+    const DT: f32 = 0.01;
+    let (mut guidance, state) = in_east_wind(0.0);
+    let hold = ControlInput::Waypoint(WaypointCommand {
+        altitude_m: 10.0,
+        ..Default::default()
+    });
+    // (ticks flown so far, least wind estimated east m/s)
+    let mut flown = 0;
+    for (ticks, least_wind_mps) in [(100, 0.1), (1000, 1.5)] {
+        let mut setpoint = AttitudeSetpoint::default();
+        for _ in flown..ticks {
+            setpoint = attitude(guidance.guide(DT, FlightRegime::Copter, &hold, &state));
+        }
+        flown = ticks;
+        let time_s = ticks as f32 * DT;
+        let wind_mps = guidance.wind().expect("estimated").velocity_mps;
+        assert2::check!(wind_mps.y > least_wind_mps, "{time_s} s: {wind_mps:?}");
+        assert2::check!(
+            setpoint.roll_rad.abs() < 1e-6 && setpoint.pitch_rad.abs() < 1e-6,
+            "{time_s} s: {setpoint:?}"
         );
     }
 }
