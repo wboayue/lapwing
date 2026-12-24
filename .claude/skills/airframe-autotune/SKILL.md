@@ -25,8 +25,9 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
 - A new copter's hover thrust and the sim model's thrust-to-weight come from a steady hover's
   mean motor command (rates under 0.1 rad/s, tilt under 2.5°, climb under 0.05 m/s; the
   baseline's hover gives it), not from `thrust_curve`'s liftoff fit: liftoff windows start
-  near the ground and read thrust high, Quail X4's by 12% at hover and the QuadCopterX's by
-  8% (`docs/findings/quail-x4-thrust.md`). Keep the fit's exponent.
+  near the ground and read thrust high: Quail X4's T/W 3.39 against its hover's 2.96, the
+  QuadCopterX's 2.79 against its in-flight fit's 2.57 (`docs/findings/quail-x4-thrust.md`).
+  Keep the fit's exponent.
 
 ## Runs
 
