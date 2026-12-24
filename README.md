@@ -180,7 +180,7 @@ cargo run --bin generate_figure_eight
 
 Scripted flights are CSV waypoint files under `flights/` (`x,y,altitude,cruise_speed`,
 in meters and m/s, then optional `regime`, `heading`, and `hold_s`); `ScriptCommander::new(path)`
-loads and loops them.
+loads and loops them. [`flights/README.md`](flights/README.md) says which script checks which kind of change.
 
 To inspect a scripted path without flying it, render it with `plot_flight`: `cargo run --bin plot_flight -- flights/figure_eight.csv figure_eight.svg`. The [`lapwing-tools` README](crates/lapwing-tools/README.md) covers it and the other developer tools.
 

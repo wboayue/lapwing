@@ -1,0 +1,63 @@
+# Flight scripts
+
+Waypoint scripts for scripted simulator flights (`x,y,altitude,cruise_speed`, then optional
+`regime`, `heading`, `hold_s`, `maneuver`; format in `lapwing_sitl::commanders::script`). Each
+script's header says what it flies and how to run it; this page says which to reach for. How to
+fly and judge a run: [`.claude/skills/flight-check`](../.claude/skills/flight-check/SKILL.md).
+
+## Which check for which change
+
+Pick the check that isolates what changed, then fly the integration route once:
+
+| Change | Isolating check | Then |
+|---|---|---|
+| Copter rate or angle gains (a tune) | `copter-autotune-realflight --stages none --step-test`: no script, each loop stepped alone in hover and scored (overshoot, settling, bounce-back) | `figure_eight.csv` |
+| Copter guidance (climb, descent, legs, stops, switches) | `copter_legs.csv` | `figure_eight.csv` |
+| Copter heading loop | `heading_steps.csv` | `figure_eight.csv` |
+| Copter touchdown and ground idle | `ground_idle_hops.csv`, `ground_idle_turn_land.csv`, `ground_idle_fast_leg.csv` | |
+| VTOL hover guidance (eXplora) | `explora_legs.csv`, `explora_descent.csv` | `explora_figure_eight.csv` |
+| VTOL hover guidance (Titan Cobra) | `cobra_legs.csv`, `cobra_out_back.csv` | |
+| Transitions | `explora_transition_lap.csv`, `cobra_transition_lap.csv`, `alia_transition_lap.csv` | the two-lap `explora_transition.csv` |
+| Plane-side gains or guidance | the airframe's `*_plane_tune*.csv` (autotune lead), `alia_steps.csv` | its transition lap |
+
+The integration route flies everything at once, so it says whether the change holds up in a
+whole flight and what it costs in lap time, but not which loop or leg made a dip: a waypoint
+switch mid-maneuver reads like a loop's fault there. Judge the change on the isolating check.
+
+## Scripts by purpose
+
+**Hover holds** (a single waypoint the follower holds; for probes and manual steps):
+`hover.csv` (QuadCopterX, 5 m), `cobra_hover.csv`, `explora_hover.csv`, `alia_hover.csv` (20 m).
+
+**Copter guidance:** `copter_legs.csv` (one behavior per leg), `heading_steps.csv`,
+`ground_idle_hops.csv`, `ground_idle_turn_land.csv`, `ground_idle_fast_leg.csv`.
+
+**Integration:** `figure_eight.csv` (copters; regenerate with `generate_figure_eight`),
+`explora_figure_eight.csv` (eXplora in hover).
+
+**VTOL hover:** `explora_legs.csv`, `explora_descent.csv`, `explora_descent_wind.csv`,
+`explora_heading_box.csv`, `cobra_legs.csv`, `cobra_out_back.csv`.
+
+**Transitions and plane laps:** `explora_transition.csv`, `explora_transition_lap.csv`,
+`explora_back_ramp.csv`, `cobra_transition_lap.csv`, `cobra_descent_lap.csv`,
+`alia_transition_lap.csv`, `alia_copter_leg_lap.csv`, `alia_descent_lap.csv`,
+`alia_climb_lap.csv`, `alia_steps.csv`, `alia_full_power.csv`.
+
+**Plane maneuvers:** `explora_acro.csv` (doublets, a roll, a loop), `explora_rolls.csv`,
+`explora_loops.csv`.
+
+**Autotune leads** (fly to where the plane-side autotune's hold takes over):
+`explora_plane_tune.csv`, `explora_plane_tune_18.csv`, `cobra_plane_tune.csv`,
+`alia_plane_tune.csv`.
+
+**Measurements** (data for a fit, not a pass or fail): `alia_plane_probe.csv`,
+`cobra_probe.csv`, `explora_span_drag.csv`, `explora_wind_cal.csv`, `explora_wind_check.csv`.
+
+**Demonstrations:** `alia_honolulu_coast.csv`, `alia_vegas_strip.csv` (and
+`alia_vegas_strip.plan`, the same route as a QGC mission).
+
+## Adding a script
+
+Add one when no script isolates the check (flight-check's **Scripted over manual**). Its header
+says the airframe, what each leg flies and why, how to run it (`--end`, `--param`), and the issue
+behind it; add it to the tables above.

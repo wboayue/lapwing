@@ -32,8 +32,9 @@ Read the file for the simulator before a run:
   until the watchdog stops it. Keep a watchdog on the run starting as a backstop.
 - **Scripted over manual.** Fly from a waypoint script with `--record` (the `*-auto-*`
   examples on `flights/*.csv`, `plane-probe-xplane`), started and stopped from the command line.
-  When no script covers the check, add one to `flights/` first; each script's header comment says
-  what it flies (`head -5 flights/*.csv`). A script flies the same route every run and needs no
+  [`flights/README.md`](../../../flights/README.md) says which script checks which kind of
+  change. When no script covers the check, add one to `flights/` first; each script's header
+  comment says what it flies (`head -5 flights/*.csv`). A script flies the same route every run and needs no
   pilot at the sticks.
 - **Scripts are start-relative:** (0,0) at height 0 is the spawn, so they fly at any field
   (#494).
