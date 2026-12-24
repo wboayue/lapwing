@@ -348,6 +348,23 @@ impl AutotuneRun {
         self.outcomes() == [&designed[..], &yaw, &tuned].concat()
     }
 
+    /// As [`all_designed_and_searched`](Self::all_designed_and_searched), with each roll and
+    /// pitch search `Tuned` or `Kept`.
+    pub fn all_designed_and_searched_or_kept(&self) -> bool {
+        let outcomes = self.outcomes();
+        let designed = spec::TUNED.map(|target| (target, Ok(Outcome::Designed)));
+        let yaw = [(TunedLoop::YawRate, Ok(Outcome::Tuned))];
+        let head = [&designed[..], &yaw].concat();
+        outcomes.len() == head.len() + spec::TUNED.len()
+            && outcomes[..head.len()] == head[..]
+            && outcomes[head.len()..]
+                .iter()
+                .zip(spec::TUNED)
+                .all(|((target, outcome), planned)| {
+                    *target == planned && matches!(outcome, Ok(Outcome::Tuned | Outcome::Kept(_)))
+                })
+    }
+
     /// Whether every stage of `StagePlan::large_copter_design_search` ran and ended as planned:
     /// each roll and pitch loop designed, then each searched from its design, every search
     /// `Tuned` or `Kept`.
