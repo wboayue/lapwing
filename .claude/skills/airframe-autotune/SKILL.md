@@ -23,11 +23,12 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
   `lapwing-sim` autotune test, each constant citing it. Tune on the sim first
   (AGENTS.md **Workflow**); the simulator confirms.
 - A new copter's hover thrust and the sim model's thrust-to-weight come from a steady hover's
-  mean motor command (rates under 0.1 rad/s, tilt under 2.5°, climb under 0.05 m/s; the
-  baseline's hover gives it), not from `thrust_curve`'s liftoff fit: liftoff windows start
-  near the ground and read thrust high: Quail X4's T/W 3.39 against its hover's 2.96, the
-  QuadCopterX's 2.79 against its in-flight fit's 2.57 (`docs/findings/quail-x4-thrust.md`).
-  Keep the fit's exponent.
+  mean motor command (rates under 0.1 rad/s, tilt under 2.5°, climb under 0.05 m/s), not from
+  `thrust_curve`'s liftoff fit, which reads thrust high: Quail X4's T/W 3.39 against its
+  hover's 2.96, the QuadCopterX's 2.79 against its in-flight fit's 2.57
+  (`docs/findings/quail-x4-thrust.md`). Keep the fit's exponent. Take the hover from a
+  step-test run on gains that hold still, over tens of seconds of steady windows: Quail X4's
+  short windows read 0.430–0.476 against 0.486 over 56 s (#956).
 
 ## Runs
 
@@ -92,11 +93,14 @@ A batch go covers the batch: baseline, three design runs, or the confirm run plu
 
 ## When a design run fails
 
-An `unsettled` line names a design whose hold never met the level check (roll and pitch
-rate under 0.1 rad/s for 0.5 s) within the settle timeout. Match the log's "didn't settle"
-times to the recorder: a hold with the axis's moment pinned at ±1 rang on its design (#959);
-one with the other axis wobbling is the start gains, so rerun with `--rate-p-scale` below 1.
-The recorder's `sp_p`/`sp_q` read NaN while a probe drives the moments.
+An `unsettled` line names a design whose hold never met the envelope's settle (`Envelope`
+rustdoc: the designed axis under 0.3 rad/s and within 6° of its target, ground speed under
+0.2 m/s, held 1 s) within the settle timeout. Only the designed axis counts: the other may
+ring on its start gains. Match the log's "didn't settle" times to the recorder: a hold with
+the designed axis's moment pinned at ±1 rang on its design (#959). To tell the design from the
+start gains, rerun with `--rate-p-scale` below 1 so the other axes hold still: Quail X4's
+roll design still rang on 0.4 (#959). The recorder's `sp_p`/`sp_q`/`sp_r` read NaN for the
+whole run: they're written only for a body-rate setpoint.
 
 A failed stage ends the run: its `stage_failed` line gives the reason, and the judge's pairs
 are its `tried` lines (`jq -c 'select(.event == "tried" or .event == "stage_failed")'
