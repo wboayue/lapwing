@@ -223,6 +223,7 @@ The axes are the hover view's:
 |---|---|---|
 | `GUID_DESC_MAX` | `hover.max_descent_mps` | 2 m/s (core default 3 m/s) |
 | `GUID_DESC_ACC` | `hover.descent_accel_mps2` | 1.0 m/s² (core default) |
+| `GUID_CLIMB_MAX` | `hover.max_climb_mps` | 3 m/s (core default) |
 
 The fastest descent waypoint flight asks for, including the climb-down after a back
 transition. Sinking tail first, the air meets the prop wash head on, so the elevons lose
@@ -231,11 +232,12 @@ thrust near hover and the elevons short of full deflection. A sink guard can't h
 already there. How fast that starts is the pitch tune's: the eXplora's hand tune swung from
 2.5 m/s, its autotuned hover holds 3 m/s in calm air
 ([finding](../findings/explora-descent-swing.md)), so re-check this limit after a hover retune.
-Landing has its own, slower descent (`GUID_LAND_SPD`, 0.7 m/s).
+Landing has its own, slower descent (`GUID_LAND_SPD`, 0.7 m/s). A hover climb is capped at
+`GUID_CLIMB_MAX` the same way, which the descent swing doesn't limit.
 
-`GUID_DESC_ACC` is how hard the descent speeds up and brakes onto its waypoint: the target's
-rate rises by at most this much per second from hover, and slows so this deceleration stops it
-there (ArduPilot's `WP_ACC_Z`, 1 m/s²). A faster start cuts thrust harder: stepping straight
+`GUID_DESC_ACC` is how hard a descent or a climb speeds up and brakes onto its waypoint: the
+target's rate rises by at most this much per second from hover, and slows so this deceleration
+stops it there (ArduPilot's `WP_ACC_Z`, 1 m/s²). A faster start cuts thrust harder: stepping straight
 to 1.5 m/s took the eXplora's thrust to its floor in 0.25 s and dropped the nose 10° (#417).
 A land speeds up to `GUID_LAND_SPD` the same way: stepping to it cut thrust 0.89 → 0.76 in one
 tick (#476).

@@ -56,8 +56,9 @@ const WIND_ALTITUDE_M: f32 = 0.5;
 /// 0.3 m leaves about 2× margin, and the heading holds the calm-air band.
 #[test]
 fn holds_near_the_waypoint_in_steady_wind() {
-    // The takeoff's push downwind is still trimming out of the lateral loop's I at 15 s, its
-    // slow tail as on the copter (#357): 0.65 m off at 11 s, 0.45 m at 15 s, 0.09 m at 20 s.
+    // The climb to the waypoint at `max_climb_mps` (#958) leaves the takeoff's push downwind
+    // still trimming out of the lateral loop's I at 15 s, its slow tail as on the copter
+    // (#357): 0.65 m off at 11 s, 0.45 m at 15 s, 0.09 m at 20 s.
     const STEADY_WIND_SETTLE_S: f32 = 20.0;
     // (case, steady wind NEU m/s)
     let cases = [

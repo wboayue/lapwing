@@ -1107,7 +1107,7 @@ impl CopterGuidance {
         };
         // `>` is false for NaN: a non-finite waypoint takes the descent branch, which passes it
         // through.
-        let target = if waypoint_m > start_m {
+        let target = if waypoint_m > start_m && waypoint_m.is_finite() {
             self.climb_toward(dt, start_m, waypoint_m, altitude_m)
         } else {
             let rate_mps =
@@ -1141,9 +1141,12 @@ impl CopterGuidance {
     /// caps a waypoint climb at `WP_SPD_UP` and PX4 at `MPC_Z_V_AUTO_UP`, and slows onto the
     /// waypoint as [`descent_rate_mps`](Self::descent_rate_mps) does, leashed `altitude_leash_m`
     /// above the vehicle so a vehicle that can't keep up isn't pulled harder the longer it
-    /// lags. The waypoint itself once the target reaches it. Without the limit, a waypoint
-    /// 40 m above climbed the sim QuadCopter X at 14 m/s and braking it drove a motor to 0.37
-    /// (#958).
+    /// lags. A climb too fast to stop on the waypoint, as when the route switches to a lower
+    /// one mid-brake, slows at `climb_decel_mps2` and carries the target past it, where
+    /// [`descend_toward`](Self::descend_toward) brings it back; braking onto the new waypoint
+    /// at once cut the sim QuadCopter X's thrust from 0.44 to 0.30 in one tick (#958). Without
+    /// the limit, a waypoint 40 m above climbed the sim QuadCopter X at 14 m/s and braking it
+    /// drove a motor to 0.53 against its 0.60 hover (#958).
     fn climb_toward(
         &self,
         dt: f32,
@@ -1151,20 +1154,28 @@ impl CopterGuidance {
         waypoint_m: f32,
         altitude_m: f32,
     ) -> AltitudeTarget {
+        let shed_mps = self.shed_climb_mps(dt);
         let rate_mps = self.ramped_climb_mps(dt, self.climb_braking_mps(waypoint_m - start_m));
         // `min` drops a NaN altitude: unleashed until the estimate returns.
         let step_m = (start_m + rate_mps * dt).min(altitude_m + self.config.altitude_leash_m);
-        if waypoint_m > step_m {
-            AltitudeTarget {
-                altitude_m: step_m,
-                velocity_mps: self.climb_braking_mps(waypoint_m - step_m).min(rate_mps),
-            }
+        let velocity_mps = if waypoint_m > step_m {
+            self.climb_braking_mps(waypoint_m - step_m)
+                .min(rate_mps)
+                .max(shed_mps)
         } else {
-            AltitudeTarget {
-                altitude_m: waypoint_m,
-                velocity_mps: 0.0,
-            }
+            rate_mps
+        };
+        AltitudeTarget {
+            altitude_m: step_m,
+            velocity_mps,
         }
+    }
+
+    /// The slowest the target's climb may be this tick, in m/s: the last tick's less
+    /// `climb_decel_mps2 · dt` (negative once it is shed), so slowing a climb cuts thrust no
+    /// faster than shedding a latched one does.
+    fn shed_climb_mps(&self, dt: f32) -> f32 {
+        -self.descent_speed_mps - self.config.climb_decel_mps2 * dt
     }
 
     /// The fastest climb toward a waypoint `height_m` above the target that `descent_accel_mps2`
@@ -1179,7 +1190,7 @@ impl CopterGuidance {
     /// most `max_climb_mps`, a descent stopping at once (which only adds thrust). A latched
     /// climb past `max_climb_mps`, as a tailsitter handed over climbing, is shed at
     /// `climb_decel_mps2` instead of cut at once, which would cut thrust as #462's did. Either
-    /// way at most `braking_mps`, which takes over at once.
+    /// way at most `braking_mps`, but no slower than [`shed_climb_mps`](Self::shed_climb_mps).
     fn ramped_climb_mps(&self, dt: f32, braking_mps: f32) -> f32 {
         let config = &self.config;
         // `max` drops a descent: a climb starts from rest.
@@ -1189,7 +1200,7 @@ impl CopterGuidance {
         } else {
             (last_mps + config.descent_accel_mps2 * dt).min(config.max_climb_mps)
         };
-        ramped_mps.min(braking_mps)
+        ramped_mps.min(braking_mps).max(self.shed_climb_mps(dt))
     }
 
     /// Where a descent's target moves from: the latched altitude target, or with none latched

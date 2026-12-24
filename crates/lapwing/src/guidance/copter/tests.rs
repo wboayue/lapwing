@@ -2164,8 +2164,8 @@ fn ramped_drop_m(ticks: usize, dt: f32, limit_mps: f32) -> f32 {
 /// A waypoint below the vehicle is approached by an altitude target lowered at a rate that
 /// rises at `descent_accel_mps2` to `max_descent_mps` far from it (until the leash holds it),
 /// and at the altitude loop's P times the gap near it; one above by a target raised the same
-/// way to `max_climb_mps`. The target starts from the vehicle's altitude, an infinite
-/// waypoint is flown toward at the limit, and a NaN one passes through without latching.
+/// way to `max_climb_mps`. The target starts from the vehicle's altitude, a waypoint at −∞ is
+/// descended toward at the limit, and one at +∞ or NaN passes through without latching.
 #[test]
 fn altitude_target_descends_and_climbs_at_the_limits() {
     const DT: f32 = 0.01;
@@ -2211,11 +2211,7 @@ fn altitude_target_descends_and_climbs_at_the_limits() {
             1,
             Some(10.0 + ramped_drop_m(1, DT, DEFAULT_MAX_WAYPOINT_CLIMB_MPS)),
         ),
-        (
-            f32::INFINITY,
-            30,
-            Some(10.0 + ramped_drop_m(30, DT, DEFAULT_MAX_WAYPOINT_CLIMB_MPS)),
-        ),
+        (f32::INFINITY, 30, None), // passes through: the altitude loop holds hover on it
         (
             f32::NEG_INFINITY,
             30,
@@ -3004,8 +3000,8 @@ fn descent_holds_its_speed_while_the_floor_holds_thrust_up() {
 
 /// A climb's target speeds up at `descent_accel_mps2` to `max_climb_mps` from the last tick's
 /// climb, stops a descent at once, sheds a latched climb past the limit at `climb_decel_mps2`
-/// (not cut to it at once: #462's thrust cut), and gives way at once to a slower limit, the
-/// braking onto the waypoint.
+/// (not cut to it at once: #462's thrust cut), and gives way to a slower limit, the braking
+/// onto the waypoint, no faster than that shed (#958).
 #[test]
 fn climb_speeds_up_to_its_limit_and_sheds_a_faster_one() {
     const DT: f32 = 0.01;
@@ -3021,8 +3017,10 @@ fn climb_speeds_up_to_its_limit_and_sheds_a_faster_one() {
         (-2.0, f32::INFINITY, step_mps), // descending: stopped, then climbing from rest
         (5.0, f32::INFINITY, 5.0 - shed_mps), // past the limit: shed
         (max_mps + shed_mps / 2.0, f32::INFINITY, max_mps), // shed onto the limit, not under
-        (5.0, 0.5, 0.5),                 // braking takes over at once
-        (1.0, 0.5, 0.5),
+        (5.0, 0.5, 5.0 - shed_mps),      // braking past the shed: shed
+        (1.0, 0.5, 1.0 - shed_mps),
+        (1.0, 1.0 - shed_mps / 2.0, 1.0 - shed_mps / 2.0), // braking within the shed
+        (0.0, 0.0, 0.0),                                   // at the waypoint: stays at rest
     ];
     for (row, (climb_mps, limit_mps, expected_mps)) in cases.into_iter().enumerate() {
         let (mut guidance, _) = guidance_at(60.0);

@@ -285,9 +285,10 @@ const CLIMB_OVERSHOOT_M: f32 = 0.4;
 /// motor dips under its hover command by more than that braking asks: hover · a / g of thrust
 /// (0.10 at `WP_ACC_Z`'s 1 m/s²), times [`DESCENT_START_OVERSHOOT`]; a motor command moves
 /// less than its thrust share on a thrust curve of exponent 1 or more (measured 0.03 under
-/// hover at most). Unlimited, `quadcopter_x` climbed at 14 m/s and braking put a motor at 0.37
-/// against its 0.60 hover (#958). The vehicle stops within [`CLIMB_OVERSHOOT_M`] above the
-/// waypoint.
+/// hover at most). Unlimited, the climb fails the check on `quad_x` (a motor at 0.39 against
+/// its 0.64 hover) and `quail_x4` (0.35 against 0.49); `quadcopter_x`'s braking stays within
+/// it (0.53 against 0.60), so it guards the climb rate there only (#958). The vehicle stops
+/// within [`CLIMB_OVERSHOOT_M`] above the waypoint.
 #[test]
 fn climbs_to_a_high_waypoint_at_the_limit_and_brakes_without_a_motor_cut() {
     for (name, airframe) in [
@@ -352,6 +353,58 @@ fn climbs_to_a_high_waypoint_at_the_limit_and_brakes_without_a_motor_cut() {
         check!(
             highest_m - CLIMB_TO_M < CLIMB_OVERSHOOT_M,
             "{name}: highest {highest_m} m"
+        );
+    }
+}
+
+/// The figure-eight's second waypoint (`flights/figure_eight.csv`): north and east of the
+/// first, in m, 0.43 m under it, flown at 7 m/s.
+const SWITCH_TO: Vec2 = Vec2::new(-7.76, -7.5);
+const SWITCH_TO_M: f32 = 39.57;
+const SWITCH_CRUISE_MPS: f32 = 7.0;
+
+/// Most the thrust setpoint may drop in one tick across the switch: measured 0.002 shedding the
+/// climb on `quadcopter_x` and `quail_x4`, 0.12–0.14 braking onto the new waypoint at once;
+/// 0.01 leaves 4× margin (#958).
+const SWITCH_THRUST_STEP: f32 = 0.01;
+
+/// A route that switches to a waypoint just under the climb's while the climb brakes onto it
+/// sheds the climb at `climb_decel_mps2` instead of braking onto the new waypoint at once, as
+/// the figure-eight's second leg does, so thrust moves without a step: braking at once cut
+/// `quadcopter_x`'s thrust from 0.44 to 0.30 in one tick (#958).
+#[test]
+fn a_switch_to_a_lower_waypoint_mid_brake_sheds_the_climb_without_a_thrust_step() {
+    for (name, airframe) in [
+        ("quadcopter_x", airframes::quadcopter_x()),
+        ("quail_x4", airframes::quail_x4()),
+    ] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let follower = WaypointFollower::new([
+            WaypointCommand {
+                altitude_m: CLIMB_TO_M,
+                cruise_speed_mps: SWITCH_CRUISE_MPS,
+                ..Default::default()
+            },
+            WaypointCommand {
+                position_m: SWITCH_TO,
+                altitude_m: SWITCH_TO_M,
+                cruise_speed_mps: SWITCH_CRUISE_MPS,
+                ..Default::default()
+            },
+        ])
+        .expect("two waypoints")
+        .with_route_end(RouteEnd::Hold);
+        let mut flight_loop = pipeline(&Plant::clean(airframe), follower, ThrustLog(log.clone()));
+        fly(&mut flight_loop, 30.0, |_, _| {});
+
+        // From well into the climb, past the liftoff's spool-up.
+        let largest_drop = log.borrow()[ticks(5.0)..]
+            .windows(2)
+            .map(|pair| pair[0] - pair[1])
+            .fold(0.0_f32, f32::max);
+        check!(
+            largest_drop < SWITCH_THRUST_STEP,
+            "{name}: largest one-tick drop {largest_drop}"
         );
     }
 }

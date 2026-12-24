@@ -153,8 +153,9 @@ Code comments and docs link here instead of redefining a term.
 - **Leash:** a limit on how far a moving target may run ahead of the vehicle.
 - **Braking curve:** the speed toward a target that a set deceleration can still bring to zero
   on it, `√(2 · a · distance)` far out and proportional to distance close in (ArduPilot's
-  square-root controller). Waypoint descents and lateral legs, shaped (`GUID_LAT_ACC`) or
-  braked unshaped (`GUID_LAT_BRK`), slow along one, so braking starts in time.
+  square-root controller). Waypoint climbs and descents, and lateral legs, shaped
+  (`GUID_LAT_ACC`) or braked unshaped (`GUID_LAT_BRK`), slow along one, so braking starts in
+  time.
 - **Deadband:** a band around zero where small inputs are ignored, so noise doesn't cause
   constant small corrections.
 - **Leaky integrator:** a running sum that forgets: each tick it keeps a share of its last

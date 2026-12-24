@@ -90,8 +90,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   climbs to a waypoint above at most `max_climb_mps` (3 m/s), speeding up and braking onto it
   at `descent_accel_mps2` and leashed `altitude_leash_m` above the vehicle, as descents are
   (#958). It climbed as hard as thrust allowed: 14 m/s on the sim QuadCopter X to a waypoint
-  40 m up, braking it with a motor at 0.37 against its 0.60 hover. A landed vehicle lifts off
-  for a waypoint past the ground margin, as before.
+  40 m up, braking it with a motor at 0.53 against its 0.60 hover. A climb too fast to stop on
+  the next waypoint, as at a route's switch to a lower one, is shed at `climb_decel_mps2`. A
+  landed vehicle lifts off for a waypoint past the ground margin, as before.
 - **Breaking (behavior):** `FusionNav` fuses at most one reading a tick (#942): a barometer
   altitude, a magnetometer heading, a GNSS position, or a GNSS velocity, the one waiting
   longest first, each at the time it was measured. The rest wait for later ticks (a GNSS
