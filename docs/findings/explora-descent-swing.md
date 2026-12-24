@@ -30,6 +30,9 @@ The sim's momentum-theory wash left the soft tune at 0.2° and 1.1° (2.5 and 3 
 `PropWash::sink_loss` 1.4 gives 5.3° (2.53 s) and 7.9°, and the autotuned hover 0.2° at 3 m/s.
 At 1.6 the autotuned hover swings at 3 m/s (6.7°), which RealFlight's doesn't.
 
+Flown again on `3ad7c6bc`, the soft tune swings from 2 m/s (3.09°) and spreads 6.63° and
+9.05° at 2.5 and 3 m/s ([belly forces](explora-belly-forces.md)).
+
 **So:** `explora()` flies `sink_loss` 1.4, and its descent rows (`tests/explora.rs`) hold the
 sim to these numbers; a descent limit is a property of the pitch tune, so re-check it on the
 sim and in RealFlight after a hover retune.

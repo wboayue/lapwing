@@ -285,14 +285,14 @@ fn sinking_into_the_wash_takes_elevon_authority() {
     check!(elevon_pitch_nm(jet_mps).abs() < 1e-3 * hover_nm);
 }
 
-/// A tailsitter with belly forces: in still air the elevons' pitch pushes it out the belly at
-/// the force arm times their pitch acceleration, and moving along the belly drags it linearly;
-/// the airplane has neither.
+/// A tailsitter with belly forces: in still air a nose-up pitch pushes it out the belly at the
+/// force arm times the pitch acceleration, and moving along the belly drags it linearly, both
+/// as far as the wash holds the surfaces' pressure; the airplane has neither.
 #[test]
-fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
+fn belly_forces_push_with_the_pitch_and_drag_along_the_belly() {
     let airframe = airframes::tailsitter();
     let belly = BellyForces {
-        elevator_force_arm_m: 0.4,
+        pitch_force_arm_m: 0.4,
         drag_per_s: 4.0,
     };
     let model = TailsitterModel {
@@ -317,26 +317,85 @@ fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
         let loads = dynamics.loads(&command([0.7; 2], elevons), &body, Vec3::zeros());
         (
             loads.force_ned_n.z - dynamics.aero.force_n.z,
-            dynamics.aero.elevator_pitch_nm,
+            loads.torque_nm.y,
+            dynamics.aero.wash_share,
         )
     };
 
-    let (push_n, pitch_nm) = belly_n(Rotors::tailsitter(&model), [0.5, 0.5], Vec3::zeros());
+    // Still, the wash is all the pressure over the surfaces: the whole push.
+    let (push_n, pitch_nm, still_share) =
+        belly_n(Rotors::tailsitter(&model), [0.5, 0.5], Vec3::zeros());
     check!(pitch_nm > 0.0);
+    check!(still_share == 1.0);
     assert_relative_eq!(
         push_n,
         mass_kg * 0.4 * pitch_nm / pitch_inertia_kgm2,
         max_relative = 1e-5
     );
-    // The elevator's pitch is the elevons' moment alone: deflected less centered.
-    let centered_nm = still_air_torque_nm(&command([0.7; 2], [0.0, 0.0])).y;
-    let deflected_nm = still_air_torque_nm(&command([0.7; 2], [0.5, 0.5])).y;
-    assert_relative_eq!(pitch_nm, deflected_nm - centered_nm, max_relative = 1e-4);
 
+    // Drifting, the free stream takes a little of the surfaces' pressure, and as much of the
+    // drag and of the push from whatever pitches the body with the elevons centered.
     let velocity_mps = Vec3::new(0.0, 0.0, 0.5);
-    let (drag_n, _) = belly_n(Rotors::tailsitter(&model), [0.0, 0.0], velocity_mps);
-    assert_relative_eq!(drag_n, -mass_kg * 4.0 * 0.5, max_relative = 1e-5);
+    let (drift_n, drift_pitch_nm, drift_share) =
+        belly_n(Rotors::tailsitter(&model), [0.0, 0.0], velocity_mps);
+    check!(drift_share > 0.99 && drift_share < 1.0);
+    assert_relative_eq!(
+        drift_n,
+        mass_kg * drift_share * (0.4 * drift_pitch_nm / pitch_inertia_kgm2 - 4.0 * 0.5),
+        max_relative = 1e-5
+    );
 
-    let (none_n, _) = belly_n(Rotors::airplane(), [0.5, 0.5], velocity_mps);
+    // Cruising, the free stream takes more of it, and as much of the push and drag.
+    let cruise_mps = Vec3::new(15.0, 0.0, 1.0);
+    let (cruise_n, cruise_pitch_nm, cruise_share) =
+        belly_n(Rotors::tailsitter(&model), [0.5, 0.5], cruise_mps);
+    check!(cruise_share < drift_share);
+    let attitude = UnitQuaternion::identity();
+    let belly_air_mps = attitude.inverse_transform_vector(&cruise_mps).z;
+    assert_relative_eq!(
+        cruise_n,
+        mass_kg * cruise_share * (0.4 * cruise_pitch_nm / pitch_inertia_kgm2 - 4.0 * belly_air_mps),
+        max_relative = 1e-4
+    );
+
+    // No wash, no belly force.
+    let (none_n, _, none_share) = belly_n(Rotors::airplane(), [0.5, 0.5], velocity_mps);
+    check!(none_share == 0.0);
     check!(none_n == 0.0);
+}
+
+/// The belly push follows every pitch moment on the body, not the wing's alone: a thrust line
+/// below the center of mass pitches a still hover with centered elevons, and pushes it as hard.
+#[test]
+fn belly_push_follows_the_thrust_lines_pitch_too() {
+    let airframe = airframes::tailsitter();
+    let mut model = TailsitterModel {
+        belly: BellyForces {
+            pitch_force_arm_m: 0.4,
+            drag_per_s: 0.0,
+        },
+        ..airframe.model
+    };
+    model.wing.thrust_line_below_cg_m = 0.05;
+    let mut dynamics = FixedWing::new(
+        model.wing,
+        &airframe.mixer,
+        Rotors::tailsitter(&model),
+        UnitQuaternion::identity(),
+    );
+    dynamics.begin(100.0);
+    let loads = dynamics.loads(
+        &command([0.7; 2], [0.0, 0.0]),
+        &Body::default(),
+        Vec3::zeros(),
+    );
+    let push_n = loads.force_ned_n.z - dynamics.aero.force_n.z;
+    let thrust_line_nm = loads.torque_nm.y - dynamics.aero.torque_nm.y;
+    // The thrust line's moment dwarfs the wing's own with the elevons centered.
+    check!(thrust_line_nm.abs() > 10.0 * dynamics.aero.torque_nm.y.abs());
+    assert_relative_eq!(
+        push_n,
+        model.wing.mass_kg * 0.4 * loads.torque_nm.y / model.wing.inertia_kgm2.y,
+        max_relative = 1e-5
+    );
 }

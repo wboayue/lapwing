@@ -321,19 +321,34 @@ const PROBE_TIMEOUT_S: f32 = 5.0;
 
 /// Hover descents as RealFlight's eXplora flies them, 60 → 20 m over the start
 /// (`flights/explora_descent.csv` at `GUID_DESC_MAX`): the autotuned hover holds its nose at
-/// 3 m/s of sink, and a soft pitch tune swings it from 2.5 m/s, the elevons losing the wash as
-/// it sinks (`docs/findings/explora-descent-swing.md`). Rows: (case, hover, sink limit m/s,
-/// view pitch standard deviation RealFlight flew, `None` for holding).
+/// 1.5 and 3 m/s of sink, and a soft pitch tune holds it at 1.5 m/s and swings it at 2.5 and
+/// 3 m/s, the elevons losing the wash as it sinks (`docs/findings/explora-descent-swing.md`,
+/// `docs/findings/explora-belly-forces.md`).
 #[test]
 fn hover_descents_swing_as_in_realflight() {
-    let cases = [
+    check_descents(&[
         ("tune, 1.5 m/s", realflight_tune(), 1.5, None),
         ("tune, 3 m/s", realflight_tune(), 3.0, None),
         ("soft pitch, 1.5 m/s", soft_pitch_tune(), 1.5, None),
-        ("soft pitch, 2.5 m/s", soft_pitch_tune(), 2.5, Some(6.2)),
-        ("soft pitch, 3 m/s", soft_pitch_tune(), 3.0, Some(8.4)),
-    ];
-    for (case, hover, sink_mps, realflight_sd_deg) in cases {
+        ("soft pitch, 2.5 m/s", soft_pitch_tune(), 2.5, Some(6.63)),
+        ("soft pitch, 3 m/s", soft_pitch_tune(), 3.0, Some(9.05)),
+    ]);
+}
+
+/// The soft pitch tune's swing setting in at 2 m/s as RealFlight's does, 3.09°. The sim swings
+/// it 4.80°: the row moves with the push (1.36° with none, 5.72° at a 0.40 m arm) and with the
+/// belly drag the sim leaves out (`docs/findings/explora-belly-forces.md`).
+#[test]
+#[ignore = "the sim's swing onset in a sink isn't fitted yet (#966)"]
+fn soft_pitch_descent_swings_as_realflights_at_2_mps() {
+    check_descents(&[("soft pitch, 2 m/s", soft_pitch_tune(), 2.0, Some(3.09))]);
+}
+
+/// Flies each descent row and checks its view pitch's standard deviation: within
+/// [`HOLD_SD_DEG`] where RealFlight held (`None`), within [`SWING_AGREEMENT`] of RealFlight's
+/// where it swung. Rows: (case, hover, sink limit m/s, RealFlight's view pitch sd in °).
+fn check_descents(cases: &[(&str, CopterStabilizerConfig, f32, Option<f32>)]) {
+    for &(case, hover, sink_mps, realflight_sd_deg) in cases {
         let sd_deg = descent_pitch_sd_deg(hover, sink_mps);
         match realflight_sd_deg {
             None => {
@@ -350,13 +365,14 @@ fn hover_descents_swing_as_in_realflight() {
 }
 
 /// Most a held descent's view pitch spreads, standard deviation in °: RealFlight's autotuned
-/// hover spread 0.4–0.9° at 3 m/s (measured 0.2° here).
+/// hover spread 0.04–0.9° at 1.5–3 m/s (`docs/findings/explora-descent-swing.md`,
+/// `docs/findings/explora-belly-forces.md`).
 const HOLD_SD_DEG: f32 = 1.0;
 
-/// Share of RealFlight's swing a swinging descent's spread is held to: measured 4.4° against
-/// 6.2° at 2.5 m/s and 12.0° against 8.4° at 3 m/s. The descent spans about two of the 3 m/s
-/// swings, so its spread moves with their phase: a start 0.7 s earlier in it, with the same
-/// peaks, read 10.9° (#958).
+/// Share of RealFlight's swing a swinging descent's spread is held to. The descent spans about
+/// two of the 3 m/s swings, so its spread moves with their phase: a start 0.7 s earlier in it,
+/// with the same peaks, read 10.9° against 12.0° (#958). Two flights of the soft tune at
+/// 2.5 m/s spread 6.2° and 6.63°, at 3 m/s 8.4° and 9.05° (`docs/findings/explora-belly-forces.md`).
 const SWING_AGREEMENT: f32 = 1.0 / 2.0;
 
 /// The autotuned hover with the [`hand_tune`]'s pitch loops (rate P 0.3, I 0.5, angle P 4), as
@@ -424,27 +440,112 @@ fn descent_pitch_sd_deg(hover: CopterStabilizerConfig, sink_mps: f32) -> f32 {
     variance.sqrt()
 }
 
-/// The elevons' push along the belly that RealFlight's hovering eXplora shows: over its 2.45–2.49
-/// Hz pitch cycle the belly speed runs 0.41–0.43 m/s per rad/s of pitch rate, which through
-/// [`REALFLIGHT_BELLY_DRAG_PER_S`] is a 0.43 m force arm
-/// (`docs/findings/explora-hover-pitch-cycle.md`).
-const REALFLIGHT_ELEVATOR_FORCE_ARM_M: f32 = 0.43;
+/// Kicked 5° nose up for 0.5 s, `explora()`'s hover moves along its belly with its pitch
+/// acceleration as RealFlight's does: the specific force out the belly, fitted by least squares
+/// against the pitch acceleration and the belly's speed through the kick, runs as RealFlight's
+/// fits from its hovers and swinging descents
+/// (`docs/findings/explora-belly-forces.md`).
+#[test]
+fn the_hover_moves_along_its_belly_with_its_pitch_acceleration() {
+    let plant = TailsitterPlant::clean(airframes::explora());
+    let mut flight_loop = hover_view_loop(&plant, realflight_tune(), common::hover_follower());
+    common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
+    let kick = StepConfig {
+        amplitude: 5.0_f32.to_radians(),
+        duration_s: 0.5,
+        ..COPTER_TILT_STEP
+    };
+    flight_loop.lend_probe_buffer(Box::leak(Box::default()));
+    flight_loop
+        .start_probe(TunedLoop::Pitch, ProbeConfig::Step(kick))
+        .expect("a probe buffer is free");
+    let mut rows = Vec::new();
+    let mut last_rate_radps = flight_loop.state().angular_velocity_radps.y;
+    for _ in 0..common::ticks(PROBE_TIMEOUT_S + KICK_CLEAR_S) {
+        flight_loop.step(common::TICK);
+        let state = flight_loop.state();
+        let rate_radps = state.angular_velocity_radps.y;
+        let pitch_accel_radps2 = (rate_radps - last_rate_radps) / common::TICK.as_secs_f32();
+        last_rate_radps = rate_radps;
+        // Out the belly, world frame (north, east, up); the specific force is what the
+        // accelerometer reads, the acceleration less gravity's.
+        let belly = state.attitude * Vec3::z();
+        let specific_force_mps2 = state.acceleration_mps2 + Vec3::new(0.0, 0.0, GRAVITY_MPS2);
+        rows.push([
+            pitch_accel_radps2,
+            state.velocity_mps.dot(&belly),
+            specific_force_mps2.dot(&belly),
+        ]);
+    }
+    let push_m = belly_push_fit_m(&rows);
+    check!(
+        (REALFLIGHT_PUSH_LOW_M..=REALFLIGHT_PUSH_HIGH_M).contains(&push_m),
+        "{push_m} m/s² per rad/s²"
+    );
+}
 
-/// [`REALFLIGHT_ELEVATOR_FORCE_ARM_M`] and 16% more. The hover settles to 0.52 m and cycles
-/// from 0.54 (0.11 rad/s rms); leaning the drag feedforward on the wind estimate, it cycled
-/// from 0.40 (`docs/findings/explora-hover-pitch-cycle.md`).
-const ELEVATOR_FORCE_ARM_MARGIN_M: f32 = 0.50;
+/// Fewest and most m/s² out the belly per rad/s² of pitch acceleration RealFlight's eXplora
+/// shows: 0.39–0.42 over its calm hovers, legs, and the soft tune's swinging descents on this
+/// fit, 0.37–0.47 with the pitch rate, elevon command, or pitch angle added to it
+/// (`docs/findings/explora-belly-forces.md`).
+const REALFLIGHT_PUSH_LOW_M: f32 = 0.37;
+const REALFLIGHT_PUSH_HIGH_M: f32 = 0.47;
+
+/// Gravity, in m/s².
+const GRAVITY_MPS2: f32 = 9.81;
+
+/// The push, in m/s² per rad/s², from rows of (pitch acceleration rad/s², belly speed m/s,
+/// specific force out the belly m/s²): least squares on the pitch acceleration, the speed, and
+/// a constant, as RealFlight's was fitted.
+fn belly_push_fit_m(rows: &[[f32; 3]]) -> f32 {
+    // Normal equations for force = push·accel + drag·speed + offset, in f64.
+    let mut normal = [[0.0_f64; 3]; 3];
+    let mut rhs = [0.0_f64; 3];
+    for row in rows {
+        let x = [f64::from(row[0]), f64::from(row[1]), 1.0];
+        for i in 0..3 {
+            rhs[i] += x[i] * f64::from(row[2]);
+            for j in 0..3 {
+                normal[i][j] += x[i] * x[j];
+            }
+        }
+    }
+    let det = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    // Cramer's rule for the first unknown, the push.
+    let mut push_column = normal;
+    for i in 0..3 {
+        push_column[i][0] = rhs[i];
+    }
+    (det(push_column) / det(normal)) as f32
+}
+
+/// The push along the belly that RealFlight's hovering eXplora shows, as a force arm on the
+/// sim: over its 2.45–2.49 Hz pitch cycle the belly speed runs 0.41–0.43 m/s per rad/s of pitch
+/// rate, which through [`REALFLIGHT_BELLY_DRAG_PER_S`] is 0.43 m/s² per rad/s² of pitch
+/// acceleration (`docs/findings/explora-hover-pitch-cycle.md`); the sim wing's own surface
+/// forces give 0.10 of it ([`the_hover_moves_along_its_belly_with_its_pitch_acceleration`]).
+const REALFLIGHT_PITCH_FORCE_ARM_M: f32 = 0.33;
+
+/// [`REALFLIGHT_PITCH_FORCE_ARM_M`] with the push 16% past RealFlight's, 0.50 in all. The hover
+/// settles to a 0.50 m arm and cycles from 0.54 (0.44 rad/s rms); leaning the drag feedforward
+/// on the wind estimate, it cycled at RealFlight's push
+/// (`docs/findings/explora-hover-pitch-cycle.md`).
+const PITCH_FORCE_ARM_MARGIN_M: f32 = 0.40;
 
 /// RealFlight's eXplora's linear drag along its belly in a hover, in 1/s (#473).
 const REALFLIGHT_BELLY_DRAG_PER_S: f32 = 4.76;
 
-/// [`realflight`] with the elevons pushing the hover along its belly at `elevator_force_arm_m`
+/// [`realflight`] with the hover pushed along its belly with its pitch at `pitch_force_arm_m`
 /// and RealFlight's belly drag, flown on the wind model fitted to that drag: the RealFlight
 /// eXplora's (`lapwing-sitl-realflight`'s `explora_vtol()`, #473).
-fn realflight_with_belly(elevator_force_arm_m: f32) -> TailsitterPlant {
+fn realflight_with_belly(pitch_force_arm_m: f32) -> TailsitterPlant {
     let mut plant = realflight();
     plant.airframe.model.belly = BellyForces {
-        elevator_force_arm_m,
+        pitch_force_arm_m,
         drag_per_s: REALFLIGHT_BELLY_DRAG_PER_S,
     };
     plant.airframe.guidance.hover.wind = WindConfig {
@@ -461,14 +562,14 @@ fn realflight_with_belly(elevator_force_arm_m: f32) -> TailsitterPlant {
 /// the wind estimate, 0.86 (`docs/findings/explora-hover-pitch-cycle.md`).
 const LEVEL_PITCH_RATE_RADPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
 
-/// Kicked 5° nose up for 0.5 s, the eXplora pushed along its belly by its elevons settles back
+/// Kicked 5° nose up for 0.5 s, the eXplora pushed along its belly as it pitches settles back
 /// to a still hover on the committed gains, at RealFlight's push and 16% more: the drag
 /// feedforward doesn't lean on the wind estimate, which reads the push as wind and, leaned on,
 /// held a 2.5 Hz pitch cycle (#949).
 #[test]
-fn a_kicked_hover_settles_with_the_elevons_pushing_along_the_belly() {
-    for elevator_force_arm_m in [REALFLIGHT_ELEVATOR_FORCE_ARM_M, ELEVATOR_FORCE_ARM_MARGIN_M] {
-        let plant = realflight_with_belly(elevator_force_arm_m);
+fn a_kicked_hover_settles_pushed_along_the_belly() {
+    for pitch_force_arm_m in [REALFLIGHT_PITCH_FORCE_ARM_M, PITCH_FORCE_ARM_MARGIN_M] {
+        let plant = realflight_with_belly(pitch_force_arm_m);
         let mut flight_loop = hover_view_loop(&plant, realflight_tune(), common::hover_follower());
         common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
         let kick = StepConfig {
@@ -482,10 +583,7 @@ fn a_kicked_hover_settles_with_the_elevons_pushing_along_the_belly() {
             ProbeConfig::Step(kick),
             PROBE_TIMEOUT_S,
         );
-        check!(
-            status.is_some(),
-            "{elevator_force_arm_m} m: the kick ran out"
-        );
+        check!(status.is_some(), "{pitch_force_arm_m} m: the kick ran out");
         common::fly(&mut flight_loop, KICK_CLEAR_S, |_, _| {});
         let mut squares = Vec::new();
         common::fly(&mut flight_loop, KICK_READ_S, |flight_loop, _| {
@@ -494,7 +592,7 @@ fn a_kicked_hover_settles_with_the_elevons_pushing_along_the_belly() {
         let rms_radps = (squares.iter().sum::<f32>() / squares.len() as f32).sqrt();
         check!(
             rms_radps <= LEVEL_PITCH_RATE_RADPS,
-            "{elevator_force_arm_m} m: pitch rate rms {rms_radps} rad/s"
+            "{pitch_force_arm_m} m: pitch rate rms {rms_radps} rad/s"
         );
     }
 }
@@ -505,12 +603,12 @@ const KICK_CLEAR_S: f32 = 5.0;
 const KICK_READ_S: f32 = 10.0;
 
 /// From the committed gains, the design search runs every stage as planned on the eXplora
-/// pushed along its belly by its elevons, 16% past RealFlight's push: its holds settle on
+/// pushed along its belly as it pitches, 16% past RealFlight's push: its holds settle on
 /// ground speed, which the 2.5 Hz pitch cycle kept them from (`main` failed the first, roll
 /// rate, unsettled; #949).
 #[test]
-fn design_search_settles_with_the_elevons_pushing_along_the_belly() {
-    let plant = realflight_with_belly(ELEVATOR_FORCE_ARM_MARGIN_M);
+fn design_search_settles_pushed_along_the_belly() {
+    let plant = realflight_with_belly(PITCH_FORCE_ARM_MARGIN_M);
     let mut flight_loop = hover_view_loop(&plant, realflight_tune(), common::hover_follower());
     common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
     let run = common::autotune_on(

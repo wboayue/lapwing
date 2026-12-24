@@ -120,15 +120,15 @@ fn rejects_out_of_range_parameters() {
             ModelError::NotFinite("prop_wash.stall_pitch_moment"),
         ),
         (
-            "elevator force arm negative",
+            "pitch force arm negative",
             TailsitterModel {
                 belly: BellyForces {
-                    elevator_force_arm_m: -0.1,
+                    pitch_force_arm_m: -0.1,
                     ..BellyForces::default()
                 },
                 ..model()
             },
-            ModelError::Negative("belly.elevator_force_arm_m"),
+            ModelError::Negative("belly.pitch_force_arm_m"),
         ),
         (
             "belly drag not finite",
@@ -260,36 +260,36 @@ fn span_damping_share_weights_the_strip_by_its_distance_squared() {
     }
 }
 
-/// The belly force: the elevators' pitch acceleration times the force arm, less the linear
+/// The belly force: the pitch acceleration times the force arm, less the linear
 /// drag on the air along the belly, times the mass; none by default.
 #[test]
-fn belly_force_pushes_with_the_elevators_and_drags_linearly() {
+fn belly_force_pushes_with_the_pitch_and_drags_linearly() {
     let push = BellyForces {
-        elevator_force_arm_m: 0.4,
+        pitch_force_arm_m: 0.4,
         drag_per_s: 0.0,
     };
     let drag = BellyForces {
-        elevator_force_arm_m: 0.0,
+        pitch_force_arm_m: 0.0,
         drag_per_s: 4.0,
     };
     let both = BellyForces {
-        elevator_force_arm_m: 0.4,
+        pitch_force_arm_m: 0.4,
         drag_per_s: 4.0,
     };
     // 2 kg, 0.5 kg·m²: 1 N·m pitches 2 rad/s², pushing 0.8 m/s², 1.6 N; 0.5 m/s of air along
     // the belly drags 2 m/s², 4 N.
-    // (case, forces, elevator pitch N·m, belly air m/s, expected N)
+    // (case, forces, pitch N·m, belly air m/s, expected N)
     let cases = [
         ("none", BellyForces::default(), 1.0, 0.5, 0.0),
         ("nose up pushes out the belly", push, 1.0, 0.0, 1.6),
         ("nose down pushes in", push, -1.0, 0.0, -1.6),
         ("push ignores the air", push, 1.0, 0.5, 1.6),
         ("drag against the air", drag, 0.0, 0.5, -4.0),
-        ("drag ignores the elevators", drag, 1.0, -0.5, 4.0),
+        ("drag ignores the pitch", drag, 1.0, -0.5, 4.0),
         ("both add", both, 1.0, 0.5, 1.6 - 4.0),
     ];
-    for (case, forces, elevator_pitch_nm, belly_air_mps, expected_n) in cases {
-        let force_n = forces.force_n(2.0, 0.5, elevator_pitch_nm, belly_air_mps);
+    for (case, forces, pitch_nm, belly_air_mps, expected_n) in cases {
+        let force_n = forces.force_n(2.0, 0.5, pitch_nm, belly_air_mps, 1.0);
         check!((force_n - expected_n).abs() < 1e-5, "{case}: {force_n}");
     }
 }

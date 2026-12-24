@@ -38,18 +38,17 @@ pub struct TailsitterModel {
 }
 
 /// Forces along body `z` (out the belly: horizontal in a nose-up hover) that the wing's
-/// aerodynamics leave out: the elevators' own push as they pitch the wing, and a drag linear in
-/// the air's speed along the belly. Both 0 by default (`BellyForces::default()`), as
-/// `explora()` flies.
+/// aerodynamics leave out: a push that follows the body's pitch acceleration, and a drag linear
+/// in the air's speed along the belly. Both 0 by default (`BellyForces::default()`). Both fade
+/// as the free stream takes the surfaces' pressure from the wash, so they act in a hover and
+/// leave the plane side alone.
 ///
-/// The elevators sit behind the center of mass, so their pitching force also moves the body:
-/// a nose-up moment pushes it out the belly. With
-/// [`elevator_force_arm_m`](Self::elevator_force_arm_m) `a`, the body accelerates `a` m/s²
-/// along `z` per rad/s² of pitch acceleration the elevators give, so a pitch rate carries it
-/// along its belly at about `a` m/s per rad/s. For a surface a lever arm `L` behind the center
-/// of mass, `a = I_yy / (m·L)`. RealFlight's hovering eXplora moves 0.41–0.43 m/s along its
-/// belly per rad/s of pitch rate over its 2.5 Hz pitch cycle, a 0.43 m arm through its belly
-/// drag (`docs/findings/explora-hover-pitch-cycle.md`).
+/// Pitching the body pushes it along the belly: a nose-up pitch acceleration pushes it out the
+/// belly. With [`pitch_force_arm_m`](Self::pitch_force_arm_m) `a`, the body accelerates `a`
+/// m/s² along `z` per rad/s² of pitch acceleration from all the moments on it, so a pitch rate
+/// carries it along its belly at about `a` m/s per rad/s. An empirical fit: RealFlight's
+/// hovering eXplora shows it on its pitch acceleration as a whole, not on its elevons' share
+/// (`docs/findings/explora-belly-forces.md`).
 ///
 /// [`drag_per_s`](Self::drag_per_s) `k` decelerates the body `k` m/s² per m/s of air along its
 /// belly: RealFlight's eXplora fits 4.76/s hovering in wind (#473).
@@ -61,7 +60,7 @@ pub struct TailsitterModel {
 ///
 /// let model = TailsitterModel {
 ///     belly: BellyForces {
-///         elevator_force_arm_m: 0.43,
+///         pitch_force_arm_m: 0.43,
 ///         drag_per_s: 4.76,
 ///     },
 ///     ..lapwing_sim::airframes::explora().model
@@ -70,9 +69,9 @@ pub struct TailsitterModel {
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BellyForces {
-    /// Acceleration along body `z`, in m/s², per rad/s² of the elevators' pitch acceleration
-    /// (in m), positive out the belly for nose up. Non-negative; 0 for no push.
-    pub elevator_force_arm_m: f32,
+    /// Acceleration along body `z`, in m/s², per rad/s² of the body's pitch acceleration from
+    /// all its moments (in m), positive out the belly for nose up. Non-negative; 0 for no push.
+    pub pitch_force_arm_m: f32,
     /// Drag along body `z` per m/s of air along it, as acceleration, in 1/s. Non-negative; 0
     /// for none.
     pub drag_per_s: f32,
@@ -80,19 +79,21 @@ pub struct BellyForces {
 
 impl BellyForces {
     /// The force along body `z`, in N, on a body of `mass_kg` and pitch inertia
-    /// `pitch_inertia_kgm2` whose elevators pitch it by `elevator_pitch_nm` (positive nose up)
-    /// while it moves through the air at `belly_air_mps` along body `z`.
+    /// `pitch_inertia_kgm2` under a pitch moment of `pitch_nm` (all of it, positive nose up)
+    /// while it moves through the air at `belly_air_mps` along body `z`, with the wash making
+    /// `wash_share` (in [0, 1]) of the dynamic pressure over the surfaces.
     pub(crate) fn force_n(
         &self,
         mass_kg: f32,
         pitch_inertia_kgm2: f32,
-        elevator_pitch_nm: f32,
+        pitch_nm: f32,
         belly_air_mps: f32,
+        wash_share: f32,
     ) -> f32 {
-        let elevator_pitch_radps2 = elevator_pitch_nm / pitch_inertia_kgm2;
-        let push_mps2 = self.elevator_force_arm_m * elevator_pitch_radps2;
+        let pitch_radps2 = pitch_nm / pitch_inertia_kgm2;
+        let push_mps2 = self.pitch_force_arm_m * pitch_radps2;
         let drag_mps2 = -self.drag_per_s * belly_air_mps;
-        mass_kg * (push_mps2 + drag_mps2)
+        mass_kg * wash_share * (push_mps2 + drag_mps2)
     }
 }
 
@@ -311,10 +312,7 @@ impl TailsitterModel {
     pub fn validate(&self) -> Result<(), ModelError> {
         self.wing.validate()?;
         check_non_negative(&[
-            (
-                "belly.elevator_force_arm_m",
-                self.belly.elevator_force_arm_m,
-            ),
+            ("belly.pitch_force_arm_m", self.belly.pitch_force_arm_m),
             ("belly.drag_per_s", self.belly.drag_per_s),
         ])?;
         check_positive(&[
