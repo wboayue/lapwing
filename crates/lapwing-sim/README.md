@@ -352,7 +352,7 @@ climb 2.9 m at 90°/s where RealFlight's climb 0.9 m
 ([#619](https://github.com/wboayue/lapwing/issues/619)). `explora()` leaves out the belly's
 linear drag that RealFlight's eXplora shows, 4.3/s hovering and 7–10/s sinking: on the sim it
 damps the soft tune's descent swing and keeps the 0.65 back ramp from stalling, so without it
-the soft tune swings harder than RealFlight's at 2 m/s, 4.48° against 3.09° ([explora-belly-forces](../../docs/findings/explora-belly-forces.md),
+the soft tune swings harder than RealFlight's at 2 m/s, 4.80° against 3.09° ([explora-belly-forces](../../docs/findings/explora-belly-forces.md),
 [#966](https://github.com/wboayue/lapwing/issues/966)). `tests/explora.rs` adds RealFlight's
 4.76/s drag on its belly rows only
 ([explora-hover-pitch-cycle](../../docs/findings/explora-hover-pitch-cycle.md)).

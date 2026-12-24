@@ -336,7 +336,7 @@ fn hover_descents_swing_as_in_realflight() {
 }
 
 /// The soft pitch tune's swing setting in at 2 m/s as RealFlight's does, 3.09°. Without
-/// RealFlight's belly drag the sim swings it 4.48° (`docs/findings/explora-belly-forces.md`).
+/// RealFlight's belly drag the sim swings it 4.80° (`docs/findings/explora-belly-forces.md`).
 #[test]
 #[ignore = "the sim leaves out RealFlight's belly drag, so the soft tune swings harder at 2 m/s (#966)"]
 fn soft_pitch_descent_swings_as_realflights_at_2_mps() {
