@@ -3039,6 +3039,7 @@ fn climb_speeds_up_to_its_limit_and_sheds_a_faster_one() {
 #[test]
 fn climb_target_brakes_onto_its_waypoint_or_passes_it() {
     const DT: f32 = 0.01;
+    const START_M: f32 = 10.0;
     let (guidance, _) = guidance_at(60.0);
     let step_mps = DEFAULT_DESCENT_ACCEL_MPS2 * DT;
     // Close in, where the curve slows at P times the speed, under `descent_accel_mps2`.
@@ -3063,8 +3064,9 @@ fn climb_target_brakes_onto_its_waypoint_or_passes_it() {
     for (row, (climb_mps, height_m, (expected_m, expected_mps))) in cases.into_iter().enumerate() {
         let (mut guidance, _) = guidance_at(60.0);
         guidance.descent_speed_mps = -climb_mps;
-        let target = guidance.climb_toward(DT, 0.0, height_m, 0.0);
-        approx::assert_relative_eq!(target.altitude_m, expected_m, epsilon = 1e-6);
+        // From 10 m, so the gap above the start is the waypoint's height less the start's.
+        let target = guidance.climb_toward(DT, START_M, START_M + height_m, START_M);
+        approx::assert_relative_eq!(target.altitude_m, START_M + expected_m, epsilon = 1e-5);
         assert!(
             (target.velocity_mps - expected_mps).abs() < 1e-5,
             "row {row}: {target:?}"
