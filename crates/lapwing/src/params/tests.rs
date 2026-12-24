@@ -98,6 +98,7 @@ fn tables_cover_every_config_field() {
         stick_yaw_rate_radps: _,
         idle_throttle: _,
         max_descent_mps: _,
+        max_climb_mps: _,
         descent_accel_mps2: _,
         climb_decel_mps2: _,
         altitude_leash_m: _,
@@ -159,7 +160,7 @@ fn tables_cover_every_config_field() {
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
     check!(names::<CopterStabilizerConfig>().len() == 38);
-    check!(names::<CopterGuidanceConfig>().len() == 63);
+    check!(names::<CopterGuidanceConfig>().len() == 64);
 }
 
 /// Fails to compile when the plane guidance config gains a field, so its param table gets

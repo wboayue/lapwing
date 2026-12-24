@@ -27,4 +27,13 @@ exclude_re = [
     # answering `false` agree; `params::requires_disarmed_in`, which they forward through, is
     # tested with a part that has one.
     '(guidance/vtol/(quadplane|tailsitter)|stabilizers/vtol(/quadplane)?)\.rs:.*requires_disarmed -> bool with false',
+    # A descent's step lands on its waypoint only at a rate of 0 or more (a climb still being
+    # shed steps above the start, which is at or above the waypoint), where both give it with
+    # no climb.
+    'guidance/copter\.rs:.*replace < with <= in CopterGuidance::descend_toward',
+    # A climb's step lands on its waypoint only at the shed rate (on the ramp or the braking
+    # curve it would need P · dt ≥ 1), where both give the target that rate.
+    'guidance/copter\.rs:.*replace > with >= in CopterGuidance::climb_toward',
+    # At exactly `max_climb_mps` both branches give `max_climb_mps`.
+    'guidance/copter\.rs:.*replace > with >= in CopterGuidance::ramped_climb_mps',
 ]

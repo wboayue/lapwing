@@ -1302,14 +1302,17 @@ fn reference_tilt(lateral: &mut LateralController, step: f32, state: &VehicleSta
     )
 }
 
-fn reference_thrust(altitude: &mut AltitudeController, dt: f32, state: &VehicleState) -> f32 {
+/// The altitude loop's thrust toward `target`, the guidance's slewed target for the tick.
+fn reference_thrust(
+    altitude: &mut AltitudeController,
+    dt: f32,
+    target: AltitudeTarget,
+    state: &VehicleState,
+) -> f32 {
     altitude.control(
         &reference_configs().1,
         dt,
-        AltitudeTarget {
-            altitude_m: near_waypoint().altitude_m,
-            velocity_mps: 0.0,
-        },
+        target,
         AltitudeEstimate {
             altitude_m: state.position_m.z,
             velocity_mps: state.velocity_mps.z,
@@ -1348,7 +1351,11 @@ fn lateral_loop_runs_per_navigation_period_and_altitude_loop_every_tick() {
             7 => tilt = reference_tilt(&mut lateral, 7.0 * DT, &state),
             _ => {}
         }
-        let thrust = reference_thrust(&mut altitude, DT, &state);
+        let target = AltitudeTarget {
+            altitude_m: guidance.altitude_target_m.unwrap_or(f32::NAN),
+            velocity_mps: -guidance.descent_speed_mps,
+        };
+        let thrust = reference_thrust(&mut altitude, DT, target, &state);
 
         approx::assert_relative_eq!(setpoint.roll_rad, tilt.x, epsilon = 1e-6);
         approx::assert_relative_eq!(setpoint.pitch_rad, tilt.y, epsilon = 1e-6);
@@ -2052,6 +2059,10 @@ fn reports_what_the_last_guide_clipped() {
         velocity_mps: Vec3::new(0.0, 0.0, 30.0),
         ..Default::default()
     };
+    let falling = VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, -30.0),
+        ..Default::default()
+    };
     let waypoint = |x: f32, altitude_m| {
         ControlInput::Waypoint(WaypointCommand {
             position_m: Vec2::new(x, 0.0),
@@ -2070,7 +2081,8 @@ fn reports_what_the_last_guide_clipped() {
     let cases = [
         (waypoint(0.5, 0.0), &level, (false, false)),
         (waypoint(1000.0, 0.0), &level, (true, false)), // far: tilt capped
-        (waypoint(0.0, 100.0), &level, (false, true)),  // far below: thrust at 1
+        (waypoint(0.0, 0.0), &falling, (false, true)),  // falling onto it: thrust at 1
+        (waypoint(0.0, 100.0), &level, (false, false)), // far below: climbs at the limit
         (waypoint(0.0, -100.0), &level, (false, false)), // far above: descends at the limit
         (stick(0.5), &banked, (false, false)),          // 0.5 · √2 fits
         (stick(0.9), &banked, (false, true)),           // 0.9 · √2 clipped
@@ -2140,9 +2152,9 @@ fn waypoint_at(altitude_m: f32) -> ControlInput {
     })
 }
 
-/// How far a descent's target has dropped after `ticks` ticks of `dt` from hover, far from
-/// its waypoint and off the leash: its rate rises by `DEFAULT_DESCENT_ACCEL_MPS2 · dt` a tick,
-/// up to `limit_mps`.
+/// How far a descent's target has dropped, or a climb's risen, after `ticks` ticks of `dt` from
+/// hover, far from its waypoint and off the leash: its rate rises by `DEFAULT_DESCENT_ACCEL_MPS2 ·
+/// dt` a tick, up to `limit_mps`.
 fn ramped_drop_m(ticks: usize, dt: f32, limit_mps: f32) -> f32 {
     (1..=ticks)
         .map(|tick| (DEFAULT_DESCENT_ACCEL_MPS2 * tick as f32 * dt).min(limit_mps) * dt)
@@ -2151,11 +2163,11 @@ fn ramped_drop_m(ticks: usize, dt: f32, limit_mps: f32) -> f32 {
 
 /// A waypoint below the vehicle is approached by an altitude target lowered at a rate that
 /// rises at `descent_accel_mps2` to `max_descent_mps` far from it (until the leash holds it),
-/// and at the altitude loop's P times the gap near it; one above is taken at once. The target
-/// starts from the vehicle's altitude, and a non-finite waypoint passes through without
-/// latching.
+/// and at the altitude loop's P times the gap near it; one above by a target raised the same
+/// way to `max_climb_mps`. The target starts from the vehicle's altitude, a waypoint at −∞ is
+/// descended toward at the limit, and one at +∞ or NaN passes through without latching.
 #[test]
-fn altitude_target_descends_at_the_limit_and_climbs_at_once() {
+fn altitude_target_descends_and_climbs_at_the_limits() {
     const DT: f32 = 0.01;
     // (waypoint altitude, ticks, expected latched target) from 10 m
     let cases = [
@@ -2179,7 +2191,32 @@ fn altitude_target_descends_at_the_limit_and_climbs_at_once() {
             1,
             Some(10.0 - ramped_drop_m(1, DT, DEFAULT_MAX_DESCENT_MPS)),
         ),
-        (25.0, 1, Some(25.0)), // climbs aren't limited
+        (
+            25.0,
+            1,
+            Some(10.0 + ramped_drop_m(1, DT, DEFAULT_MAX_WAYPOINT_CLIMB_MPS)),
+        ),
+        (
+            100.0,
+            30,
+            Some(10.0 + ramped_drop_m(30, DT, DEFAULT_MAX_WAYPOINT_CLIMB_MPS)),
+        ),
+        (100.0, 400, Some(10.0 + DEFAULT_ALTITUDE_LEASH_M)), // the vehicle lags: leashed
+        (10.5, 1_000, Some(10.5)),                           // reached: holds the waypoint
+        (10.5, 500, Some(10.5)),                             // eased within 1 mm in 5 s
+        // Near the waypoint, the first tick: raised at the ramp's 0.01 m/s, below P times the
+        // 0.015 m gap.
+        (
+            10.0 + 0.015,
+            1,
+            Some(10.0 + ramped_drop_m(1, DT, DEFAULT_MAX_WAYPOINT_CLIMB_MPS)),
+        ),
+        (f32::INFINITY, 30, None), // passes through: the altitude loop holds hover on it
+        (
+            f32::NEG_INFINITY,
+            30,
+            Some(10.0 - ramped_drop_m(30, DT, DEFAULT_MAX_DESCENT_MPS)),
+        ),
         (f32::NAN, 1, None),
     ];
     for (waypoint_m, ticks, expected) in cases {
@@ -2606,9 +2643,9 @@ fn point_mass_route_lands_softly_and_disarms() {
     assert!(follower.is_complete());
 }
 
-/// `max_descent_mps` and `heading_rate_radps` must be positive and finite; `land_speed_mps`
-/// must also exceed the touchdown detector's `DESCENDING_MPS`, or a land would never be seen
-/// to descend and disarm.
+/// `max_descent_mps`, `max_climb_mps`, and `heading_rate_radps` must be positive and finite;
+/// `land_speed_mps` must also exceed the touchdown detector's `DESCENDING_MPS`, or a land would
+/// never be seen to descend and disarm.
 #[test]
 fn rejects_descent_and_heading_rates_out_of_range() {
     for value in [0.0, -1.0, f32::NAN, f32::INFINITY] {
@@ -2617,6 +2654,7 @@ fn rejects_descent_and_heading_rates_out_of_range() {
                 "max_descent_mps",
                 (|c: &mut CopterGuidanceConfig, v| c.max_descent_mps = v) as fn(&mut _, f32),
             ),
+            ("max_climb_mps", |c, v| c.max_climb_mps = v),
             ("land_speed_mps", |c, v| c.land_speed_mps = v),
             ("heading_rate_radps", |c, v| c.heading_rate_radps = v),
         ] {
@@ -2958,6 +2996,110 @@ fn descent_holds_its_speed_while_the_floor_holds_thrust_up() {
             "row {row}: {ramped_mps}"
         );
     }
+}
+
+/// A climb's target speeds up at `descent_accel_mps2` to `max_climb_mps` from the last tick's
+/// climb, stops a descent at once, sheds a latched climb past the limit at `climb_decel_mps2`
+/// (not cut to it at once: #462's thrust cut), and gives way to a slower limit, the braking
+/// onto the waypoint, slowing at most at `descent_accel_mps2` (#958).
+#[test]
+fn climb_speeds_up_to_its_limit_and_sheds_a_faster_one() {
+    const DT: f32 = 0.01;
+    let step_mps = DEFAULT_DESCENT_ACCEL_MPS2 * DT;
+    let shed_mps = DEFAULT_CLIMB_DECEL_MPS2 * DT;
+    let max_mps = DEFAULT_MAX_WAYPOINT_CLIMB_MPS;
+    // (last tick's climb m/s, braking limit m/s, expected climb m/s)
+    let cases = [
+        (0.0, f32::INFINITY, step_mps),
+        (1.0, f32::INFINITY, 1.0 + step_mps),
+        (max_mps - step_mps / 2.0, f32::INFINITY, max_mps), // capped at the limit
+        (max_mps, f32::INFINITY, max_mps),
+        (-2.0, f32::INFINITY, step_mps), // descending: stopped, then climbing from rest
+        (5.0, f32::INFINITY, 5.0 - shed_mps), // past the limit: shed
+        (max_mps + shed_mps / 2.0, f32::INFINITY, max_mps), // shed onto the limit, not under
+        (5.0, 0.5, 5.0 - shed_mps),      // braking past the shed: shed
+        (1.0, 0.5, 1.0 - step_mps),      // braking slows it a step a tick
+        (1.0, 1.0 - step_mps / 2.0, 1.0 - step_mps / 2.0), // braking within a step
+        (0.0, 0.0, 0.0),                 // at the waypoint: stays at rest
+    ];
+    for (row, (climb_mps, limit_mps, expected_mps)) in cases.into_iter().enumerate() {
+        let (mut guidance, _) = guidance_at(60.0);
+        guidance.descent_speed_mps = -climb_mps;
+        let ramped_mps = guidance.ramped_climb_mps(DT, limit_mps);
+        assert!(
+            (ramped_mps - expected_mps).abs() < 1e-6,
+            "row {row}: {ramped_mps}"
+        );
+    }
+}
+
+/// A climb's target steps toward its waypoint at the tick's climb and feeds forward the braking
+/// speed from where it steps to, so the feedforward eases to 0 on the waypoint; a climb too fast
+/// to stop there carries the target past it at that climb, for the descent to bring back.
+#[test]
+fn climb_target_brakes_onto_its_waypoint_or_passes_it() {
+    const DT: f32 = 0.01;
+    const START_M: f32 = 10.0;
+    let (guidance, _) = guidance_at(60.0);
+    let step_mps = DEFAULT_DESCENT_ACCEL_MPS2 * DT;
+    // Close in, where the curve slows at P times the speed, under `descent_accel_mps2`.
+    let gap_m = 0.2;
+    let braking_mps = guidance.climb_braking_mps(gap_m);
+    // (last tick's climb m/s, waypoint m above the start, expected (target m, climb m/s))
+    let cases = [
+        // Far below the waypoint, from rest: a step of the ramp.
+        (0.0, 30.0, (step_mps * DT, step_mps)),
+        // On the braking curve: the climb it can stop from, and the curve's speed at the step.
+        (
+            braking_mps,
+            gap_m,
+            (
+                braking_mps * DT,
+                guidance.climb_braking_mps(gap_m - braking_mps * DT),
+            ),
+        ),
+        // Too fast to stop on it: slowed a step, and past it.
+        (3.0, 0.01, ((3.0 - step_mps) * DT, 3.0 - step_mps)),
+    ];
+    for (row, (climb_mps, height_m, (expected_m, expected_mps))) in cases.into_iter().enumerate() {
+        let (mut guidance, _) = guidance_at(60.0);
+        guidance.descent_speed_mps = -climb_mps;
+        // From 10 m, so the gap above the start is the waypoint's height less the start's.
+        let target = guidance.climb_toward(DT, START_M, START_M + height_m, START_M);
+        approx::assert_relative_eq!(target.altitude_m, START_M + expected_m, epsilon = 1e-5);
+        assert!(
+            (target.velocity_mps - expected_mps).abs() < 1e-5,
+            "row {row}: {target:?}"
+        );
+    }
+}
+
+/// A target latched while the vehicle climbs past `max_climb_mps` toward a waypoint far above
+/// keeps rising at that climb, shed toward the limit, instead of stepping down to it; the
+/// waypoint then holds it at the limit.
+#[test]
+fn a_fast_climb_toward_a_high_waypoint_sheds_to_the_limit() {
+    const DT: f32 = 0.01;
+    let climb_mps = 6.0;
+    let (mut guidance, mut state) = guidance_at(10.0);
+    state.velocity_mps.z = climb_mps;
+    guidance.guide(DT, FlightRegime::Copter, &waypoint_at(100.0), &state);
+    let first_mps = -guidance.descent_speed_mps;
+    approx::assert_relative_eq!(
+        first_mps,
+        climb_mps - DEFAULT_CLIMB_DECEL_MPS2 * DT,
+        epsilon = 1e-5
+    );
+    // 3 m/s at 2.5 m/s² sheds in 1.2 s; the vehicle keeps up, so the leash doesn't hold it.
+    for _ in 0..200 {
+        state.position_m.z = guidance.altitude_target_m.unwrap_or(f32::NAN);
+        guidance.guide(DT, FlightRegime::Copter, &waypoint_at(100.0), &state);
+    }
+    approx::assert_relative_eq!(
+        -guidance.descent_speed_mps,
+        DEFAULT_MAX_WAYPOINT_CLIMB_MPS,
+        epsilon = 1e-5
+    );
 }
 
 /// Whatever starts the altitude target afresh forgets a floored tick: priming, leaving

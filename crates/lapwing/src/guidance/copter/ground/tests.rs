@@ -253,6 +253,7 @@ fn a_waypoint_from_the_ground_idles_or_lifts_off() {
         ("below", -1.0, true),
         ("just above", 0.005, true),
         ("within the margin", 0.24, true),
+        ("on the margin: aimed at the ground", 0.25, true),
         ("past the margin", 0.26, false),
         ("above", 3.0, false),
     ];
@@ -263,6 +264,11 @@ fn a_waypoint_from_the_ground_idles_or_lifts_off() {
         check!((setpoint.thrust() == 0.0) == idle, "{case}");
         check!(guidance.landed() == Some(true), "{case}");
     }
+    // Read 0.125 m over the known ground, a waypoint just the margin above that: idles.
+    let mut guidance = armed_on_ground();
+    let setpoint = guide(&mut guidance, &waypoint_at(0.375), &at(0.125, 0.0));
+    check!(setpoint.idle(), "the margin over the vehicle");
+
     let mut guidance = armed_on_ground();
     guide(&mut guidance, &waypoint_at(3.0), &at(0.0, 0.0));
     guide(&mut guidance, &waypoint_at(3.0), &at(0.01, 0.3));

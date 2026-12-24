@@ -75,6 +75,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
         stick_yaw_rate_radps: 1.0,
         idle_throttle: 0.05,
         max_descent_mps: 3.0,
+        max_climb_mps: 3.0,
         descent_accel_mps2: 1.0,
         climb_decel_mps2: 2.5,
         altitude_leash_m: 1.0,

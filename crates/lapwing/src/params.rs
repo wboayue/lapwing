@@ -67,6 +67,7 @@
 //! | `GUID_NAV_PERIOD` | `navigation_period_s` |
 //! | `GUID_TILT_MAX` | `max_tilt_rad` |
 //! | `GUID_DESC_MAX` | `max_descent_mps` |
+//! | `GUID_CLIMB_MAX` | `max_climb_mps` |
 //! | `GUID_DESC_ACC` | `descent_accel_mps2` |
 //! | `GUID_CLIMB_DEC` | `climb_decel_mps2` |
 //! | `GUID_LAND_SPD` | `land_speed_mps` |

@@ -24,11 +24,32 @@ const BUDGET_S: f32 = 350.0;
 /// Autotunes `airframe` under `set` from `start` and checks the row's criteria.
 fn check_row(name: &str, airframe: Airframe, set: Set, start: Start) {
     let row = format!("{name} {set:?}");
-    check_plant(&row, airframe, perturbations(set, &airframe), start);
+    check_plant(
+        &row,
+        airframe,
+        perturbations(set, &airframe),
+        start,
+        Searches::Tuned,
+    );
+}
+
+/// How a row's roll and pitch searches must end.
+#[derive(Clone, Copy, Debug)]
+enum Searches {
+    /// Each `Tuned`.
+    Tuned,
+    /// Each `Tuned` or `Kept`: the gains must still meet the spec.
+    TunedOrKept,
 }
 
 /// Autotunes `airframe` under `perturbations` from `start` and checks the row's criteria.
-fn check_plant(row: &str, mut airframe: Airframe, perturbations: Perturbations, start: Start) {
+fn check_plant(
+    row: &str,
+    mut airframe: Airframe,
+    perturbations: Perturbations,
+    start: Start,
+    searches: Searches,
+) {
     airframe.stabilizer.gyro_notch = notch_for(&perturbations);
     let plant = Plant {
         airframe: starting(airframe, start),
@@ -49,8 +70,12 @@ fn check_plant(row: &str, mut airframe: Airframe, perturbations: Perturbations, 
     };
     let misses = spec::misses(&tuned, &spec::AUTOTUNED);
     let gains = spec::AUTOTUNED.map(|target: TunedLoop| (target, target.gains(&run.config)));
+    let searched = match searches {
+        Searches::Tuned => run.all_designed_and_searched(),
+        Searches::TunedOrKept => run.all_designed_and_searched_or_kept(),
+    };
     check!(
-        run.all_designed_and_searched() && misses.is_empty() && run.duration_s <= BUDGET_S,
+        searched && misses.is_empty() && run.duration_s <= BUDGET_S,
         "{row} from {start:?}: {:.0} s\noutcomes {:?}\ngains {gains:?}\nmisses {misses:#?}",
         run.duration_s,
         run.outcomes(),
@@ -140,7 +165,7 @@ fn noise_rows_pass_on_other_seeds() {
     ] {
         for start in [Start::Low, Start::High] {
             for seed in 2..=5 {
-                check_seed(name, airframe, Set::Noise, seed, start);
+                check_seed(name, airframe, Set::Noise, seed, start, Searches::Tuned);
             }
         }
     }
@@ -148,7 +173,10 @@ fn noise_rows_pass_on_other_seeds() {
 
 /// `quad_x`'s combined row from the low start holds on noise seeds 2–5: its pitch rate design
 /// lands on the overshoot limit on seeds 1 and 3, where the search verifies the design backed
-/// off (#761).
+/// off (#761). A search may keep its start: on seed 2 no roll rate P above the design passes,
+/// and the design backed off to 0.9 lets the CG offset's moment carry one step to 1.1006 at
+/// the end of its window, past the 0.1 settle band, which the design flown again holds at
+/// 1.07, so the search keeps the design (#958).
 #[test]
 fn quad_x_combined_low_passes_on_other_seeds() {
     for seed in 2..=5 {
@@ -158,12 +186,20 @@ fn quad_x_combined_low_passes_on_other_seeds() {
             Set::Combined,
             seed,
             Start::Low,
+            Searches::TunedOrKept,
         );
     }
 }
 
 /// `name`'s `set` row on noise seed `seed` from `start`.
-fn check_seed(name: &str, airframe: Airframe, set: Set, seed: u64, start: Start) {
+fn check_seed(
+    name: &str,
+    airframe: Airframe,
+    set: Set,
+    seed: u64,
+    start: Start,
+    searches: Searches,
+) {
     let mut perturbations = perturbations(set, &airframe);
     perturbations.gyro.seed = seed;
     check_plant(
@@ -171,5 +207,6 @@ fn check_seed(name: &str, airframe: Airframe, set: Set, seed: u64, start: Start)
         airframe,
         perturbations,
         start,
+        searches,
     );
 }

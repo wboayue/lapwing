@@ -250,3 +250,161 @@ fn starts_a_descent_without_a_thrust_step() {
         );
     }
 }
+
+/// Records each tick's climb rate and least motor command.
+struct ClimbLog(Rc<RefCell<Vec<(f32, f32, f32)>>>);
+
+impl TelemetryPublisher for ClimbLog {
+    fn publish(&mut self, record: &TelemetryRecord) {
+        let least_motor = record.actuators.motors[..4]
+            .iter()
+            .copied()
+            .fold(f32::INFINITY, f32::min);
+        self.0.borrow_mut().push((
+            record.state.position_m.z,
+            record.state.velocity_mps.z,
+            least_motor,
+        ));
+    }
+}
+
+/// Height of the climb's waypoint over the start, in m: the figure-eight's first (#958).
+const CLIMB_TO_M: f32 = 40.0;
+
+/// Share of `max_climb_mps` the climb may stray from it once under way: measured 3.00–3.04 m/s
+/// at 3 m/s, within 1.3%; 10% is the issue's band (#958).
+const CLIMB_RATE_BAND: f32 = 0.1;
+
+/// Most a climb at `max_climb_mps` may rise past its waypoint, in m: measured 0.19–0.27 m over
+/// a 40 m climb (0.11–0.13 m unlimited, a climb too short for the altitude loop's I to gather
+/// the drag's share), so 0.4 m leaves 1.5× margin. Past the waypoint is the safe side (#343).
+const CLIMB_OVERSHOOT_M: f32 = 0.4;
+
+/// A waypoint 40 m above the start is climbed to at `max_climb_mps` (ArduPilot's `WP_SPD_UP`,
+/// PX4's `MPC_Z_V_AUTO_UP`), not at full thrust, and braked onto at `descent_accel_mps2`, so no
+/// motor dips under its hover command by more than that braking asks: hover · a / g of thrust
+/// (0.10 at `WP_ACC_Z`'s 1 m/s²), times [`DESCENT_START_OVERSHOOT`]; a motor command moves
+/// less than its thrust share on a thrust curve of exponent 1 or more (measured 0.03 under
+/// hover at most). Unlimited, the climb fails the check on `quad_x` (a motor at 0.39 against
+/// its 0.64 hover) and `quail_x4` (0.35 against 0.49); `quadcopter_x`'s braking stays within
+/// it (0.53 against 0.60), so it guards the climb rate there only (#958). The vehicle stops
+/// within [`CLIMB_OVERSHOOT_M`] above the waypoint.
+#[test]
+fn climbs_to_a_high_waypoint_at_the_limit_and_brakes_without_a_motor_cut() {
+    for (name, airframe) in [
+        ("quad_x", airframes::quad_x()),
+        ("quadcopter_x", airframes::quadcopter_x()),
+        ("quail_x4", airframes::quail_x4()),
+    ] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let follower = WaypointFollower::new([WaypointCommand {
+            altitude_m: CLIMB_TO_M,
+            ..Default::default()
+        }])
+        .expect("one waypoint")
+        .with_route_end(RouteEnd::Hold);
+        let mut flight_loop = pipeline(&Plant::clean(airframe), follower, ClimbLog(log.clone()));
+        fly(&mut flight_loop, 40.0, |_, _| {});
+
+        let ticks_flown = log.borrow();
+        let limit_mps = airframe.guidance.max_climb_mps;
+        // Once under way: from a quarter of the way up, past the 1 m/s² start (4.5 m at 3 m/s).
+        let under_way = ticks_flown
+            .iter()
+            .position(|&(z, ..)| z > CLIMB_TO_M / 4.0)
+            .expect("climbed");
+        let top = ticks_flown[under_way..]
+            .iter()
+            .position(|&(_, climb, _)| climb <= 0.0)
+            .map_or(ticks_flown.len(), |i| under_way + i);
+        // The brake starts 4.5 m short of the waypoint at 3 m/s: the rate is read short of it.
+        let steady = ticks_flown[under_way..top]
+            .iter()
+            .filter(|&&(z, ..)| z < CLIMB_TO_M - 10.0);
+        let (slowest_mps, fastest_mps) = steady.fold((f32::INFINITY, 0.0_f32), |(lo, hi), t| {
+            (lo.min(t.1), hi.max(t.1))
+        });
+        check!(
+            (fastest_mps - limit_mps).abs() <= CLIMB_RATE_BAND * limit_mps,
+            "{name}: fastest {fastest_mps} m/s"
+        );
+        check!(
+            (slowest_mps - limit_mps).abs() <= CLIMB_RATE_BAND * limit_mps,
+            "{name}: slowest {slowest_mps} m/s"
+        );
+
+        // The hover command: the last second, settled on the waypoint.
+        let held = &ticks_flown[ticks_flown.len() - ticks(1.0)..];
+        let hover_motor = held.iter().map(|t| t.2).sum::<f32>() / held.len() as f32;
+        let least_motor = ticks_flown[under_way..]
+            .iter()
+            .map(|t| t.2)
+            .fold(f32::INFINITY, f32::min);
+        let allowed = hover_motor * airframe.guidance.descent_accel_mps2 / lapwing::GRAVITY
+            * DESCENT_START_OVERSHOOT;
+        check!(
+            hover_motor - least_motor < allowed,
+            "{name}: hover {hover_motor}, least {least_motor}"
+        );
+        let highest_m = ticks_flown
+            .iter()
+            .map(|t| t.0)
+            .fold(f32::NEG_INFINITY, f32::max);
+        check!(
+            highest_m - CLIMB_TO_M < CLIMB_OVERSHOOT_M,
+            "{name}: highest {highest_m} m"
+        );
+    }
+}
+
+/// The figure-eight's second waypoint (`flights/figure_eight.csv`): north and east of the
+/// first, in m, 0.43 m under it, flown at 7 m/s.
+const SWITCH_TO: Vec2 = Vec2::new(-7.76, -7.5);
+const SWITCH_TO_M: f32 = 39.57;
+const SWITCH_CRUISE_MPS: f32 = 7.0;
+
+/// Most the thrust setpoint may drop in one tick across the switch: measured 0.002 shedding the
+/// climb on `quadcopter_x` and `quail_x4`, 0.12–0.14 braking onto the new waypoint at once;
+/// 0.01 leaves 4× margin (#958).
+const SWITCH_THRUST_STEP: f32 = 0.01;
+
+/// A route that switches to a waypoint just under the climb's while the climb brakes onto it
+/// sheds the climb at `descent_accel_mps2` instead of braking onto the new waypoint at once, as
+/// the figure-eight's second leg does, so thrust moves without a step: braking at once cut
+/// `quadcopter_x`'s thrust from 0.44 to 0.30 in one tick (#958).
+#[test]
+fn a_switch_to_a_lower_waypoint_mid_brake_sheds_the_climb_without_a_thrust_step() {
+    for (name, airframe) in [
+        ("quadcopter_x", airframes::quadcopter_x()),
+        ("quail_x4", airframes::quail_x4()),
+    ] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let follower = WaypointFollower::new([
+            WaypointCommand {
+                altitude_m: CLIMB_TO_M,
+                cruise_speed_mps: SWITCH_CRUISE_MPS,
+                ..Default::default()
+            },
+            WaypointCommand {
+                position_m: SWITCH_TO,
+                altitude_m: SWITCH_TO_M,
+                cruise_speed_mps: SWITCH_CRUISE_MPS,
+                ..Default::default()
+            },
+        ])
+        .expect("two waypoints")
+        .with_route_end(RouteEnd::Hold);
+        let mut flight_loop = pipeline(&Plant::clean(airframe), follower, ThrustLog(log.clone()));
+        fly(&mut flight_loop, 30.0, |_, _| {});
+
+        // From well into the climb, past the liftoff's spool-up.
+        let largest_drop = log.borrow()[ticks(5.0)..]
+            .windows(2)
+            .map(|pair| pair[0] - pair[1])
+            .fold(0.0_f32, f32::max);
+        check!(
+            largest_drop < SWITCH_THRUST_STEP,
+            "{name}: largest one-tick drop {largest_drop}"
+        );
+    }
+}

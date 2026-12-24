@@ -47,8 +47,8 @@ const WIND_ALTITUDE_M: f32 = 0.5;
 
 /// A steady wind on the belly (the whole wing broadside, about 15° of lean at 3 m/s), along
 /// the span (differential thrust leaning it), or between: the hold stays near the waypoint.
-/// Measured 0.14 m off at most, with the belly in the wind, and the heading within 0.06°;
-/// 0.3 m leaves about 2× margin, and the heading holds the calm-air band.
+/// Measured 0.19 m off at most, in the 5 m/s wind, and the heading within 0.03°; 0.3 m leaves
+/// about 1.6× margin, and the heading holds the calm-air band.
 #[test]
 fn holds_near_the_waypoint_in_steady_wind() {
     // (case, steady wind NEU m/s)

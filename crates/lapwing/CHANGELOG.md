@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `CopterGuidanceConfig::max_climb_mps` (param `GUID_CLIMB_MAX`, `DEFAULT_MAX_WAYPOINT_CLIMB_MPS`,
+  3 m/s, PX4's `MPC_Z_V_AUTO_UP`): the fastest climb waypoint flight asks for (#958).
 - `FusionNavConfig::max_fuses_per_tick` (`DEFAULT_MAX_FUSES_PER_TICK`, 1): the most readings
   `FusionNav` fuses on one tick (#942).
 - `tuning::autotune::PLANE_SETTLE_TIMEOUT_S` (40 s): how long a plane autotune stage waits for
@@ -84,6 +86,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.33 m, against 0.09 m). Leaning on the estimate, which reads the vehicle's own push as wind,
   held RealFlight's eXplora in a 2.5 Hz hover pitch cycle that failed its autotune's holds. The
   wind estimate still feeds telemetry and the wind heading (`GUID_WND_HDG_SPD`).
+- **Breaking (behavior):** copter waypoint flight (and a tailsitter's or quadplane's hover)
+  climbs to a waypoint above at most `max_climb_mps` (3 m/s), speeding up and braking onto it
+  at `descent_accel_mps2` and leashed `altitude_leash_m` above the vehicle, as descents are
+  (#958). It climbed as hard as thrust allowed: 14 m/s on the sim QuadCopter X to a waypoint
+  40 m up, braking it with a motor at 0.53 against its 0.60 hover. A climb too fast to stop on
+  the next waypoint, as at a route's switch to a lower one, is shed at `descent_accel_mps2`. A
+  landed vehicle lifts off for a waypoint past the ground margin, as before.
 - **Breaking (behavior):** `FusionNav` fuses at most one reading a tick (#942): a barometer
   altitude, a magnetometer heading, a GNSS position, or a GNSS velocity, the one waiting
   longest first, each at the time it was measured. The rest wait for later ticks (a GNSS
