@@ -253,6 +253,7 @@ fn a_waypoint_from_the_ground_idles_or_lifts_off() {
         ("below", -1.0, true),
         ("just above", 0.005, true),
         ("within the margin", 0.24, true),
+        ("on the margin", 0.25, true),
         ("past the margin", 0.26, false),
         ("above", 3.0, false),
     ];

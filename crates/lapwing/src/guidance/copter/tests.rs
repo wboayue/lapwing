@@ -3033,6 +3033,45 @@ fn climb_speeds_up_to_its_limit_and_sheds_a_faster_one() {
     }
 }
 
+/// A climb's target steps toward its waypoint at the tick's climb and feeds forward the braking
+/// speed from where it steps to, so the feedforward eases to 0 on the waypoint; a climb too fast
+/// to stop there carries the target past it at that climb, for the descent to bring back.
+#[test]
+fn climb_target_brakes_onto_its_waypoint_or_passes_it() {
+    const DT: f32 = 0.01;
+    let (guidance, _) = guidance_at(60.0);
+    let step_mps = DEFAULT_DESCENT_ACCEL_MPS2 * DT;
+    // Close in, where the curve slows at P times the speed, under `descent_accel_mps2`.
+    let gap_m = 0.2;
+    let braking_mps = guidance.climb_braking_mps(gap_m);
+    // (last tick's climb m/s, waypoint m above the start, expected (target m, climb m/s))
+    let cases = [
+        // Far below the waypoint, from rest: a step of the ramp.
+        (0.0, 30.0, (step_mps * DT, step_mps)),
+        // On the braking curve: the climb it can stop from, and the curve's speed at the step.
+        (
+            braking_mps,
+            gap_m,
+            (
+                braking_mps * DT,
+                guidance.climb_braking_mps(gap_m - braking_mps * DT),
+            ),
+        ),
+        // Too fast to stop on it: slowed a step, and past it.
+        (3.0, 0.01, ((3.0 - step_mps) * DT, 3.0 - step_mps)),
+    ];
+    for (row, (climb_mps, height_m, (expected_m, expected_mps))) in cases.into_iter().enumerate() {
+        let (mut guidance, _) = guidance_at(60.0);
+        guidance.descent_speed_mps = -climb_mps;
+        let target = guidance.climb_toward(DT, 0.0, height_m, 0.0);
+        approx::assert_relative_eq!(target.altitude_m, expected_m, epsilon = 1e-6);
+        assert!(
+            (target.velocity_mps - expected_mps).abs() < 1e-5,
+            "row {row}: {target:?}"
+        );
+    }
+}
+
 /// A target latched while the vehicle climbs past `max_climb_mps` toward a waypoint far above
 /// keeps rising at that climb, shed toward the limit, instead of stepping down to it; the
 /// waypoint then holds it at the limit.
