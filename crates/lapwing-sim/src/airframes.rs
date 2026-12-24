@@ -356,7 +356,7 @@ const QUADCOPTER_X_DRAG_PER_S: f32 = 0.57;
 const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 2.04;
 
 /// Quail X4, the printed 500 mm X quad of the maiden hover (#411): the RealFlight model in
-/// [`quail-x4-model`]'s `rfx/quail_x4.RFX`, flown on the gains of a sim autotune's design
+/// [`quail-x4-model`]'s `exports/rfx/quail_x4.RFX`, flown on the gains of a sim autotune's design
 /// search on this model (#956).
 ///
 /// - **Mass and geometry:** 1.473 kg and 500 mm motor to motor, the `.RFX`'s.

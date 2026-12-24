@@ -176,7 +176,7 @@ fn main() {
 /// Flies the QuadCopterX pipeline from `commander` until Ctrl-C, with params and telemetry over
 /// the native link.
 fn fly(commander: impl Commander, args: &Args) {
-    // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
+    // The `--airframe` quad: tuned gains, mixer, and motor-to-channel mapping.
     let airframe = args.airframe.airframe();
 
     // A lost or stalled RealFlight connection is dropped and rebuilt with backoff; short

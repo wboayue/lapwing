@@ -33,6 +33,7 @@ The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer,
 |---|---|---|---|---|
 | QuadCopterX quadcopter | RealFlight | Yes, or a Spektrum transmitter | Yes | Yes, autotune and missions included |
 | eXplora tailsitter | RealFlight | Hover, and stabilized plane flight with transitions both ways | Hover, or a mission with transitions, plane waypoint navigation, and aerobatics (doublets, rolls, loops) | Yes, transitions from the transition button |
+| Quail X4 quadcopter (the maiden-hover quad) | RealFlight | Not flown | A hover and its step tests; a figure-eight flew roughly on earlier gains ([#956](https://github.com/wboayue/lapwing/issues/956)) | Not flown |
 | Titan Cobra quadplane | RealFlight | No | Hover, copter legs with forward thrust, and a plane lap with transitions both ways | No |
 | Alia 250 eVTOL | X-Plane 12 | Hover | Transitions and plane legs | Hover |
 
@@ -102,7 +103,7 @@ Each simulator backend is its own crate, so a backend's dependencies never reach
 
 | Simulator | Crate | Status |
 |---|---|---|
-| [RealFlight](https://www.realflight.com) | [`lapwing-sitl-realflight`](crates/lapwing-sitl-realflight) | Flies QuadCopterX, the eXplora, and the Titan Cobra ([status](#status)) |
+| [RealFlight](https://www.realflight.com) | [`lapwing-sitl-realflight`](crates/lapwing-sitl-realflight) | Flies QuadCopterX, Quail X4, the eXplora, and the Titan Cobra ([status](#status)) |
 | [X-Plane 12](https://www.x-plane.com) | [`lapwing-sitl-xplane`](crates/lapwing-sitl-xplane) | Flies the Alia 250, its QGC map matching X-Plane's ([status](#status)) |
 
 For `cargo test` and CI, [`lapwing-sim`](crates/lapwing-sim) flies the pipeline closed loop on deterministic in-repo multirotor, airplane, tailsitter, and quadplane models: no realism, no setup, the same flight every run.
@@ -112,6 +113,7 @@ Other simulators (Gazebo, JSBSim) can be added as `lapwing-sitl-<simulator>` cra
 ## Test Models
 
 * [QuadCopterX](https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/Multicopters/QuadCopterX): the reference quadcopter; the copter gains are tuned on it.
+* [Quail X4](https://github.com/wboayue/quail-x4-model): the printed 500 mm quad of the maiden hover, its RealFlight model built from its CAD ([`exports/rfx/quail_x4.RFX`](https://github.com/wboayue/quail-x4-model/tree/main/exports/rfx)).
 * [eXplora VTOL](https://github.com/robustini/eXploraVTOL/tree/main/simulation): a tailsitter that tests copter-to-plane transitions. Its tuning: [tailsitter tuning guide](docs/tuning/tailsitter.md).
 * [Titan Cobra VTOL](https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/QuadPlanes/Titan_Cobra_VTOL): a lift+cruise quadplane (four lift rotors, a pusher, an A-tail); on copter legs the pusher takes the nose-down pitch. Its tuning: [quadplane tuning guide](docs/tuning/quadplane.md).
 * BETA Technologies Alia 250 (X-Plane 12's stock model): a full-size lift+cruise eVTOL, 2,857 kg at X-Plane's default load; its scripted lap flies plane legs offshore. Its tuning: [quadplane tuning guide](docs/tuning/quadplane.md).

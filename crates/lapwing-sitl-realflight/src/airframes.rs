@@ -152,7 +152,7 @@ pub fn quadcopter_x() -> CopterAirframe {
 }
 
 /// Quail X4, the printed 500 mm quad of the maiden hover (#411), in RealFlight: the model in
-/// [`quail-x4-model`](https://github.com/wboayue/quail-x4-model)'s `rfx/quail_x4.RFX`.
+/// [`quail-x4-model`](https://github.com/wboayue/quail-x4-model)'s `exports/rfx/quail_x4.RFX`.
 ///
 /// Its channels and spins are the [`quadcopter_x`]'s, so it shares that airframe's mixer and
 /// mapping. Its props give thrust as command^1.50

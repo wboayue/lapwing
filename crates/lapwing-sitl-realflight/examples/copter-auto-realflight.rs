@@ -265,8 +265,7 @@ fn main() {
         ready: false,
     };
 
-    // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
-    // Reference: https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/Multicopters/QuadCopterX
+    // The `--airframe` quad: tuned gains, mixer, and motor-to-channel mapping.
     let airframe = args.airframe.airframe();
 
     // A lost or stalled RealFlight connection is dropped and rebuilt with backoff; short

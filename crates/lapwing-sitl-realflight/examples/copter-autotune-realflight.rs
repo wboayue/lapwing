@@ -68,11 +68,11 @@ use env_logger::Builder;
 use log::{debug, error, info, warn};
 
 use lapwing::commanders::RouteEnd;
-use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+use lapwing::guidance::copter::CopterGuidance;
 use lapwing::mixers::TableMixer;
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::params::Params;
-use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
+use lapwing::stabilizers::copter::{CopterStabilizer, TunedLoop};
 use lapwing::tuning::Tunable;
 use lapwing::tuning::autotune::{Autotune, AutotuneEvent, AutotuneStatus, Envelope, StagePlan};
 use lapwing::view::{View, tailsitter_rotation};
@@ -193,7 +193,7 @@ impl Model {
     /// The model's copter airframe: for the Cobra, its hover side on `quad_x` at its mixer
     /// config, which mixes its lift rotors as its quadplane mixer does, with its mapping; for
     /// the eXplora, its hover side on its tailsitter mixer, flown in [`Model::view`].
-    fn airframe(self) -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, TableMixer<4>> {
+    fn airframe(self) -> airframes::CopterAirframe {
         match self {
             Model::QuadcopterX => airframes::quadcopter_x(),
             Model::QuailX4 => airframes::quail_x4(),
