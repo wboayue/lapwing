@@ -162,7 +162,7 @@ cover *ARGS="--html":
     rustup toolchain install {{coverage_toolchain}} --profile minimal --component llvm-tools-preview
     cargo +{{coverage_toolchain}} llvm-cov --workspace --all-features --branch --locked --ignore-filename-regex '(^|/)(firmware|examples)/' {{ARGS}}
 
-# Joystick-flown quadcopter in RealFlight, params and telemetry over the native link for `just bridge`, e.g. `just fly-manual --host 192.168.1.20:8080` or `just fly-manual --record flight.csv`
+# Joystick-flown quadcopter in RealFlight (--airframe quadcopter-x, quail-x4), params and telemetry over the native link for `just bridge`, e.g. `just fly-manual --host 192.168.1.20:8080` or `just fly-manual --record flight.csv`
 fly-manual *ARGS:
     cargo run -p lapwing-sitl-realflight --example copter-manual-realflight -- {{ARGS}}
 
@@ -178,7 +178,7 @@ fly-tailsitter-auto *ARGS:
 fly-quadplane-auto *ARGS:
     cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- {{ARGS}}
 
-# Quadcopter in RealFlight flown from the native link, holding when the link goes quiet; drive it with `just link-pilot`
+# Quadcopter in RealFlight (--airframe quadcopter-x, quail-x4) flown from the native link, holding when the link goes quiet; drive it with `just link-pilot`
 fly-companion *ARGS:
     cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- {{ARGS}}
 
@@ -190,7 +190,7 @@ fly-hil *ARGS:
 fly-tailsitter-companion *ARGS:
     cargo run -p lapwing-sitl-realflight --example tailsitter-companion-realflight -- {{ARGS}}
 
-# Autotune of the rate and angle loops in RealFlight (--airframe quadcopter-x, titan-cobra, explora): climbs to the hover point, tunes, prints the gains, lands; e.g. `just fly-autotune --step-test`
+# Autotune of the rate and angle loops in RealFlight (--airframe quadcopter-x, quail-x4, titan-cobra, explora): climbs to the hover point, tunes, prints the gains, lands; e.g. `just fly-autotune --step-test`
 fly-autotune *ARGS:
     cargo run -p lapwing-sitl-realflight --example copter-autotune-realflight -- {{ARGS}}
 
@@ -210,7 +210,7 @@ bridge *ARGS:
 fc-diag *ARGS:
     cargo run --bin fc_diag -- {{ARGS}}
 
-# Scripted figure-eight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land] [--estimator complementary|fusion-nav] [--fly-on truth|estimate]
+# Scripted figure-eight in RealFlight; args: [script.csv] [--airframe quadcopter-x|quail-x4] [--host host:port] [--end hold|loop|land] [--estimator complementary|fusion-nav] [--fly-on truth|estimate]
 fly-auto *ARGS:
     cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- {{ARGS}}
 

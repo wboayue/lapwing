@@ -242,8 +242,8 @@ pub const RACER_GYRO_CUTOFF_HZ: f32 = 75.0;
 /// let vehicle = SimCopter::new(airframe.model, &airframe.mixer).expect("valid airframe");
 /// ```
 pub fn quadcopter_x() -> Airframe {
-    const MASS_KG: f32 = 1.67;
-    const MOMENT_ARM_M: f32 = 0.154;
+    const MASS_KG: f32 = QUADCOPTER_X_MASS_KG;
+    const MOMENT_ARM_M: f32 = QUADCOPTER_X_MOMENT_ARM_M;
     let max_thrust_n = max_thrust_n(MASS_KG, QUADCOPTER_X_THRUST_TO_WEIGHT);
     // Roll acceleration = moment arm · max thrust · differential / inertia.
     let roll_inertia_kgm2 = MOMENT_ARM_M * max_thrust_n / QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL;
@@ -320,6 +320,13 @@ pub fn quadcopter_x() -> Airframe {
     }
 }
 
+/// [`quadcopter_x`]'s mass, in kg: the `.RFX` parts' weights.
+const QUADCOPTER_X_MASS_KG: f32 = 1.67;
+
+/// [`quadcopter_x`]'s moment arm, in m: the `.RFX` prop hubs' distance from the roll and pitch
+/// axes.
+const QUADCOPTER_X_MOMENT_ARM_M: f32 = 0.154;
+
 /// [`quadcopter_x`]'s thrust-to-weight at full command: the fit of its falls' vertical
 /// acceleration to `command^1.85` thrust (#892), below the 2.79 its liftoff windows read
 /// (#360) because thrust falls with climb and the fit spans climbs and falls ([finding]).
@@ -347,6 +354,89 @@ const QUADCOPTER_X_DRAG_PER_S: f32 = 0.57;
 /// [`quadcopter_x`]'s roll acceleration per m/s of air along body y, in rad/s², fitted
 /// (#892): air from the right rolls it left.
 const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 2.04;
+
+/// Quail X4, the printed 500 mm X quad of the maiden hover (#411): the RealFlight model in
+/// [`quail-x4-model`]'s `rfx/quail_x4.RFX`, flown on the gains of a sim autotune's design
+/// search on this model (#956).
+///
+/// - **Mass and geometry:** 1.473 kg and 500 mm motor to motor, the `.RFX`'s.
+/// - **Thrust:** `max_thrust_n · command^1.50`, thrust-to-weight 3.39 at full command,
+///   RealFlight's liftoff windows read by `thrust_curve`
+///   ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)).
+/// - **Motor lag:** those windows' spin-up, 0.06 s.
+/// - **Inertia, rotational damping, drag:** not measured on this model. Inertia is the ring
+///   model's scaled by what [`quadcopter_x`]'s fitted roll inertia is of its own ring model,
+///   damping and drag [`quadcopter_x`]'s per-second decays: the same simulator's physics on a
+///   frame of the same kind. The drag acts through the center of mass.
+/// - **Yaw torque per thrust:** `quad_x`'s scaled by prop diameter (10-inch against 5).
+///
+/// Not in [`all`]: its tests name it, as [`quadcopter_x`]'s do.
+///
+/// [`quail-x4-model`]: https://github.com/wboayue/quail-x4-model
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sim::{SimCopter, airframes};
+///
+/// let airframe = airframes::quail_x4();
+/// let vehicle = SimCopter::new(airframe.model, &airframe.mixer).expect("valid airframe");
+/// ```
+pub fn quail_x4() -> Airframe {
+    const MASS_KG: f32 = 1.473;
+    const DIAGONAL_M: f32 = 0.5;
+    let inertia_kgm2 = ring_inertia(MASS_KG, DIAGONAL_M) * quadcopter_x_inertia_over_ring();
+    let model = MultirotorModel {
+        mass_kg: MASS_KG,
+        inertia_kgm2,
+        moment_arm_m: x_moment_arm_m(DIAGONAL_M),
+        max_thrust_n: max_thrust_n(MASS_KG, QUAIL_X4_THRUST_TO_WEIGHT),
+        thrust_exponent: QUAIL_X4_THRUST_EXPONENT,
+        motor_time_constant_s: QUAIL_X4_MOTOR_TIME_CONSTANT_S,
+        yaw_torque_per_thrust_m: 0.016 * 10.0 / 5.0,
+        drag_n_per_mps: QUADCOPTER_X_DRAG_PER_S * MASS_KG,
+        drag_center_height_m: 0.0,
+        angular_damping_nm_per_radps: inertia_kgm2 * QUADCOPTER_X_RATE_DAMPING_PER_S,
+        ground_friction: 0.5,
+        max_step_s: 0.001,
+    };
+    build(
+        model,
+        Tune {
+            // Sim autotune's design search from core's defaults (#956).
+            roll_rate: rate_gains(2.70, 0.0981),
+            pitch_rate: rate_gains(2.70, 0.0981),
+            angle_p: 9.0,
+            // `quad_x`'s: they hold heading in a hover; the autotune doesn't tune them.
+            yaw_rate_p: YAW_RATE_P,
+            heading_p: HEADING_P,
+        },
+    )
+}
+
+/// How many times its ring model's roll inertia [`quadcopter_x`]'s fitted one is: RealFlight's
+/// quads turn slower per unit of moment than the ring model has them.
+fn quadcopter_x_inertia_over_ring() -> f32 {
+    let fitted_kgm2 = QUADCOPTER_X_MOMENT_ARM_M
+        * max_thrust_n(QUADCOPTER_X_MASS_KG, QUADCOPTER_X_THRUST_TO_WEIGHT)
+        / QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL;
+    // The arm is the hubs' distance from the roll axis, so the diagonal is 2√2 times it.
+    let diagonal_m = 2.0 * core::f32::consts::SQRT_2 * QUADCOPTER_X_MOMENT_ARM_M;
+    let ring_kgm2 = ring_inertia(QUADCOPTER_X_MASS_KG, diagonal_m).x;
+    fitted_kgm2 / ring_kgm2
+}
+
+/// [`quail_x4`]'s thrust-to-weight at full command: `(1 / 0.443)^1.50` from the RealFlight
+/// liftoff fit's hover command 0.443
+/// ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)).
+const QUAIL_X4_THRUST_TO_WEIGHT: f32 = 3.39;
+
+/// How [`quail_x4`]'s thrust grows with the command, the same fit's exponent.
+const QUAIL_X4_THRUST_EXPONENT: f32 = 1.50;
+
+/// [`quail_x4`]'s motor lag, in s: the liftoff windows' spin-up time constant (0.042–0.068 s,
+/// median 0.06).
+const QUAIL_X4_MOTOR_TIME_CONSTANT_S: f32 = 0.06;
 
 /// The Alia's mixer: [`alia250_hover`]'s reasons.
 // TODO(#440): a higher yaw ratio once yaw yields to collective in the mixer.
