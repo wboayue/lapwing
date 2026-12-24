@@ -182,6 +182,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `FusionNav` without GNSS fuses a barometer whose first reading comes after a start judged in
   motion: it refused every reading for want of a reference, so `vertical` stayed false and
   arming was refused for as long as the board ran (#947).
+- `FusionNav`'s altitude carries on through a GNSS height adoption: fusion-nav drops the
+  barometer's reference with the height it adopts, and the altitude read NaN, with `vertical`
+  still true, until the next barometer reading read a new one: a few ticks, or up to
+  `baro_timeout_s` (5 s) with the barometer silent at the adoption (#951).
 
 ## [0.5.0] - 2026-12-15
 
