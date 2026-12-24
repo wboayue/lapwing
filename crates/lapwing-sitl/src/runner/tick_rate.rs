@@ -216,6 +216,6 @@ impl TickRate {
             return None;
         };
         let spanned = newest.saturating_sub(*oldest).as_secs_f64();
-        (self.elapsed.len() > self.span && spanned > 0.0).then(|| self.span as f64 / spanned)
+        (self.elapsed.len() > self.span && spanned > 0.0).then_some(self.span as f64 / spanned)
     }
 }

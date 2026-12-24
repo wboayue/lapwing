@@ -337,7 +337,7 @@ impl Stat {
 
     /// The mean, or `None` with no samples.
     pub fn mean(&self) -> Option<f32> {
-        (self.count > 0).then(|| self.sum / self.count as f32)
+        (self.count > 0).then_some(self.sum / self.count as f32)
     }
 }
 
