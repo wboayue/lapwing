@@ -16,7 +16,7 @@ use crate::lockstep::Dynamics;
 use crate::motors::{MotorLayout, Motors};
 use crate::quadplane_model::{LiftRotors, QuadPlaneModel};
 use crate::surfaces::Surfaces;
-use crate::tailsitter_model::{PropWash, TailsitterModel};
+use crate::tailsitter_model::{BellyForces, PropWash, TailsitterModel};
 
 #[cfg(test)]
 mod tests;
@@ -32,6 +32,8 @@ pub(crate) struct Rotors {
     /// Lift rotors along body `−z` and the one motor slot thrusting along body `x`; `None`
     /// for every motor along body `x`.
     pub lift: Option<Lift>,
+    /// Forces along the belly the aerodynamics leave out; none but a tailsitter's.
+    pub belly: BellyForces,
 }
 
 /// A quadplane's lift rotors, and the slot of its pusher, the one motor along body `x`.
@@ -48,6 +50,7 @@ impl Rotors {
             motor_arm_m: 0.0,
             wash: None,
             lift: None,
+            belly: BellyForces::default(),
         }
     }
 
@@ -57,6 +60,7 @@ impl Rotors {
             motor_arm_m: model.motor_arm_m,
             wash: Some(model.prop_wash),
             lift: None,
+            belly: model.belly,
         }
     }
 
@@ -289,7 +293,13 @@ impl Dynamics for FixedWing {
             .map_or((Vec3::zeros(), Vec3::zeros()), |lift| {
                 lift.wrench(&command.motors, air_mps)
             });
-        self.force_n = self.aero.force_n + Vec3::new(thrust_n, 0.0, 0.0) + lift_force_n;
+        let belly_n = self.rotors.belly.force_n(
+            self.model.mass_kg,
+            self.model.inertia_kgm2.y,
+            self.aero.elevator_pitch_nm,
+            air_mps.z,
+        );
+        self.force_n = self.aero.force_n + Vec3::new(thrust_n, 0.0, belly_n) + lift_force_n;
         self.time_s += f64::from(self.step_s);
         Loads {
             force_ned_n: body.attitude * self.force_n,

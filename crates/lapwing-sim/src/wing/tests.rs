@@ -284,3 +284,59 @@ fn sinking_into_the_wash_takes_elevon_authority() {
     let jet_mps = libm::sqrtf(2.0 * disc_pa / aero::AIR_DENSITY_KGPM3);
     check!(elevon_pitch_nm(jet_mps).abs() < 1e-3 * hover_nm);
 }
+
+/// A tailsitter with belly forces: in still air the elevons' pitch pushes it out the belly at
+/// the force arm times their pitch acceleration, and moving along the belly drags it linearly;
+/// the airplane has neither.
+#[test]
+fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
+    let airframe = airframes::tailsitter();
+    let belly = BellyForces {
+        elevator_force_arm_m: 0.4,
+        drag_per_s: 4.0,
+    };
+    let model = TailsitterModel {
+        belly,
+        ..airframe.model
+    };
+    let mass_kg = model.wing.mass_kg;
+    let pitch_inertia_kgm2 = model.wing.inertia_kgm2.y;
+    // Body force beyond thrust and aerodynamics, after one step far longer than the lags.
+    let belly_n = |rotors: Rotors, elevons: [f32; 2], velocity_mps: Vec3| {
+        let mut dynamics = FixedWing::new(
+            model.wing,
+            &airframe.mixer,
+            rotors,
+            UnitQuaternion::identity(),
+        );
+        dynamics.begin(100.0);
+        let body = Body {
+            velocity_ned_mps: velocity_mps,
+            ..Body::default()
+        };
+        let loads = dynamics.loads(&command([0.7; 2], elevons), &body, Vec3::zeros());
+        (
+            loads.force_ned_n.z - dynamics.aero.force_n.z,
+            dynamics.aero.elevator_pitch_nm,
+        )
+    };
+
+    let (push_n, pitch_nm) = belly_n(Rotors::tailsitter(&model), [0.5, 0.5], Vec3::zeros());
+    check!(pitch_nm > 0.0);
+    assert_relative_eq!(
+        push_n,
+        mass_kg * 0.4 * pitch_nm / pitch_inertia_kgm2,
+        max_relative = 1e-5
+    );
+    // The elevator's pitch is the elevons' moment alone: deflected less centered.
+    let centered_nm = still_air_torque_nm(&command([0.7; 2], [0.0, 0.0])).y;
+    let deflected_nm = still_air_torque_nm(&command([0.7; 2], [0.5, 0.5])).y;
+    assert_relative_eq!(pitch_nm, deflected_nm - centered_nm, max_relative = 1e-4);
+
+    let velocity_mps = Vec3::new(0.0, 0.0, 0.5);
+    let (drag_n, _) = belly_n(Rotors::tailsitter(&model), [0.0, 0.0], velocity_mps);
+    assert_relative_eq!(drag_n, -mass_kg * 4.0 * 0.5, max_relative = 1e-5);
+
+    let (none_n, _) = belly_n(Rotors::airplane(), [0.5, 0.5], velocity_mps);
+    check!(none_n == 0.0);
+}

@@ -17,7 +17,7 @@ use lapwing::stabilizers::plane::PlaneStabilizerConfig;
 use lapwing::stabilizers::vtol::TailsitterStabilizerConfig;
 
 use crate::fixed_wing::{AeroCoefficients, FixedWingModel};
-use crate::tailsitter_model::{PropWash, TailsitterModel};
+use crate::tailsitter_model::{BellyForces, PropWash, TailsitterModel};
 
 use super::plane::{cruise_thrust, plane};
 use super::{ALTITUDE_GAINS, hover_thrust, on_square_root_curve, square_root_curve_slope};
@@ -108,6 +108,7 @@ pub fn tailsitter() -> TailsitterAirframe {
         // Its props, 25 cm out on the airplane's 2.9 m wing, wash under 2% of the wing's rate
         // damping (`PropWash::span_damping_share`): left out.
         prop_wash: PropWash::props(MOTORS, PROP_DIAMETER_M, 1.0, 0.0),
+        belly: BellyForces::default(),
     };
     let mixer = TableMixer::tailsitter_2p();
     let gains = |p, i, d| Gains { p, i, d };
