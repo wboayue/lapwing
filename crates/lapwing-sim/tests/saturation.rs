@@ -18,13 +18,18 @@ const FLY_S: f32 = 0.2;
 /// The flags of the last recorded ticks after hovering, then flying `input` (if any) for
 /// [`FLY_S`].
 fn flags(input: Option<ControlInput>) -> Saturation {
+    flags_on(airframes::quad_x(), input)
+}
+
+/// [`flags`] on `airframe`.
+fn flags_on(airframe: airframes::Airframe, input: Option<ControlInput>) -> Saturation {
     let commander = ThenFly {
         hover: common::hover_follower(),
         elapsed_s: 0.0,
         after_s: common::HOVER_SETTLE_S,
         input,
     };
-    let mut flight_loop = common::sim_loop_with(&Plant::clean(airframes::quad_x()), commander);
+    let mut flight_loop = common::sim_loop_with(&Plant::clean(airframe), commander);
     fly(&mut flight_loop, common::HOVER_SETTLE_S + FLY_S, |_, _| {});
     let (.., telemetry) = flight_loop.into_parts();
     telemetry.iter().fold(Saturation::default(), |all, tick| {
@@ -71,11 +76,6 @@ fn each_limit_reports_itself() {
             }),
         ),
         (
-            "a climb of 55 m",
-            Some(ControlInput::Waypoint(waypoint(0.0, 0.0, 60.0))),
-            flagged(|s| s.thrust = true),
-        ),
-        (
             // Past the stabilizer's 45° cap; rolling to it clips the roll moment.
             "a 60° bank",
             Some(ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
@@ -118,4 +118,16 @@ fn each_limit_reports_itself() {
     for (scenario, input, expected) in cases {
         check!(flags(input) == expected, "{scenario}");
     }
+}
+
+/// A climb past what the motors give clips the altitude loop's thrust: a waypoint 55 m above,
+/// with the climb limit (3 m/s, well inside the quad's thrust) raised to 50 m/s and its ramp
+/// (1 m/s²) to 50 m/s², so the target outruns the quad within [`FLY_S`].
+#[test]
+fn a_climb_past_the_motors_reports_the_thrust_limit() {
+    let mut airframe = airframes::quad_x();
+    airframe.guidance.max_climb_mps = 50.0;
+    airframe.guidance.descent_accel_mps2 = 50.0;
+    let input = Some(ControlInput::Waypoint(waypoint(0.0, 0.0, 60.0)));
+    check!(flags_on(airframe, input) == flagged(|s| s.thrust = true));
 }

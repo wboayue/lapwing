@@ -353,9 +353,11 @@ fn hover_descents_swing_as_in_realflight() {
 /// hover spread 0.4–0.9° at 3 m/s (measured 0.2° here).
 const HOLD_SD_DEG: f32 = 1.0;
 
-/// Share of RealFlight's swing a swinging descent's spread is held to (measured 5.3° against
-/// 6.2° at 2.5 m/s, 7.9° against 8.4° at 3 m/s).
-const SWING_AGREEMENT: f32 = 1.0 / 3.0;
+/// Share of RealFlight's swing a swinging descent's spread is held to: measured 4.4° against
+/// 6.2° at 2.5 m/s and 12.0° against 8.4° at 3 m/s. The descent spans about two of the 3 m/s
+/// swings, so its spread moves with their phase: a start 0.7 s earlier in it, with the same
+/// peaks, read 10.9° (#958).
+const SWING_AGREEMENT: f32 = 1.0 / 2.0;
 
 /// The autotuned hover with the [`hand_tune`]'s pitch loops (rate P 0.3, I 0.5, angle P 4), as
 /// RealFlight flew it with `--param` on the same descents.

@@ -42,6 +42,9 @@ const HOLD_LEAD_S: f32 = 5.0;
 const MAX_LEAD_S: f32 = 200.0;
 /// The eXplora climbs this high on its rotors before transitioning, in m.
 const EXPLORA_ALTITUDE_M: f32 = 120.0;
+/// Seconds the eXplora's hover lead flies before the plane line: the climb to
+/// [`EXPLORA_ALTITUDE_M`] at the hover's 3 m/s climb limit (40 s), plus 10 s to settle there.
+const EXPLORA_HOVER_S: f32 = 50.0;
 
 /// Flies `lead` until handed to the hold, then the shared [`PlaneTuneHold`].
 struct LeadThenHold {
@@ -272,7 +275,7 @@ fn tune_from(
             let trim_mps = airframe.stabilizer.plane.trim_airspeed_mps;
             let lead: Box<dyn Commander> = Box::new(Interlude::new(
                 hover_at(EXPLORA_ALTITUDE_M),
-                20.0,
+                EXPLORA_HOVER_S,
                 f32::INFINITY,
                 north_line_command(EXPLORA_ALTITUDE_M, trim_mps),
             ));
@@ -564,7 +567,7 @@ fn the_step_test_settles_after_a_pitch_steps_dive() {
     let holding = Rc::new(RefCell::new(false));
     let lead: Box<dyn Commander> = Box::new(Interlude::new(
         hover_at(EXPLORA_ALTITUDE_M),
-        20.0,
+        EXPLORA_HOVER_S,
         f32::INFINITY,
         north_line_command(EXPLORA_ALTITUDE_M, config.trim_airspeed_mps),
     ));

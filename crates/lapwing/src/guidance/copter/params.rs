@@ -20,6 +20,7 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_NAV_PERIOD", navigation_period_s),
         param!(deg "GUID_TILT_MAX", max_tilt_rad),
         param!("GUID_DESC_MAX", max_descent_mps),
+        param!("GUID_CLIMB_MAX", max_climb_mps),
         param!("GUID_DESC_ACC", descent_accel_mps2),
         param!("GUID_CLIMB_DEC", climb_decel_mps2),
         param!("GUID_LAND_SPD", land_speed_mps),
@@ -141,9 +142,13 @@ mod metadata {
                 .with_units("m/s")
                 .above(0.0),
             LIMITS
+                .param("GUID_CLIMB_MAX", "Fastest climb waypoint flight requests")
+                .with_units("m/s")
+                .above(0.0),
+            LIMITS
                 .param(
                     "GUID_DESC_ACC",
-                    "Acceleration a descent or land starts with, and a waypoint descent stops with",
+                    "Acceleration a descent, climb, or land starts with, and a waypoint descent or climb stops with",
                 )
                 .with_units("m/s/s")
                 .above(0.0),
