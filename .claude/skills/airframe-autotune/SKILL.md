@@ -22,6 +22,11 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
 - The airframe's overrides (step size, overshoot, clip allowance) come from its
   `lapwing-sim` autotune test, each constant citing it. Tune on the sim first
   (AGENTS.md **Workflow**); the simulator confirms.
+- A new copter's hover thrust and the sim model's thrust-to-weight come from a steady hover's
+  mean motor command (rates under 0.1 rad/s, tilt under 2.5°, climb under 0.05 m/s; the
+  baseline's hover gives it), not from `thrust_curve`'s liftoff fit: liftoff windows start
+  near the ground and read thrust high, Quail X4's by 12% at hover and the QuadCopterX's by
+  8% (`docs/findings/quail-x4-thrust.md`). Keep the fit's exponent.
 
 ## Runs
 
@@ -85,6 +90,12 @@ A batch go covers the batch: baseline, three design runs, or the confirm run plu
 - When the trade is climbing against sinking, bias toward climbing (#343).
 
 ## When a design run fails
+
+An `unsettled` line names a design whose hold never met the level check (roll and pitch
+rate under 0.1 rad/s for 0.5 s) within the settle timeout. Match the log's "didn't settle"
+times to the recorder: a hold with the axis's moment pinned at ±1 rang on its design (#959);
+one with the other axis wobbling is the start gains, so rerun with `--rate-p-scale` below 1.
+The recorder's `sp_p`/`sp_q` read NaN while a probe drives the moments.
 
 A failed stage ends the run: its `stage_failed` line gives the reason, and the judge's pairs
 are its `tried` lines (`jq -c 'select(.event == "tried" or .event == "stage_failed")'
