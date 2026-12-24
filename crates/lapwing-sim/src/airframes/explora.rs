@@ -17,7 +17,7 @@ use super::tailsitter::{TailsitterAirframe, tailsitter};
 use super::{hover_thrust, motor_count, on_square_root_curve, square_root_curve_slope};
 use crate::fixed_wing::{AeroCoefficients, FixedWingModel, PitchTrimKnee, ThrustFalloff};
 use crate::motors::QUADRATIC;
-use crate::{PropWash, TailsitterModel};
+use crate::{BellyForces, PropWash, TailsitterModel};
 
 /// The RealFlight eXplora VTOL (`eXplora_Tailsiter_VTOL.RFX`) as flown in RealFlight: the
 /// tailsitter's layout ([`tailsitter`]: two motors, elevons in their wash) sized from the
@@ -235,6 +235,10 @@ pub fn explora() -> TailsitterAirframe {
         .with_sink_loss(1.4)
         .with_pitch_moment(-0.13)
         .with_stall_pitch_moment(-2.0),
+        // RealFlight's elevons push its hover along the belly, and the belly drags linearly
+        // (`docs/findings/explora-hover-pitch-cycle.md`): neither fitted here yet
+        // (TODO(#962)).
+        belly: BellyForces::default(),
     };
     let plane_stabilizer = PlaneStabilizerConfig {
         rate: explora_rate(),

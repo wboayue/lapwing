@@ -2,7 +2,7 @@
 
 use crate::aero::{AIR_DENSITY_KGPM3, Wash};
 use crate::fixed_wing::FixedWingModel;
-use crate::model::{ModelError, check_finite, check_fraction, check_positive};
+use crate::model::{ModelError, check_finite, check_fraction, check_non_negative, check_positive};
 
 #[cfg(test)]
 mod tests;
@@ -33,6 +33,66 @@ pub struct TailsitterModel {
     pub motor_arm_m: f32,
     /// The props' wash over the surfaces.
     pub prop_wash: PropWash,
+    /// What pushes the body along its belly beyond the wing's aerodynamics; none by default.
+    pub belly: BellyForces,
+}
+
+/// Forces along body `z` (out the belly: horizontal in a nose-up hover) that the wing's
+/// aerodynamics leave out: the elevators' own push as they pitch the wing, and a drag linear in
+/// the air's speed along the belly. Both 0 by default (`BellyForces::default()`), as
+/// `explora()` flies.
+///
+/// The elevators sit behind the center of mass, so their pitching force also moves the body:
+/// a nose-up moment pushes it out the belly. With
+/// [`elevator_force_arm_m`](Self::elevator_force_arm_m) `a`, the body accelerates `a` m/s²
+/// along `z` per rad/s² of pitch acceleration the elevators give, so a pitch rate carries it
+/// along its belly at about `a` m/s per rad/s. For a surface a lever arm `L` behind the center
+/// of mass, `a = I_yy / (m·L)`. RealFlight's hovering eXplora moves 0.37 m/s along its belly
+/// per rad/s of pitch rate (`docs/findings/explora-hover-pitch-cycle.md`).
+///
+/// [`drag_per_s`](Self::drag_per_s) `k` decelerates the body `k` m/s² per m/s of air along its
+/// belly: RealFlight's eXplora fits 4.76/s hovering in wind (#473).
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sim::{BellyForces, TailsitterModel};
+///
+/// let model = TailsitterModel {
+///     belly: BellyForces {
+///         elevator_force_arm_m: 0.37,
+///         drag_per_s: 4.76,
+///     },
+///     ..lapwing_sim::airframes::explora().model
+/// };
+/// assert!(model.validate().is_ok());
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BellyForces {
+    /// Acceleration along body `z`, in m/s², per rad/s² of the elevators' pitch acceleration
+    /// (in m), positive out the belly for nose up. Non-negative; 0 for no push.
+    pub elevator_force_arm_m: f32,
+    /// Drag along body `z` per m/s of air along it, as acceleration, in 1/s. Non-negative; 0
+    /// for none.
+    pub drag_per_s: f32,
+}
+
+impl BellyForces {
+    /// The force along body `z`, in N, on a body of `mass_kg` and pitch inertia
+    /// `pitch_inertia_kgm2` whose elevators pitch it by `elevator_pitch_nm` (positive nose up)
+    /// while it moves through the air at `belly_air_mps` along body `z`.
+    pub(crate) fn force_n(
+        &self,
+        mass_kg: f32,
+        pitch_inertia_kgm2: f32,
+        elevator_pitch_nm: f32,
+        belly_air_mps: f32,
+    ) -> f32 {
+        let elevator_pitch_radps2 = elevator_pitch_nm / pitch_inertia_kgm2;
+        let push_mps2 = self.elevator_force_arm_m * elevator_pitch_radps2;
+        let drag_mps2 = -self.drag_per_s * belly_air_mps;
+        mass_kg * (push_mps2 + drag_mps2)
+    }
 }
 
 /// The props' slipstream over the control surfaces, by actuator-disc momentum theory along the
@@ -246,9 +306,16 @@ impl TailsitterModel {
     /// [`FixedWingModel::validate`]'s errors; [`ModelError::NotPositive`] for a motor arm, disc
     /// area, or sink loss that isn't positive and finite; [`ModelError::NotFraction`] for a
     /// wash fraction outside `[0, 1]`; [`ModelError::NotFinite`] for a wash pitch moment that
-    /// isn't finite.
+    /// isn't finite; [`ModelError::Negative`] for a belly force that is negative or not finite.
     pub fn validate(&self) -> Result<(), ModelError> {
         self.wing.validate()?;
+        check_non_negative(&[
+            (
+                "belly.elevator_force_arm_m",
+                self.belly.elevator_force_arm_m,
+            ),
+            ("belly.drag_per_s", self.belly.drag_per_s),
+        ])?;
         check_positive(&[
             ("motor_arm_m", self.motor_arm_m),
             ("prop_wash.disc_area_m2", self.prop_wash.disc_area_m2),
