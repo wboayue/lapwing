@@ -365,9 +365,11 @@ speed takes through still air, so the lateral I term doesn't learn a leg's drag 
 past the waypoint (#609). The wind estimate stays out of it, and a hold in wind is the lateral
 I term's: fed forward, the estimate read the eXplora's elevons pushing it along its belly as
 wind and held a 2.5 Hz pitch cycle in RealFlight's hover, which failed the autotune's holds
-([finding](../findings/explora-hover-pitch-cycle.md)). The sim eXplora's 25 m legs overshoot at most 0.25 m on its
-fitted model, 0.17 m with the model's drag halved, and 0.32 m with it doubled, against 2.5 m
-with no feedforward. RealFlight's eXplora is light along the span (0.14/s at 1 m/s to 0.26/s at 3 m/s,
+([finding](../findings/explora-hover-pitch-cycle.md)). The sim eXplora's 25 m legs overshoot at most 0.26 m on its
+fitted model in calm air and 0.33 m through a 1.5 m/s span wind. With the model's drag halved
+they overshoot 0.82 m (0.84 m in the span wind), the I term learning the half the model leaves
+out; with it doubled, 0.06 m; with no feedforward, 2.5 m. A coefficient fitted high costs less
+than one fitted low. RealFlight's eXplora is light along the span (0.14/s at 1 m/s to 0.26/s at 3 m/s,
 [findings](../findings/explora-span-drag.md)), so there the span coefficient barely moves where
 a leg stops.
 

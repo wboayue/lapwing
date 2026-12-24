@@ -80,7 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `CopterGuidance`'s drag feedforward pushes against the drag of the
   lateral loop's commanded velocity alone, as through still air, without the wind estimate
   (#949): a hold in wind leans on the lateral loop's I term alone, and a leg's feedforward no
-  longer counts the wind. Leaning on the estimate, which reads the vehicle's own push as wind,
+  longer counts the wind (the sim eXplora's 3 m/s leg through a 1.5 m/s span wind overshoots
+  0.33 m, against 0.09 m). Leaning on the estimate, which reads the vehicle's own push as wind,
   held RealFlight's eXplora in a 2.5 Hz hover pitch cycle that failed its autotune's holds. The
   wind estimate still feeds telemetry and the wind heading (`GUID_WND_HDG_SPD`).
 - **Breaking (behavior):** `FusionNav` fuses at most one reading a tick (#942): a barometer

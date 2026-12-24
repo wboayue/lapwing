@@ -47,8 +47,9 @@ pub struct TailsitterModel {
 /// [`elevator_force_arm_m`](Self::elevator_force_arm_m) `a`, the body accelerates `a` m/s²
 /// along `z` per rad/s² of pitch acceleration the elevators give, so a pitch rate carries it
 /// along its belly at about `a` m/s per rad/s. For a surface a lever arm `L` behind the center
-/// of mass, `a = I_yy / (m·L)`. RealFlight's hovering eXplora moves 0.37 m/s along its belly
-/// per rad/s of pitch rate (`docs/findings/explora-hover-pitch-cycle.md`).
+/// of mass, `a = I_yy / (m·L)`. RealFlight's hovering eXplora moves 0.41–0.43 m/s along its
+/// belly per rad/s of pitch rate over its 2.5 Hz pitch cycle, a 0.43 m arm through its belly
+/// drag (`docs/findings/explora-hover-pitch-cycle.md`).
 ///
 /// [`drag_per_s`](Self::drag_per_s) `k` decelerates the body `k` m/s² per m/s of air along its
 /// belly: RealFlight's eXplora fits 4.76/s hovering in wind (#473).
@@ -60,7 +61,7 @@ pub struct TailsitterModel {
 ///
 /// let model = TailsitterModel {
 ///     belly: BellyForces {
-///         elevator_force_arm_m: 0.37,
+///         elevator_force_arm_m: 0.43,
 ///         drag_per_s: 4.76,
 ///     },
 ///     ..lapwing_sim::airframes::explora().model

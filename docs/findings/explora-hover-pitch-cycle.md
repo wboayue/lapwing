@@ -30,8 +30,8 @@ The hovers on `85e9c68b`, 60 s each, read over 15–60 s:
 - **The loop:** the elevons push the eXplora along its belly as they pitch it. Its belly
   speed runs 0.41–0.43 m/s per rad/s of pitch rate, leading it by 26–28°. The hover wind
   estimator reads that motion as wind, and the drag feedforward leans the hover into the
-  estimate: each 0.2 s update steps the pitch target 3.7–4.7° rms. Two updates a cycle make
-  the 2.5 Hz.
+  estimate: each 0.2 s update steps the pitch target 1.6–4.7° rms (3.7–4.7° in the five runs
+  cycling at 0.6–0.7 rad/s). Two updates a cycle make the 2.5 Hz (peaks 2.45–2.49 Hz).
 - **A force, not an offset:** a force on the center of mass `a` m/s² per rad/s² of pitch
   acceleration, through the belly's 4.76/s linear drag (#473), moves the body at `0.96·a` m/s
   per rad/s at 2.48 Hz, leading by 17°: 0.41 m/s per rad/s is a 0.43 m force arm. A reported
@@ -66,5 +66,7 @@ The hovers on `85e9c68b`, 60 s each, read over 15–60 s:
 **So:** the drag feedforward leaves the wind estimate out, and a hold in wind is the lateral
 loop's I term's (#949). The margin left is thin: the committed pitch gains cycle on their own
 from about 25% past RealFlight's push on the sim. Without the estimate in the feedforward, a
-1 m/s gust over 4 s pushes the sim eXplora (0.37 m force arm) up to 1.03 m off its hold,
-against 0.40 m with it.
+1 m/s gust over 4 s pushes the sim eXplora (0.43 m force arm) up to 1.03 m off its hold,
+against 0.42 m with it. A 3 m/s hover leg through a 1.5 m/s span wind overshoots 0.33 m
+against 0.09 m, the lateral I term trimming the wind the estimate no longer carries
+(`tests/hover_legs.rs`).

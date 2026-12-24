@@ -1396,8 +1396,8 @@ fn tilt_for_acceleration(accel_mps2: Vec2, heading_rad: f32) -> Vec2 {
 /// estimate is built from the vehicle's own measured acceleration, so leaning on it closes a
 /// second loop around the attitude, at the estimator's gain and update period, which the
 /// lateral loop's gains weren't designed with: on RealFlight's eXplora, whose elevons push it
-/// along its belly as they pitch it, each estimator update stepped the hover's pitch target
-/// 3.6–4.4° and held a 2.4 Hz pitch cycle (`docs/findings/explora-hover-pitch-cycle.md`).
+/// along its belly as they pitch it, each estimator update stepped the hover's pitch target up
+/// to 4.7° and held a 2.5 Hz pitch cycle (`docs/findings/explora-hover-pitch-cycle.md`).
 fn drag_feedforward_mps2(
     wind: &WindConfig,
     hold_band_mps: f32,

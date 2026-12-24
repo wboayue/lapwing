@@ -3448,7 +3448,7 @@ fn turns_a_wingtip_into_the_wind_while_holding_or_landing() {
 /// A hold on its waypoint doesn't lean on the wind estimate: as the estimate of a 2 m/s east
 /// wind builds, the tilt stays level, leaving the wind to the lateral loop's I term. Leaning
 /// on the estimate is a loop through the vehicle's own measured push, which held RealFlight's
-/// eXplora in a 2.4 Hz pitch cycle (#949).
+/// eXplora in a 2.5 Hz pitch cycle (#949).
 #[test]
 fn a_holds_tilt_does_not_follow_the_wind_estimate() {
     const DT: f32 = 0.01;

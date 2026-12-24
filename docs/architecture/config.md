@@ -45,7 +45,7 @@ contract:
   drag); the drag at the measured velocity (it feeds the vehicle's own speed back); the drag
   through the estimated wind, which feeds the vehicle's own push back the same way: the
   estimate reads RealFlight's eXplora's elevons pushing it along the belly as wind, and each
-  0.2 s update stepped the hover's pitch target 3.7–4.7°, holding a 2.5 Hz pitch cycle
+  0.2 s update stepped the hover's pitch target up to 4.7° rms, holding a 2.5 Hz pitch cycle
   ([finding](../findings/explora-hover-pitch-cycle.md)). Low-passing that wind over 1–2 s
   ended the cycle on the sim but left the sim tailsitter 0.49–0.68 m off its hold in a steady
   3 m/s wind, past the 0.3 m band (#949).

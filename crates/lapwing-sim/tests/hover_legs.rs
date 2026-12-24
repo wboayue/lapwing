@@ -55,11 +55,13 @@ fn leg(airframe: TailsitterAirframe, direction: Vec2, cruise_mps: f32, wind: Win
     leg
 }
 
-/// Overshoot band, in m: measured 0.25 m at most (the eXplora belly first at 1.5 m/s), where
-/// main overshot 1.0–2.5 m on these legs at 3 m/s; 0.5 m leaves 2× margin.
+/// Overshoot band, in m: measured 0.33 m at most (the eXplora belly first at 3 m/s through the
+/// span wind, which the lateral I term trims; 0.26 m in calm air, belly first at 1.5 m/s), where
+/// legs with no drag feedforward overshot 1.0–2.5 m at 3 m/s; 0.5 m leaves 1.5× margin.
 const OVERSHOOT_M: f32 = 0.5;
 
-/// Settling band, in s from the leg's command: measured 25.5 s at most, where main settled in
+/// Settling band, in s from the leg's command: measured 25.8 s at most (the eXplora belly first
+/// at 1.5 m/s; 24.0 s through the span wind), where legs with no drag feedforward settled in
 /// 23–27 s at 3 m/s after overshooting; 35 s leaves 1.4× margin.
 const SETTLED_S: f32 = 35.0;
 
