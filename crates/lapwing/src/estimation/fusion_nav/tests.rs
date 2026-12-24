@@ -2320,7 +2320,7 @@ fn altitude_carries_on_through_a_gnss_height_adoption() {
 fn names_the_reference_from_the_barometer_on_a_restart_between_references() {
     // The IMU silent past its timeout after the adoption (34.82 s), while the barometer is too:
     // the restart zeroes the position, so the height carried over the adoption is gone, and
-    // the altitude is the barometer's latest reading, 0.6 s old.
+    // the altitude is the barometer's latest reading, about 0.8 s old.
     const IMU_SILENT_S: (f32, f32) = (35.0, 35.0 + 2.0 * DEFAULT_IMU_TIMEOUT_S);
     let scene = AdoptionScene {
         seed: 16,
