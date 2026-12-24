@@ -39,7 +39,7 @@
 //! (in any phase: it never touches down to end the run) or RealFlight doesn't reset the aircraft
 //! before arming, so unattended back-to-back runs don't wait on a crash.
 //!
-//! `--airframe` picks the model: `quadcopter-x` (the default), `titan-cobra`, whose lift
+//! `--airframe` picks the model: `quadcopter-x` (the default), `quail-x4`, `titan-cobra`, whose lift
 //! rotors fly on `TableMixer::quad_x` with its hover gains, the pusher stopped and the surfaces
 //! centered, or `explora`, the eXplora tailsitter's hover side on its own mixer, its hover
 //! gains and guidance flown nose up in `View::tailsitter`'s frame, where the autotune and the
@@ -171,6 +171,8 @@ struct Args {
 enum Model {
     /// ArduPilot SITL_Models QuadCopterX.
     QuadcopterX,
+    /// Quail X4, the maiden-hover quad.
+    QuailX4,
     /// Titan Cobra VTOL: its lift rotors only.
     TitanCobra,
     /// eXplora VTOL tailsitter: its hover side, nose up.
@@ -182,6 +184,7 @@ impl Model {
     fn name(self) -> &'static str {
         match self {
             Model::QuadcopterX => "quadcopter_x",
+            Model::QuailX4 => "quail_x4",
             Model::TitanCobra => "titan_cobra",
             Model::Explora => "explora_vtol",
         }
@@ -193,6 +196,7 @@ impl Model {
     fn airframe(self) -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, TableMixer<4>> {
         match self {
             Model::QuadcopterX => airframes::quadcopter_x(),
+            Model::QuailX4 => airframes::quail_x4(),
             Model::TitanCobra => {
                 let cobra = airframes::titan_cobra();
                 Airframe {
@@ -222,7 +226,7 @@ impl Model {
     /// view (as `TailsitterGuidance` and `TailsitterStabilizer` fly its hover), else the body.
     fn view(self) -> UnitQuaternion<f32> {
         match self {
-            Model::QuadcopterX | Model::TitanCobra => UnitQuaternion::identity(),
+            Model::QuadcopterX | Model::QuailX4 | Model::TitanCobra => UnitQuaternion::identity(),
             Model::Explora => tailsitter_rotation(),
         }
     }
@@ -230,7 +234,7 @@ impl Model {
     /// The default script: a hover over the model's spawn point.
     fn hover_script(self) -> &'static str {
         match self {
-            Model::QuadcopterX => "flights/hover.csv",
+            Model::QuadcopterX | Model::QuailX4 => "flights/hover.csv",
             Model::TitanCobra => "flights/cobra_hover.csv",
             Model::Explora => "flights/explora_hover.csv",
         }

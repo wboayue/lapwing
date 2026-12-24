@@ -36,7 +36,7 @@ use log::{error, info, warn};
 use lapwing_sitl::ShutdownSignal;
 use lapwing_sitl_realflight::capture::RecordingBridge;
 use lapwing_sitl_realflight::realflight_bridge::{
-    ControlInputs, RealFlightBridge, RealFlightRemoteBridge,
+    BridgeError, ControlInputs, RealFlightBridge, RealFlightRemoteBridge,
 };
 use lapwing_sitl_realflight::{CHANNEL_COUNT, REMOTE_IO_TIMEOUT};
 
@@ -221,9 +221,16 @@ fn main() {
         out,
     )
     .expect("failed to write the header");
-    bridge
-        .disable_rc()
-        .expect("failed to take control (disable RC)");
+    match bridge.disable_rc() {
+        Ok(()) => {}
+        // RealFlight keeps the Link controller across connections, so a run after one that never
+        // handed RC back gets this fault although the Link is still in control (as the vehicle's
+        // reconnect treats it).
+        Err(BridgeError::SoapFault(fault)) if fault == "Preexisting controller reference" => {
+            warn!("the Link already has control: {fault}");
+        }
+        Err(e) => panic!("failed to take control (disable RC): {e}"),
+    }
     // A sweep from wherever the last run left the aircraft (upside down after a crash) measures
     // nothing.
     if let Err(e) = bridge.reset_aircraft() {

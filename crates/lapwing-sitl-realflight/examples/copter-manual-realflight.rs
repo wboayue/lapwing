@@ -65,6 +65,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Stick-driven quadcopter flight in RealFlight, with params and telemetry over the native link.
 #[derive(Parser)]
 struct Args {
+    /// The quad loaded in RealFlight: its gains, thrust curve and channel mapping.
+    #[arg(long, value_enum, default_value_t = Quad::QuadcopterX)]
+    airframe: Quad,
     /// RealFlight host to connect to (`host:port`).
     #[arg(long, default_value = "10.211.55.3:8080")]
     host: String,
@@ -126,6 +129,32 @@ impl From<EstimatorKind> for FlyOn {
     }
 }
 
+/// `--airframe`: the quad loaded in RealFlight.
+#[derive(Clone, Copy, ValueEnum)]
+enum Quad {
+    /// ArduPilot SITL_Models QuadCopterX.
+    QuadcopterX,
+    /// Quail X4, the maiden-hover quad.
+    QuailX4,
+}
+
+impl Quad {
+    /// The quad's `airframes` function, for the run metadata.
+    fn name(self) -> &'static str {
+        match self {
+            Quad::QuadcopterX => "quadcopter_x",
+            Quad::QuailX4 => "quail_x4",
+        }
+    }
+
+    fn airframe(self) -> airframes::CopterAirframe {
+        match self {
+            Quad::QuadcopterX => airframes::quadcopter_x(),
+            Quad::QuailX4 => airframes::quail_x4(),
+        }
+    }
+}
+
 fn main() {
     Builder::from_default_env().format_timestamp_millis().init();
 
@@ -148,7 +177,7 @@ fn main() {
 /// the native link.
 fn fly(commander: impl Commander, args: &Args) {
     // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
-    let airframe = airframes::quadcopter_x();
+    let airframe = args.airframe.airframe();
 
     // A lost or stalled RealFlight connection is dropped and rebuilt with backoff; short
     // timeouts bound each attempt's stall.
@@ -207,7 +236,7 @@ fn fly(commander: impl Commander, args: &Args) {
     // What flew, beside the recording (`<stem>.meta.json`).
     RunMeta::new(
         env!("CARGO_BIN_NAME"),
-        "quadcopter_x",
+        args.airframe.name(),
         std::env::args().skip(1),
     )
     .write_beside(args.record.as_deref());

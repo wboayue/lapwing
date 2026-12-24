@@ -69,6 +69,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Scripted figure-eight flight in RealFlight.
 #[derive(Parser)]
 struct Args {
+    /// The quad loaded in RealFlight: its gains, thrust curve and channel mapping.
+    #[arg(long, value_enum, default_value_t = Quad::QuadcopterX)]
+    airframe: Quad,
     /// Waypoint CSV to fly (columns: x,y,altitude,cruise_speed).
     #[arg(default_value = "flights/figure_eight.csv")]
     script: String,
@@ -214,6 +217,32 @@ impl Commander for ArmWhenReady {
     }
 }
 
+/// `--airframe`: the quad loaded in RealFlight.
+#[derive(Clone, Copy, ValueEnum)]
+enum Quad {
+    /// ArduPilot SITL_Models QuadCopterX.
+    QuadcopterX,
+    /// Quail X4, the maiden-hover quad.
+    QuailX4,
+}
+
+impl Quad {
+    /// The quad's `airframes` function, for the run metadata.
+    fn name(self) -> &'static str {
+        match self {
+            Quad::QuadcopterX => "quadcopter_x",
+            Quad::QuailX4 => "quail_x4",
+        }
+    }
+
+    fn airframe(self) -> airframes::CopterAirframe {
+        match self {
+            Quad::QuadcopterX => airframes::quadcopter_x(),
+            Quad::QuailX4 => airframes::quail_x4(),
+        }
+    }
+}
+
 fn main() {
     // Initialize logger
     Builder::from_default_env().format_timestamp_millis().init();
@@ -238,7 +267,7 @@ fn main() {
 
     // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
     // Reference: https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/Multicopters/QuadCopterX
-    let airframe = airframes::quadcopter_x();
+    let airframe = args.airframe.airframe();
 
     // A lost or stalled RealFlight connection is dropped and rebuilt with backoff; short
     // timeouts bound each attempt's stall.
@@ -300,7 +329,7 @@ fn main() {
     // What flew, beside the recording (`<stem>.meta.json`).
     RunMeta::new(
         env!("CARGO_BIN_NAME"),
-        "quadcopter_x",
+        args.airframe.name(),
         std::env::args().skip(1),
     )
     .write_beside(args.record.as_deref());

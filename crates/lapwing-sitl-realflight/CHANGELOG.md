@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `airframes::quail_x4` (#956): Quail X4, the maiden-hover quad, from its `.RFX`, liftoff
+  thrust runs and the sim autotune; `--airframe quail-x4` on `copter-auto-realflight`,
+  `copter-manual-realflight`, `copter-companion-realflight` and `copter-autotune-realflight`.
+  `airframes::CopterAirframe` names a quad's airframe type.
 - Every RealFlight example on the link reports its airframe's values as the params' defaults
   (#229), which QGC offers to reset to.
 - `copter-companion-realflight --gnss-fault <no-fix|stuck|jump>` (#812): the fault
@@ -29,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command, s⁴ (the eXplora's hover 0.87 → 0.573, the Cobra's 0.838 → 0.493), and the hover
   altitude gains to 4× core's, which keeps the hover's response. The tilt boost now asks for
   the thrust a tilt needs: the squared curve raised it to the fourth power.
+
+### Fixed
+
+- `channel-sweep-realflight` runs on when RealFlight answers "Preexisting controller reference"
+  (the Link still in control after a run that didn't hand RC back), as the flight examples do,
+  instead of stopping (#956).
 
 ## [0.5.0] - 2026-12-15
 

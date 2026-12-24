@@ -10,7 +10,7 @@ use lapwing::FlightRegime;
 use lapwing::commanders::{ManeuverConfig, PlaneTuneHoldConfig};
 use lapwing::controllers::{
     AltitudeControllerConfig, AttitudeControllerConfig, BodyRateControllerConfig, Gains,
-    LateralControllerConfig, PlaneRateControllerConfig, RateGains,
+    LateralControllerConfig, PlaneRateControllerConfig, RateGains, YawControllerConfig,
 };
 use lapwing::estimation::wind::WindConfig;
 use lapwing::guidance::copter::{CopterGuidanceConfig, ThrustLimits};
@@ -50,6 +50,9 @@ pub struct Airframe<G, S, M> {
     pub body_rotation: UnitQuaternion<f32>,
 }
 
+/// A quad's airframe: copter guidance and stabilizer on a four-motor mixer.
+pub type CopterAirframe = Airframe<CopterGuidanceConfig, CopterStabilizerConfig, TableMixer<4>>;
+
 /// The ArduPilot SITL_Models
 /// [QuadCopterX](https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/Multicopters/QuadCopterX)
 /// in RealFlight.
@@ -76,7 +79,7 @@ pub struct Airframe<G, S, M> {
 /// let mixer = airframe.mixer;
 /// assert_eq!(airframe.mapping.motors[0], Some(2));
 /// ```
-pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, TableMixer<4>> {
+pub fn quadcopter_x() -> CopterAirframe {
     // Roll and pitch share one hand tune; autotune can split them.
     let rate_roll_pitch = Gains {
         p: 0.5,
@@ -145,6 +148,84 @@ pub fn quadcopter_x() -> Airframe<CopterGuidanceConfig, CopterStabilizerConfig, 
         },
         // RealFlight's frame for this model is already the copter's.
         body_rotation: UnitQuaternion::identity(),
+    }
+}
+
+/// Quail X4, the printed 500 mm quad of the maiden hover (#411), in RealFlight: the model in
+/// [`quail-x4-model`](https://github.com/wboayue/quail-x4-model)'s `rfx/quail_x4.RFX`.
+///
+/// Its channels and spins are the [`quadcopter_x`]'s, so it shares that airframe's mixer and
+/// mapping. Its props give thrust as command^1.50
+/// ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)),
+/// so the stabilizer's `thrust_curve_exponent` is 1/1.50. The rate and angle gains are the sim
+/// autotune's design search on `lapwing-sim`'s `airframes::quail_x4`, a model sized from the
+/// `.RFX` and those measurements (#956); yaw and heading are the sim quads' (`quad_x`'s). The
+/// model has no yaw trim: all four props carry their back torque, where the QuadCopterX's
+/// front right doesn't.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sitl_realflight::airframes;
+///
+/// let airframe = airframes::quail_x4();
+/// assert_eq!(airframe.mapping, airframes::quadcopter_x().mapping);
+/// ```
+pub fn quail_x4() -> CopterAirframe {
+    let defaults = CopterStabilizerConfig::default();
+    // Sim design search (#956): rate rises in 76–80 ms with no overshoot; I at 0.2 of P.
+    let rate_roll_pitch = Gains {
+        p: 2.70,
+        i: 0.54,
+        d: 0.0981,
+    };
+    let angle_roll_pitch = Gains {
+        p: 9.0,
+        ..defaults.attitude.roll_gains
+    };
+    let quadcopter_x = quadcopter_x();
+    Airframe {
+        guidance: CopterGuidanceConfig {
+            altitude: AltitudeControllerConfig {
+                // The motor command that carries the weight, 0.443 (RealFlight's liftoff fit),
+                // through the mixer's 0.9 thrust factor and the 1/1.50 thrust curve:
+                // (0.443 / 0.9)^1.50.
+                hover_thrust: 0.345,
+                // As the QuadCopterX's: thrust linear in the setpoint on both.
+                gains: SQUARE_ROOT_ALTITUDE_GAINS,
+                ..CopterGuidanceConfig::default().altitude
+            },
+            ..CopterGuidanceConfig::default()
+        },
+        stabilizer: CopterStabilizerConfig {
+            thrust_curve_exponent: 1.0 / 1.50,
+            body_rate: BodyRateControllerConfig {
+                roll_gains: rate_roll_pitch,
+                pitch_gains: rate_roll_pitch,
+                yaw_gains: Gains {
+                    p: 1.5,
+                    ..defaults.body_rate.yaw_gains
+                },
+                ..defaults.body_rate
+            },
+            attitude: AttitudeControllerConfig {
+                roll_gains: angle_roll_pitch,
+                pitch_gains: angle_roll_pitch,
+                ..defaults.attitude
+            },
+            yaw: YawControllerConfig {
+                gains: Gains {
+                    p: 3.5,
+                    i: 0.0,
+                    d: 0.0,
+                },
+                ..defaults.yaw
+            },
+            ..defaults
+        },
+        mixer: quadcopter_x.mixer,
+        mapping: quadcopter_x.mapping,
+        body_rotation: quadcopter_x.body_rotation,
     }
 }
 
