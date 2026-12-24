@@ -235,12 +235,14 @@ pub fn explora() -> TailsitterAirframe {
         .with_sink_loss(1.4)
         .with_pitch_moment(-0.13)
         .with_stall_pitch_moment(-2.0),
-        // RealFlight's elevons push its hover along the belly, and the belly drags linearly
-        // (`docs/findings/explora-hover-pitch-cycle.md`): neither fitted here yet
-        // (TODO(#962)).
+        // RealFlight's hover moves out the belly 0.39–0.47 m/s² per rad/s² of pitch
+        // acceleration, hovering and swinging in descents. Its belly drag (4.3/s hovering,
+        // 7–10/s sinking) is left out: any from 1.5/s keeps the 0.65 back ramp from stalling
+        // and steadies the soft tune's descents, which RealFlight's swing
+        // (`docs/findings/explora-belly-forces.md`, TODO(#966)).
         belly: BellyForces {
-            elevator_force_arm_m: 0.44,
-            drag_per_s: 3.4,
+            pitch_force_arm_m: 0.40,
+            drag_per_s: 0.0,
         },
     };
     let plane_stabilizer = PlaneStabilizerConfig {
@@ -258,7 +260,6 @@ pub fn explora() -> TailsitterAirframe {
     // 2.5 m/s across the belly it leans on its tilt cap): bluff, k = ½ρ/B, 0.84/m across the
     // belly and 0.56/m along the span (#609).
     guidance.hover.wind.ballistic_kgpm2 = Vec2::new(0.73, 1.1);
-    guidance.hover.wind.momentum_per_s = Vec2::new(model.belly.drag_per_s, 0.0);
     guidance.hover.altitude.hover_thrust = hover_thrust(
         MASS_KG,
         max_thrust_n,

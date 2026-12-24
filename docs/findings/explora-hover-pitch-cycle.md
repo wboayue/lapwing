@@ -4,7 +4,7 @@
 gains (`explora_vtol()`: pitch rate P 1.42, pitch angle P 9): five `copter-autotune-realflight
 --airframe explora --step-test --record` runs (two on `fdf5267e`, three on `9e1c2507`) and three
 60 s hovers on `85e9c68b` (`tailsitter-auto-realflight flights/explora_hover.csv --record`);
-then `lapwing-sim` with the elevons' push and belly drag added (`BellyForces`). **Data:** #949.
+then `lapwing-sim` with the push along the belly and belly drag added (`BellyForces`). **Data:** #949.
 
 Over armed ticks above 5 m from 15 s on (recorder columns; belly speed is the horizontal
 velocity along body `z`, its ratio and phase to `pitch_rate` from their spectra at the peak;
@@ -36,7 +36,8 @@ The hovers on `85e9c68b`, 60 s each, read over 15–60 s:
   acceleration, through the belly's 4.76/s linear drag (#473), moves the body at `0.96·a` m/s
   per rad/s at 2.48 Hz, leading by 17°: 0.41 m/s per rad/s is a 0.43 m force arm. A reported
   position off the center of mass would move in phase with the rate. The other 10° of lead
-  isn't explained (#962 fits it).
+  isn't explained; a pitch-rate term in the calm belly force is a candidate
+  ([belly forces](explora-belly-forces.md)).
 - **What fails the autotune:** its holds' ground speed limit (`Settle::max_speed_mps`, 0.2
   m/s). Over the nine unsettled roll-rate holds, roll tilt and rate were in band 97–100% of
   ticks but the speed was under 0.2 m/s 33–53% of them (#949).
@@ -45,7 +46,7 @@ The hovers on `85e9c68b`, 60 s each, read over 15–60 s:
   m/s.
 - **The sim reproduces it from the fitted push:** `lapwing-sim`'s eXplora on the committed
   gains, flown on RealFlight's wind model (`explora_vtol()`'s, 4.76/s and 0.24/s), with
-  `BellyForces { elevator_force_arm_m, drag_per_s: 4.76 }`, kicked 5° nose up for 0.5 s, pitch
+  `BellyForces { pitch_force_arm_m, drag_per_s: 4.76 }`, kicked 5° nose up for 0.5 s, pitch
   rate rms 5–15 s after (`tests/explora.rs`):
 
   | Force arm | Feedforward through the wind estimate | Commanded leg only |

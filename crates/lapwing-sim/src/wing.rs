@@ -293,10 +293,11 @@ impl Dynamics for FixedWing {
             .map_or((Vec3::zeros(), Vec3::zeros()), |lift| {
                 lift.wrench(&command.motors, air_mps)
             });
+        let torque_nm = self.aero.torque_nm + motor_torque_nm + thrust_line_nm + lift_torque_nm;
         let belly_n = self.rotors.belly.force_n(
             self.model.mass_kg,
             self.model.inertia_kgm2.y,
-            self.aero.elevator_pitch_nm,
+            torque_nm.y,
             air_mps.z,
             self.aero.wash_share,
         );
@@ -304,7 +305,7 @@ impl Dynamics for FixedWing {
         self.time_s += f64::from(self.step_s);
         Loads {
             force_ned_n: body.attitude * self.force_n,
-            torque_nm: self.aero.torque_nm + motor_torque_nm + thrust_line_nm + lift_torque_nm,
+            torque_nm,
             damping_nm: Vec3::zeros(),
         }
     }

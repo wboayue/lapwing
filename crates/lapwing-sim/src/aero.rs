@@ -23,8 +23,6 @@ pub(crate) struct Aero {
     pub force_n: Vec3,
     /// Moment on the FRD body axes, in N·m.
     pub torque_nm: Vec3,
-    /// The elevator's share of `torque_nm`'s pitch, in N·m: positive nose up.
-    pub elevator_pitch_nm: f32,
     /// Angle of attack, in rad.
     pub alpha_rad: f32,
     /// Sideslip, in rad: positive with the air coming from the right.
@@ -159,7 +157,6 @@ pub(crate) fn wrench(
 
     Aero {
         force_n: force_n + surfaces.force_n,
-        elevator_pitch_nm: surfaces.elevator_pitch_nm,
         torque_nm: static_nm
             + wash_pitch_nm
             + stall_wash_nm
@@ -300,7 +297,6 @@ fn surface_wrench(
     Aero {
         force_n: Vec3::new(0.0, pressure_area_n * c.c_side_rudder * rudder, 0.0),
         torque_nm: aileron_nm + elevator_and_rudder_nm,
-        elevator_pitch_nm: elevator_and_rudder_nm.y,
         ..Aero::default()
     }
 }

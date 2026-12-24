@@ -285,14 +285,14 @@ fn sinking_into_the_wash_takes_elevon_authority() {
     check!(elevon_pitch_nm(jet_mps).abs() < 1e-3 * hover_nm);
 }
 
-/// A tailsitter with belly forces: in still air the elevons' pitch pushes it out the belly at
-/// the force arm times their pitch acceleration, and moving along the belly drags it linearly;
-/// the airplane has neither.
+/// A tailsitter with belly forces: in still air a nose-up pitch pushes it out the belly at the
+/// force arm times the pitch acceleration, and moving along the belly drags it linearly, both
+/// as far as the wash holds the surfaces' pressure; the airplane has neither.
 #[test]
-fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
+fn belly_forces_push_with_the_pitch_and_drag_along_the_belly() {
     let airframe = airframes::tailsitter();
     let belly = BellyForces {
-        elevator_force_arm_m: 0.4,
+        pitch_force_arm_m: 0.4,
         drag_per_s: 4.0,
     };
     let model = TailsitterModel {
@@ -317,7 +317,7 @@ fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
         let loads = dynamics.loads(&command([0.7; 2], elevons), &body, Vec3::zeros());
         (
             loads.force_ned_n.z - dynamics.aero.force_n.z,
-            dynamics.aero.elevator_pitch_nm,
+            loads.torque_nm.y,
             dynamics.aero.wash_share,
         )
     };
@@ -332,20 +332,16 @@ fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
         mass_kg * 0.4 * pitch_nm / pitch_inertia_kgm2,
         max_relative = 1e-5
     );
-    // The elevator's pitch is the elevons' moment alone: deflected less centered.
-    let centered_nm = still_air_torque_nm(&command([0.7; 2], [0.0, 0.0])).y;
-    let deflected_nm = still_air_torque_nm(&command([0.7; 2], [0.5, 0.5])).y;
-    assert_relative_eq!(pitch_nm, deflected_nm - centered_nm, max_relative = 1e-4);
 
     // Drifting, the free stream takes a little of the surfaces' pressure, and as much of the
-    // drag.
+    // drag and of the push from whatever pitches the body with the elevons centered.
     let velocity_mps = Vec3::new(0.0, 0.0, 0.5);
-    let (drag_n, _, drift_share) =
+    let (drift_n, drift_pitch_nm, drift_share) =
         belly_n(Rotors::tailsitter(&model), [0.0, 0.0], velocity_mps);
     check!(drift_share > 0.99 && drift_share < 1.0);
     assert_relative_eq!(
-        drag_n,
-        -mass_kg * drift_share * 4.0 * 0.5,
+        drift_n,
+        mass_kg * drift_share * (0.4 * drift_pitch_nm / pitch_inertia_kgm2 - 4.0 * 0.5),
         max_relative = 1e-5
     );
 
@@ -358,9 +354,7 @@ fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
     let belly_air_mps = attitude.inverse_transform_vector(&cruise_mps).z;
     assert_relative_eq!(
         cruise_n,
-        mass_kg
-            * cruise_share
-            * (0.4 * cruise_pitch_nm / pitch_inertia_kgm2 - 4.0 * belly_air_mps),
+        mass_kg * cruise_share * (0.4 * cruise_pitch_nm / pitch_inertia_kgm2 - 4.0 * belly_air_mps),
         max_relative = 1e-4
     );
 
