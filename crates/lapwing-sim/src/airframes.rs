@@ -360,8 +360,9 @@ const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 2.04;
 /// search on this model (#956).
 ///
 /// - **Mass and geometry:** 1.473 kg and 500 mm motor to motor, the `.RFX`'s.
-/// - **Thrust:** `max_thrust_n · command^1.50`, thrust-to-weight 3.39 at full command,
-///   RealFlight's liftoff windows read by `thrust_curve`
+/// - **Thrust:** `max_thrust_n · command^1.50`, the exponent from RealFlight's liftoff windows
+///   read by `thrust_curve`, and thrust-to-weight 2.96 at full command, from the motor command
+///   a RealFlight hover holds
 ///   ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)).
 /// - **Motor lag:** those windows' spin-up, 0.06 s.
 /// - **Inertia, rotational damping, drag:** not measured on this model. Inertia is the ring
@@ -404,8 +405,8 @@ pub fn quail_x4() -> Airframe {
         model,
         Tune {
             // Sim autotune's design search from core's defaults (#956).
-            roll_rate: rate_gains(2.70, 0.0981),
-            pitch_rate: rate_gains(2.70, 0.0981),
+            roll_rate: rate_gains(2.553, 0.1074),
+            pitch_rate: rate_gains(2.553, 0.1074),
             angle_p: 9.0,
             // `quad_x`'s: they hold heading in a hover; the autotune doesn't tune them.
             yaw_rate_p: YAW_RATE_P,
@@ -426,10 +427,11 @@ fn quadcopter_x_inertia_over_ring() -> f32 {
     fitted_kgm2 / ring_kgm2
 }
 
-/// [`quail_x4`]'s thrust-to-weight at full command: `(1 / 0.443)^1.50` from the RealFlight
-/// liftoff fit's hover command 0.443
+/// [`quail_x4`]'s thrust-to-weight at full command: `(1 / 0.485)^1.50`, from the mean motor
+/// command 0.485 of 56 s of steady RealFlight hover at 5 m. The liftoff windows read 3.39, as
+/// the QuadCopterX's read above its fitted 2.57
 /// ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)).
-const QUAIL_X4_THRUST_TO_WEIGHT: f32 = 3.39;
+const QUAIL_X4_THRUST_TO_WEIGHT: f32 = 2.96;
 
 /// How [`quail_x4`]'s thrust grows with the command, the same fit's exponent.
 const QUAIL_X4_THRUST_EXPONENT: f32 = 1.50;

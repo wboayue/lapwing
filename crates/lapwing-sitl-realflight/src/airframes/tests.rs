@@ -218,6 +218,7 @@ fn explora_vtol_hover_thrust_trims_every_measured_hover_within_the_integral() {
 fn thrust_floor_stays_below_hover() {
     for (name, guidance) in [
         ("quadcopter_x", quadcopter_x().guidance),
+        ("quail_x4", quail_x4().guidance),
         ("explora_vtol", explora_vtol().guidance.hover),
         ("titan_cobra", titan_cobra().guidance.hover),
     ] {
@@ -660,4 +661,47 @@ fn titan_cobra_plane_gains_are_the_designed_medians() {
         }
     );
     assert_eq!(plane.time_constant_s, Vec2::new(0.257, 0.226));
+}
+
+/// Pins Quail X4's RealFlight-flown rate gains and the sim autotune's angle P (#956), so a
+/// retune or a core default change shows here.
+#[test]
+fn quail_x4_gains_are_the_flight_checked_set() {
+    let stabilizer = quail_x4().stabilizer;
+    let rate = Gains {
+        p: 1.08,
+        i: 0.54,
+        d: 0.0981,
+    };
+    check!(stabilizer.body_rate.roll_gains == rate);
+    check!(stabilizer.body_rate.pitch_gains == rate);
+    check!(stabilizer.attitude.roll_gains.p == 9.0);
+    check!(stabilizer.attitude.pitch_gains.p == 9.0);
+    check!(stabilizer.thrust_curve_exponent == 1.0 / 1.50);
+    check!(stabilizer.validate() == Ok(()));
+    check!(quail_x4().guidance.validate() == Ok(()));
+}
+
+/// Mean motor command of 56 s of steady RealFlight hover at 5 m on Quail X4's gains (#956).
+const QUAIL_X4_HOVER_MOTOR: f32 = 0.485;
+
+/// The hover thrust, through the thrust curve and the mixer, runs every motor at the measured
+/// hover command.
+#[test]
+fn quail_x4_hover_thrust_reaches_the_measured_hover_motor() {
+    let airframe = quail_x4();
+    let curved = airframe
+        .guidance
+        .altitude
+        .hover_thrust
+        .powf(airframe.stabilizer.thrust_curve_exponent);
+    let mut mixer = airframe.mixer;
+    let output = mixer.mix(&lapwing::ControlOutput::new(curved, Vec3::zeros()));
+    for motor in &output.motors[..4] {
+        check!(
+            (motor - QUAIL_X4_HOVER_MOTOR).abs() < 0.001,
+            "motors {:?}",
+            output.motors
+        );
+    }
 }
