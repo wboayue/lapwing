@@ -284,7 +284,7 @@ fn main() {
         std::process::exit(2);
     }
 
-    // QuadCopterX model: tuned gains, mixer, and motor-to-channel mapping.
+    // The `--airframe` quad: tuned gains, mixer, and motor-to-channel mapping.
     let airframe = args.airframe.airframe();
 
     // A lost or stalled RealFlight connection is dropped and rebuilt with backoff; short

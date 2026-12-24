@@ -168,7 +168,7 @@ command^(2/3), on core's altitude gains.
 | `heavy_quad()` | 3 kg | 350 mm | 2 | 50 ms | Mass and diagonal from ArduPilot SITL's default frame; yaw and heading `quad_x`'s |
 | `racer()` | 0.8 kg | 250 mm | 8 | 15 ms | Mass and diagonal from ArduPilot SITL's freestyle model; yaw and heading `quad_x`'s |
 | `alia250_hover()` | 2,857 kg | 5.2 m × 6.1 m | 1.34 | 170 ms | X-Plane's Alia 250 (`.acf`, `engine-sweep-xplane`); yaw and heading hand-tuned on its yaw steps; not in `all()` (below) |
-| `quail_x4()` | 1.473 kg | 500 mm | 3.39 | 60 ms | RealFlight's Quail X4 (`.RFX`, liftoff thrust); inertia, damping and drag scaled from `quadcopter_x()`; sim-autotuned; not in `all()` |
+| `quail_x4()` | 1.473 kg | 500 mm | 2.96 | 60 ms | RealFlight's Quail X4 (`.RFX`, liftoff thrust curve, hover command); inertia, damping and drag scaled from `quadcopter_x()`; sim-autotuned; not in `all()` (Limits below) |
 | `quadcopter_x()` | 1.67 kg | 435 mm | 2.57 | 15 ms | RealFlight's QuadCopterX (`.RFX`, fitted to its falls); RealFlight's hand-tuned configs, so not in `all()` (its tests hold sim-autotune bands) |
 
 `heavy_quad` and `racer` take ArduPilot's ring inertia (half the mass on the motor ring); their
@@ -283,6 +283,14 @@ RealFlight checks are the runs it was fitted to: none is held out. Handed over b
 between 1 and 5–8 m, as RealFlight's does, but about 10° earlier
 ([finding](../../docs/findings/quadcopterx-fall-rights.md)). The other multirotors' drag acts
 through their center of mass.
+
+`quail_x4()`'s inertia, damping and drag aren't measured: they are `quadcopter_x()`'s scaled.
+Rate P near its sim autotune's (2.55; 2.70 flown) wobbles in a RealFlight hover at 4–5 Hz,
+where RealFlight flies P 1.08, which misses this model's step spec (rise 212 ms, final 0.91). It has
+no transport delay, where RealFlight's fits read 40 ms, and its design search, which passes here,
+rings on RealFlight's Quail X4 ([#959](https://github.com/wboayue/lapwing/issues/959)). With
+its props near idle braking a fast climb it keeps its attitude, where RealFlight's rolled past
+90° ([#958](https://github.com/wboayue/lapwing/issues/958)).
 
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
 (the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from
