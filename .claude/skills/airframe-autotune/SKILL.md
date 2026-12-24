@@ -28,7 +28,7 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
   hover's 2.96, the QuadCopterX's 2.79 against its in-flight fit's 2.57
   (`docs/findings/quail-x4-thrust.md`). Keep the fit's exponent. Take the hover from a
   step-test run on gains that hold still, over tens of seconds of steady windows: Quail X4's
-  short windows read 0.430–0.476 against 0.486 over 56 s (#956).
+  5 s of steady hover read 0.476 against 0.485 over 56 s (#956).
 
 ## Runs
 
