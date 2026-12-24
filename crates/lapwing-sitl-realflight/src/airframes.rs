@@ -175,8 +175,8 @@ pub fn quadcopter_x() -> CopterAirframe {
 pub fn quail_x4() -> CopterAirframe {
     let defaults = CopterStabilizerConfig::default();
     // Flown in RealFlight: a hover holds pitch rate to 0.007–0.075 rad/s rms (4 s windows) on
-    // these, where P 2.70 wobbles at 4–5 Hz, 0.22–0.29 rad/s rms. Rate steps rise in 119 ms
-    // (pitch) and level off at 0.87–0.90 of the step (roll), unsettled on 5 of 6 (#956).
+    // these, where P 2.70 wobbles at 4–5 Hz, 0.22–0.29 rad/s rms. Roll and pitch rate steps
+    // rise in 164–168 ms and level off at 0.90–0.92 of the step, half of them unsettled (#956).
     // TODO(#959): RealFlight's design search, once its roll design stops ringing.
     let rate_roll_pitch = Gains {
         p: 1.08,
