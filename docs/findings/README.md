@@ -40,6 +40,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The ARK FPV's microSD card falls behind single-block FAT writes for minutes, but takes 16 KB multi-block writes at 200 KB/s](ark-fpv-sd-card.md) | 2026-12-20 | #408 |
 | [The eXplora's and the Titan Cobra's thrust go as motor command^1.8](vtol-thrust-curves.md) | 2026-12-22 | #759 |
 | [Quail X4's thrust goes as motor command^1.50](quail-x4-thrust.md) | 2026-12-24 | #956 |
+| [The eXplora's hover pitch cycles at 2.5 Hz when the drag feedforward leans on the wind estimate](explora-hover-pitch-cycle.md) | 2026-12-22–23 | #949 |
 
 ## Format
 
