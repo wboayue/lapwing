@@ -517,6 +517,8 @@ fn wash_works_the_surfaces_and_damps_the_rates() {
         max_relative = 1e-5
     );
     check!(still.force_n == Vec3::zeros());
+    // Still, the wash is all the pressure over the surfaces.
+    check!(still.wash_share == 1.0);
 
     let flying = |wash: Wash, rates_radps: Vec3, deflection_rad: Vec3| {
         wrench(
@@ -529,8 +531,22 @@ fn wash_works_the_surfaces_and_damps_the_rates() {
     };
     let calm = Wash::default();
     let none = Vec3::zeros();
-    // Undeflected surfaces, not turning: the wash changes nothing.
-    check!(flying(wash, none, none) == flying(calm, none, none));
+    // Undeflected surfaces, not turning: the wash changes no force or moment, only its share
+    // of the pressure over the surfaces (none in calm air).
+    let (washed, unwashed) = (flying(wash, none, none), flying(calm, none, none));
+    check!(
+        Aero {
+            wash_share: 0.0,
+            ..washed
+        } == unwashed
+    );
+    let free_pa = pressure_area_n(&model, 15.0) / model.wing_area_m2;
+    assert_relative_eq!(
+        washed.wash_share,
+        wash.pressure_pa / (free_pa + wash.pressure_pa),
+        max_relative = 1e-5
+    );
+    check!(unwashed.wash_share == 0.0);
     // Deflected and turning: the wash adds exactly what it adds in still air.
     let added = flying(wash, rates_radps, elevator);
     let added_nm = added.torque_nm - flying(calm, rates_radps, elevator).torque_nm;

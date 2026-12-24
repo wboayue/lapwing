@@ -298,6 +298,7 @@ impl Dynamics for FixedWing {
             self.model.inertia_kgm2.y,
             self.aero.elevator_pitch_nm,
             air_mps.z,
+            self.aero.wash_share,
         );
         self.force_n = self.aero.force_n + Vec3::new(thrust_n, 0.0, belly_n) + lift_force_n;
         self.time_s += f64::from(self.step_s);

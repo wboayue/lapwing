@@ -318,11 +318,15 @@ fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
         (
             loads.force_ned_n.z - dynamics.aero.force_n.z,
             dynamics.aero.elevator_pitch_nm,
+            dynamics.aero.wash_share,
         )
     };
 
-    let (push_n, pitch_nm) = belly_n(Rotors::tailsitter(&model), [0.5, 0.5], Vec3::zeros());
+    // Still, the wash is all the pressure over the surfaces: the whole push.
+    let (push_n, pitch_nm, still_share) =
+        belly_n(Rotors::tailsitter(&model), [0.5, 0.5], Vec3::zeros());
     check!(pitch_nm > 0.0);
+    check!(still_share == 1.0);
     assert_relative_eq!(
         push_n,
         mass_kg * 0.4 * pitch_nm / pitch_inertia_kgm2,
@@ -333,10 +337,35 @@ fn belly_forces_push_with_the_elevons_and_drag_along_the_belly() {
     let deflected_nm = still_air_torque_nm(&command([0.7; 2], [0.5, 0.5])).y;
     assert_relative_eq!(pitch_nm, deflected_nm - centered_nm, max_relative = 1e-4);
 
+    // Drifting, the free stream takes a little of the surfaces' pressure, and as much of the
+    // drag.
     let velocity_mps = Vec3::new(0.0, 0.0, 0.5);
-    let (drag_n, _) = belly_n(Rotors::tailsitter(&model), [0.0, 0.0], velocity_mps);
-    assert_relative_eq!(drag_n, -mass_kg * 4.0 * 0.5, max_relative = 1e-5);
+    let (drag_n, _, drift_share) =
+        belly_n(Rotors::tailsitter(&model), [0.0, 0.0], velocity_mps);
+    check!(drift_share > 0.99 && drift_share < 1.0);
+    assert_relative_eq!(
+        drag_n,
+        -mass_kg * drift_share * 4.0 * 0.5,
+        max_relative = 1e-5
+    );
 
-    let (none_n, _) = belly_n(Rotors::airplane(), [0.5, 0.5], velocity_mps);
+    // Cruising, the free stream takes more of it, and as much of the push and drag.
+    let cruise_mps = Vec3::new(15.0, 0.0, 1.0);
+    let (cruise_n, cruise_pitch_nm, cruise_share) =
+        belly_n(Rotors::tailsitter(&model), [0.5, 0.5], cruise_mps);
+    check!(cruise_share < drift_share);
+    let attitude = UnitQuaternion::identity();
+    let belly_air_mps = attitude.inverse_transform_vector(&cruise_mps).z;
+    assert_relative_eq!(
+        cruise_n,
+        mass_kg
+            * cruise_share
+            * (0.4 * cruise_pitch_nm / pitch_inertia_kgm2 - 4.0 * belly_air_mps),
+        max_relative = 1e-4
+    );
+
+    // No wash, no belly force.
+    let (none_n, _, none_share) = belly_n(Rotors::airplane(), [0.5, 0.5], velocity_mps);
+    check!(none_share == 0.0);
     check!(none_n == 0.0);
 }

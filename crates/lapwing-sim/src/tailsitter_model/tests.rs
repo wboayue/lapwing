@@ -289,7 +289,7 @@ fn belly_force_pushes_with_the_elevators_and_drags_linearly() {
         ("both add", both, 1.0, 0.5, 1.6 - 4.0),
     ];
     for (case, forces, elevator_pitch_nm, belly_air_mps, expected_n) in cases {
-        let force_n = forces.force_n(2.0, 0.5, elevator_pitch_nm, belly_air_mps);
+        let force_n = forces.force_n(2.0, 0.5, elevator_pitch_nm, belly_air_mps, 1.0);
         check!((force_n - expected_n).abs() < 1e-5, "{case}: {force_n}");
     }
 }

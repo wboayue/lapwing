@@ -81,18 +81,20 @@ pub struct BellyForces {
 impl BellyForces {
     /// The force along body `z`, in N, on a body of `mass_kg` and pitch inertia
     /// `pitch_inertia_kgm2` whose elevators pitch it by `elevator_pitch_nm` (positive nose up)
-    /// while it moves through the air at `belly_air_mps` along body `z`.
+    /// while it moves through the air at `belly_air_mps` along body `z`, with the wash making
+    /// `wash_share` (in [0, 1]) of the dynamic pressure over the surfaces.
     pub(crate) fn force_n(
         &self,
         mass_kg: f32,
         pitch_inertia_kgm2: f32,
         elevator_pitch_nm: f32,
         belly_air_mps: f32,
+        wash_share: f32,
     ) -> f32 {
         let elevator_pitch_radps2 = elevator_pitch_nm / pitch_inertia_kgm2;
         let push_mps2 = self.elevator_force_arm_m * elevator_pitch_radps2;
         let drag_mps2 = -self.drag_per_s * belly_air_mps;
-        mass_kg * (push_mps2 + drag_mps2)
+        mass_kg * wash_share * (push_mps2 + drag_mps2)
     }
 }
 

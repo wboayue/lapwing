@@ -29,6 +29,9 @@ pub(crate) struct Aero {
     pub alpha_rad: f32,
     /// Sideslip, in rad: positive with the air coming from the right.
     pub beta_rad: f32,
+    /// The wash's share of the dynamic pressure over the surfaces, `wash / (q + wash)`, in [0,
+    /// 1]: 1 in a still hover, toward 0 as the free stream takes over; 0 with no wash.
+    pub wash_share: f32,
 }
 
 /// Prop wash over a wing, as [`wrench`] takes it: what it adds over the surfaces and how hard it
@@ -110,6 +113,7 @@ pub(crate) fn wrench(
             torque_nm: surfaces.torque_nm
                 + wash_pitch_nm
                 + rate_moments(model, wash_rate_scale, rates_radps),
+            wash_share: pressure_shares(0.0, wash.pressure_pa).1,
             ..surfaces
         };
     }
@@ -145,13 +149,7 @@ pub(crate) fn wrench(
     // takes over the flow on the surfaces: a hover's wash alone, an attached wing, or a
     // tail-first sink adds nothing (#661).
     let free_pa = pressure_area_n / model.wing_area_m2;
-    let total_pa = free_pa + wash.pressure_pa.max(0.0);
-    // Barely moving with no wash, both round to 0: nothing to share.
-    let free_share = if total_pa > 0.0 {
-        free_pa / total_pa
-    } else {
-        0.0
-    };
+    let (free_share, wash_share) = pressure_shares(free_pa, wash.pressure_pa);
     let stall_share = blend * free_share * cos_alpha.max(0.0);
     let stall_wash_nm = Vec3::new(
         0.0,
@@ -169,6 +167,21 @@ pub(crate) fn wrench(
             + surfaces.torque_nm,
         alpha_rad,
         beta_rad,
+        wash_share,
+    }
+}
+
+/// The free stream's and the wash's shares of the dynamic pressure over the surfaces,
+/// `free / (free + wash)` and `wash / (free + wash)`, from the free stream's `free_pa` and the
+/// wash's `wash_pa` (a wash opposing the free stream counts as none). Barely moving with no
+/// wash, both round to 0: nothing to share.
+fn pressure_shares(free_pa: f32, wash_pa: f32) -> (f32, f32) {
+    let wash_pa = wash_pa.max(0.0);
+    let total_pa = free_pa + wash_pa;
+    if total_pa > 0.0 {
+        (free_pa / total_pa, wash_pa / total_pa)
+    } else {
+        (0.0, 0.0)
     }
 }
 
