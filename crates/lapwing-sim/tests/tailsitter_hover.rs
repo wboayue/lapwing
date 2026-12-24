@@ -18,14 +18,9 @@ use common::{
 /// Takes off to the hover point in `wind`, settles, then holds for `hold_s`, returning the
 /// largest deviations during the hold.
 fn hover(wind: Wind, hold_s: f32) -> HoverDeviation {
-    hover_settled(wind, SETTLE_S, hold_s)
-}
-
-/// [`hover`], settling for `settle_s`.
-fn hover_settled(wind: Wind, settle_s: f32, hold_s: f32) -> HoverDeviation {
     let plant = TailsitterPlant::in_wind(airframes::tailsitter(), wind);
     let mut flight_loop = tailsitter_loop(&plant, hover_follower());
-    fly(&mut flight_loop, settle_s, |_, _| {});
+    fly(&mut flight_loop, SETTLE_S, |_, _| {});
     check!(flight_loop.commander().is_complete());
 
     let point_m = Vec3::new(0.0, 0.0, ALTITUDE_M);
@@ -52,14 +47,10 @@ const WIND_ALTITUDE_M: f32 = 0.5;
 
 /// A steady wind on the belly (the whole wing broadside, about 15° of lean at 3 m/s), along
 /// the span (differential thrust leaning it), or between: the hold stays near the waypoint.
-/// Measured 0.14 m off at most, with the belly in the wind, and the heading within 0.06°;
-/// 0.3 m leaves about 2× margin, and the heading holds the calm-air band.
+/// Measured 0.19 m off at most, in the 5 m/s wind, and the heading within 0.03°; 0.3 m leaves
+/// about 1.6× margin, and the heading holds the calm-air band.
 #[test]
 fn holds_near_the_waypoint_in_steady_wind() {
-    // The climb to the waypoint at `max_climb_mps` (#958) leaves the takeoff's push downwind
-    // still trimming out of the lateral loop's I at 15 s, its slow tail as on the copter
-    // (#357): 0.65 m off at 11 s, 0.45 m at 15 s, 0.09 m at 20 s.
-    const STEADY_WIND_SETTLE_S: f32 = 20.0;
     // (case, steady wind NEU m/s)
     let cases = [
         ("on the belly", Vec3::new(3.0, 0.0, 0.0)),
@@ -67,12 +58,11 @@ fn holds_near_the_waypoint_in_steady_wind() {
         ("5 m/s, 4 along the span", Vec3::new(3.0, -4.0, 0.0)),
     ];
     for (case, steady_mps) in cases {
-        let worst = hover_settled(
+        let worst = hover(
             Wind {
                 steady_mps,
                 gust: None,
             },
-            STEADY_WIND_SETTLE_S,
             10.0,
         );
         check!(worst.altitude_m < WIND_ALTITUDE_M, "{case}: {worst:?}");
