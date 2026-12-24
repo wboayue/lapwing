@@ -235,13 +235,14 @@ pub fn explora() -> TailsitterAirframe {
         .with_sink_loss(1.4)
         .with_pitch_moment(-0.13)
         .with_stall_pitch_moment(-2.0),
-        // RealFlight's hover moves out the belly 0.39–0.47 m/s² per rad/s² of pitch
-        // acceleration, hovering and swinging in descents. Its belly drag (4.3/s hovering,
-        // 7–10/s sinking) is left out: any from 1.5/s keeps the 0.65 back ramp from stalling
-        // and steadies the soft tune's descents, which RealFlight's swing
-        // (`docs/findings/explora-belly-forces.md`, TODO(#966)).
+        // RealFlight's hover moves out the belly 0.38–0.47 m/s² per rad/s² of pitch
+        // acceleration, hovering and swinging in descents; the wing's own surface forces give
+        // 0.10 of it here, and a 0.32 m arm the rest (0.415 fitted through a kick). Its belly
+        // drag (4.1–4.6/s hovering, 6.7–9.5/s sinking) is left out: any from 1.5/s keeps the
+        // 0.65 back ramp from stalling and steadies the soft tune's descents, which RealFlight's
+        // swing (`docs/findings/explora-belly-forces.md`, TODO(#966)).
         belly: BellyForces {
-            pitch_force_arm_m: 0.40,
+            pitch_force_arm_m: 0.32,
             drag_per_s: 0.0,
         },
     };

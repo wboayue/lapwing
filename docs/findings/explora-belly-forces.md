@@ -42,10 +42,10 @@ wind along the view's `x`). The push is in m/s² per rad/s² of pitch accelerati
   candidate for the 10° the push alone leaves unexplained over the 2.5 Hz cycle
   ([hover pitch cycle](explora-hover-pitch-cycle.md)).
 
-On `lapwing-sim` (`explora()`, push on the body's whole pitch moment, both terms scaled by
-the wash's share of the surfaces' pressure, `PropWash::sink_loss` 1.4), view pitch sd and the
-#661 back ramps (`tests/explora.rs`, `tests/tailsitter_transition.rs`); RealFlight's 0.60
-and 0.65 ramps stall at full elevon, its 0.70 and 0.75 fly clean:
+On `lapwing-sim` (`explora()`, a 0.40 m arm on the body's whole pitch moment, both terms
+scaled by the wash's share of the surfaces' pressure, `PropWash::sink_loss` 1.4), view pitch
+sd and the #661 back ramps (`tests/explora.rs`, `tests/tailsitter_transition.rs`);
+RealFlight's 0.60 and 0.65 ramps stall at full elevon, its 0.70 and 0.75 fly clean:
 
 | Drag, sink loss | Soft 1.5 | Soft 2 | Soft 2.5 | Soft 3 | Autotuned 3 | 0.65 ramp's elevon | Hover legs |
 |---|---|---|---|---|---|---|---|
@@ -64,6 +64,12 @@ the swing that RealFlight's soft tune keeps at twice the drag, so no pair fits: 
 1.5/s keeps the 0.65 back ramp from stalling, and a sink loss past 1.4 swings the autotuned
 hover at 3 m/s.
 
-**So:** `explora()` flies the push (a 0.40 m arm on its whole pitch moment) and no belly drag.
-Its soft tune swings early at 1.5 and 2 m/s (1.38° and 5.50° against 0.40° and 3.09°); the
-drag and the swing's onset wait on #966.
+Fitted as RealFlight's was, through a 5° kick on the autotuned hover, the sim's push is
+0.10 m/s² per rad/s² with no arm (the wing's own surface forces), 0.395 at a 0.30 m arm,
+0.415 at 0.32, 0.425 at 0.33, and 0.494 at 0.40. At 0.32 the soft tune's descents spread
+0.47°, 4.48°, 5.41°, and 10.88° at 1.5, 2, 2.5, and 3 m/s, and the autotuned hover's 0.02°
+and 0.39° at 1.5 and 3 m/s; the back ramps and hover legs pass.
+
+**So:** `explora()` flies the push, a 0.32 m arm on its whole pitch moment, and no belly drag.
+Its soft tune swings harder than RealFlight's at 2 m/s (4.48° against 3.09°); the drag and the
+swing's onset wait on #966.
