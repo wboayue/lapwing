@@ -277,9 +277,9 @@ Code comments and docs link here instead of redefining a term.
   over 90° (ArduPilot's `AP_L1_Control::turn_distance`), which a tightly turning plane needs,
   and the turn's own lead, where a circle at the bank cap leaves the incoming line to meet
   the outgoing one (turn radius × tan(θ/2), θ up to 90°), which a plane turning wider than L1 needs.
-- **Drag feedforward:** the push a hover leg's speed takes against the air, from the drag
-  model, added to the lateral demand so the I term trims only the wind; learned by the I
-  instead, it stays wound up at the stop and carries the vehicle past the waypoint.
+- **Drag feedforward:** the push a hover leg's commanded speed takes against still air, from
+  the drag model, added to the lateral demand so the I term trims only the wind; learned by
+  the I instead, it stays wound up at the stop and carries the vehicle past the waypoint.
 - **Wind estimate:** wind inferred in rotor-borne flight from the air's drag on the vehicle
   (`estimation::wind`); hover guidance uses it to hold a heading that copes with the wind
   (eXplora: a wingtip into it).

@@ -360,9 +360,12 @@ the takeoff height (`GUID_WND_AIR_HT`), tilted less than 45°, and climbing or s
 than `GUID_WND_AX_SPD` (1 m/s: a cambered wing's lift in a climb reads as wind, #608). Every
 coefficient 0 switches it off.
 
-The same drag model is fed forward on hover legs: the guidance adds the push a leg's speed
-takes through the estimated wind, so the lateral I term doesn't learn a leg's drag and carry
-it past the waypoint (#609). The sim eXplora's 25 m legs overshoot at most 0.25 m on its
+The same drag model is fed forward on hover legs: the guidance adds the push a leg's commanded
+speed takes through still air, so the lateral I term doesn't learn a leg's drag and carry it
+past the waypoint (#609). The wind estimate stays out of it, and a hold in wind is the lateral
+I term's: fed forward, the estimate read the eXplora's elevons pushing it along its belly as
+wind and held a 2.5 Hz pitch cycle in RealFlight's hover, which failed the autotune's holds
+([finding](../findings/explora-hover-pitch-cycle.md)). The sim eXplora's 25 m legs overshoot at most 0.25 m on its
 fitted model, 0.17 m with the model's drag halved, and 0.32 m with it doubled, against 2.5 m
 with no feedforward. RealFlight's eXplora is light along the span (0.14/s at 1 m/s to 0.26/s at 3 m/s,
 [findings](../findings/explora-span-drag.md)), so there the span coefficient barely moves where

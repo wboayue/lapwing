@@ -35,13 +35,20 @@ contract:
   would learn the drag of a leg's speed as a disturbance and, still holding it when the
   vehicle stops, carry it past the waypoint: 1–2.5 m on the sim tailsitters (#609).
   `CopterGuidance` adds the drag its wind config's model puts on the lateral loop's commanded
-  velocity, past a 0.3 m/s hold band and through the estimated wind, so the integral trims
-  only the wind and gusts. The hold's own corrections stay under the band: fed forward, they
+  velocity past a 0.3 m/s hold band, as through still air, so the integral trims only the wind
+  and gusts, as ArduPilot's `AC_PosControl` and PX4's `PositionControl` leave the wind to their
+  velocity loops' I terms. The hold's own corrections stay under the band: fed forward, they
   stiffen the hold against the angle loop, as #588 found for a slow angle loop. Rejected:
   freezing or gating the integral in transit (it then can't trim a crosswind, and the leg
   never settles); capping the error it integrates; braking earlier; a shaped position target
   as ArduPilot's `AC_PosControl` and PX4's trajectory use (it removes the target's lag, not the
-  drag); the drag at the measured velocity (it feeds the vehicle's own speed back).
+  drag); the drag at the measured velocity (it feeds the vehicle's own speed back); the drag
+  through the estimated wind, which feeds the vehicle's own push back the same way: the
+  estimate reads RealFlight's eXplora's elevons pushing it along the belly as wind, and each
+  0.2 s update stepped the hover's pitch target 3.7–4.7°, holding a 2.5 Hz pitch cycle
+  ([finding](../findings/explora-hover-pitch-cycle.md)). Low-passing that wind over 1–2 s
+  ended the cycle on the sim but left the sim tailsitter 0.49–0.68 m off its hold in a steady
+  3 m/s wind, past the 0.3 m band (#949).
 * **Retuning `i` is bumpless.** The copter rate loop integrates the I term itself, `∫i·e`, in
   moment, and limits it in moment, as ArduPilot's `AC_PID::update_i` and PX4's
   `RateControl::updateIntegral` do: a new `i` changes how fast the term grows, not what it
