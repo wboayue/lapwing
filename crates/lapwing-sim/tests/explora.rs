@@ -7,14 +7,15 @@
 mod common;
 
 use assert2::check;
-use lapwing::Vec3;
 use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::controllers::Gains;
+use lapwing::estimation::wind::WindConfig;
 use lapwing::stabilizers::copter::{CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ, TunedLoop};
-use lapwing::tuning::autotune::{AutotuneEvent, Envelope, Outcome, StagePlan};
-use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, StepSummary};
+use lapwing::tuning::autotune::{AutotuneEvent, COPTER_TILT_STEP, Envelope, Outcome, StagePlan};
+use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, StepConfig, StepSummary};
+use lapwing::{Vec2, Vec3};
 use lapwing_sim::airframes;
-use lapwing_sim::{GyroNoise, Perturbations};
+use lapwing_sim::{BellyForces, GyroNoise, Perturbations};
 
 use common::tailsitter::{TailsitterPlant, hover_view_loop, view_angles};
 use common::{AUTOTUNE_TIMEOUT_S, AutotuneRun, HOVER_SETTLE_S, spec};
@@ -419,4 +420,102 @@ fn descent_pitch_sd_deg(hover: CopterStabilizerConfig, sink_mps: f32) -> f32 {
         .sum::<f32>()
         / count;
     variance.sqrt()
+}
+
+/// The elevons' push along the belly that RealFlight's hovering eXplora shows: over its 2.45–2.49
+/// Hz pitch cycle the belly speed runs 0.41–0.43 m/s per rad/s of pitch rate, which through
+/// [`REALFLIGHT_BELLY_DRAG_PER_S`] is a 0.43 m force arm
+/// (`docs/findings/explora-hover-pitch-cycle.md`).
+const REALFLIGHT_ELEVATOR_FORCE_ARM_M: f32 = 0.43;
+
+/// [`REALFLIGHT_ELEVATOR_FORCE_ARM_M`] and 16% more. The hover settles to 0.52 m and cycles
+/// from 0.54 (0.11 rad/s rms); leaning the drag feedforward on the wind estimate, it cycled
+/// from 0.40 (`docs/findings/explora-hover-pitch-cycle.md`).
+const ELEVATOR_FORCE_ARM_MARGIN_M: f32 = 0.50;
+
+/// RealFlight's eXplora's linear drag along its belly in a hover, in 1/s (#473).
+const REALFLIGHT_BELLY_DRAG_PER_S: f32 = 4.76;
+
+/// [`realflight`] with the elevons pushing the hover along its belly at `elevator_force_arm_m`
+/// and RealFlight's belly drag, flown on the wind model fitted to that drag: the RealFlight
+/// eXplora's (`lapwing-sitl-realflight`'s `explora_vtol()`, #473).
+fn realflight_with_belly(elevator_force_arm_m: f32) -> TailsitterPlant {
+    let mut plant = realflight();
+    plant.airframe.model.belly = BellyForces {
+        elevator_force_arm_m,
+        drag_per_s: REALFLIGHT_BELLY_DRAG_PER_S,
+    };
+    plant.airframe.guidance.hover.wind = WindConfig {
+        momentum_per_s: Vec2::new(REALFLIGHT_BELLY_DRAG_PER_S, 0.24),
+        force_noise_mps2: 0.45,
+        ..WindConfig::default()
+    };
+    plant
+}
+
+/// Most a settled hover's pitch rate may run, rms in rad/s: 5°/s, the roll and pitch rate
+/// ArduPilot's copter autotune counts as level before a test (`AC_AutoTune::currently_level`,
+/// `AUTOTUNE_LEVEL_RATE_RP_CD`). Measured 0.012–0.013 here; leaning the drag feedforward on
+/// the wind estimate, 0.86 (`docs/findings/explora-hover-pitch-cycle.md`).
+const LEVEL_PITCH_RATE_RADPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
+
+/// Kicked 5° nose up for 0.5 s, the eXplora pushed along its belly by its elevons settles back
+/// to a still hover on the committed gains, at RealFlight's push and 16% more: the drag
+/// feedforward doesn't lean on the wind estimate, which reads the push as wind and, leaned on,
+/// held a 2.4 Hz pitch cycle (#949).
+#[test]
+fn a_kicked_hover_settles_with_the_elevons_pushing_along_the_belly() {
+    for elevator_force_arm_m in [REALFLIGHT_ELEVATOR_FORCE_ARM_M, ELEVATOR_FORCE_ARM_MARGIN_M] {
+        let plant = realflight_with_belly(elevator_force_arm_m);
+        let mut flight_loop = hover_view_loop(&plant, realflight_tune(), common::hover_follower());
+        common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
+        let kick = StepConfig {
+            amplitude: 5.0_f32.to_radians(),
+            duration_s: 0.5,
+            ..COPTER_TILT_STEP
+        };
+        let status = common::probe_on(
+            &mut flight_loop,
+            TunedLoop::Pitch,
+            ProbeConfig::Step(kick),
+            PROBE_TIMEOUT_S,
+        );
+        check!(
+            status.is_some(),
+            "{elevator_force_arm_m} m: the kick ran out"
+        );
+        common::fly(&mut flight_loop, KICK_CLEAR_S, |_, _| {});
+        let mut squares = Vec::new();
+        common::fly(&mut flight_loop, KICK_READ_S, |flight_loop, _| {
+            squares.push(flight_loop.state().angular_velocity_radps.y.powi(2));
+        });
+        let rms_radps = (squares.iter().sum::<f32>() / squares.len() as f32).sqrt();
+        check!(
+            rms_radps <= LEVEL_PITCH_RATE_RADPS,
+            "{elevator_force_arm_m} m: pitch rate rms {rms_radps} rad/s"
+        );
+    }
+}
+
+/// Seconds after the kick's probe ends before the hover is read: the kick's own recovery.
+const KICK_CLEAR_S: f32 = 5.0;
+/// Seconds the kicked hover is read over.
+const KICK_READ_S: f32 = 10.0;
+
+/// From the committed gains, the design search runs every stage as planned on the eXplora
+/// pushed along its belly by its elevons, 16% past RealFlight's push: its holds settle on
+/// ground speed, which the 2.4 Hz pitch cycle kept them from (`main` failed the first, roll
+/// rate, unsettled; #949).
+#[test]
+fn design_search_settles_with_the_elevons_pushing_along_the_belly() {
+    let plant = realflight_with_belly(ELEVATOR_FORCE_ARM_MARGIN_M);
+    let mut flight_loop = hover_view_loop(&plant, realflight_tune(), common::hover_follower());
+    common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
+    let run = common::autotune_on(
+        &mut flight_loop,
+        &StagePlan::copter_design_search(),
+        Envelope::default(),
+        AUTOTUNE_TIMEOUT_S,
+    );
+    check!(run.all_designed_and_searched(), "{:?}", run.stages);
 }
