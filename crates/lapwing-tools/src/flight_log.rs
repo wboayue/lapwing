@@ -225,7 +225,7 @@ pub fn replay(log: &mut [u8], sink: &mut impl TelemetryPublisher) -> LogSummary 
         .map(|(kind, count)| KindCount {
             kind,
             count,
-            rate_hz: (span_s > 0.0).then(|| count as f32 / span_s),
+            rate_hz: (span_s > 0.0).then_some(count as f32 / span_s),
         })
         .collect();
     let gaps: Vec<f64> = times.windows(2).map(|pair| pair[1] - pair[0]).collect();

@@ -69,7 +69,7 @@ impl RunStats {
     /// Achieved loop rate in Hz, or `None` if nothing ran.
     pub fn average_hz(&self) -> Option<f64> {
         (self.ticks > 0 && !self.elapsed.is_zero())
-            .then(|| self.ticks as f64 / self.elapsed.as_secs_f64())
+            .then_some(self.ticks as f64 / self.elapsed.as_secs_f64())
     }
 }
 

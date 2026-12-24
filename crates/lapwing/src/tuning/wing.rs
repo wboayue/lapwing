@@ -805,5 +805,5 @@ fn fit_path_turn(window: &Samples, sample_s: f32) -> Option<f32> {
         n += 1.0;
     }
     let spread = n * sxx - sx * sx;
-    (spread > 0.0).then(|| ((n * sxy - sx * sy) / spread) as f32)
+    (spread > 0.0).then_some(((n * sxy - sx * sy) / spread) as f32)
 }
