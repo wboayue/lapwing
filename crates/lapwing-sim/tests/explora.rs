@@ -462,7 +462,7 @@ const LEVEL_PITCH_RATE_RADPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
 /// Kicked 5° nose up for 0.5 s, the eXplora pushed along its belly by its elevons settles back
 /// to a still hover on the committed gains, at RealFlight's push and 16% more: the drag
 /// feedforward doesn't lean on the wind estimate, which reads the push as wind and, leaned on,
-/// held a 2.4 Hz pitch cycle (#949).
+/// held a 2.5 Hz pitch cycle (#949).
 #[test]
 fn a_kicked_hover_settles_with_the_elevons_pushing_along_the_belly() {
     for elevator_force_arm_m in [REALFLIGHT_ELEVATOR_FORCE_ARM_M, ELEVATOR_FORCE_ARM_MARGIN_M] {
@@ -504,7 +504,7 @@ const KICK_READ_S: f32 = 10.0;
 
 /// From the committed gains, the design search runs every stage as planned on the eXplora
 /// pushed along its belly by its elevons, 16% past RealFlight's push: its holds settle on
-/// ground speed, which the 2.4 Hz pitch cycle kept them from (`main` failed the first, roll
+/// ground speed, which the 2.5 Hz pitch cycle kept them from (`main` failed the first, roll
 /// rate, unsettled; #949).
 #[test]
 fn design_search_settles_with_the_elevons_pushing_along_the_belly() {
