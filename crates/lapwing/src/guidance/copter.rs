@@ -1349,10 +1349,6 @@ impl CopterGuidance {
         } else {
             Vec2::zeros()
         };
-        let wind_mps = self
-            .wind
-            .estimate()
-            .map_or(Vec2::zeros(), |w| w.velocity_mps);
         let accel_mps2 =
             self.lateral
                 .control(&self.config.lateral, step, target, estimate, limit_mps2)
@@ -1360,7 +1356,6 @@ impl CopterGuidance {
                     &self.config.wind,
                     self.config.feedforward_hold_band_mps,
                     self.lateral.commanded_velocity_mps(),
-                    wind_mps,
                     heading_rad,
                 );
         self.requested_accel_mps2 = accel_mps2;
@@ -1391,26 +1386,30 @@ fn tilt_for_acceleration(accel_mps2: Vec2, heading_rad: f32) -> Vec2 {
 }
 
 /// The acceleration, in m/s² (north, east), that holds off the drag `wind`'s model puts on a
-/// leg's speed: the lateral loop's commanded velocity `commanded_mps` past
-/// `hold_band_mps`, through air moving at `wind_mps` (both north, east), facing
-/// `heading_rad`; on a hold, that is the wind's drag alone. Fed forward, so the lateral loop's
-/// I term trims only what the model misses: learned by the I instead, a leg's drag stays wound
-/// up when the vehicle stops and carries it past the waypoint (#609). Zero without a drag
-/// model.
+/// leg's speed: the lateral loop's commanded velocity `commanded_mps` past `hold_band_mps`
+/// (north, east), as if through still air, facing `heading_rad`. Fed forward, so the lateral
+/// loop's I term trims only what the model misses: learned by the I instead, a leg's drag stays
+/// wound up when the vehicle stops and carries it past the waypoint (#609). Zero without a drag
+/// model, within the hold band, and for a non-finite command.
+///
+/// The wind estimate stays out of it, leaving a hold in wind to the lateral loop's I term. The
+/// estimate is built from the vehicle's own measured acceleration, so leaning on it closes a
+/// second loop around the attitude, at the estimator's gain and update period, which the
+/// lateral loop's gains weren't designed with: on RealFlight's eXplora, whose elevons push it
+/// along its belly as they pitch it, each estimator update stepped the hover's pitch target
+/// 3.6–4.4° and held a 2.4 Hz pitch cycle (`docs/findings/explora-hover-pitch-cycle.md`).
 fn drag_feedforward_mps2(
     wind: &WindConfig,
     hold_band_mps: f32,
     commanded_mps: Vec2,
-    wind_mps: Vec2,
     heading_rad: f32,
 ) -> Vec2 {
     let speed_mps = commanded_mps.norm();
-    let leg_mps = if speed_mps > hold_band_mps {
-        commanded_mps * ((speed_mps - hold_band_mps) / speed_mps)
-    } else {
-        Vec2::zeros()
-    };
-    let air_mps = leg_mps - wind_mps;
+    let past_band = speed_mps.is_finite() && speed_mps > hold_band_mps;
+    if !past_band {
+        return Vec2::zeros();
+    }
+    let air_mps = commanded_mps * ((speed_mps - hold_band_mps) / speed_mps);
     // (north, east) into (ahead, right) of the heading, the thrust frame's `x` and `y` level,
     // and the push back out.
     let (sin, cos) = (libm::sinf(heading_rad), libm::cosf(heading_rad));
