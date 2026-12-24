@@ -363,3 +363,39 @@ fn belly_forces_push_with_the_pitch_and_drag_along_the_belly() {
     check!(none_share == 0.0);
     check!(none_n == 0.0);
 }
+
+/// The belly push follows every pitch moment on the body, not the wing's alone: a thrust line
+/// below the center of mass pitches a still hover with centered elevons, and pushes it as hard.
+#[test]
+fn belly_push_follows_the_thrust_lines_pitch_too() {
+    let airframe = airframes::tailsitter();
+    let mut model = TailsitterModel {
+        belly: BellyForces {
+            pitch_force_arm_m: 0.4,
+            drag_per_s: 0.0,
+        },
+        ..airframe.model
+    };
+    model.wing.thrust_line_below_cg_m = 0.05;
+    let mut dynamics = FixedWing::new(
+        model.wing,
+        &airframe.mixer,
+        Rotors::tailsitter(&model),
+        UnitQuaternion::identity(),
+    );
+    dynamics.begin(100.0);
+    let loads = dynamics.loads(
+        &command([0.7; 2], [0.0, 0.0]),
+        &Body::default(),
+        Vec3::zeros(),
+    );
+    let push_n = loads.force_ned_n.z - dynamics.aero.force_n.z;
+    let thrust_line_nm = loads.torque_nm.y - dynamics.aero.torque_nm.y;
+    // The thrust line's moment dwarfs the wing's own with the elevons centered.
+    check!(thrust_line_nm.abs() > 10.0 * dynamics.aero.torque_nm.y.abs());
+    assert_relative_eq!(
+        push_n,
+        model.wing.mass_kg * 0.4 * loads.torque_nm.y / model.wing.inertia_kgm2.y,
+        max_relative = 1e-5
+    );
+}

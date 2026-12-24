@@ -120,7 +120,7 @@ fn rejects_out_of_range_parameters() {
             ModelError::NotFinite("prop_wash.stall_pitch_moment"),
         ),
         (
-            "elevator force arm negative",
+            "pitch force arm negative",
             TailsitterModel {
                 belly: BellyForces {
                     pitch_force_arm_m: -0.1,

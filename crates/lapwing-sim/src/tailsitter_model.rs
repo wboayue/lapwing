@@ -69,8 +69,8 @@ pub struct TailsitterModel {
 /// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BellyForces {
-    /// Acceleration along body `z`, in m/s², per rad/s² of the elevators' pitch acceleration
-    /// (in m), positive out the belly for nose up. Non-negative; 0 for no push.
+    /// Acceleration along body `z`, in m/s², per rad/s² of the body's pitch acceleration from
+    /// all its moments (in m), positive out the belly for nose up. Non-negative; 0 for no push.
     pub pitch_force_arm_m: f32,
     /// Drag along body `z` per m/s of air along it, as acceleration, in 1/s. Non-negative; 0
     /// for none.

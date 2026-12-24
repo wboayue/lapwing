@@ -20,19 +20,20 @@ wind along the view's `x`). The push is in m/s² per rad/s² of pitch accelerati
 | soft pitch | 2 m/s | 3.09° | 0.42 | 6.70 | 0.114 / 0.312 |
 | soft pitch | 2.5 m/s | 6.63° | 0.39 | 7.82 | 0.165 / 0.611 |
 | soft pitch | 3 m/s | 9.05° | 0.41 | 9.46 | 0.184 / 0.816 |
-| #949 hover (calm) | 0 | | 0.41–0.42 | 4.1–4.45 with a pitch-rate term | |
+| #949 hovers, cycling (calm) | 0 | | 0.41–0.42; 0.37–0.39 with a pitch-rate term | 7.0–7.4; 4.1–4.45 with a pitch-rate term | |
 | #949 legs (calm, 3 m/s) | 0 | | 0.39–0.40 | 4.3–4.6 | |
 
-- **The push follows the pitch acceleration, not the elevons alone:** 0.38–0.47 in the
-  swinging descents whether the fit also takes the pitch rate, the elevon command, or the
-  pitch angle, and 0.39–0.42 in the calm hovers. Applied to the elevators' moment alone, a sim
-  push follows their steady trim against the wash's pitch moment too, and leans the sim's
-  descents 6.6°; on the whole pitch moment it doesn't.
-- **The drag doubles in a sink, on the horizontal air only:** 4.1–4.6/s hovering, 6.7–9.5/s
-  sinking 2–3 m/s. A fit splitting the belly's air into the horizontal part and the sink's
+- **The push follows the pitch acceleration, not the elevons alone:** fitted as above, 0.39–0.42
+  in the calm hovers, legs, and swinging descents. Adding the pitch rate, the elevon command,
+  or the pitch angle to the fit moves it to 0.37–0.47. On `main` (`4211787b`), a sim push on
+  the elevators' moment alone (a 0.44 m arm, with 3.4/s of drag) follows their steady trim
+  against the wash's pitch moment too, and leans the sim's descents 7.7° nose up at 1.5 m/s and
+  15–16° at 2.5–3 m/s.
+- **The drag doubles in a sink, on the horizontal air only:** with the pitch-rate term in the
+  fit, 4.1–4.45/s in the cycling hovers against 6.7–10.1/s sinking 2–3 m/s; the legs, pitching
+  little, fit 4.3–4.6/s. Splitting the belly's air into the horizontal part and the sink's
   projection onto the belly gives the projection −0.4 to +0.5/s against 7.4–8.9/s for the
-  horizontal part. #949's descents in wind (1.2–2.2 m/s of sink) read the projection at about
-  0.37 of the horizontal part's 5.2–5.8/s.
+  horizontal part.
 - **The soft tune swings from 2 m/s:** 0.40° at 1.5 m/s, 3.09° at 2 m/s. At 2.5 and 3 m/s it
   spreads 6.63° and 9.05°, against #647's 6.2° and 8.4° on its code
   ([descent swing](explora-descent-swing.md)).

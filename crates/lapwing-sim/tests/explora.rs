@@ -335,10 +335,11 @@ fn hover_descents_swing_as_in_realflight() {
     ]);
 }
 
-/// The soft pitch tune's swing setting in at 2 m/s as RealFlight's does, 3.09°. Without
-/// RealFlight's belly drag the sim swings it 4.80° (`docs/findings/explora-belly-forces.md`).
+/// The soft pitch tune's swing setting in at 2 m/s as RealFlight's does, 3.09°. The sim swings
+/// it 4.80°: the row moves with the push (1.36° with none, 5.72° at a 0.40 m arm) and with the
+/// belly drag the sim leaves out (`docs/findings/explora-belly-forces.md`).
 #[test]
-#[ignore = "the sim leaves out RealFlight's belly drag, so the soft tune swings harder at 2 m/s (#966)"]
+#[ignore = "the sim's swing onset in a sink isn't fitted yet (#966)"]
 fn soft_pitch_descent_swings_as_realflights_at_2_mps() {
     check_descents(&[("soft pitch, 2 m/s", soft_pitch_tune(), 2.0, Some(3.09))]);
 }
@@ -441,8 +442,8 @@ fn descent_pitch_sd_deg(hover: CopterStabilizerConfig, sink_mps: f32) -> f32 {
 
 /// Kicked 5° nose up for 0.5 s, `explora()`'s hover moves along its belly with its pitch
 /// acceleration as RealFlight's does: the specific force out the belly, fitted by least squares
-/// against the pitch acceleration and the belly's speed through the kick, runs 0.39–0.47 m/s²
-/// per rad/s² in RealFlight's hovers and swinging descents
+/// against the pitch acceleration and the belly's speed through the kick, runs as RealFlight's
+/// fits from its hovers and swinging descents
 /// (`docs/findings/explora-belly-forces.md`).
 #[test]
 fn the_hover_moves_along_its_belly_with_its_pitch_acceleration() {
@@ -484,9 +485,10 @@ fn the_hover_moves_along_its_belly_with_its_pitch_acceleration() {
 }
 
 /// Fewest and most m/s² out the belly per rad/s² of pitch acceleration RealFlight's eXplora
-/// shows, over its calm hovers and the soft tune's swinging descents, whatever else the fit
-/// takes in (`docs/findings/explora-belly-forces.md`).
-const REALFLIGHT_PUSH_LOW_M: f32 = 0.38;
+/// shows: 0.39–0.42 over its calm hovers, legs, and the soft tune's swinging descents on this
+/// fit, 0.37–0.47 with the pitch rate, elevon command, or pitch angle added to it
+/// (`docs/findings/explora-belly-forces.md`).
+const REALFLIGHT_PUSH_LOW_M: f32 = 0.37;
 const REALFLIGHT_PUSH_HIGH_M: f32 = 0.47;
 
 /// Gravity, in m/s².
