@@ -514,7 +514,11 @@ pub enum EstimatePart {
 ///   receiver has agreed with it for the retrust time. An IMU restart keeps both verdicts: a
 ///   stuck receiver stays stuck.
 /// - **Altitude** is the barometer's (the filter's estimate of the barometer's reading at the
-///   start, less the height gained since), so it matches [`ComplementaryFilter`]'s.
+///   start, less the height gained since), so it matches [`ComplementaryFilter`]'s. fusion-nav
+///   drops that reference when it adopts a GNSS height its gate kept rejecting, and reads a new
+///   one from the estimate at the next barometer reading; in between, the altitude carries on
+///   from where it was, moving with the estimated height, rather than reading NaN while the
+///   barometer still counts as measuring it (#951).
 /// - A reading that isn't finite counts as missing. An IMU reading stands for the time since the
 ///   last one used, so a dropped reading's turn isn't lost. Past
 ///   [`imu_timeout_s`](FusionNavConfig::imu_timeout_s) with no IMU reading, the rates and
@@ -583,6 +587,9 @@ pub struct FusionNav {
     gnss_trust: GnssTrust,
     /// The readings waiting for a tick with a fuse to spare.
     pending: PendingReadings,
+    /// The barometer's reading at the origin, in m, carried over a GNSS height adoption that
+    /// dropped the filter's: what the altitude reads against until the filter reads a new one.
+    carried_reference_m: Option<f32>,
 }
 
 impl Default for FusionNav {
@@ -632,6 +639,7 @@ impl FusionNav {
             last_gnss: None,
             gnss_trust: GnssTrust::default(),
             pending: PendingReadings::default(),
+            carried_reference_m: None,
         }
     }
 
@@ -847,6 +855,8 @@ impl FusionNav {
         // still waiting was measured before the start, where fusion-nav can't place it.
         self.heading_innovation = HeadingInnovation::default();
         self.pending = PendingReadings::default();
+        // It described a height the start is about to zero.
+        self.carried_reference_m = None;
         if self.filter.initialize_coarse(imu).is_err() {
             self.start_a_window();
             return;
@@ -1064,6 +1074,11 @@ impl FusionNav {
     /// accuracy floored at [`gnss_position_noise_m`](FusionNavConfig::gnss_position_noise_m).
     /// A solution older than the filter's history reaches, or inconsistent with the estimate,
     /// changes nothing but the diagnostics.
+    ///
+    /// One the gate kept rejecting is adopted, height included, and fusion-nav then drops the
+    /// barometer's reference with the height it described; the altitude carries on from the
+    /// one before the fuse, against `carried_reference_m`, until the next barometer reading
+    /// reads a new reference from the estimate.
     fn fuse_gnss_position(&mut self, measured: Timestamp, gnss: &GnssSample) {
         let floor_m = self.config.gnss_position_noise_m;
         let noise = PositionNoise::clamped(
@@ -1078,9 +1093,29 @@ impl FusionNav {
             f64::from(gnss.height_m),
         );
         let antenna = self.gnss_antenna();
+        let altitude_before_m = self.altitude_m();
         let _ = self
             .filter
             .fuse_gnss_geodetic(measured, fix, noise, antenna);
+        if self.filter.baro_reference().is_none() {
+            // Altitude is the reference less the down position (NED, positive down), so the
+            // reference that keeps it is the altitude plus the down position the fuse left.
+            let [_, _, down_m] = self.filter.state().position.to_array();
+            self.carried_reference_m = altitude_before_m.map(|altitude_m| altitude_m + down_m);
+        }
+    }
+
+    /// The altitude, in m (up): the barometer's reading at the origin less the down position,
+    /// against the filter's reference or else the one carried over a height adoption. `None`
+    /// with neither: before the barometer's first reading.
+    fn altitude_m(&self) -> Option<f32> {
+        let reference_m = self
+            .filter
+            .baro_reference()
+            .map(|reference| reference.as_meters())
+            .or(self.carried_reference_m)?;
+        let [_, _, down_m] = self.filter.state().position.to_array();
+        Some(reference_m - down_m)
     }
 
     /// Fuses the same solution's velocity, as
@@ -1137,12 +1172,9 @@ impl FusionNav {
         let (roll_rad, pitch_rad, heading_rad) = euler_angles(&body_to_ned);
 
         // NED from the filter; the state's z is up.
-        let [north_m, east_m, down_m] = state.position.to_array();
+        let [north_m, east_m, _] = state.position.to_array();
         let [north_mps, east_mps, down_mps] = state.velocity.to_array();
-        let altitude_m = self
-            .filter
-            .baro_reference()
-            .map_or(unknown, |reference| reference.as_meters() - down_m);
+        let altitude_m = self.altitude_m().unwrap_or(unknown);
         let horizontal_m = if self.validity.horizontal_position {
             (north_m, east_m)
         } else {
@@ -1197,10 +1229,12 @@ impl Estimator for FusionNav {
     /// `vertical` (height and climb rate) while the filter accepts barometer readings, within
     /// [`baro_timeout_s`](FusionNavConfig::baro_timeout_s) of the last when they stop and
     /// [`baro_rejection_timeout_s`](FusionNavConfig::baro_rejection_timeout_s) when it rejects
-    /// them; `horizontal` (position and velocity) from its validity when it isn't dead reckoning,
-    /// so never without GNSS, nor on a receiver stuck on one solution, nor once the gate has
-    /// rejected GNSS for [`gnss_rejection_timeout_s`](FusionNavConfig::gnss_rejection_timeout_s)
-    /// until it has accepted it for [`gnss_retrust_s`](FusionNavConfig::gnss_retrust_s).
+    /// them, so also while the filter is between barometer references after a GNSS height
+    /// adoption, when the altitude carries on from where it was; `horizontal` (position and
+    /// velocity) from its validity when it isn't dead reckoning, so never without GNSS, nor on a
+    /// receiver stuck on one solution, nor once the gate has rejected GNSS for
+    /// [`gnss_rejection_timeout_s`](FusionNavConfig::gnss_rejection_timeout_s) until it has
+    /// accepted it for [`gnss_retrust_s`](FusionNavConfig::gnss_retrust_s).
     /// Nothing before the filter starts.
     fn health(&self) -> EstimatorHealth {
         if !self.imu_is_fresh() {

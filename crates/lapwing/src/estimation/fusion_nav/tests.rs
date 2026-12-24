@@ -2145,6 +2145,217 @@ fn repeat_judged_after_restart() -> bool {
     judged(&filter) > before
 }
 
+/// A GNSS height adoption's scene: [`altitude_carries_on_through_a_gnss_height_adoption`]'s
+/// rows and [`names_the_reference_from_the_barometer_on_a_restart_between_references`].
+#[derive(Clone, Copy)]
+struct AdoptionScene {
+    seed: u64,
+    hz: u32,
+    seconds: f32,
+    /// The receiver's height 10 m low from 30 s to 50 s: the gate rejects it, and fusion-nav
+    /// adopts it about 5 s later (34.82 s on seed 16 at 250 Hz).
+    height_jump: bool,
+    /// Climbing at 3 m/s from 7 s on (ramped in over 2 s from 5 s).
+    climb: bool,
+    /// When the barometer is silent, in s.
+    baro_silent_s: Option<(f32, f32)>,
+    /// When the IMU is silent, in s.
+    imu_silent_s: Option<(f32, f32)>,
+}
+
+/// The height jump's first adoption, 34.82 s on seed 16 at 250 Hz, inside this silence: the
+/// next barometer reading, which reads a new reference, comes 0.78 s after it.
+const BARO_SILENT_ACROSS_ADOPTION_S: (f32, f32) = (34.4, 35.6);
+
+impl AdoptionScene {
+    fn truth(&self, t_s: f32) -> VehicleState {
+        const CLIMB_MPS: f32 = 3.0;
+        const RAMP_START_S: f32 = 5.0;
+        const RAMP_S: f32 = 2.0;
+        let mut truth = figure_eight(t_s);
+        if !self.climb {
+            return truth;
+        }
+        let ramping_s = (t_s - RAMP_START_S).clamp(0.0, RAMP_S);
+        let ramp_accel_mps2 = CLIMB_MPS / RAMP_S;
+        let ramped_m = 0.5 * ramp_accel_mps2 * ramping_s * ramping_s;
+        let climbed_m = ramped_m + CLIMB_MPS * (t_s - RAMP_START_S - RAMP_S).max(0.0);
+        let ramping = (RAMP_START_S..RAMP_START_S + RAMP_S).contains(&t_s);
+        truth.position_m.z += climbed_m;
+        truth.velocity_mps.z += ramp_accel_mps2 * ramping_s;
+        truth.acceleration_mps2.z += if ramping { ramp_accel_mps2 } else { 0.0 };
+        truth
+    }
+
+    fn sensors(&self) -> SensorModelConfig {
+        let faults = if self.height_jump {
+            GnssFaults::NONE.with(GnssFault {
+                start: Duration::from_secs_f32(30.0),
+                end: Duration::from_secs_f32(50.0),
+                kind: GnssFaultKind::Jump {
+                    offset_ned_m: Vec3::new(0.0, 0.0, 10.0),
+                },
+            })
+        } else {
+            GnssFaults::NONE
+        };
+        SensorModelConfig {
+            seed: self.seed,
+            gnss: Some(GnssModelConfig {
+                faults,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// Every tick: the time, the filter, the estimate, the truth, and the frame read.
+    fn fly(
+        &self,
+        mut each: impl FnMut(f32, &FusionNav, &VehicleState, &VehicleState, &SensorFrame),
+    ) {
+        let within = |span: Option<(f32, f32)>, t_s: f32| {
+            span.is_some_and(|(from, to)| (from..to).contains(&t_s))
+        };
+        let tick = Duration::from_micros(1_000_000 / u64::from(self.hz));
+        let mut filter = FusionNav::default();
+        let mut sensors = SensorModel::new(self.sensors());
+        let n_ticks = (self.seconds * self.hz as f32).round() as u32;
+        for n in 0..=n_ticks {
+            let t_s = n as f32 / self.hz as f32;
+            let truth = self.truth(t_s);
+            let dt = if n == 0 { Duration::ZERO } else { tick };
+            let mut frame = sensors.sample(dt, &truth);
+            if within(self.baro_silent_s, t_s) {
+                frame.baro = None;
+            }
+            if within(self.imu_silent_s, t_s) {
+                frame.imu = None;
+            }
+            let state = filter.estimate(dt, &frame);
+            each(t_s, &filter, &state, &truth, &frame);
+        }
+    }
+}
+
+#[test]
+fn altitude_carries_on_through_a_gnss_height_adoption() {
+    /// Worst altitude error from a GNSS height adoption until 0.1 s after the barometer reads
+    /// the new reference, in m: measured 0.17 m on these rows, and 0.29 m over seeds 0–19 at
+    /// 250 and 500 Hz (#951), so half again over that. On the silent climb an altitude held at
+    /// its last value instead is 2.7 m off, and the barometer's latest reading 4.2 m (#951).
+    const THROUGH_ADOPTION_M: f32 = 0.45;
+    /// How long past the last tick without a reference the error still counts as the
+    /// adoption's, in s.
+    const AFTER_S: f32 = 0.1;
+
+    let figure_eight = AdoptionScene {
+        seed: 16,
+        hz: 250,
+        seconds: FIGURE_EIGHT_SETTLED_S + 60.0,
+        height_jump: false,
+        climb: false,
+        baro_silent_s: None,
+        imu_silent_s: None,
+    };
+    let height_jump = AdoptionScene {
+        seconds: 60.0,
+        height_jump: true,
+        ..figure_eight
+    };
+    let rows = [
+        // The default sensors' own adoption, at 69.62 s.
+        ("figure-eight, 250 Hz", figure_eight),
+        (
+            "figure-eight, 500 Hz",
+            AdoptionScene {
+                hz: 500,
+                ..figure_eight
+            },
+        ),
+        ("height jump", height_jump),
+        // The reference goes 0.78 s unread, and the height moves 2.3 m meanwhile.
+        (
+            "climbing, height jump, barometer silent",
+            AdoptionScene {
+                climb: true,
+                baro_silent_s: Some(BARO_SILENT_ACROSS_ADOPTION_S),
+                ..height_jump
+            },
+        ),
+    ];
+    for (name, scene) in rows {
+        let mut nan_while_healthy = 0;
+        let mut unreferenced_ticks = 0;
+        let mut adoption_until_s = f32::NEG_INFINITY;
+        let mut worst_m: f32 = 0.0;
+        let mut adoptions = 0;
+        scene.fly(|t_s, filter, state, truth, _| {
+            adoptions = filter.filter().diagnostics().gnss_height.recovered;
+            if t_s < FIGURE_EIGHT_SETTLED_S {
+                return;
+            }
+            if !state.position_m.z.is_finite() && filter.health().vertical {
+                nan_while_healthy += 1;
+            }
+            if filter.filter().baro_reference().is_none() {
+                unreferenced_ticks += 1;
+                adoption_until_s = t_s + AFTER_S;
+            }
+            if t_s <= adoption_until_s {
+                worst_m = worst_m.max((state.position_m.z - truth.position_m.z).abs());
+            }
+        });
+        check!(adoptions > 0, "{name}: no height adopted");
+        check!(
+            unreferenced_ticks > 0,
+            "{name}: the reference never dropped"
+        );
+        check!(nan_while_healthy == 0, "{name}");
+        check!(worst_m < THROUGH_ADOPTION_M, "{name}: {worst_m} m");
+    }
+}
+
+#[test]
+fn names_the_reference_from_the_barometer_on_a_restart_between_references() {
+    // The IMU silent past its timeout after the adoption (34.82 s), while the barometer is too:
+    // the restart zeroes the position, so the height carried over the adoption is gone, and
+    // the altitude is the barometer's latest reading, 0.6 s old.
+    const IMU_SILENT_S: (f32, f32) = (35.0, 35.0 + 2.0 * DEFAULT_IMU_TIMEOUT_S);
+    let scene = AdoptionScene {
+        seed: 16,
+        hz: 250,
+        seconds: IMU_SILENT_S.1 + 0.1,
+        height_jump: true,
+        climb: true,
+        baro_silent_s: Some(BARO_SILENT_ACROSS_ADOPTION_S),
+        imu_silent_s: Some(IMU_SILENT_S),
+    };
+    let mut latest_baro_m = f32::NAN;
+    let mut unreferenced_at_cut = false;
+    let mut restarted_m = None;
+    scene.fly(|t_s, filter, state, _, frame| {
+        if let Some(baro) = frame.baro {
+            latest_baro_m = baro.altitude_m;
+        }
+        if t_s < IMU_SILENT_S.0 {
+            unreferenced_at_cut = filter.filter().baro_reference().is_none();
+        }
+        if t_s >= IMU_SILENT_S.1 && restarted_m.is_none() {
+            restarted_m = Some(state.position_m.z);
+        }
+    });
+    assert!(
+        unreferenced_at_cut,
+        "the reference was read before the IMU stopped"
+    );
+    let restarted_m = restarted_m.unwrap_or(f32::NAN);
+    check!(
+        (restarted_m - latest_baro_m).abs() < 0.01,
+        "{restarted_m} m, the barometer read {latest_baro_m} m"
+    );
+}
+
 #[test]
 fn rejects_an_invalid_config() {
     let default = FusionNavConfig::default();
