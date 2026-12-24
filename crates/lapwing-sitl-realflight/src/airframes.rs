@@ -157,9 +157,8 @@ pub fn quadcopter_x() -> CopterAirframe {
 /// Its channels and spins are the [`quadcopter_x`]'s, so it shares that airframe's mixer and
 /// mapping. Its props give thrust as command^1.50
 /// ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)),
-/// so the stabilizer's `thrust_curve_exponent` is 1/1.50. The roll and pitch rate gains are an
-/// interim hand tune flown in RealFlight, the sim autotune's P at 0.4 of itself, since the sim
-/// model's set wobbles in a RealFlight hover and RealFlight's design search rings (#956); the
+/// so the stabilizer's `thrust_curve_exponent` is 1/1.50. Its roll and pitch rate gains are a
+/// hand tune flown in RealFlight, since RealFlight's design search rings on this model; its
 /// angle gains are the sim autotune's on `lapwing-sim`'s `airframes::quail_x4`, a model sized
 /// from the `.RFX` and those measurements; yaw and heading are the sim quads' (`quad_x`'s). The
 /// model has no yaw trim: all four props carry their back torque, where the QuadCopterX's
@@ -175,10 +174,10 @@ pub fn quadcopter_x() -> CopterAirframe {
 /// ```
 pub fn quail_x4() -> CopterAirframe {
     let defaults = CopterStabilizerConfig::default();
-    // Interim hand tune, the gains pitch flew in RealFlight with roll's autotune running beside
-    // it (`--rate-p-scale 0.4`): the sim design search's P 2.70 at 0.4, its I and D kept. On P
-    // 2.70 the hover wobbles at 4–5 Hz, pitch rate 0.17–0.55 rad/s rms; on these, 0.01–0.04.
-    // RealFlight's design search drops D to 0.003 and rings at 2.5 Hz (#956, #959).
+    // Flown in RealFlight: a hover holds pitch rate to 0.007–0.075 rad/s rms (4 s windows) on
+    // these, where P 2.70 wobbles at 4–5 Hz, 0.22–0.29 rad/s rms. Rate steps rise in 119 ms
+    // (pitch) and level off at 0.87–0.90 of the step (roll), unsettled on 5 of 6 (#956).
+    // TODO(#959): RealFlight's design search, once its roll design stops ringing.
     let rate_roll_pitch = Gains {
         p: 1.08,
         i: 0.54,
@@ -192,10 +191,10 @@ pub fn quail_x4() -> CopterAirframe {
     Airframe {
         guidance: CopterGuidanceConfig {
             altitude: AltitudeControllerConfig {
-                // The motor command that carries the weight, 0.443 (RealFlight's liftoff fit),
-                // through the mixer's 0.9 thrust factor and the 1/1.50 thrust curve:
-                // (0.443 / 0.9)^1.50.
-                hover_thrust: 0.345,
+                // The motor command that carries the weight, 0.485 (56 s of steady RealFlight
+                // hover at 5 m on these gains), through the mixer's 0.9 thrust factor and the
+                // 1/1.50 thrust curve: (0.485 / 0.9)^1.50 (#956).
+                hover_thrust: 0.396,
                 // As the QuadCopterX's: thrust linear in the setpoint on both.
                 gains: SQUARE_ROOT_ALTITUDE_GAINS,
                 ..CopterGuidanceConfig::default().altitude
