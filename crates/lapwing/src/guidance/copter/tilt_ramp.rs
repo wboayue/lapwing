@@ -1,6 +1,7 @@
 //! The waypoint tilt moved, rather than stepped, from one lateral loop run's to the next.
 
 use crate::Vec2;
+use crate::math::all_finite;
 
 /// Moves waypoint flight's roll/pitch in a straight line from the tilt it flew to each new
 /// lateral loop run's, over a ramp time, instead of stepping to it. The lateral loop runs every
@@ -8,8 +9,8 @@ use crate::Vec2;
 /// the angle error, as a one-tick kick in the rate it asks for, pinning the moments at a new
 /// leg (#970).
 ///
-/// The first run after a [`reset`](Self::reset) passes at once: there is no flown tilt to ramp
-/// from.
+/// The first run after a [`reset`](Self::reset) ramps from the tilt
+/// [`start_from`](Self::start_from) gave, or passes at once without one.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct TiltRamp {
     /// Roll/pitch in radians the ramp started from.
@@ -23,6 +24,20 @@ pub(crate) struct TiltRamp {
 }
 
 impl TiltRamp {
+    /// Whether no tilt has been flown, or given by [`start_from`](Self::start_from), since a
+    /// reset.
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.flown_rad.is_none()
+    }
+
+    /// Takes `flown_rad` as the roll/pitch in radians last flown, so the next ramp starts from
+    /// it. A non-finite tilt is ignored.
+    pub(crate) fn start_from(&mut self, flown_rad: Vec2) {
+        if all_finite(&flown_rad) {
+            self.flown_rad = Some(flown_rad);
+        }
+    }
+
     /// Starts a ramp to `to_rad` from the tilt last flown, or from `to_rad` itself when none
     /// has been since a reset.
     pub(crate) fn start(&mut self, to_rad: Vec2) {

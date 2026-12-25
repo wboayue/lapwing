@@ -536,13 +536,16 @@ fn prime_returns_to_copter() {
 
 /// Forward thrust at `gain`, the default pitch limit.
 fn with_forward(gain: f32) -> QuadPlaneGuidance {
-    let config = QuadPlaneGuidanceConfig {
+    let mut config = QuadPlaneGuidanceConfig {
         forward: ForwardThrustConfig {
             gain,
             ..ForwardThrustConfig::default()
         },
         ..QuadPlaneGuidanceConfig::default()
     };
+    // The hover's first lateral run flown at once, so one tick shows its nose-down pitch.
+    config.hover.tilt_ramp_share = 0.0;
+    config.hover.lateral.max_jerk_mps3 = 0.0;
     let mut guidance = QuadPlaneGuidance::new(config);
     guidance.prime(&at(0.0, 0.0));
     guidance

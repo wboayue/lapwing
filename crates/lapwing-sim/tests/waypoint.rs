@@ -9,7 +9,8 @@ use std::rc::Rc;
 use assert2::check;
 use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::{
-    ControlInput, LandCommand, Setpoint, TelemetryPublisher, TelemetryRecord, Vec2, WaypointCommand,
+    AltitudeHoldCommand, Command, Commander, ControlInput, LandCommand, Setpoint,
+    TelemetryPublisher, TelemetryRecord, Vec2, VehicleState, WaypointCommand,
 };
 use lapwing_sim::{Wind, airframes};
 
@@ -510,13 +511,7 @@ fn a_lateral_leg_starts_without_a_tilt_step_or_a_motor_dip() {
             .expect("switched to the first lateral leg");
         // From the tick before the switch, so its first step counts.
         let legs = &ticks_flown[first_lateral - 1..];
-        let largest_step_rad = legs
-            .windows(2)
-            .map(|pair| {
-                let roll_rad = (pair[1].roll_rad - pair[0].roll_rad).abs();
-                roll_rad.max((pair[1].pitch_rad - pair[0].pitch_rad).abs())
-            })
-            .fold(0.0_f32, f32::max);
+        let largest_step_rad = largest_tilt_step_rad(legs);
         check!(
             largest_step_rad < LEG_START_TILT_STEP_RAD,
             "{name}: largest one-tick tilt step {}°",
@@ -535,4 +530,102 @@ fn a_lateral_leg_starts_without_a_tilt_step_or_a_motor_dip() {
             "{name}: hover {hover_motor}, least {least_motor}"
         );
     }
+}
+
+/// Hovers on waypoint flight at the origin, holds altitude from [`HOLD_FROM_S`], then flies a
+/// lateral leg from [`LEG_FROM_S`]: waypoint flight entered from another input.
+struct HoldThenLeg {
+    hover: common::Hover,
+    elapsed_s: f32,
+}
+
+/// When [`HoldThenLeg`] switches to altitude hold, and then to the leg, in seconds: settled
+/// from the climb, then held for 3 s.
+const HOLD_FROM_S: f32 = 12.0;
+const LEG_FROM_S: f32 = 15.0;
+/// [`HoldThenLeg`]'s height, in m, clear of the ground for a 7 m/s leg.
+const HOLD_ALTITUDE_M: f32 = 20.0;
+
+impl Commander for HoldThenLeg {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        if self.elapsed_s >= LEG_FROM_S {
+            return Command::new(
+                true,
+                ControlInput::Waypoint(WaypointCommand {
+                    position_m: Vec2::new(35.0, 35.0),
+                    altitude_m: HOLD_ALTITUDE_M,
+                    cruise_speed_mps: SWITCH_CRUISE_MPS,
+                    ..Default::default()
+                }),
+            );
+        }
+        if self.elapsed_s >= HOLD_FROM_S {
+            return Command::new(
+                true,
+                ControlInput::AltitudeHold(AltitudeHoldCommand::default()),
+            );
+        }
+        self.hover.next_command(dt, state)
+    }
+}
+
+/// Waypoint flight entered from altitude hold starts its leg from the tilt the vehicle flies,
+/// as a leg started in waypoint flight does: 50 m north-east at 7 m/s. Starting the tilt ramp
+/// and the jerk limit afresh instead, the tilt setpoint stepped 19.1° in a tick on both
+/// airframes, and quail_x4's least motor fell 0.22 under hover (#970).
+#[test]
+fn a_leg_entered_from_altitude_hold_starts_without_a_tilt_step() {
+    for (name, airframe, allowed_dip) in [
+        (
+            "quadcopter_x",
+            airframes::quadcopter_x(),
+            QUADCOPTER_X_LEG_START_DIP,
+        ),
+        ("quail_x4", airframes::quail_x4(), QUAIL_X4_LEG_START_DIP),
+    ] {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let commander = HoldThenLeg {
+            hover: hover_at(HOLD_ALTITUDE_M),
+            elapsed_s: 0.0,
+        };
+        let mut flight_loop =
+            pipeline(&Plant::clean(airframe), commander, LegStartLog(log.clone()));
+        fly(&mut flight_loop, LEG_FROM_S + 6.0, |_, _| {});
+
+        let ticks_flown = log.borrow();
+        let first_lateral = ticks_flown
+            .iter()
+            .position(|tick| tick.lateral)
+            .expect("switched to the leg");
+        // The hover command: the last second of the altitude hold.
+        let held = &ticks_flown[first_lateral - ticks(1.0)..first_lateral];
+        let hover_motor = held.iter().map(|tick| tick.least_motor).sum::<f32>() / held.len() as f32;
+        // From the tick before the switch, so its first step counts.
+        let leg = &ticks_flown[first_lateral - 1..];
+        check!(
+            largest_tilt_step_rad(leg) < LEG_START_TILT_STEP_RAD,
+            "{name}: largest one-tick tilt step {}°",
+            largest_tilt_step_rad(leg).to_degrees()
+        );
+        let least_motor = leg
+            .iter()
+            .map(|tick| tick.least_motor)
+            .fold(f32::INFINITY, f32::min);
+        check!(
+            hover_motor - least_motor < allowed_dip,
+            "{name}: hover {hover_motor}, least {least_motor}"
+        );
+    }
+}
+
+/// The most the roll or pitch setpoint moves between two of `ticks_flown`, in radians.
+fn largest_tilt_step_rad(ticks_flown: &[LegStartTick]) -> f32 {
+    ticks_flown
+        .windows(2)
+        .map(|pair| {
+            let roll_rad = (pair[1].roll_rad - pair[0].roll_rad).abs();
+            roll_rad.max((pair[1].pitch_rad - pair[0].pitch_rad).abs())
+        })
+        .fold(0.0_f32, f32::max)
 }

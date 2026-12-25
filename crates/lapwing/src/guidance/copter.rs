@@ -34,7 +34,7 @@
 //! altitude and lateral loops start fresh each time waypoint or land flight is entered, with
 //! the altitude target starting from the vehicle's altitude.
 
-use core::f32::consts::{FRAC_PI_4, PI};
+use core::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
 use crate::estimation::wind::WindConfig;
 use crate::nalgebra::UnitQuaternion;
@@ -52,8 +52,8 @@ use crate::{
 
 use super::rate_divider::RateDivider;
 use crate::math::{
-    all_finite, assert_dt, cap_magnitude, guard_sink, saturate_throttle, saturate_unit,
-    shaped_closing_speed, tilt_boost, wrap_angle,
+    all_finite, assert_dt, cap_magnitude, euler_angles, guard_sink, saturate_throttle,
+    saturate_unit, shaped_closing_speed, tilt_boost, wrap_angle,
 };
 use altitude_hold::HoldState;
 pub use altitude_hold::{
@@ -1477,6 +1477,15 @@ impl CopterGuidance {
             velocity_mps: estimated_state.velocity_mps.xy(),
         };
         let heading_rad = estimated_state.heading_rad;
+        if self.tilt_ramp.is_fresh() {
+            // Entering waypoint flight, the tilt ramps, and the acceleration grows, from what
+            // the vehicle flies, rather than stepping to the lateral loop's first run (#970).
+            let (roll_rad, pitch_rad, _) = euler_angles(&estimated_state.attitude);
+            let flown_rad = Vec2::new(roll_rad, pitch_rad);
+            self.tilt_ramp.start_from(flown_rad);
+            self.lateral
+                .start_from(acceleration_for_tilt(flown_rad, heading_rad));
+        }
 
         // A non-finite target or estimate gets level for this tick only (input policy). The
         // loop doesn't run, so the neutral output isn't held for a period and the next tick
@@ -1519,6 +1528,23 @@ impl CopterGuidance {
     fn ramped_tilt_rad(&mut self, dt: f32, ramp_s: f32) -> Vec2 {
         cap_magnitude(self.tilt_ramp.step(dt, ramp_s), self.config.max_tilt_rad)
     }
+}
+
+/// The horizontal acceleration in m/s² (north, east) that roll/pitch `tilt_rad` gives at
+/// `heading_rad` at constant altitude: [`tilt_for_acceleration`]'s inverse, `g · tan` of the
+/// tilt toward where it leans. Zero when level; NaN for a non-finite tilt or heading.
+fn acceleration_for_tilt(tilt_rad: Vec2, heading_rad: f32) -> Vec2 {
+    let tilt_norm_rad = tilt_rad.norm();
+    if tilt_norm_rad == 0.0 {
+        return Vec2::zeros();
+    }
+    let accel_norm_mps2 = GRAVITY * libm::tanf(tilt_norm_rad.min(FRAC_PI_2 - 1e-3));
+    // (right, -ahead) back into (north, east) of the heading.
+    let (ahead, right) = (-tilt_rad.y, tilt_rad.x);
+    let (sin, cos) = (libm::sinf(heading_rad), libm::cosf(heading_rad));
+    let north = ahead * cos - right * sin;
+    let east = ahead * sin + right * cos;
+    Vec2::new(north, east) * (accel_norm_mps2 / tilt_norm_rad)
 }
 
 /// Roll/pitch in radians, at `heading_rad`, that points thrust to give horizontal

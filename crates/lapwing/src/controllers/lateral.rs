@@ -198,6 +198,41 @@ pub struct LateralController {
 }
 
 impl LateralController {
+    /// Starts the jerk limit from `accel_mps2` (north, east), the acceleration the vehicle
+    /// flies when the loop takes it over, so the first request grows from it like any other.
+    /// Without it, or with a non-finite `accel_mps2`, the first request passes at once. Call it
+    /// before the first [`control`](Self::control); a later call has no effect.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::Vec2;
+    /// use lapwing::controllers::{
+    ///     LateralController, LateralControllerConfig, LateralEstimate, LateralTarget,
+    /// };
+    ///
+    /// let config = LateralControllerConfig::default();
+    /// let mut controller = LateralController::default();
+    /// controller.start_from(Vec2::zeros()); // level
+    /// let target = LateralTarget {
+    ///     position_m: Vec2::new(100.0, 0.0),
+    ///     velocity_mps: Vec2::zeros(),
+    ///     max_speed_mps: 10.0,
+    /// };
+    /// let estimate = LateralEstimate {
+    ///     position_m: Vec2::zeros(),
+    ///     velocity_mps: Vec2::zeros(),
+    /// };
+    /// let accel_mps2 = controller.control(&config, 0.02, target, estimate, Vec2::zeros());
+    /// // Grown from level by at most 5 m/s³ · 0.02 s.
+    /// assert!(accel_mps2.norm() <= config.max_jerk_mps3 * 0.02 + 1e-6);
+    /// ```
+    pub fn start_from(&mut self, accel_mps2: Vec2) {
+        if self.accel_mps2.is_none() && all_finite(&accel_mps2) {
+            self.accel_mps2 = Some(accel_mps2);
+        }
+    }
+
     /// Desired horizontal acceleration toward `target`.
     ///
     /// # Arguments
@@ -317,8 +352,8 @@ impl LateralController {
     /// `requested_mps2`, except that with `max_jerk_mps3` set (0 is off) a request that
     /// speeds the vehicle up and is larger than the last moves toward it from the last by at
     /// most `max_jerk_mps3 · dt`. One that brakes (against `velocity_mps`) or shrinks passes
-    /// at once, as does the first after a reset. Records what it cut for the next run's
-    /// integral.
+    /// at once, as does the first after a reset unless [`start_from`](Self::start_from) gave
+    /// one. Records what it cut for the next run's integral.
     fn limit_jerk(
         &mut self,
         max_jerk_mps3: f32,

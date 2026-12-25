@@ -316,6 +316,15 @@ fn stepped_tilt() -> CopterGuidanceConfig {
     }
 }
 
+/// [`stepped_tilt`] with the lateral jerk limit off too: each lateral loop run's tilt is flown
+/// at once, the first one included, for tests of what the loop asks for rather than of how it
+/// gets there.
+fn unshaped() -> CopterGuidanceConfig {
+    let mut config = stepped_tilt();
+    config.lateral.max_jerk_mps3 = 0.0;
+    config
+}
+
 /// A copter waypoint 100 m from the origin at `(north, east)`.
 fn waypoint_toward(north_m: f32, east_m: f32) -> ControlInput {
     ControlInput::Waypoint(WaypointCommand {
@@ -621,8 +630,8 @@ fn a_nan_target_leaves_the_leg_turn_rate_finite() {
 }
 
 /// Between the lateral loop's runs the tilt moves in a straight line from the last run's to the
-/// new one's over `tilt_ramp_share` of the period, arriving as the next run starts; stepped
-/// (0), it holds each run's.
+/// new one's over `tilt_ramp_share` of the period, arriving as the next run starts, the first
+/// from the vehicle's tilt; stepped (0), it holds each run's.
 #[test]
 fn the_tilt_ramps_between_lateral_loop_runs() {
     let waypoint = ControlInput::Waypoint(near_waypoint());
@@ -635,10 +644,10 @@ fn the_tilt_ramps_between_lateral_loop_runs() {
         let step = attitude(stepped.guide(0.004, FlightRegime::Copter, &waypoint, &state));
         let ramp = attitude(ramped.guide(0.004, FlightRegime::Copter, &waypoint, &state));
         let run_tilt = Vec2::new(step.roll_rad, step.pitch_rad);
-        // The 20 ms loop runs every 5th tick; the first run passes at once.
+        // The 20 ms loop runs every 5th tick; the first run ramps from the vehicle's level.
         let into_ramp = tick % 5;
         if into_ramp == 0 {
-            from = if tick == 0 { run_tilt } else { held };
+            from = held;
         }
         let share = (into_ramp + 1) as f32 / 5.0;
         let expected = from + (run_tilt - from) * share;
@@ -1510,7 +1519,7 @@ fn attitude(setpoint: Setpoint) -> AttitudeSetpoint {
 #[test]
 fn lateral_loop_runs_per_navigation_period_and_altitude_loop_every_tick() {
     const DT: f32 = 0.003;
-    let mut guidance = CopterGuidance::new(stepped_tilt());
+    let mut guidance = CopterGuidance::new(unshaped());
     let (mut lateral, mut altitude) = (LateralController::default(), AltitudeController::default());
     let mut tilt = Vec2::zeros();
 
@@ -1545,7 +1554,7 @@ fn lateral_loop_runs_per_navigation_period_and_altitude_loop_every_tick() {
 #[test]
 fn nan_position_on_a_run_tick_retries_next_tick() {
     const DT: f32 = 0.004;
-    let mut guidance = CopterGuidance::new(stepped_tilt());
+    let mut guidance = CopterGuidance::new(unshaped());
     let mut lateral = LateralController::default();
     let waypoint = ControlInput::Waypoint(near_waypoint());
 
@@ -1714,7 +1723,7 @@ fn waypoint_tilt_is_capped_in_magnitude_and_keeps_its_direction() {
     for (x, y, max_tilt_rad, expected) in cases {
         let mut guidance = CopterGuidance::new(CopterGuidanceConfig {
             max_tilt_rad,
-            ..Default::default()
+            ..unshaped()
         });
         guidance.prime(&state);
         let command = ControlInput::Waypoint(WaypointCommand {
@@ -2012,7 +2021,7 @@ fn set_config_applies_a_new_navigation_period_on_the_next_tick() {
         velocity_mps: Vec3::new(vx, 0.0, 0.0),
         ..Default::default()
     };
-    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut guidance = CopterGuidance::new(unshaped());
     guidance.prime(&moving(0.0));
 
     let first = attitude(guidance.guide(0.004, FlightRegime::Copter, &command, &moving(0.0)));
@@ -2039,7 +2048,7 @@ fn lowering_max_tilt_rad_recaps_the_held_tilt_on_the_next_tick() {
         ..Default::default()
     });
     let state = VehicleState::default();
-    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default()); // 20 ms period
+    let mut guidance = CopterGuidance::new(unshaped()); // 20 ms period
     guidance.prime(&state);
     let full = attitude(guidance.guide(0.004, FlightRegime::Copter, &far, &state));
     approx::assert_relative_eq!(full.pitch_rad.abs(), DEFAULT_MAX_TILT_RAD, epsilon = 1e-6);
@@ -2301,7 +2310,7 @@ fn reports_what_the_last_guide_clipped() {
         ),
     ];
     for (input, state, (tilt, thrust)) in cases {
-        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        let mut guidance = CopterGuidance::new(unshaped());
         prime_aloft(&mut guidance, state);
         guidance.guide(0.004, FlightRegime::Copter, &input, state);
         let saturation = guidance.saturation();
@@ -2320,7 +2329,7 @@ fn reports_what_the_last_guide_clipped() {
     assert!(guidance.saturation().thrust, "{:?}", guidance.saturation());
 
     // The capped tilt is held between lateral-loop runs, and priming clears it.
-    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut guidance = CopterGuidance::new(unshaped());
     prime_aloft(&mut guidance, &level);
     guidance.guide(0.004, FlightRegime::Copter, &waypoint(1000.0, 0.0), &level);
     guidance.guide(0.004, FlightRegime::Copter, &waypoint(1000.0, 0.0), &level); // loop not due: held
@@ -3565,7 +3574,7 @@ fn shaped_lateral_loop_starts_a_leg_gently() {
         ),
     ];
     for (max_accel_mps2, expected_deg) in cases {
-        let mut config = CopterGuidanceConfig::default();
+        let mut config = unshaped();
         config.lateral.max_accel_mps2 = max_accel_mps2;
         let mut guidance = CopterGuidance::new(config);
         let state = VehicleState::default();
