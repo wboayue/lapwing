@@ -629,3 +629,114 @@ fn largest_tilt_step_rad(ticks_flown: &[LegStartTick]) -> f32 {
         })
         .fold(0.0_f32, f32::max)
 }
+
+/// Hovers on waypoint flight at the origin until [`TURN_LEG_FROM_S`], flies north toward
+/// [`TURN_LEG_END`] at [`SWITCH_CRUISE_MPS`], and once past [`TURN_SWITCH_AT_M`] north switches
+/// to `next`: a turn commanded at speed.
+struct TurnAtSpeed {
+    hover: common::Hover,
+    elapsed_s: f32,
+    next: Vec2,
+    switched: bool,
+}
+
+/// When [`TurnAtSpeed`] starts north: settled from the climb.
+const TURN_LEG_FROM_S: f32 = 12.0;
+/// [`TurnAtSpeed`]'s first waypoint, north and east in m: far enough to be at cruise speed by
+/// [`TURN_SWITCH_AT_M`].
+const TURN_LEG_END: Vec2 = Vec2::new(80.0, 0.0);
+/// How far north [`TurnAtSpeed`] switches, in m: at cruise speed (6.6–6.7 m/s measured).
+const TURN_SWITCH_AT_M: f32 = 40.0;
+
+impl Commander for TurnAtSpeed {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        if self.elapsed_s < TURN_LEG_FROM_S {
+            return self.hover.next_command(dt, state);
+        }
+        self.switched |= state.position_m.x >= TURN_SWITCH_AT_M;
+        Command::new(
+            true,
+            ControlInput::Waypoint(WaypointCommand {
+                position_m: if self.switched {
+                    self.next
+                } else {
+                    TURN_LEG_END
+                },
+                altitude_m: HOLD_ALTITUDE_M,
+                cruise_speed_mps: SWITCH_CRUISE_MPS,
+                ..Default::default()
+            }),
+        )
+    }
+}
+
+/// Each tick's attitude setpoint and the waypoint flown.
+struct TurnLog(Rc<RefCell<Vec<(LegStartTick, Vec2)>>>);
+
+impl TelemetryPublisher for TurnLog {
+    fn publish(&mut self, record: &TelemetryRecord) {
+        let (Setpoint::Attitude(setpoint), ControlInput::Waypoint(waypoint)) =
+            (record.setpoint, record.command.input)
+        else {
+            return;
+        };
+        let tick = LegStartTick {
+            roll_rad: setpoint.roll_rad,
+            pitch_rad: setpoint.pitch_rad,
+            least_motor: record.actuators.motors[..4]
+                .iter()
+                .copied()
+                .fold(f32::INFINITY, f32::min),
+            lateral: true,
+        };
+        self.0.borrow_mut().push((tick, waypoint.position_m));
+    }
+}
+
+/// A reversal and a 90° corner commanded at 7 m/s swing the tilt over a few navigation periods,
+/// braking and turning under the braking jerk limit, rather than stepping it in one. With the
+/// limit off, the tilt setpoint stepped 10.2° in a tick on the reversal and 7.3° on the corner
+/// on quadcopter_x, 9.7° and 7.0° on quail_x4; at the default it steps 0.9° at most (#973).
+#[test]
+fn a_turn_commanded_at_speed_swings_the_tilt_without_a_step() {
+    for (name, airframe) in [
+        ("quadcopter_x", airframes::quadcopter_x()),
+        ("quail_x4", airframes::quail_x4()),
+    ] {
+        for (turn, next) in [
+            ("reversal", Vec2::zeros()),
+            ("corner", Vec2::new(TURN_SWITCH_AT_M, 40.0)),
+        ] {
+            let log = Rc::new(RefCell::new(Vec::new()));
+            let commander = TurnAtSpeed {
+                hover: hover_at(HOLD_ALTITUDE_M),
+                elapsed_s: 0.0,
+                next,
+                switched: false,
+            };
+            let mut flight_loop =
+                pipeline(&Plant::clean(airframe), commander, TurnLog(log.clone()));
+            fly(&mut flight_loop, TURN_LEG_FROM_S + 20.0, |_, _| {});
+
+            let ticks_flown = log.borrow();
+            let leg_start = ticks(TURN_LEG_FROM_S);
+            let switched = leg_start
+                + ticks_flown[leg_start..]
+                    .iter()
+                    .position(|(_, waypoint)| *waypoint == next)
+                    .expect("switched at speed");
+            // From the tick before the switch, so its first step counts.
+            let turned: Vec<LegStartTick> = ticks_flown[switched - 1..]
+                .iter()
+                .map(|(tick, _)| *tick)
+                .collect();
+            let largest_step_rad = largest_tilt_step_rad(&turned);
+            check!(
+                largest_step_rad < LEG_START_TILT_STEP_RAD,
+                "{name} {turn}: largest one-tick tilt step {}°",
+                largest_step_rad.to_degrees()
+            );
+        }
+    }
+}

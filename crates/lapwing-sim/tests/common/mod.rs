@@ -19,7 +19,9 @@ use std::time::Duration;
 
 use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::controllers::Gains;
-use lapwing::guidance::copter::CopterGuidance;
+use lapwing::guidance::copter::{
+    CopterGuidance, DEFAULT_HEADING_RATE_RADPS, DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2,
+};
 use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
 use lapwing::stabilizers::copter::{CopterStabilizer, TunedLoop};
@@ -205,6 +207,24 @@ pub fn fly<C, V, G, S, M, T>(
     for tick in 1..=ticks(seconds) {
         flight_loop.step(TICK);
         each(flight_loop, self::seconds(tick));
+    }
+}
+
+/// Seconds the guidance takes to turn its heading target `turn_rad` (either way) to a
+/// waypoint's heading at the default rate cap and rate acceleration: speeding up and slowing
+/// to stop, at the cap in between if it gets there.
+pub fn heading_slew_s(turn_rad: f32) -> f32 {
+    let (rate_radps, accel_radps2) = (
+        DEFAULT_HEADING_RATE_RADPS,
+        DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2,
+    );
+    let turn_rad = turn_rad.abs();
+    // The turn speeding up then slowing reaches the cap at half way when it is this long.
+    let reaches_cap_rad = rate_radps * rate_radps / accel_radps2;
+    if turn_rad <= reaches_cap_rad {
+        2.0 * (turn_rad / accel_radps2).sqrt()
+    } else {
+        turn_rad / rate_radps + rate_radps / accel_radps2
     }
 }
 

@@ -65,6 +65,7 @@
 //! | `GUID_LAT_BRK` | `lateral.brake_mps2` |
 //! | `GUID_LAT_BRK_SHR` | `lateral.braking_share` |
 //! | `GUID_LAT_JERK` | `lateral.max_jerk_mps3` |
+//! | `GUID_LAT_BJERK` | `lateral.max_brake_jerk_mps3` |
 //! | `GUID_NAV_PERIOD` | `navigation_period_s` |
 //! | `GUID_TILT_RAMP` | `tilt_ramp_share` |
 //! | `GUID_TILT_MAX` | `max_tilt_rad` |

@@ -149,13 +149,18 @@ fn turn_to(heading_rad: f32, wind: Wind) -> Turn {
 /// Seconds [`turn_to`] holds after the command.
 const TURN_HOLD_S: f32 = 6.0;
 
-/// A waypoint heading 90° off turns the hover view's heading, the belly, to it at
-/// `heading_rate_radps` (60°/s: 1.5 s) while the hold stays as tight as in calm air. Measured
-/// within 5° at 2.1 s; 3 s leaves the rate's 1.5 s plus 1 s for the yaw loop to settle.
+/// A waypoint heading 90° off turns the hover view's heading, the belly, to it at up to
+/// `heading_rate_radps`, the rate building and easing off at `waypoint_yaw_accel_radps2`
+/// (60°/s, 40°/s²: 3.0 s), while the hold stays as tight as in calm air. Measured within 5° at
+/// 3.06 s (2.1 s turning at the full rate at once); the slew plus 1 s leaves room for the yaw
+/// loop to settle.
 #[test]
 fn turns_the_belly_to_a_waypoint_heading() {
     let turn = turn_to(FRAC_PI_2, Wind::default());
-    check!(turn.reached_s < 3.0, "{turn:?}");
+    check!(
+        turn.reached_s < common::heading_slew_s(FRAC_PI_2) + 1.0,
+        "{turn:?}"
+    );
     check!(turn.final_error_deg < CALM_ANGLE_DEG, "{turn:?}");
     check!(turn.worst.altitude_m < CALM_ALTITUDE_M, "{turn:?}");
     check!(turn.worst.horizontal_m < CALM_HORIZONTAL_M, "{turn:?}");
