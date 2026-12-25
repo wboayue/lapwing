@@ -805,6 +805,48 @@ fn a_bad_timeout_is_a_usage_error() {
     check!(parsed.command == Request::Health);
 }
 
+#[test]
+fn board_check_takes_one_pose_and_its_timeout() {
+    let parsed = Args::try_parse_from([
+        "fc_diag",
+        "board-check",
+        "--pose",
+        "right-edge-up",
+        "--pose-timeout-s",
+        "45",
+    ])
+    .expect("parses");
+    check!(
+        parsed.command
+            == Request::BoardCheck {
+                auto: false,
+                gnss: false,
+                pose: Some(board_check::PoseStep::RightEdgeUp),
+                pose_timeout: Duration::from_secs(45),
+            }
+    );
+    let parsed = Args::try_parse_from(["fc_diag", "board-check"]).expect("parses");
+    check!(
+        parsed.command
+            == Request::BoardCheck {
+                auto: false,
+                gnss: false,
+                pose: None,
+                pose_timeout: Duration::from_secs(20),
+            }
+    );
+    // A pose is one guided step: `--auto` skips them, and `--gnss` belongs to the full suite.
+    for refused in [
+        ["fc_diag", "board-check", "--pose", "flat", "--auto"],
+        ["fc_diag", "board-check", "--pose", "flat", "--gnss"],
+        ["fc_diag", "board-check", "--pose", "sideways", "--json"],
+        ["fc_diag", "board-check", "--pose-timeout-s", "0", "--auto"],
+    ] {
+        let error = Args::try_parse_from(refused).err().expect("refused");
+        check!(error.exit_code() == 2, "{refused:?}");
+    }
+}
+
 fn loaded() -> ParamStoreStatus {
     ParamStoreStatus {
         boot: StoreBoot::Loaded {

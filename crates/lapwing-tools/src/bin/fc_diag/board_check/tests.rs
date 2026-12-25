@@ -229,7 +229,65 @@ fn options(auto: bool) -> Options {
         auto,
         commit: Some(COMMIT.to_owned()),
         gnss: false,
+        pose: None,
+        pose_timeout: Duration::from_secs(20),
     }
+}
+
+fn pose_options(step: PoseStep) -> Options {
+    Options {
+        pose: Some(step),
+        ..options(false)
+    }
+}
+
+#[test]
+fn a_pose_runs_its_step_alone() {
+    // (step, its checks, its prompts)
+    let cases: [(PoseStep, &[&str], usize); 4] = [
+        (PoseStep::Flat, &[LEVEL.check], 1),
+        (
+            PoseStep::RightEdgeUp,
+            &[RIGHT_EDGE_UP.pose.check, RIGHT_EDGE_UP.check],
+            1,
+        ),
+        (PoseStep::NoseUp, &[NOSE_UP.pose.check, NOSE_UP.check], 1),
+        // Flat for the start heading, then the turn.
+        (PoseStep::Turn, &[QUARTER_TURN_CHECK], 2),
+    ];
+    for (step, checks, prompts) in cases {
+        let mut bench = FakeBench::new();
+        let rows = run(&mut bench, &pose_options(step)).expect("answers");
+        let got: Vec<&str> = rows.iter().map(|r| r.check.as_str()).collect();
+        check!(got == checks, "{step:?}");
+        check!(passed(&rows), "{step:?}");
+        check!(
+            bench.prompts.len() == prompts,
+            "{step:?}: {:?}",
+            bench.prompts
+        );
+    }
+}
+
+#[test]
+fn a_pose_fails_when_its_timeout_ends_before_the_hold() {
+    // 0.35 s gives 3 polls, short of the 10 a 1 s hold takes.
+    for step in [PoseStep::Flat, PoseStep::RightEdgeUp, PoseStep::Turn] {
+        let mut bench = FakeBench::new();
+        let options = Options {
+            pose_timeout: Duration::from_millis(350),
+            ..pose_options(step)
+        };
+        let rows = run(&mut bench, &options).expect("answers");
+        check!(!passed(&rows), "{step:?}");
+    }
+}
+
+#[test]
+fn a_pose_on_a_silent_board_is_no_answer() {
+    let mut bench = FakeBench::new();
+    bench.silent_after = Some(0);
+    check!(let Err(AskError::Silent { .. }) = run(&mut bench, &pose_options(PoseStep::Flat)));
 }
 
 fn verdict_of(rows: &[Row], check: &str) -> Verdict {

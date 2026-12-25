@@ -55,7 +55,9 @@
 //! - `board-check`: the board suite ([`board_check`]): the board, each sensor, the link, and
 //!   the estimate against their bands, as a markdown table of check, result (`pass`, `FAIL`,
 //!   `skip`, `waits`), value, band, and the band's source. Guided steps prompt on stderr;
-//!   `--auto` skips them (the board flat and still), `--gnss` requires a fix. Through the pilot
+//!   `--auto` skips them (the board flat and still), `--gnss` requires a fix, `--pose <step>`
+//!   runs one guided step alone (`flat`, `right-edge-up`, `nose-up`, `turn`), and
+//!   `--pose-timeout-s` sets how long each pose may take (20 s). Through the pilot
 //!   it reads the attitude from `GET /status`; on `--serial`, from the board's state stream,
 //!   and it also sends a frame over 64 B and reopens the port. Any subcommand takes the global
 //!   options after it too (`board-check --serial <port>`).
@@ -226,6 +228,14 @@ enum Request {
         /// Require a GNSS receiver with a fix (outdoors).
         #[arg(long)]
         gnss: bool,
+        /// Run one guided step alone: its prompt, then its rows (agent-driven: say the step,
+        /// then run it).
+        #[arg(long, value_enum, conflicts_with_all = ["auto", "gnss"])]
+        pose: Option<board_check::PoseStep>,
+        /// How long the operator gets to reach each pose, in s: time to read a prompt and move
+        /// the board.
+        #[arg(long = "pose-timeout-s", value_name = "S", default_value = "20", value_parser = parse_timeout)]
+        pose_timeout: Duration,
     },
 }
 
@@ -355,7 +365,21 @@ fn main() {
         ),
         Request::ParamsSave | Request::ParamsErase => store_action(&args),
         Request::Arm { .. } | Request::Disarm => arm_switch(&args),
-        Request::BoardCheck { auto, gnss } => board_check_run(&args, auto, gnss),
+        Request::BoardCheck {
+            auto,
+            gnss,
+            pose,
+            pose_timeout,
+        } => board_check_run(
+            &args,
+            board_check::Options {
+                auto,
+                commit: checked_out_commit(),
+                gnss,
+                pose,
+                pose_timeout,
+            },
+        ),
         // The reply doesn't say it was reset; the request does.
         request @ Request::Stages { reset: true } => match ask(args.via(), request, args.timeout) {
             Ok(DiagnosticsReply::StageTiming(timing)) => {
@@ -860,12 +884,7 @@ fn ask_bridge_request(
 /// commit checked out, and prints its table (or `{"checks", "passed"}` as JSON). Exits
 /// [`ANSWERED`] when no check fails, [`ANSWERED_NO`] when one does, [`NO_ANSWER`] when the
 /// flight controller stops answering.
-fn board_check_run(args: &Args, auto: bool, gnss: bool) -> (String, i32) {
-    let options = board_check::Options {
-        auto,
-        commit: checked_out_commit(),
-        gnss,
-    };
+fn board_check_run(args: &Args, options: board_check::Options) -> (String, i32) {
     let rows = match args.via() {
         Via::Bridge(addr) => board_check::run(
             &mut bench::PilotBench {

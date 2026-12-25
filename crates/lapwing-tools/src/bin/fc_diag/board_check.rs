@@ -2,7 +2,8 @@
 //! readings, params, and attitude, and checks each against a band from a datasheet, a spec sheet
 //! in `docs/hardware/`, or a bench measurement; the firmware only answers. Guided steps prompt
 //! the operator on stderr ("raise the right edge") and wait for the reading to follow; `--auto`
-//! skips them, for a board left flat and still on the bench.
+//! skips them, for a board left flat and still on the bench. `--pose` runs one guided step
+//! alone, so an agent can tell whoever holds the board what to do, then run that step.
 //!
 //! The checks:
 //!
@@ -43,7 +44,7 @@ use super::{AskError, unhealthy_sensors};
 mod tests;
 
 /// What to check beyond the readings themselves.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Options {
     /// Skip the guided steps: the board sits flat and still.
     pub(crate) auto: bool,
@@ -51,6 +52,23 @@ pub(crate) struct Options {
     pub(crate) commit: Option<String>,
     /// A GNSS receiver must be attached and have a fix.
     pub(crate) gnss: bool,
+    /// Run this one guided step and nothing else.
+    pub(crate) pose: Option<PoseStep>,
+    /// How long the operator gets to reach each pose, and the board to hold still at rest.
+    pub(crate) pose_timeout: Duration,
+}
+
+/// A guided step run alone (`--pose`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum PoseStep {
+    /// The board flat and still: the estimate level.
+    Flat,
+    /// The right edge raised: negative roll, matching the accelerometer.
+    RightEdgeUp,
+    /// The nose raised: positive pitch, matching the accelerometer.
+    NoseUp,
+    /// Flat, then a quarter turn clockwise: the heading moves 90°.
+    Turn,
 }
 
 /// A check's outcome.
@@ -174,8 +192,13 @@ pub(crate) trait Bench {
 
 /// Runs every check in order. `Err` when the flight controller stops answering.
 pub(crate) fn run(bench: &mut dyn Bench, options: &Options) -> Result<Vec<Row>, AskError> {
+    let timeout = options.pose_timeout;
     let mut rows = Vec::new();
     let report = health(bench)?;
+    if let Some(step) = options.pose {
+        run_pose(bench, step, timeout, &mut rows)?;
+        return Ok(rows);
+    }
     let crash = crash(bench)?;
     alive_rows(
         &report,
@@ -189,9 +212,9 @@ pub(crate) fn run(bench: &mut dyn Bench, options: &Options) -> Result<Vec<Row>, 
         rows.push(Row::skip(LEVEL.check, "--auto"));
     } else {
         bench.prompt(LEVEL.prompt);
-        rows.push(hold(bench, &LEVEL)?.0);
+        rows.push(hold(bench, &LEVEL, timeout)?.0);
     }
-    let rest = sample_at_rest(bench)?;
+    let rest = sample_at_rest(bench, timeout)?;
     let calibration = mag_calibration(bench)?;
     let report = health(bench)?;
     imu_rows(&report, &rest, &mut rows);
@@ -211,9 +234,9 @@ pub(crate) fn run(bench: &mut dyn Bench, options: &Options) -> Result<Vec<Row>, 
             rows.push(Row::skip(check, "--auto"));
         }
     } else {
-        tilt_rows(bench, &RIGHT_EDGE_UP, &mut rows)?;
-        tilt_rows(bench, &NOSE_UP, &mut rows)?;
-        rows.push(quarter_turn(bench)?);
+        for step in [PoseStep::RightEdgeUp, PoseStep::NoseUp, PoseStep::Turn] {
+            run_pose(bench, step, timeout, &mut rows)?;
+        }
     }
 
     for (check, source) in WAITING {
@@ -226,6 +249,25 @@ pub(crate) fn run(bench: &mut dyn Bench, options: &Options) -> Result<Vec<Row>, 
         });
     }
     Ok(rows)
+}
+
+/// One guided step's rows, the operator given `timeout` to reach each pose.
+fn run_pose(
+    bench: &mut dyn Bench,
+    step: PoseStep,
+    timeout: Duration,
+    rows: &mut Vec<Row>,
+) -> Result<(), AskError> {
+    match step {
+        PoseStep::Flat => {
+            bench.prompt(LEVEL.prompt);
+            rows.push(hold(bench, &LEVEL, timeout)?.0);
+        }
+        PoseStep::RightEdgeUp => tilt_rows(bench, &RIGHT_EDGE_UP, timeout, rows)?,
+        PoseStep::NoseUp => tilt_rows(bench, &NOSE_UP, timeout, rows)?,
+        PoseStep::Turn => rows.push(quarter_turn(bench, timeout)?),
+    }
+    Ok(())
 }
 
 /// The checks that wait on their drivers, and the issue each waits on.
@@ -490,10 +532,10 @@ const REST_POLL: Duration = Duration::from_millis(40);
 const STILL_MAX_SPREAD_DEGPS: f32 = 0.5;
 
 /// Samples the raw readings until the board holds still over a whole sample, for up to
-/// [`GUIDED_TIMEOUT`]: an operator's hand still on the board reads as gyro bias.
-fn sample_at_rest(bench: &mut dyn Bench) -> Result<Rest, AskError> {
+/// `timeout`: an operator's hand still on the board reads as gyro bias.
+fn sample_at_rest(bench: &mut dyn Bench, timeout: Duration) -> Result<Rest, AskError> {
     let sample_time = REST_POLL * REST_SAMPLES as u32;
-    let attempts = (GUIDED_TIMEOUT.as_millis() / sample_time.as_millis()).max(1);
+    let attempts = (timeout.as_millis() / sample_time.as_millis()).max(1);
     let mut rest = Rest::default();
     for attempt in 0..attempts {
         if attempt == 1 {
@@ -814,8 +856,6 @@ fn trusted(report: &HealthReport) -> bool {
 
 // --- guided -----------------------------------------------------------------------------------
 
-/// How long the operator gets to reach a pose.
-const GUIDED_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a pose must hold before it counts: a board swung through it doesn't.
 const STEADY: Duration = Duration::from_secs(1);
 /// Between attitude polls.
@@ -897,10 +937,14 @@ pub(crate) fn accel_pitch_deg(specific_force_mps2: &Vec3) -> f32 {
     f32::atan2(f.x, f.y.hypot(f.z)).to_degrees()
 }
 
-/// Waits up to [`GUIDED_TIMEOUT`] for `pose` to hold for [`STEADY`], and returns its row and the
+/// Waits up to `timeout` for `pose` to hold for [`STEADY`], and returns its row and the
 /// attitude it held at (the last one read when it didn't).
-fn hold(bench: &mut dyn Bench, pose: &Pose) -> Result<(Row, Option<Attitude>), AskError> {
-    let polls = GUIDED_TIMEOUT.as_millis() / GUIDED_POLL.as_millis();
+fn hold(
+    bench: &mut dyn Bench,
+    pose: &Pose,
+    timeout: Duration,
+) -> Result<(Row, Option<Attitude>), AskError> {
+    let polls = timeout.as_millis() / GUIDED_POLL.as_millis();
     let steady_polls = STEADY.as_millis() / GUIDED_POLL.as_millis();
     let mut held = 0;
     let mut last = None;
@@ -928,9 +972,14 @@ fn hold(bench: &mut dyn Bench, pose: &Pose) -> Result<(Row, Option<Attitude>), A
     Ok((row, last))
 }
 
-fn tilt_rows(bench: &mut dyn Bench, tilt: &Tilt, rows: &mut Vec<Row>) -> Result<(), AskError> {
+fn tilt_rows(
+    bench: &mut dyn Bench,
+    tilt: &Tilt,
+    timeout: Duration,
+    rows: &mut Vec<Row>,
+) -> Result<(), AskError> {
     bench.prompt(tilt.pose.prompt);
-    let (row, attitude) = hold(bench, &tilt.pose)?;
+    let (row, attitude) = hold(bench, &tilt.pose, timeout)?;
     let held = row.verdict == Verdict::Pass;
     rows.push(row);
     let force = raw(bench)?.specific_force_mps2;
@@ -958,9 +1007,9 @@ const QUARTER_TURN_CHECK: &str = "heading follows a quarter turn";
 const QUARTER_TURN_DEG: f32 = 90.0;
 const HEADING_TOLERANCE_DEG: f32 = 15.0;
 
-fn quarter_turn(bench: &mut dyn Bench) -> Result<Row, AskError> {
+fn quarter_turn(bench: &mut dyn Bench, timeout: Duration) -> Result<Row, AskError> {
     bench.prompt("set the board flat, away from steel and the laptop");
-    let (level, start) = hold(bench, &LEVEL)?;
+    let (level, start) = hold(bench, &LEVEL, timeout)?;
     let source = "ark-fpv README, bench check 5";
     let band = format!("+{QUARTER_TURN_DEG}° ± {HEADING_TOLERANCE_DEG}°");
     let (Verdict::Pass, Some(start)) = (level.verdict, start) else {
@@ -974,7 +1023,7 @@ fn quarter_turn(bench: &mut dyn Bench) -> Result<Row, AskError> {
     };
     bench.prompt("keeping it flat, turn the board a quarter turn clockwise (seen from above)");
     // A `Pose` can't hold the start heading, so the turn is judged here.
-    let polls = GUIDED_TIMEOUT.as_millis() / GUIDED_POLL.as_millis();
+    let polls = timeout.as_millis() / GUIDED_POLL.as_millis();
     let steady_polls = STEADY.as_millis() / GUIDED_POLL.as_millis();
     let mut held = 0;
     let mut turn_deg = f32::NAN;
