@@ -400,8 +400,9 @@ impl LateralController {
 }
 
 /// Default [`LateralControllerConfig::max_jerk_mps3`]: 5 m/s³, ArduPilot's horizontal jerk
-/// (`PSC_NE_JERK`; PX4's `MPC_JERK_AUTO` is 4). On the figure-eight's lateral switches it
-/// keeps quail_x4's least motor at 0.30 against 0.16 unlimited, lapping 0.3 s slower (#970).
+/// (`PSC_NE_JERK`; PX4's `MPC_JERK_AUTO` is 4). On the sim figure-eight, with the guidance's
+/// tilt ramp and heading acceleration, it keeps quadcopter_x's least motor at 0.49 against
+/// 0.39 unlimited, lapping 0.4 s slower (#970).
 pub const DEFAULT_MAX_JERK_MPS3: f32 = 5.0;
 
 /// Whether `requested_mps2` grows the acceleration from `last_mps2` while speeding the vehicle
@@ -1222,5 +1223,129 @@ mod tests {
             moving(Vec2::zeros()),
             Vec2::zeros(),
         );
+    }
+
+    /// `p_only` (P 2 on the velocity error) with the acceleration's growth limited at
+    /// `max_jerk_mps3`.
+    fn jerk_limited(max_jerk_mps3: f32) -> LateralControllerConfig {
+        LateralControllerConfig {
+            max_jerk_mps3,
+            ..p_only()
+        }
+    }
+
+    /// The first run passes unlimited; after it, a request that grows while speeding the
+    /// vehicle up moves toward it by at most `max_jerk_mps3 · dt`, while one that brakes or
+    /// shrinks passes at once. 0, negative, or NaN is off.
+    #[test]
+    fn limits_how_fast_the_acceleration_grows_except_braking() {
+        let first_north_m = 1.0; // asks 2 · 0.5 · 1 = 1 m/s² north from rest
+        // (case, jerk limit, second run's target north and vehicle velocity north, expected
+        // second acceleration north), 0.1 s apart
+        let cases = [
+            ("grows: limited", 5.0, 10.0, 0.0, 1.0 + 5.0 * 0.1),
+            ("grows a little: within the limit", 5.0, 1.4, 0.0, 1.4),
+            ("shrinks", 5.0, 0.5, 0.0, 0.5),
+            (
+                "brakes against the velocity",
+                5.0,
+                -10.0,
+                1.0,
+                2.0 * (-5.0 - 1.0),
+            ),
+            ("off", 0.0, 10.0, 0.0, 10.0),
+            ("negative", -1.0, 10.0, 0.0, 10.0),
+            ("NaN", f32::NAN, 10.0, 0.0, 10.0),
+        ];
+        for (case, max_jerk_mps3, north_m, velocity_mps, expected) in cases {
+            let config = jerk_limited(max_jerk_mps3);
+            let mut controller = LateralController::default();
+            let first = controller.control(
+                &config,
+                0.1,
+                at(Vec2::new(first_north_m, 0.0)),
+                moving(Vec2::zeros()),
+                Vec2::zeros(),
+            );
+            check!(first == Vec2::new(1.0, 0.0), "{case}: first run {first:?}");
+            let second = controller.control(
+                &config,
+                0.1,
+                at(Vec2::new(north_m, 0.0)),
+                moving(Vec2::new(velocity_mps, 0.0)),
+                Vec2::zeros(),
+            );
+            approx::assert_relative_eq!(second.x, expected, epsilon = 1e-5);
+            check!(second.y == 0.0, "{case}: {second:?}");
+        }
+    }
+
+    /// A large first request passes at once: there is no earlier one to grow from.
+    #[test]
+    fn the_first_run_passes_unlimited() {
+        let mut controller = LateralController::default();
+        let accel = controller.control(
+            &jerk_limited(5.0),
+            0.1,
+            at(Vec2::new(10.0, 0.0)),
+            moving(Vec2::zeros()),
+            Vec2::zeros(),
+        );
+        check!(accel == Vec2::new(10.0, 0.0));
+    }
+
+    /// While the jerk limit cuts the request, the next run's integral doesn't grow toward it, as
+    /// against a capped tilt; unlimited, it does. A cap the caller reports takes its place.
+    #[test]
+    fn the_integral_is_held_while_the_jerk_limit_cuts() {
+        // (case, jerk limit, caller's limit, integral grows on the run after the cut)
+        let cases = [
+            ("cut", 5.0, Vec2::zeros(), false),
+            ("unlimited", 0.0, Vec2::zeros(), true),
+            (
+                "cut, the caller's cap across it",
+                5.0,
+                Vec2::new(0.0, 1.0),
+                true,
+            ),
+        ];
+        for (case, max_jerk_mps3, limit_mps2, grows) in cases {
+            let config = LateralControllerConfig {
+                velocity: Gains {
+                    p: 2.0,
+                    i: 1.0,
+                    d: 0.0,
+                },
+                ..jerk_limited(max_jerk_mps3)
+            };
+            let mut controller = LateralController::default();
+            let far = at(Vec2::new(10.0, 0.0));
+            controller.control(
+                &config,
+                0.1,
+                at(Vec2::zeros()),
+                moving(Vec2::zeros()),
+                Vec2::zeros(),
+            );
+            controller.control(&config, 0.1, far, moving(Vec2::zeros()), Vec2::zeros());
+            let before = controller.integrated_error;
+            controller.control(&config, 0.1, far, moving(Vec2::zeros()), limit_mps2);
+            let grew = controller.integrated_error.norm() > before.norm();
+            check!(
+                grew == grows,
+                "{case}: {before:?} to {:?}",
+                controller.integrated_error
+            );
+        }
+    }
+
+    /// `max_jerk_mps3` must be non-negative and finite.
+    #[test]
+    fn rejects_a_negative_or_non_finite_jerk_limit() {
+        for max_jerk_mps3 in [-1.0, f32::NAN, f32::INFINITY] {
+            let config = jerk_limited(max_jerk_mps3);
+            check!(config.validate().map_err(|e| e.field) == Err("max_jerk_mps3"));
+        }
+        check!(jerk_limited(0.0).validate().is_ok());
     }
 }

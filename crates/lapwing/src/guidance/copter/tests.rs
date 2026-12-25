@@ -490,6 +490,137 @@ fn waypoint_turn_depends_on_time_not_tick_count() {
     }
 }
 
+/// Each tick's heading-hold target over `seconds` of waypoint flight toward `command` from
+/// `guidance`, the vehicle held still at the origin facing north.
+fn targets_over(guidance: &mut CopterGuidance, command: &ControlInput, seconds: f32) -> Vec<f32> {
+    let state = VehicleState::default();
+    (0..ticks_for(seconds))
+        .map(|_| heading_of(guidance.guide(0.004, FlightRegime::Copter, command, &state)))
+        .collect()
+}
+
+/// The rate each step of `targets` turns at, in rad/s, from `from_rad` before them.
+fn turn_rates(from_rad: f32, targets: &[f32]) -> Vec<f32> {
+    core::iter::once(from_rad)
+        .chain(targets.iter().copied())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .map(|pair| wrap_angle(pair[1] - pair[0]) / 0.004)
+        .collect()
+}
+
+/// With `waypoint_yaw_accel_radps2` set, a leg's turn speeds up from rest at that rate, holds
+/// at `waypoint_yaw_radps`, and slows to stop on the leg's direction without passing it. A leg
+/// east from north at 40°/s² and 60°/s: 1.5 s each way, 45° each, so done in about 3 s.
+#[test]
+fn a_leg_turn_speeds_up_and_slows_to_stop_on_the_leg() {
+    let accel_radps2 = DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2;
+    let mut guidance = CopterGuidance::new(CopterGuidanceConfig {
+        heading_yield_s: 0.0,
+        ..Default::default()
+    });
+    prime_aloft(&mut guidance, &VehicleState::default());
+    let targets = targets_over(&mut guidance, &waypoint_toward(0.0, 100.0), 4.0);
+    let rates = turn_rates(0.0, &targets);
+
+    approx::assert_relative_eq!(rates[0], accel_radps2 * 0.004, epsilon = 1e-4);
+    let fastest = rates.iter().copied().fold(0.0_f32, f32::max);
+    approx::assert_relative_eq!(fastest, DEFAULT_WAYPOINT_YAW_RADPS, epsilon = 1e-3);
+    let done = targets
+        .iter()
+        .position(|&target| (target - FRAC_PI_2).abs() < 1e-6)
+        .expect("turned onto the leg");
+    // Up to the step landing on the direction, from under 4°/s.
+    let largest_change = rates[..done]
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0_f32, f32::max);
+    // Rates read back from headings near π/2 carry f32 rounding of about 3e-5 rad/s each.
+    assert!(largest_change <= accel_radps2 * 0.004 + 1e-4);
+    assert!(rates[done - 1] < 4.0_f32.to_radians());
+    assert!(targets.iter().all(|&target| target <= FRAC_PI_2 + 1e-6));
+    let done_s = (done + 1) as f32 * 0.004;
+    // Within 0.1 s of the continuous profile's 3 s: landing on the direction from under 4°/s
+    // finishes a little early.
+    assert!((done_s - 3.0).abs() < 0.1, "done at {done_s} s");
+}
+
+/// A turn under way carries into the next leg's: turning the same way it keeps its rate, and
+/// turning back it slows through zero at the acceleration limit rather than reversing at once.
+#[test]
+fn a_turn_under_way_carries_into_the_next_legs() {
+    let step_radps = DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2 * 0.004;
+    // (case, next waypoint (north, east), sign of the next tick's rate change)
+    let cases = [
+        ("same way", (0.0, 100.0), 1.0),
+        ("back", (0.0, -100.0), -1.0),
+    ];
+    for (case, (north_m, east_m), sign) in cases {
+        let mut guidance = CopterGuidance::new(CopterGuidanceConfig {
+            heading_yield_s: 0.0,
+            ..Default::default()
+        });
+        prime_aloft(&mut guidance, &VehicleState::default());
+        // 0.5 s toward north-east, 20°/s by then and 5° on.
+        let first = targets_over(&mut guidance, &waypoint_toward(100.0, 100.0), 0.5);
+        let last_rate = *turn_rates(0.0, &first).last().expect("turned");
+        let from_rad = *first.last().expect("turned");
+        let next = targets_over(&mut guidance, &waypoint_toward(north_m, east_m), 0.004);
+        let next_rate = turn_rates(from_rad, &next)[0];
+        approx::assert_relative_eq!(next_rate - last_rate, sign * step_radps, epsilon = 1e-3);
+        assert!(next_rate > 0.0, "{case}: {next_rate} rad/s");
+    }
+}
+
+/// A NaN heading-hold target passes through the leg turn's acceleration: the turn neither
+/// panics nor keeps a NaN rate, and turns on from rest once the target is finite again.
+#[test]
+fn a_nan_target_leaves_the_leg_turn_rate_finite() {
+    let config = CopterGuidanceConfig::default();
+    let mut leg = LegHeading::default();
+    let state = VehicleState::default();
+    let east = WaypointCommand {
+        position_m: Vec2::new(0.0, 100.0),
+        ..Default::default()
+    };
+    let nan = leg.target_rad(0.004, &config, f32::NAN, &east, None, &state);
+    assert!(nan.is_nan());
+    let resumed = leg.target_rad(0.004, &config, 0.0, &east, None, &state);
+    approx::assert_relative_eq!(
+        resumed,
+        DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2 * 0.004 * 0.004,
+        epsilon = 1e-9
+    );
+}
+
+/// Between the lateral loop's runs the tilt moves in a straight line from the last run's to the
+/// new one's over `tilt_ramp_share` of the period, arriving as the next run starts; stepped
+/// (0), it holds each run's.
+#[test]
+fn the_tilt_ramps_between_lateral_loop_runs() {
+    let waypoint = ControlInput::Waypoint(near_waypoint());
+    let mut stepped = CopterGuidance::new(stepped_tilt());
+    let mut ramped = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut held = Vec2::zeros();
+    let mut from = Vec2::zeros();
+    for tick in 0..20 {
+        let state = drifting_state(tick);
+        let step = attitude(stepped.guide(0.004, FlightRegime::Copter, &waypoint, &state));
+        let ramp = attitude(ramped.guide(0.004, FlightRegime::Copter, &waypoint, &state));
+        let run_tilt = Vec2::new(step.roll_rad, step.pitch_rad);
+        // The 20 ms loop runs every 5th tick; the first run passes at once.
+        let into_ramp = tick % 5;
+        if into_ramp == 0 {
+            from = if tick == 0 { run_tilt } else { held };
+        }
+        let share = (into_ramp + 1) as f32 / 5.0;
+        let expected = from + (run_tilt - from) * share;
+        approx::assert_relative_eq!(ramp.roll_rad, expected.x, epsilon = 1e-6);
+        approx::assert_relative_eq!(ramp.pitch_rad, expected.y, epsilon = 1e-6);
+        held = expected;
+    }
+}
+
 /// A heading that stays over `heading_yield_rad` off the target, the vehicle yawing toward it
 /// under `heading_yield_rate_radps`, for `heading_yield_s` is yielded: the target returns to the vehicle's
 /// heading. A leg east from a vehicle held north: the target passes 30° at 0.5 s.
@@ -1495,6 +1626,34 @@ fn rejects_negative_or_non_finite_navigation_periods() {
             ..Default::default()
         };
         assert_new_panics(config, "navigation_period");
+    }
+}
+
+/// `tilt_ramp_share` must be in `[0, 1]`, and `waypoint_yaw_accel_radps2` non-negative and
+/// finite.
+#[test]
+fn rejects_a_tilt_ramp_outside_a_period_or_an_invalid_yaw_acceleration() {
+    for tilt_ramp_share in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+        let config = CopterGuidanceConfig {
+            tilt_ramp_share,
+            ..Default::default()
+        };
+        assert_new_panics(config, "tilt_ramp_share");
+    }
+    for waypoint_yaw_accel_radps2 in [-0.1, f32::NAN, f32::INFINITY] {
+        let config = CopterGuidanceConfig {
+            waypoint_yaw_accel_radps2,
+            ..Default::default()
+        };
+        assert_new_panics(config, "waypoint_yaw_accel_radps2");
+    }
+    for tilt_ramp_share in [0.0, 1.0] {
+        let config = CopterGuidanceConfig {
+            tilt_ramp_share,
+            waypoint_yaw_accel_radps2: 0.0,
+            ..Default::default()
+        };
+        assert!(config.validate().is_ok());
     }
 }
 

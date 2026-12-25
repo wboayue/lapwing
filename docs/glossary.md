@@ -129,7 +129,9 @@ Code comments and docs link here instead of redefining a term.
 - **Derivative kick:** a D-term spike when the setpoint jumps or a loop starts with no previous
   sample; the loops skip it on their first tick, and a loop taking D on the measurement avoids
   the kick a setpoint jump causes
-  ([loop shapes](../crates/lapwing/src/controllers/README.md#loop-shapes)).
+  ([loop shapes](../crates/lapwing/src/controllers/README.md#loop-shapes)). The copter angle
+  loop's D acts on the error, so waypoint guidance ramps its tilt between lateral loop runs
+  (`GUID_TILT_RAMP`) rather than stepping it.
 - **D on measurement:** a PID whose D term damps the measured value's change instead of the
   error's: the same inside the loop, but a setpoint step moves the output through P and I only.
 - **Trim:** the steady output that holds the vehicle in balance with no error (a plane's
@@ -150,6 +152,9 @@ Code comments and docs link here instead of redefining a term.
   (`righting_rate_radps`), faster than its everyday cap.
 - **Slew / slew rate:** a limit on how fast a value may change per second, so a step request
   becomes a ramp.
+- **Jerk / jerk limit:** how fast an acceleration changes, in m/s³. A copter's tilt follows its
+  lateral acceleration, so a jerk limit (`GUID_LAT_JERK`) leans it over gradually at a new
+  leg instead of stepping the tilt setpoint, as ArduPilot's and PX4's trajectories do.
 - **Leash:** a limit on how far a moving target may run ahead of the vehicle.
 - **Braking curve:** the speed toward a target that a set deceleration can still bring to zero
   on it, `√(2 · a · distance)` far out and proportional to distance close in (ArduPilot's

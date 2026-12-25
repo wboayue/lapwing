@@ -181,12 +181,17 @@ The axes are the hover view's:
 | `STAB_ATT_RMAX_X`, `_Y` (deg) | `hover.attitude.max_rate_radps` | 2 rad/s (115°/s) |
 | `STAB_ATT_RRATE`, `STAB_ATT_RERR` (deg) | `hover.attitude.righting_rate_radps`, `.righting_error_rad` | 220°/s past 60° of error and tilt (default) |
 | `GUID_STICK_X`, `_Y` (deg) | `hover.max_stick_angles_rad` | 30°, 30° |
+| `GUID_TILT_RAMP` | `hover.tilt_ramp_share` | 0 (core default 1) |
 
 - **P:** the autotune's, after the rate loops. 5° steps rise in 546 ms in roll and 164 ms in
   pitch, with no overshoot and settled in 1.1 s and 0.2 s (#539). Roll is slow because its rate
   loop is.
 - **Angle cap:** keep it modest. The transition ramps fly past it, so it doesn't limit
   transitions.
+- **Tilt ramp:** off on the eXplora, so its hover tilt steps at each lateral loop run. Ramped
+  over the run's period, the lag lifted the sim's soft pitch tune's held 1.5 m/s descent swing
+  from 0.83° to 1.04°, past RealFlight's held 0.04–0.9°
+  ([#970](https://github.com/wboayue/lapwing/issues/970)).
 - **Righting rate:** past 60° of both view tilt error and view tilt, the angle loop turns
   at up to 220°/s, to right a hover knocked over. A stick reversal between the 30° caps tilts
   well short of 60°. `STAB_ATT_RERR` must be at least the tilt the angle caps combine to, so

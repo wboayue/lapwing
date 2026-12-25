@@ -127,14 +127,15 @@ pub const DEFAULT_WAYPOINT_YAW_RADPS: f32 = 60.0_f32.to_radians();
 
 /// Default [`CopterGuidanceConfig::waypoint_yaw_accel_radps2`]: 40°/s². PX4 accelerates its
 /// waypoint yaw at 20°/s² (`MPC_YAWRAUTO_ACC`, `HeadingSmoothing`), but at 20 a leg behind the
-/// vehicle is still 14.6° off its direction a quarter of the way along, past PX4's 12° heading
-/// acceptance (`MIS_YAW_ERR`); at 40 it is within it, and the figure-eight's lateral switches
-/// keep quail_x4's least motor as high (#970).
+/// vehicle is still 46° off its direction a quarter of the way along, past PX4's 12° heading
+/// acceptance (`MIS_YAW_ERR`); at 40 it is within it. On the sim figure-eight's lateral
+/// switches, quail_x4's least motor (on RealFlight's rate gains) is 0.35 at 40 and 0.39 at 20,
+/// against 0.16 turning at the full rate at once (#970).
 pub const DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2: f32 = 40.0_f32.to_radians();
 
 /// Default [`CopterGuidanceConfig::tilt_ramp_share`]: the whole period, so the tilt never
 /// steps between the lateral loop's runs. Half a period left quail_x4's roll and pitch moments
-/// pinned on 10.6% of a figure-eight's airborne ticks, the whole period on 1.3% (#970).
+/// pinned on 10.8% of a sim figure-eight's airborne ticks, the whole period on 1.2% (#970).
 pub const DEFAULT_TILT_RAMP_SHARE: f32 = 1.0;
 
 /// Default [`CopterGuidanceConfig::heading_rate_radps`]: the waypoint yaw slew, 60°/s, which
