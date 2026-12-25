@@ -892,9 +892,13 @@ fn a_waypoint_heading_is_turned_to_with_a_rate_that_builds() {
                 &state,
             )));
         }
-        let rates: Vec<f32> = headings
-            .windows(2)
-            .map(|pair| wrap_angle(pair[1] - pair[0]) / DT)
+        // Primed at rest: the rate before the first tick is 0.
+        let rates: Vec<f32> = core::iter::once(0.0)
+            .chain(
+                headings
+                    .windows(2)
+                    .map(|pair| wrap_angle(pair[1] - pair[0]) / DT),
+            )
             .collect();
         // The last tick of the turn lands on the heading, cutting what is left of the rate.
         let landed = rates.iter().rposition(|rate| *rate != 0.0).unwrap_or(0);
@@ -917,7 +921,7 @@ fn a_waypoint_heading_is_turned_to_with_a_rate_that_builds() {
             "{case}: ended at {last}"
         );
         if first.is_some() {
-            let (before, after) = (rates[turning_from - 1], rates[turning_from]);
+            let (before, after) = (rates[turning_from], rates[turning_from + 1]);
             assert2::check!(
                 before > 0.1,
                 "{case}: the leg's turn was under way at {before}"
