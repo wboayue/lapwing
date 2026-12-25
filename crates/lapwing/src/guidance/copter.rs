@@ -1488,7 +1488,11 @@ impl CopterGuidance {
             let flown_mps2 = acceleration_for_tilt(flown_rad, heading_rad);
             if all_finite(&flown_mps2) {
                 self.tilt_ramp.start_from(flown_rad);
-                self.lateral.start_from(flown_mps2);
+                // Tilted past the cap (upset, upside down) the tilt reads as an acceleration
+                // the loop could never ask for, up to g · tan(90°); from it, the braking jerk
+                // limit would take seconds to come back (#973).
+                let max_mps2 = GRAVITY * libm::tanf(self.config.max_tilt_rad);
+                self.lateral.start_from(cap_magnitude(flown_mps2, max_mps2));
             }
         }
 

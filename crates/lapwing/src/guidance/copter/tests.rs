@@ -840,6 +840,128 @@ fn a_waypoint_heading_is_turned_to_at_the_heading_rate() {
     }
 }
 
+/// With `waypoint_yaw_accel_radps2` set, a turn to a waypoint's heading builds its rate and
+/// eases it off: the heading-hold target's rate changes by at most `waypoint_yaw_accel_radps2 ·
+/// dt` a tick, never passes `heading_rate_radps`, and stops on the heading. A turn under way
+/// along a leg carries its rate into the commanded heading's turn instead of stopping.
+#[test]
+fn a_waypoint_heading_is_turned_to_with_a_rate_that_builds() {
+    const DT: f32 = 0.004;
+    let config = CopterGuidanceConfig::default();
+    // Plus the f32 resolution of a heading near 2 rad over one tick, read twice (3e-5 rad/s
+    // each).
+    let accel_step_radps = config.waypoint_yaw_accel_radps2 * DT + 1e-4;
+    let facing = |heading_rad| {
+        ControlInput::Waypoint(WaypointCommand {
+            heading_rad: Some(heading_rad),
+            ..Default::default()
+        })
+    };
+    let east_leg = ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::new(0.0, 100.0),
+        ..Default::default()
+    });
+    // (case, input flown first and for how long, heading turned to)
+    let cases = [
+        ("from rest", None, FRAC_PI_2),
+        ("the other way", None, -FRAC_PI_2),
+        ("from a leg's turn", Some((&east_leg, 0.5)), 3.0 * FRAC_PI_4),
+    ];
+    for (case, first, heading_rad) in cases {
+        let mut guidance = CopterGuidance::new(config);
+        let state = VehicleState::default();
+        prime_aloft(&mut guidance, &state);
+        let mut headings = vec![0.0_f32];
+        if let Some((input, seconds)) = first {
+            for _ in 0..ticks_for(seconds) {
+                headings.push(heading_of(guidance.guide(
+                    DT,
+                    FlightRegime::Copter,
+                    input,
+                    &state,
+                )));
+            }
+        }
+        let turning_from = headings.len() - 1;
+        let input = facing(heading_rad);
+        for _ in 0..ticks_for(6.0) {
+            headings.push(heading_of(guidance.guide(
+                DT,
+                FlightRegime::Copter,
+                &input,
+                &state,
+            )));
+        }
+        let rates: Vec<f32> = headings
+            .windows(2)
+            .map(|pair| wrap_angle(pair[1] - pair[0]) / DT)
+            .collect();
+        // The last tick of the turn lands on the heading, cutting what is left of the rate.
+        let landed = rates.iter().rposition(|rate| *rate != 0.0).unwrap_or(0);
+        let largest_change = rates[..landed]
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0_f32, f32::max);
+        let fastest = rates.iter().map(|r| r.abs()).fold(0.0_f32, f32::max);
+        let last = *headings.last().unwrap_or(&f32::NAN);
+        assert2::check!(
+            largest_change <= accel_step_radps,
+            "{case}: {largest_change} rad/s a tick"
+        );
+        assert2::check!(
+            fastest <= config.heading_rate_radps * 1.01,
+            "{case}: {fastest} rad/s"
+        );
+        assert2::check!(
+            wrap_angle(last - heading_rad).abs() < 1e-4,
+            "{case}: ended at {last}"
+        );
+        if first.is_some() {
+            let (before, after) = (rates[turning_from - 1], rates[turning_from]);
+            assert2::check!(
+                before > 0.1,
+                "{case}: the leg's turn was under way at {before}"
+            );
+            assert2::check!(
+                (after - before).abs() <= accel_step_radps,
+                "{case}: {before} to {after} rad/s"
+            );
+        }
+    }
+}
+
+/// Entering waypoint flight tilted past the cap (an upset, upside down), the jerk limit
+/// starts from no more than the cap's acceleration, so the tilt comes back toward the hold in
+/// a fraction of a second rather than holding the cap while a seed of up to g · tan(90°) bleeds
+/// off at the braking jerk limit.
+#[test]
+fn entering_waypoint_flight_past_the_tilt_cap_starts_from_the_cap() {
+    let config = CopterGuidanceConfig::default();
+    let hold = ControlInput::Waypoint(WaypointCommand {
+        altitude_m: 10.0,
+        ..Default::default()
+    });
+    for roll_deg in [60.0_f32, 120.0, 170.0] {
+        let mut guidance = CopterGuidance::new(config);
+        let rolled = VehicleState {
+            attitude: nalgebra::UnitQuaternion::from_euler_angles(roll_deg.to_radians(), 0.0, 0.0),
+            ..state_at(0.0, 0.0, 10.0)
+        };
+        let level = state_at(0.0, 0.0, 10.0);
+        guidance.guide(0.004, FlightRegime::Copter, &hold, &rolled);
+        let mut setpoint = AttitudeSetpoint::default();
+        for _ in 0..ticks_for(0.5) {
+            setpoint = attitude(guidance.guide(0.004, FlightRegime::Copter, &hold, &level));
+        }
+        let tilt_rad = Vec2::new(setpoint.roll_rad, setpoint.pitch_rad).norm();
+        assert2::check!(
+            tilt_rad < 0.5 * config.max_tilt_rad,
+            "{roll_deg}°: {}° after 0.5 s",
+            tilt_rad.to_degrees()
+        );
+    }
+}
+
 /// A commanded heading forgets the leg: once it is dropped, the same waypoint starts a fresh
 /// leg from the vehicle, turning along it, rather than resuming a yield from before. A vehicle
 /// at the origin held north; 2 s on the leg east yields.

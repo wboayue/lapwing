@@ -45,13 +45,23 @@ pub struct LateralControllerConfig {
     /// Most the acceleration request grows per second, in m/s³; 0 is off. A new leg's
     /// request then leans the vehicle over gradually, instead of in one tick: at the default,
     /// the default 27° tilt cap's 5 m/s² takes 1 s (ArduPilot `PSC_NE_JERK`,
-    /// `shape_accel_xy`; PX4 `MPC_JERK_AUTO`). A request that brakes (points against the
-    /// velocity) or shrinks passes at once, so stopping is never delayed; a turn at speed
-    /// brakes part of the velocity, so it passes at once too. While the limit cuts the
-    /// request, the integral doesn't grow toward it. Higher: leans over sooner, the
-    /// moments pinning as the tilt setpoint steps (#970). Must be non-negative and finite.
-    /// Defaults to [`DEFAULT_MAX_JERK_MPS3`].
+    /// `shape_accel_xy`; PX4 `MPC_JERK_AUTO`). Any other change of the request (braking,
+    /// turning, easing off) moves at [`max_brake_jerk_mps3`](Self::max_brake_jerk_mps3). While
+    /// either limit cuts the request, the integral doesn't grow toward it. Higher: leans over
+    /// sooner, the moments pinning as the tilt setpoint steps (#970). Must be non-negative and
+    /// finite. Defaults to [`DEFAULT_MAX_JERK_MPS3`].
     pub max_jerk_mps3: f32,
+
+    /// Most the acceleration request changes per second while not speeding the vehicle up, in
+    /// m/s³; 0 is off (such a change passes at once). A stop, a corner, or a reversal at speed
+    /// then swings the tilt over a few navigation periods instead of in one: at the default, a
+    /// reversal at 7 m/s swings the tilt setpoint 0.9° a tick, against 10.2° unlimited, and
+    /// carries 0.5 m farther. Kept well above `max_jerk_mps3`, since the waypoint switch that
+    /// asks for a reversal comes with no warning and braking late costs distance. Higher: brakes
+    /// sooner, the tilt stepping; lower: carries further past a corner, and under 20 m/s³ a hold
+    /// rights an upside-down vehicle too slowly (#973). Must be non-negative and finite.
+    /// Defaults to [`DEFAULT_MAX_BRAKE_JERK_MPS3`].
+    pub max_brake_jerk_mps3: f32,
 
     /// Share of [`max_accel_mps2`](Self::max_accel_mps2) the braking curve slows at with
     /// shaping on. The curve is read at the vehicle's distance, and the vehicle trails its
@@ -80,14 +90,16 @@ impl Default for LateralControllerConfig {
             max_accel_mps2: 0.0,
             brake_mps2: 0.0,
             max_jerk_mps3: DEFAULT_MAX_JERK_MPS3,
+            max_brake_jerk_mps3: DEFAULT_MAX_BRAKE_JERK_MPS3,
             braking_share: DEFAULT_BRAKING_SHARE,
         }
     }
 }
 
 impl LateralControllerConfig {
-    /// Checks the config: `position_p`, `max_integral`, `max_accel_mps2`, `brake_mps2`, and
-    /// `max_jerk_mps3` must be non-negative and finite, and `braking_share` in `(0, 1]`.
+    /// Checks the config: `position_p`, `max_integral`, `max_accel_mps2`, `brake_mps2`,
+    /// `max_jerk_mps3`, and `max_brake_jerk_mps3` must be non-negative and finite, and
+    /// `braking_share` in `(0, 1]`.
     ///
     /// # Examples
     ///
@@ -104,6 +116,7 @@ impl LateralControllerConfig {
         check_limit("max_accel_mps2", self.max_accel_mps2)?;
         check_limit("brake_mps2", self.brake_mps2)?;
         check_limit("max_jerk_mps3", self.max_jerk_mps3)?;
+        check_limit("max_brake_jerk_mps3", self.max_brake_jerk_mps3)?;
         check_unit_interval("braking_share", self.braking_share)
     }
 }
@@ -172,7 +185,9 @@ pub struct LateralEstimate {
 /// With shaping off, [`brake_mps2`](LateralControllerConfig::brake_mps2) sets the braking
 /// curve alone, so a fast leg starts slowing in time to stop. With
 /// [`max_jerk_mps3`](LateralControllerConfig::max_jerk_mps3) set, the acceleration it asks for
-/// grows at most that fast, except while braking.
+/// grows at most that fast, and with
+/// [`max_brake_jerk_mps3`](LateralControllerConfig::max_brake_jerk_mps3) set, it brakes, turns,
+/// and eases off at most that fast.
 /// Turning the acceleration into tilt is the guidance's job (it depends on the airframe and its
 /// heading); [`CopterGuidance`](crate::guidance::copter::CopterGuidance) tilts by `atan(|a| /
 /// g)` toward it.
@@ -342,32 +357,39 @@ impl LateralController {
             + gains.p * velocity_error
             + gains.i * self.integrated_error
             + gains.d * error_derivative;
-        self.limit_jerk(
-            config.max_jerk_mps3,
-            dt,
-            requested_mps2,
-            estimate.velocity_mps,
-        )
+        self.limit_jerk(config, dt, requested_mps2, estimate.velocity_mps)
     }
 
-    /// `requested_mps2`, except that with `max_jerk_mps3` set (0 is off) a request that
-    /// speeds the vehicle up and is larger than the last moves toward it from the last by at
-    /// most `max_jerk_mps3 · dt`. One that brakes (against `velocity_mps`) or shrinks passes
-    /// at once, as does the first after a reset unless [`start_from`](Self::start_from) gave
-    /// one. Records what it cut for the next run's integral.
+    /// `requested_mps2`, moved toward from the last request by at most `jerk · dt`: `jerk` is
+    /// `max_jerk_mps3` for a request that speeds the vehicle up and is larger than the last,
+    /// else `max_brake_jerk_mps3` (a stop, a turn, a reversal, easing off). A limit of 0
+    /// passes its requests at once, as does a non-finite request, velocity, or last request
+    /// (input policy), and the first after a reset unless [`start_from`](Self::start_from)
+    /// gave one. Records what it cut for the next run's integral.
     fn limit_jerk(
         &mut self,
-        max_jerk_mps3: f32,
+        config: &LateralControllerConfig,
         dt: f32,
         requested_mps2: Vec2,
         velocity_mps: Vec2,
     ) -> Vec2 {
         let limited_mps2 = match self.accel_mps2 {
-            // `>` is false for NaN: an invalid limit acts as off.
             Some(last_mps2)
-                if max_jerk_mps3 > 0.0 && grows(last_mps2, requested_mps2, velocity_mps) =>
+                if all_finite(&last_mps2)
+                    && all_finite(&requested_mps2)
+                    && all_finite(&velocity_mps) =>
             {
-                last_mps2 + cap_magnitude(requested_mps2 - last_mps2, max_jerk_mps3 * dt)
+                let jerk_mps3 = if grows(last_mps2, requested_mps2, velocity_mps) {
+                    config.max_jerk_mps3
+                } else {
+                    config.max_brake_jerk_mps3
+                };
+                // `>` is false for NaN: an invalid limit acts as off.
+                if jerk_mps3 > 0.0 {
+                    last_mps2 + cap_magnitude(requested_mps2 - last_mps2, jerk_mps3 * dt)
+                } else {
+                    requested_mps2
+                }
             }
             _ => requested_mps2,
         };
@@ -441,9 +463,16 @@ impl LateralController {
 /// 0.39 unlimited, lapping 0.4 s slower (#970).
 pub const DEFAULT_MAX_JERK_MPS3: f32 = 5.0;
 
+/// Default [`LateralControllerConfig::max_brake_jerk_mps3`]: 40 m/s³. On the sim, a reversal or
+/// a 90° corner at 7 m/s swings the tilt setpoint at most 0.9° a tick on quadcopter_x and
+/// quail_x4 (10.2° unlimited), carrying at most 0.5 m farther; 20 m/s³ rights an upside-down
+/// vehicle too slowly, and 80 m/s³ steps 1.9° (#973). ArduPilot's `shape_accel_xy` and PX4's
+/// `VelocitySmoothing` brake at their one jerk (5, 4 m/s³), on a path planned with it ahead;
+/// a waypoint switch here asks for its reversal unplanned.
+pub const DEFAULT_MAX_BRAKE_JERK_MPS3: f32 = 40.0;
+
 /// Whether `requested_mps2` grows the acceleration from `last_mps2` while speeding the vehicle
 /// up: larger, and not against `velocity_mps`. False for a non-finite request or velocity.
-// TODO(#973): a corner or reversal at speed reads as braking and steps the tilt.
 fn grows(last_mps2: Vec2, requested_mps2: Vec2, velocity_mps: Vec2) -> bool {
     requested_mps2.dot(&velocity_mps) >= 0.0 && requested_mps2.norm() > last_mps2.norm()
 }
@@ -803,6 +832,7 @@ mod tests {
     #[test]
     fn derivative_acts_on_the_velocity_error_change() {
         let config = LateralControllerConfig {
+            max_brake_jerk_mps3: 0.0,
             position_p: 0.0,
             velocity: Gains {
                 p: 0.0,
@@ -1272,30 +1302,54 @@ mod tests {
     }
 
     /// The first run passes unlimited; after it, a request that grows while speeding the
-    /// vehicle up moves toward it by at most `max_jerk_mps3 · dt`, while one that brakes or
-    /// shrinks passes at once. 0, negative, or NaN is off.
+    /// vehicle up moves toward it by at most `max_jerk_mps3 · dt`, and any other (braking,
+    /// easing off) by at most `max_brake_jerk_mps3 · dt`. Each limit at 0, negative, or NaN
+    /// passes its requests at once.
     #[test]
-    fn limits_how_fast_the_acceleration_grows_except_braking() {
+    fn limits_how_fast_the_acceleration_grows_and_brakes() {
         let first_north_m = 1.0; // asks 2 · 0.5 · 1 = 1 m/s² north from rest
-        // (case, jerk limit, second run's target north and vehicle velocity north, expected
-        // second acceleration north), 0.1 s apart
+        // (case, jerk limit, braking jerk limit, second run's target north and vehicle
+        // velocity north, expected second acceleration north), 0.1 s apart. Braking against
+        // 1 m/s north toward -10 m asks 2 · (-5 - 1) = -12 m/s².
         let cases = [
-            ("grows: limited", 5.0, 10.0, 0.0, 1.0 + 5.0 * 0.1),
-            ("grows a little: within the limit", 5.0, 1.4, 0.0, 1.4),
-            ("shrinks", 5.0, 0.5, 0.0, 0.5),
+            ("grows: limited", 5.0, 20.0, 10.0, 0.0, 1.0 + 5.0 * 0.1),
+            ("grows a little: within the limit", 5.0, 20.0, 1.4, 0.0, 1.4),
             (
-                "brakes against the velocity",
+                "eases off: within the braking limit",
                 5.0,
+                20.0,
+                0.5,
+                0.0,
+                0.5,
+            ),
+            ("eases off: limited", 5.0, 2.0, 0.0, 0.0, 1.0 - 2.0 * 0.1),
+            ("brakes: limited", 5.0, 20.0, -10.0, 1.0, 1.0 - 20.0 * 0.1),
+            ("brakes: braking limit off", 5.0, 0.0, -10.0, 1.0, -12.0),
+            (
+                "brakes: braking limit negative",
+                5.0,
+                -1.0,
                 -10.0,
                 1.0,
-                2.0 * (-5.0 - 1.0),
+                -12.0,
             ),
-            ("off", 0.0, 10.0, 0.0, 10.0),
-            ("negative", -1.0, 10.0, 0.0, 10.0),
-            ("NaN", f32::NAN, 10.0, 0.0, 10.0),
+            (
+                "brakes: braking limit NaN",
+                5.0,
+                f32::NAN,
+                -10.0,
+                1.0,
+                -12.0,
+            ),
+            ("grows: limit off", 0.0, 20.0, 10.0, 0.0, 10.0),
+            ("grows: limit negative", -1.0, 20.0, 10.0, 0.0, 10.0),
+            ("grows: limit NaN", f32::NAN, 20.0, 10.0, 0.0, 10.0),
         ];
-        for (case, max_jerk_mps3, north_m, velocity_mps, expected) in cases {
-            let config = jerk_limited(max_jerk_mps3);
+        for (case, max_jerk_mps3, max_brake_jerk_mps3, north_m, velocity_mps, expected) in cases {
+            let config = LateralControllerConfig {
+                max_brake_jerk_mps3,
+                ..jerk_limited(max_jerk_mps3)
+            };
             let mut controller = LateralController::default();
             let first = controller.control(
                 &config,
@@ -1312,8 +1366,70 @@ mod tests {
                 moving(Vec2::new(velocity_mps, 0.0)),
                 Vec2::zeros(),
             );
-            approx::assert_relative_eq!(second.x, expected, epsilon = 1e-5);
+            check!((second.x - expected).abs() < 1e-5, "{case}: {second:?}");
             check!(second.y == 0.0, "{case}: {second:?}");
+        }
+    }
+
+    /// A request that turns while braking (a corner at speed) moves from the last by at most
+    /// `max_brake_jerk_mps3 · dt`, whatever its direction; a non-finite request, velocity,
+    /// or last request passes, and the run after it starts from what passed (input policy).
+    #[test]
+    fn a_turn_or_a_non_finite_run_at_speed_passes_the_braking_limit_as_it_should() {
+        let config = LateralControllerConfig {
+            max_brake_jerk_mps3: 20.0,
+            ..jerk_limited(5.0)
+        };
+        // Cruising north at 2 m/s on a target moving with the vehicle, so the request is
+        // level, then a target east: the request swings east and against the velocity.
+        let cruising = |controller: &mut LateralController| {
+            controller.control(
+                &config,
+                0.1,
+                LateralTarget {
+                    velocity_mps: Vec2::new(2.0, 0.0),
+                    ..at(Vec2::zeros())
+                },
+                moving(Vec2::new(2.0, 0.0)),
+                Vec2::zeros(),
+            )
+        };
+        let mut controller = LateralController::default();
+        let last = cruising(&mut controller);
+        check!(last == Vec2::zeros());
+        let turned = controller.control(
+            &config,
+            0.1,
+            at(Vec2::new(0.0, 10.0)),
+            moving(Vec2::new(2.0, 0.0)),
+            Vec2::zeros(),
+        );
+        check!(
+            (turned - last).norm() <= 20.0 * 0.1 + 1e-5,
+            "{last:?} to {turned:?}"
+        );
+        check!(turned.y > 0.0, "{turned:?}");
+
+        // (case, target north, vehicle velocity north)
+        let non_finite = [
+            ("NaN request", f32::NAN, 2.0),
+            ("infinite request", f32::INFINITY, 2.0),
+            ("NaN velocity", 0.0, f32::NAN),
+            ("infinite velocity", 0.0, f32::NEG_INFINITY),
+        ];
+        for (case, north_m, velocity_mps) in non_finite {
+            let mut controller = LateralController::default();
+            cruising(&mut controller);
+            let passed = controller.control(
+                &config,
+                0.1,
+                at(Vec2::new(north_m, 0.0)),
+                moving(Vec2::new(velocity_mps, 0.0)),
+                Vec2::zeros(),
+            );
+            // Whatever the run returned, the next finite run is not held off it.
+            let next = cruising(&mut controller);
+            check!(all_finite(&next), "{case}: {passed:?} then {next:?}");
         }
     }
 
@@ -1413,13 +1529,23 @@ mod tests {
         }
     }
 
-    /// `max_jerk_mps3` must be non-negative and finite.
+    /// `max_jerk_mps3` and `max_brake_jerk_mps3` must be non-negative and finite.
     #[test]
     fn rejects_a_negative_or_non_finite_jerk_limit() {
-        for max_jerk_mps3 in [-1.0, f32::NAN, f32::INFINITY] {
-            let config = jerk_limited(max_jerk_mps3);
+        for value in [-1.0, f32::NAN, f32::INFINITY] {
+            let config = jerk_limited(value);
             check!(config.validate().map_err(|e| e.field) == Err("max_jerk_mps3"));
+            let config = LateralControllerConfig {
+                max_brake_jerk_mps3: value,
+                ..Default::default()
+            };
+            check!(config.validate().map_err(|e| e.field) == Err("max_brake_jerk_mps3"));
         }
         check!(jerk_limited(0.0).validate().is_ok());
+        let off = LateralControllerConfig {
+            max_brake_jerk_mps3: 0.0,
+            ..Default::default()
+        };
+        check!(off.validate().is_ok());
     }
 }

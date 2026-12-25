@@ -5,7 +5,6 @@ mod common;
 
 use assert2::check;
 use lapwing::commanders::waypoint::DEFAULT_ALTITUDE_ACCEPTANCE_M;
-use lapwing::guidance::copter::DEFAULT_HEADING_RATE_RADPS;
 use lapwing::{ControlInput, Vec2, Vec3, wrap_angle};
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{Gust, Wind};
@@ -155,8 +154,8 @@ fn heading_turn(airframe: Airframe, turn_deg: f32) -> Turn {
     let mut flight_loop = common::sim_loop_with(&yaw_trimmed(airframe), commander);
     fly(&mut flight_loop, SETTLE_S, |_, _| {});
 
-    // Guidance slews the heading target to the turn at its default rate.
-    let slew_s = turn_deg.abs().to_radians() / DEFAULT_HEADING_RATE_RADPS;
+    // Guidance slews the heading target to the turn at its default rate and acceleration.
+    let slew_s = common::heading_slew_s(turn_deg.to_radians());
     let mut overshoot_deg: f32 = 0.0;
     let mut last_outside_s = 0.0;
     fly(&mut flight_loop, TURN_WATCH_S, |flight_loop, elapsed_s| {
