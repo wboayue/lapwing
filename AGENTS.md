@@ -78,6 +78,7 @@ just bridge                                   # the same as just pilot
 just fly-manual | fly-auto | fly-autotune      # RealFlight QuadCopterX: joystick, waypoint script, autotune (--airframe quail-x4; fly-autotune also titan-cobra, explora)
 just fly-companion | link-pilot                # copter flown from the link; link_pilot plays the companion (or just pilot + QGC; --flip-degps: a body-rate flip, then the stream cut)
 just fly-hil --board <port>                    # hardware in the loop: QuadCopterX flown by the board's `hil` firmware (just fw-flash hil; --record, --bench: no RealFlight); the companion connects as to fly-companion; reflash the default build after
+just board-check                              # the board suite on the ARK FPV through just pilot (--serial <port>: the board directly, plus the link checks): the board, each sensor, and the estimate against cited bands, guided tilts and a turn on stderr (--auto: none, the board flat and still; --gnss: a fix required; --json: as data); exits 0 all pass, 1 a check failed, 3 no answer
 just fc-diag health | crash | raw | reboot | dfu | mag-cal | params | params-save | params-erase | log | stages | arm | disarm  # the FC's diagnostics through just pilot (--serial <port>: the board directly, no pilot, not arm or disarm; --json: as data); arm: armed through the pilot, held --hold-s (120) then disarmed; disarm (refused while `landed` reads false: altitude-hold, waypoint, land flight only); mag-cal fits the mag's calibration while it's turned (--apply: sets its MAG_ params, refused armed, rolled back on a rejection, and saves); params-save/-erase wait for the end; log: the on-board flight log; stages: each stage's and estimator part's share of the flight loop's longest tick (--reset: zeroed after the read); exits 1 unhealthy, refused, failed, no fit, or a log not ready, dropping frames, or failing a write, stages not timed, an arm refused (its blockers named) or a disarm while `landed` reads false, 2 usage, 3 no answer
 just fly-tailsitter | fly-tailsitter-auto | fly-tailsitter-companion  # RealFlight eXplora: joystick, script, link
 just fly-quadplane-auto                        # RealFlight Titan Cobra: script
@@ -358,9 +359,8 @@ file takes the level of its row; a new file takes its module's.
   RealFlight suite's flights that cover the change
   ([#819](https://github.com/wboayue/lapwing/issues/819), planned; until then the
   flight-check skill). The check confirms the sim tests; it doesn't replace them.
-- Firmware and driver PRs run the board suite on the board (`just board-check`,
-  [#820](https://github.com/wboayue/lapwing/issues/820), planned; until then the ark-fpv
-  README's LED bench check) on the PR's head before it merges, and the PR body records it; a new
+- Firmware and driver PRs run the board suite on the board (`just board-check`; the ark-fpv
+  README's bench checks for what it doesn't cover) on the PR's head before it merges, and the PR body records it; a new
   driver adds its check to it. Host checks don't show the board boots: #825 passed them all and the
   board stayed dark (#829). An agent flashes the board itself with `just fw-flash` while it runs
   firmware (DFU by the link's request, through a running pilot or on the board's port, else a
@@ -547,7 +547,7 @@ on it, and builds the firmware (no test runs it).
 - [ ] New fallible APIs return `thiserror` types; no new panics, `.unwrap()`, or `.expect()` under `src/`.
 - [ ] New control math (PID, quaternion, transforms) has table-driven tests.
 - [ ] New or changed flight behavior has a sim or unit test; a sim gap it found is in **Limits**.
-- [ ] Firmware or driver change: the board suite passes on the board (#820, planned; until then the LED bench check).
+- [ ] Firmware or driver change: the board suite passes on the board (`just board-check`).
 - [ ] Public API has rustdoc with at least one example.
 - [ ] Hot-path code allocates nothing per tick.
 - [ ] Coverage stays at or moves toward 90%+.

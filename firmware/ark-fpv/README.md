@@ -287,10 +287,25 @@ the old firmware again within ~40 s.
 
 ## Verification
 
-Run the board suite after a firmware or driver change and before any flight:
-`just board-check` checks the board, each sensor, and the outputs with props off, over the link
-([#820](https://github.com/wboayue/lapwing/issues/820), planned; until then the bench
-check below). Flight logic itself is verified on the host
+Run the board suite after a firmware or driver change and before any flight, the board on the
+desk and nothing else on its port:
+
+```bash
+just board-check --serial /dev/cu.usbmodem2101   # guided: prompts on stderr for each pose
+just board-check --serial /dev/cu.usbmodem2101 --auto --json   # unattended, the board flat and still
+just board-check                                 # through a running just pilot (no link checks)
+```
+
+It checks the firmware is the commit checked out; the flight loop's rate, overruns, and last
+reset; every sensor's health, rate, and bus; the link (no decode errors, a frame over a 64-byte
+USB packet decoded, a reconnect with no reboot: `--serial` only); at rest, gravity's magnitude,
+the gyro's bias, the barometer's height and noise, and the calibrated field's strength; GNSS
+with a receiver (`--gnss` requires a fix); the estimate trusted with no arm blockers; and,
+guided, level, the right edge and the nose raised, and a quarter turn. Each row names its band's
+source (the datasheet, a spec sheet in [`docs/hardware/`](../../docs/hardware/README.md), or a
+bench check below); exit 0 when none fails. It covers bench checks 2, 3, 5, and 4 at rest; the
+checks below that it doesn't stay by hand, and RC, the outputs, and battery voltage wait on
+their drivers (#134, #135, #137). Flight logic itself is verified on the host
 ([verification](../../docs/architecture/verification.md)).
 
 Bench check, over USB through `just pilot --link serial:<port>:921600`:
