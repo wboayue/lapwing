@@ -162,12 +162,14 @@ pub fn explora() -> TailsitterAirframe {
                 floor_mps: 7.0,
             }),
             // Sinking tail first in a hover, the wing keeps a quarter of its zero-α moment, so the
-            // elevons' mean through RealFlight's descents grows as RealFlight's does: 0.107,
-            // 0.121, 0.150, 0.198 at 1.5, 2, 2.5, 3 m/s against 0.146, 0.155, 0.169, 0.198.
-            // Whole, it trims 0.250 at 2.5 m/s and the soft tune swings 1.89° at 1.5 m/s. Higher:
-            // the trim grows faster with the sink, 0.257 at 3 m/s from 0.4. Lower: at 0.2 the
-            // 0.65 back ramp no longer stalls at full elevon
-            // (`docs/findings/explora-belly-forces.md`).
+            // elevons' mean through RealFlight's descents sits within 0.04 of RealFlight's and
+            // lands on its 0.198 at 3 m/s: 0.107, 0.121, 0.150, 0.198 at 1.5, 2, 2.5, 3 m/s
+            // against 0.146, 0.155, 0.169, 0.198 (0.194 at 0.24, 0.202 at 0.26). It still grows
+            // faster with the sink, 0.091 from 1.5 to 3 m/s against RealFlight's 0.052. Whole,
+            // it trims 0.250 at 2.5 m/s and the soft tune swings 1.89° at 1.5 m/s. Higher: the
+            // trim grows faster still, 0.257 at 3 m/s from 0.4. Lower: the 3 m/s trim falls
+            // under RealFlight's (0.182 at 0.21), and at 0.2 the 0.65 back ramp no longer stalls
+            // at full elevon (`docs/findings/explora-belly-forces.md`).
             c_pitch_0_tail_first_share: 0.25,
             // Calibrated to RealFlight (#342, run 0): default-gain 30°/s roll doublets peak at
             // 3.2× in their first half, here 3.24×.

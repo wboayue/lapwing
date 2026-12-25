@@ -364,10 +364,12 @@ fn check_descents(cases: &[(&str, CopterStabilizerConfig, f32, Option<f32>)]) {
     }
 }
 
-/// The elevons trim each descent as RealFlight's do: their mean through it grows with the sink
-/// as RealFlight's, 0.146 at 1.5 m/s to 0.198 at 3, within [`TRIM_AGREEMENT`]. Tail first, the
-/// free stream meets the wing's zero-α pitch moment back to front, so the sim keeps a quarter
-/// of it there; whole, the trim at 2.5 m/s ran 0.250 (`docs/findings/explora-belly-forces.md`).
+/// The elevons trim each descent near RealFlight's: their mean through it sits within
+/// [`TRIM_AGREEMENT`] of RealFlight's at each sink, 0.146 at 1.5 m/s to 0.198 at 3. Tail first,
+/// the free stream meets the wing's zero-α pitch moment back to front, so the sim keeps a
+/// quarter of it there; whole, the trim at 2.5 m/s ran 0.250. The sim's trim still grows faster
+/// with the sink, 0.091 from 1.5 to 3 m/s against RealFlight's 0.052, which this doesn't hold
+/// it to (`docs/findings/explora-belly-forces.md`).
 #[test]
 fn hover_descents_trim_their_elevons_as_in_realflight() {
     // (case, hover, sink limit m/s, RealFlight's mean elevon through the descent)
