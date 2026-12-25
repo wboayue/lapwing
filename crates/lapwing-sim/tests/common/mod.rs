@@ -78,9 +78,10 @@ pub const CALM_ANGLE_DEG: f32 = 1.0;
 pub const FACING_DEG: f32 = 12.0;
 
 /// `world_neu` (a velocity or acceleration on the frame contract's translation axes: north,
-/// east, up) on `state`'s FRD body axes (forward, right, down). `attitude` rotates from NED
-/// (`z` down), so the up axis flips before the rotation: rotating `velocity_mps` as it stands
-/// reads a climb as a sink.
+/// east, up) on `state`'s FRD body axes (forward, right, down). `attitude` takes FRD body
+/// vectors into NED world axes (`z` down; `attitude * v_body` is `v_body` in NED), so this flips
+/// the up axis into NED's down and applies the inverse rotation. Inverse-rotating
+/// `velocity_mps` as it stands reads a climb as a sink.
 pub fn in_body_axes(state: &VehicleState, world_neu: Vec3) -> Vec3 {
     let world_ned = Vec3::new(world_neu.x, world_neu.y, -world_neu.z);
     state.attitude.inverse_transform_vector(&world_ned)
