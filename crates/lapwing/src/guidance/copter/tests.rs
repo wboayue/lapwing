@@ -289,10 +289,29 @@ fn waypoint_leg_holds_the_heading_hold_target() {
     );
 }
 
-/// The default config, never yielding the heading: for checks whose vehicle doesn't turn.
+/// The default config, its leg turns at the full slew from the first tick
+/// (`waypoint_yaw_accel_radps2` 0): for checks of a leg's direction, its yield, and the slew
+/// itself, in numbers the turn's acceleration would only blur.
+fn full_rate_turns() -> CopterGuidanceConfig {
+    CopterGuidanceConfig {
+        waypoint_yaw_accel_radps2: 0.0,
+        ..Default::default()
+    }
+}
+
+/// [`full_rate_turns`], never yielding the heading: for checks whose vehicle doesn't turn.
 fn never_yielding() -> CopterGuidanceConfig {
     CopterGuidanceConfig {
         heading_yield_s: 0.0,
+        ..full_rate_turns()
+    }
+}
+
+/// The default config, the tilt stepping between the lateral loop's runs (`tilt_ramp_share`
+/// 0): for checks of when the loop runs and what it holds.
+fn stepped_tilt() -> CopterGuidanceConfig {
+    CopterGuidanceConfig {
+        tilt_ramp_share: 0.0,
         ..Default::default()
     }
 }
@@ -337,7 +356,7 @@ fn waypoint_flight_turns_along_the_leg() {
         ("NaN waypoint", 1.0, (f32::NAN, 100.0), 1.0),
     ];
     for (case, heading, (north_m, east_m), expected) in cases {
-        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        let mut guidance = CopterGuidance::new(full_rate_turns());
         let state = VehicleState {
             heading_rad: heading,
             ..Default::default()
@@ -478,7 +497,7 @@ fn waypoint_turn_depends_on_time_not_tick_count() {
 fn a_stuck_heading_is_yielded() {
     let east = waypoint_toward(0.0, 100.0);
     let turned = |seconds: f32| (seconds * DEFAULT_WAYPOINT_YAW_RADPS).min(FRAC_PI_2);
-    let yielding = CopterGuidanceConfig::default();
+    let yielding = full_rate_turns();
     // (case, config, body yaw rate (rad/s), seconds, expected heading target)
     let cases = [
         ("stuck", yielding, 0.0, 2.0, 0.0),
@@ -548,7 +567,7 @@ fn a_yielded_heading_follows_the_vehicle_until_the_leg_changes() {
         ),
     ];
     for (case, phases, expected) in cases {
-        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        let mut guidance = CopterGuidance::new(full_rate_turns());
         prime_aloft(&mut guidance, &at(0.0));
         let mut heading = f32::NAN;
         for &(command, vehicle_rad, seconds) in phases {
@@ -574,7 +593,7 @@ fn a_waypoint_heading_is_turned_to_at_the_heading_rate() {
     let rate_radps = 30.0_f32.to_radians();
     let config = CopterGuidanceConfig {
         heading_rate_radps: rate_radps,
-        ..Default::default()
+        ..full_rate_turns()
     };
     let slew_off = CopterGuidanceConfig {
         waypoint_yaw_radps: 0.0,
@@ -667,7 +686,7 @@ fn a_dropped_heading_starts_a_fresh_leg() {
         heading_rad: Some(0.5),
         ..east_command
     });
-    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut guidance = CopterGuidance::new(full_rate_turns());
     let state = VehicleState::default();
     prime_aloft(&mut guidance, &state);
     let mut heading = f32::NAN;
@@ -727,7 +746,7 @@ fn heading_holds_with_the_slew_off_and_in_land_flight() {
 /// Stick flight after a waypoint leg resumes the heading the leg turned to.
 #[test]
 fn stick_flight_keeps_the_heading_a_leg_turned_to() {
-    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut guidance = CopterGuidance::new(full_rate_turns());
     let state = VehicleState::default();
     prime_aloft(&mut guidance, &state);
     let east = waypoint_toward(0.0, 100.0);
@@ -1333,7 +1352,7 @@ fn attitude(setpoint: Setpoint) -> AttitudeSetpoint {
 #[test]
 fn lateral_loop_runs_per_navigation_period_and_altitude_loop_every_tick() {
     const DT: f32 = 0.003;
-    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut guidance = CopterGuidance::new(stepped_tilt());
     let (mut lateral, mut altitude) = (LateralController::default(), AltitudeController::default());
     let mut tilt = Vec2::zeros();
 
@@ -1368,7 +1387,7 @@ fn lateral_loop_runs_per_navigation_period_and_altitude_loop_every_tick() {
 #[test]
 fn nan_position_on_a_run_tick_retries_next_tick() {
     const DT: f32 = 0.004;
-    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut guidance = CopterGuidance::new(stepped_tilt());
     let mut lateral = LateralController::default();
     let waypoint = ControlInput::Waypoint(near_waypoint());
 

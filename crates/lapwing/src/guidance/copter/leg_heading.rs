@@ -21,6 +21,10 @@ pub(crate) struct LegHeading {
     stuck_s: f32,
     /// This leg's heading-hold target follows the vehicle's heading.
     yielding: bool,
+    /// How fast the leg's turn turns the heading-hold target, in rad/s, positive turning
+    /// right (clockwise from above); kept from one leg to the next, so a turn under way
+    /// carries on into the next leg's.
+    turn_radps: f32,
     /// The wingtip heading, kept across legs and lands until [`reset`](Self::reset).
     wind: WindHeading,
 }
@@ -46,9 +50,10 @@ impl LegHeading {
     /// vehicle within it of the waypoint), toward the `wind`'s wingtip heading at the same
     /// rate when [`wind_heading_min_mps`](CopterGuidanceConfig::wind_heading_min_mps) allows
     /// one ([`WindHeading`]); otherwise turned toward the leg's direction by at most
-    /// `waypoint_yaw_radps · dt`, or the vehicle's heading once the leg has yielded
-    /// ([`yielded`](Self::yielded)); otherwise `target_rad`. Turns go the shorter way round,
-    /// unwrapped.
+    /// `waypoint_yaw_radps · dt`, its rate changing at up to `waypoint_yaw_accel_radps2` when
+    /// that is set ([`leg_turn_rad`](Self::leg_turn_rad)), or the vehicle's heading once the
+    /// leg has yielded ([`yielded`](Self::yielded)); otherwise `target_rad`. Turns go the
+    /// shorter way round, unwrapped.
     ///
     /// A new waypoint starts a leg from the vehicle's position, with nothing stuck; a
     /// non-finite position starts none, so the next tick retries. A waypoint that moves every
@@ -74,21 +79,57 @@ impl LegHeading {
         // leg.
         let on_station = bearing_rad.is_none() || to_m.norm() <= config.waypoint_yaw_min_leg_m;
         if on_station && let Some(heading_rad) = self.wind_rad(config, wind, estimated_state) {
+            self.turn_radps = 0.0;
             return commanded_turn(dt, config, target_rad, heading_rad);
         }
         if self.yielded(dt, config, target_rad, estimated_state) {
+            self.turn_radps = 0.0;
             return estimated_state.heading_rad;
         }
         let rate_radps = config.waypoint_yaw_radps;
         let Some(bearing_rad) = bearing_rad.filter(|_| rate_radps > 0.0) else {
+            self.turn_radps = 0.0;
             return target_rad;
         };
-        turned_toward(target_rad, bearing_rad, rate_radps * dt)
+        self.leg_turn_rad(dt, config, target_rad, bearing_rad)
+    }
+
+    /// `from_rad` turned toward the leg's direction `to_rad`, the shorter way round: by
+    /// `waypoint_yaw_radps · dt` with `waypoint_yaw_accel_radps2` at 0; otherwise at a rate
+    /// that changes by at most `waypoint_yaw_accel_radps2 · dt` per tick, toward
+    /// `waypoint_yaw_radps` and slowing so that it stops on `to_rad` (as PX4's
+    /// `HeadingSmoothing` does). A non-finite heading passes through and leaves the rate as
+    /// it was.
+    fn leg_turn_rad(
+        &mut self,
+        dt: f32,
+        config: &CopterGuidanceConfig,
+        from_rad: f32,
+        to_rad: f32,
+    ) -> f32 {
+        let (max_radps, accel_radps2) =
+            (config.waypoint_yaw_radps, config.waypoint_yaw_accel_radps2);
+        let remaining_rad = wrap_angle(to_rad - from_rad);
+        // `>` is false for NaN: an invalid acceleration turns at the full rate.
+        if !(accel_radps2 > 0.0 && remaining_rad.is_finite()) {
+            return turned_toward(from_rad, to_rad, max_radps * dt);
+        }
+        // The fastest rate that still stops on the direction, decelerating at the limit.
+        let stopping_radps = libm::sqrtf(2.0 * accel_radps2 * remaining_rad.abs());
+        let wanted_radps = libm::copysignf(max_radps.min(stopping_radps), remaining_rad);
+        self.turn_radps += clamp_symmetric(wanted_radps - self.turn_radps, accel_radps2 * dt);
+        let step_rad = self.turn_radps * dt;
+        // Passing the direction lands on it instead, the turn done.
+        if (remaining_rad - step_rad) * remaining_rad <= 0.0 {
+            self.turn_radps = 0.0;
+            return from_rad + remaining_rad;
+        }
+        from_rad + step_rad
     }
 
     /// The heading-hold target for this tick of a land, from the current `target_rad`: turned
     /// toward the `wind`'s wingtip heading as on station, otherwise `target_rad`. Drops the
-    /// leg, keeping the wingtip heading.
+    /// leg and its turn, keeping the wingtip heading.
     pub(crate) fn land_target_rad(
         &mut self,
         dt: f32,
@@ -98,21 +139,23 @@ impl LegHeading {
         estimated_state: &VehicleState,
     ) -> f32 {
         self.clear();
+        self.turn_radps = 0.0;
         self.wind_rad(config, wind, estimated_state)
             .map_or(target_rad, |heading_rad| {
                 commanded_turn(dt, config, target_rad, heading_rad)
             })
     }
 
-    /// Forgets the leg and its yield, keeping the wingtip heading.
+    /// Forgets the leg and its yield, keeping the wingtip heading and the turn under way.
     pub(crate) fn clear(&mut self) {
         *self = Self {
             wind: self.wind,
+            turn_radps: self.turn_radps,
             ..Self::default()
         };
     }
 
-    /// Forgets the leg, its yield, and the wingtip heading.
+    /// Forgets the leg, its yield, the turn, and the wingtip heading.
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }

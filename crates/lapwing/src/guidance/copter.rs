@@ -72,6 +72,7 @@ pub use ground::{
 };
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
+use tilt_ramp::TiltRamp;
 
 mod altitude_hold;
 mod descend;
@@ -81,6 +82,7 @@ mod leg_heading;
 mod params;
 #[cfg(test)]
 mod tests;
+mod tilt_ramp;
 mod wind_heading;
 
 /// Default [`CopterGuidanceConfig::stick_yaw_rate_radps`]: 1 rad/s (~57°/s).
@@ -122,6 +124,18 @@ pub const DEFAULT_CLIMB_DECEL_MPS2: f32 = 2.5;
 /// (`ATC_RATE_WPY_MAX`, `libraries/AC_AttitudeControl/AC_AttitudeControl.h`) and PX4's
 /// (`MPC_YAWRAUTO_MAX`).
 pub const DEFAULT_WAYPOINT_YAW_RADPS: f32 = 60.0_f32.to_radians();
+
+/// Default [`CopterGuidanceConfig::waypoint_yaw_accel_radps2`]: 40°/s². PX4 accelerates its
+/// waypoint yaw at 20°/s² (`MPC_YAWRAUTO_ACC`, `HeadingSmoothing`), but at 20 a leg behind the
+/// vehicle is still 14.6° off its direction a quarter of the way along, past PX4's 12° heading
+/// acceptance (`MIS_YAW_ERR`); at 40 it is within it, and the figure-eight's lateral switches
+/// keep quail_x4's least motor as high (#970).
+pub const DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2: f32 = 40.0_f32.to_radians();
+
+/// Default [`CopterGuidanceConfig::tilt_ramp_share`]: the whole period, so the tilt never
+/// steps between the lateral loop's runs. Half a period left quail_x4's roll and pitch moments
+/// pinned on 10.6% of a figure-eight's airborne ticks, the whole period on 1.3% (#970).
+pub const DEFAULT_TILT_RAMP_SHARE: f32 = 1.0;
 
 /// Default [`CopterGuidanceConfig::heading_rate_radps`]: the waypoint yaw slew, 60°/s, which
 /// ArduPilot also turns to a commanded yaw at (`ATC_RATE_WPY_MAX`).
@@ -211,6 +225,13 @@ pub struct CopterGuidanceConfig {
     /// every tick, since its tilt compensation needs the current attitude. Must be
     /// non-negative and finite. Defaults to [`DEFAULT_NAVIGATION_PERIOD_S`].
     pub navigation_period_s: f32,
+    /// Share of [`navigation_period_s`](Self::navigation_period_s) over which the held tilt
+    /// moves, a straight line from the last run's to the new one's, instead of stepping to it;
+    /// 0 steps. A step reaches the attitude loop's angle D as a one-tick kick in the rate it
+    /// asks for, pinning the moments at a new leg (#970). Higher: smoother, the tilt lagging
+    /// the lateral loop by up to this share of a period more. Must be in `[0, 1]`. Defaults to
+    /// [`DEFAULT_TILT_RAMP_SHARE`].
+    pub tilt_ramp_share: f32,
     /// Largest waypoint-flight tilt in radians, in `(0, π/2)`. Caps the magnitude of the
     /// combined roll/pitch request, so a far waypoint can't ask for full tilt while the
     /// altitude loop also wants full climb. It limits the request, not the achieved tilt: the
@@ -295,6 +316,13 @@ pub struct CopterGuidanceConfig {
     /// it with [`wind_heading_min_mps`](Self::wind_heading_min_mps)).
     /// Must be non-negative and finite. Defaults to [`DEFAULT_WAYPOINT_YAW_RADPS`].
     pub waypoint_yaw_radps: f32,
+    /// Most the rate of that turn changes per second, in rad/s²; 0 turns at
+    /// [`waypoint_yaw_radps`](Self::waypoint_yaw_radps) at once. The turn speeds up from the
+    /// rate it had and slows to stop on the leg's direction, so the yaw moment doesn't step
+    /// at a new leg. Higher: turns sooner, the yaw moment taking more of the motors' range as
+    /// the leg's tilt builds (#970). Must be non-negative and finite. Defaults to
+    /// [`DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2`].
+    pub waypoint_yaw_accel_radps2: f32,
     /// Rate, in rad/s, at which waypoint flight turns the heading-hold target to a waypoint's
     /// [`heading_rad`](WaypointCommand::heading_rad), the shorter way round. Must be positive
     /// and finite. Defaults to [`DEFAULT_HEADING_RATE_RADPS`].
@@ -451,6 +479,7 @@ impl Default for CopterGuidanceConfig {
             altitude: AltitudeControllerConfig::default(),
             lateral: LateralControllerConfig::default(),
             navigation_period_s: DEFAULT_NAVIGATION_PERIOD_S,
+            tilt_ramp_share: DEFAULT_TILT_RAMP_SHARE,
             max_tilt_rad: DEFAULT_MAX_TILT_RAD,
             max_stick_angles_rad: Vec2::new(
                 DEFAULT_MAX_STICK_ANGLE_RAD,
@@ -468,6 +497,7 @@ impl Default for CopterGuidanceConfig {
             ground: GroundConfig::default(),
             descend: DescendConfig::default(),
             waypoint_yaw_radps: DEFAULT_WAYPOINT_YAW_RADPS,
+            waypoint_yaw_accel_radps2: DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2,
             heading_rate_radps: DEFAULT_HEADING_RATE_RADPS,
             waypoint_yaw_min_leg_m: DEFAULT_WAYPOINT_YAW_MIN_LEG_M,
             heading_yield_rad: DEFAULT_HEADING_YIELD_RAD,
@@ -492,11 +522,13 @@ impl CopterGuidanceConfig {
     /// ([`AltitudeHoldConfig::validate`], section `altitude_hold`), the ground reading
     /// ([`GroundConfig::validate`], section `ground`), that `navigation_period_s`,
     /// `max_stick_angles_rad`, and `stick_yaw_rate_radps` are non-negative and finite, that
-    /// `idle_throttle` is in `[0, 1)`, that `max_tilt_rad` is in `(0, π/2)`, that
+    /// `idle_throttle` is in `[0, 1)`, that `tilt_ramp_share` is in `[0, 1]`, that
+    /// `max_tilt_rad` is in `(0, π/2)`, that
     /// `max_descent_mps`, `max_climb_mps`, `descent_accel_mps2`, `climb_decel_mps2`,
     /// `altitude_leash_m`, and `heading_rate_radps` are positive and finite, that `land_speed_mps`
     /// is finite and above [`DESCENDING_MPS`], that `wind_heading_from_wind_rad` is in `[0, π]`,
-    /// and that `waypoint_yaw_radps`, `waypoint_yaw_min_leg_m`, `heading_yield_rad`,
+    /// and that `waypoint_yaw_radps`, `waypoint_yaw_accel_radps2`, `waypoint_yaw_min_leg_m`,
+    /// `heading_yield_rad`,
     /// `heading_yield_rate_radps`, `heading_yield_s`, `wind_heading_min_mps`,
     /// `wind_heading_max_sd_rad`, `wind_heading_deadband_rad`, `airborne_height_m`, and
     /// `feedforward_hold_band_mps` are non-negative and finite.
@@ -519,6 +551,11 @@ impl CopterGuidanceConfig {
             .validate()
             .map_err(|e| e.in_section("lateral"))?;
         check_limit("navigation_period_s", self.navigation_period_s)?;
+        check(
+            "tilt_ramp_share",
+            (0.0..=1.0).contains(&self.tilt_ramp_share),
+            "in [0, 1]",
+        )?;
         check_limit("max_stick_angles_rad.x", self.max_stick_angles_rad.x)?;
         check_limit("max_stick_angles_rad.y", self.max_stick_angles_rad.y)?;
         check_limit("stick_yaw_rate_radps", self.stick_yaw_rate_radps)?;
@@ -546,6 +583,7 @@ impl CopterGuidanceConfig {
             "above the touchdown detector's DESCENDING_MPS and finite",
         )?;
         check_limit("waypoint_yaw_radps", self.waypoint_yaw_radps)?;
+        check_limit("waypoint_yaw_accel_radps2", self.waypoint_yaw_accel_radps2)?;
         check_positive("heading_rate_radps", self.heading_rate_radps)?;
         check_limit("waypoint_yaw_min_leg_m", self.waypoint_yaw_min_leg_m)?;
         check_limit("heading_yield_rad", self.heading_yield_rad)?;
@@ -620,8 +658,10 @@ pub struct CopterGuidance {
 
     /// Paces the lateral loop.
     lateral_rate: RateDivider,
-    /// The lateral loop's last roll/pitch in radians, held between its runs.
+    /// The lateral loop's last roll/pitch in radians, ramped toward between its runs.
     tilt_rad: Vec2,
+    /// Moves the flown tilt toward `tilt_rad` between the lateral loop's runs.
+    tilt_ramp: TiltRamp,
     /// The held tilt was capped at `max_tilt_rad` when the lateral loop last ran.
     tilt_capped: bool,
     /// The lateral loop's last acceleration request in m/s², before the tilt cap. While
@@ -664,6 +704,7 @@ impl CopterGuidance {
 
             lateral_rate: RateDivider::default(),
             tilt_rad: Vec2::zeros(),
+            tilt_ramp: TiltRamp::default(),
             tilt_capped: false,
             requested_accel_mps2: Vec2::zeros(),
             saturation: Saturation::default(),
@@ -741,6 +782,7 @@ impl Guidance for CopterGuidance {
             self.lateral = LateralController::default();
             self.requested_accel_mps2 = Vec2::zeros();
             self.lateral_rate.reset();
+            self.tilt_ramp.reset();
             self.leg_heading.reset();
         }
         if !matches!(input, ControlInput::Waypoint(_)) {
@@ -829,6 +871,7 @@ impl Guidance for CopterGuidance {
         self.leg_heading.reset();
         self.lateral_rate.reset();
         self.tilt_rad = Vec2::zeros();
+        self.tilt_ramp.reset();
         self.tilt_capped = false;
         self.requested_accel_mps2 = Vec2::zeros();
         self.saturation = Saturation::default();
@@ -1410,15 +1453,17 @@ impl CopterGuidance {
     }
 
     /// Roll/pitch in radians toward the waypoint from the lateral loop, run when
-    /// [`lateral_rate`](Self::lateral_rate) is due and held otherwise.
+    /// [`lateral_rate`](Self::lateral_rate) is due and ramped toward otherwise
+    /// ([`tilt_ramp_share`](CopterGuidanceConfig::tilt_ramp_share)), capped at `max_tilt_rad`.
     fn tilt_toward(
         &mut self,
         dt: f32,
         waypoint_command: &WaypointCommand,
         estimated_state: &VehicleState,
     ) -> Vec2 {
+        let ramp_s = self.config.tilt_ramp_share * self.config.navigation_period_s;
         let Some(step) = self.lateral_rate.due(dt, self.config.navigation_period_s) else {
-            return self.tilt_rad;
+            return self.ramped_tilt_rad(dt, ramp_s);
         };
 
         let target = LateralTarget {
@@ -1464,7 +1509,14 @@ impl CopterGuidance {
         self.tilt_capped = requested.norm() > self.config.max_tilt_rad;
         self.tilt_rad = cap_magnitude(requested, self.config.max_tilt_rad);
         self.lateral_rate.ran();
-        self.tilt_rad
+        self.tilt_ramp.start(self.tilt_rad);
+        self.ramped_tilt_rad(dt, ramp_s)
+    }
+
+    /// The tilt ramp's next roll/pitch in radians, `dt` on, capped at `max_tilt_rad` (lowered
+    /// mid-ramp, it re-caps at once).
+    fn ramped_tilt_rad(&mut self, dt: f32, ramp_s: f32) -> Vec2 {
+        cap_magnitude(self.tilt_ramp.step(dt, ramp_s), self.config.max_tilt_rad)
     }
 }
 
