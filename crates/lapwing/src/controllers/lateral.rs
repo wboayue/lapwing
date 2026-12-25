@@ -363,9 +363,11 @@ impl LateralController {
     /// `requested_mps2`, moved toward from the last request by at most `jerk · dt`: `jerk` is
     /// `max_jerk_mps3` for a request that speeds the vehicle up and is larger than the last,
     /// else `max_brake_jerk_mps3` (a stop, a turn, a reversal, easing off). A limit of 0
-    /// passes its requests at once, as does a non-finite request, velocity, or last request
-    /// (input policy), and the first after a reset unless [`start_from`](Self::start_from)
-    /// gave one. Records what it cut for the next run's integral.
+    /// passes its requests at once, as does the first after a reset unless
+    /// [`start_from`](Self::start_from) gave one. Records what it cut for the next run's
+    /// integral. [`control`](Self::control) passes only finite requests (it zeroes a
+    /// non-finite target or estimate first) and the last request is finite; a request that
+    /// overflows the gains to infinity holds the last, as `cap_magnitude` zeroes the change.
     fn limit_jerk(
         &mut self,
         config: &LateralControllerConfig,
@@ -374,11 +376,7 @@ impl LateralController {
         velocity_mps: Vec2,
     ) -> Vec2 {
         let limited_mps2 = match self.accel_mps2 {
-            Some(last_mps2)
-                if all_finite(&last_mps2)
-                    && all_finite(&requested_mps2)
-                    && all_finite(&velocity_mps) =>
-            {
+            Some(last_mps2) => {
                 let jerk_mps3 = if grows(last_mps2, requested_mps2, velocity_mps) {
                     config.max_jerk_mps3
                 } else {
@@ -1372,10 +1370,9 @@ mod tests {
     }
 
     /// A request that turns while braking (a corner at speed) moves from the last by at most
-    /// `max_brake_jerk_mps3 · dt`, whatever its direction; a non-finite request, velocity,
-    /// or last request passes, and the run after it starts from what passed (input policy).
+    /// `max_brake_jerk_mps3 · dt`, whatever its direction.
     #[test]
-    fn a_turn_or_a_non_finite_run_at_speed_passes_the_braking_limit_as_it_should() {
+    fn a_turn_at_speed_moves_at_the_braking_jerk_limit() {
         let config = LateralControllerConfig {
             max_brake_jerk_mps3: 20.0,
             ..jerk_limited(5.0)
@@ -1409,28 +1406,6 @@ mod tests {
             "{last:?} to {turned:?}"
         );
         check!(turned.y > 0.0, "{turned:?}");
-
-        // (case, target north, vehicle velocity north)
-        let non_finite = [
-            ("NaN request", f32::NAN, 2.0),
-            ("infinite request", f32::INFINITY, 2.0),
-            ("NaN velocity", 0.0, f32::NAN),
-            ("infinite velocity", 0.0, f32::NEG_INFINITY),
-        ];
-        for (case, north_m, velocity_mps) in non_finite {
-            let mut controller = LateralController::default();
-            cruising(&mut controller);
-            let passed = controller.control(
-                &config,
-                0.1,
-                at(Vec2::new(north_m, 0.0)),
-                moving(Vec2::new(velocity_mps, 0.0)),
-                Vec2::zeros(),
-            );
-            // Whatever the run returned, the next finite run is not held off it.
-            let next = cruising(&mut controller);
-            check!(all_finite(&next), "{case}: {passed:?} then {next:?}");
-        }
     }
 
     /// Started from an acceleration, the first request grows from it like any other; a
