@@ -512,6 +512,35 @@ fn reports_the_position_while_the_flight_controller_is_on_the_link() {
 }
 
 #[test]
+fn reports_the_attitude_while_the_flight_controller_is_on_the_link() {
+    use lapwing_link::lapwing::nalgebra::UnitQuaternion;
+    let loopback = Loopback::new();
+    let (mut hub, mut fc) = hub(&loopback);
+    let t0 = Instant::now();
+    let tilted = |roll_rad: f32| {
+        Downlink::State(VehicleState {
+            attitude: UnitQuaternion::from_euler_angles(roll_rad, 0.0, 0.0),
+            ..VehicleState::default()
+        })
+    };
+
+    send(&mut fc, &tilted(0.5));
+    hub.step(t0);
+    check!(hub.status(t0).attitude.is_none(), "no heartbeat yet");
+
+    send(&mut fc, &heartbeat(true));
+    hub.step(t0);
+    let attitude = hub.status(t0).attitude.expect("an attitude");
+    check!((attitude.roll_deg - 0.5f32.to_degrees()).abs() < 1e-3);
+
+    hub.step(t0 + DEFAULT_FC_TIMEOUT + Duration::from_millis(1));
+    check!(
+        hub.status(t0).attitude.is_none(),
+        "the flight controller gone"
+    );
+}
+
+#[test]
 fn reports_only_the_local_position_without_an_origin() {
     let loopback = Loopback::new();
     let (mut hub, mut fc) = hub(&loopback);
