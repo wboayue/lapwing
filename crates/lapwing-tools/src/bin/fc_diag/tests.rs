@@ -806,6 +806,60 @@ fn a_bad_timeout_is_a_usage_error() {
 }
 
 #[test]
+fn board_check_reads_the_attitude_from_the_pilot_status() {
+    let status = serde_json::json!({
+        "fc": null,
+        "attitude": {"roll_deg": -2.5, "pitch_deg": 1.0, "heading_deg": 270.0},
+    });
+    check!(
+        bench::status_attitude(&status)
+            == Some(board_check::Attitude {
+                roll_deg: -2.5,
+                pitch_deg: 1.0,
+                heading_deg: 270.0,
+            })
+    );
+    for status in [
+        serde_json::json!({"attitude": null}),
+        serde_json::json!({}),
+        serde_json::json!({"attitude": {"roll_deg": 1.0, "pitch_deg": 1.0}}),
+        serde_json::json!({"attitude": {"roll_deg": "1", "pitch_deg": 1.0, "heading_deg": 0.0}}),
+    ] {
+        check!(bench::status_attitude(&status).is_none(), "{status}");
+    }
+}
+
+#[test]
+fn board_check_exits_by_its_verdict_with_checks_and_passed_in_json() {
+    let pass = board_check::Row {
+        check: "a".to_owned(),
+        verdict: board_check::Verdict::Pass,
+        value: "1".to_owned(),
+        band: "1".to_owned(),
+        source: "s",
+    };
+    let fail = board_check::Row {
+        check: "b".to_owned(),
+        verdict: board_check::Verdict::Fail,
+        ..pass.clone()
+    };
+    let (text, status) = board_check_answer(std::slice::from_ref(&pass), true);
+    check!(status == ANSWERED);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["passed"] == true);
+    check!(json["checks"][0]["check"] == "a");
+    check!(json["checks"][0]["verdict"] == "pass");
+    let (text, status) = board_check_answer(&[pass.clone(), fail], true);
+    check!(status == ANSWERED_NO);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    check!(json["passed"] == false);
+    check!(json["checks"][1]["verdict"] == "fail");
+    let (text, status) = board_check_answer(&[pass], false);
+    check!(status == ANSWERED);
+    check!(text.ends_with("board check passed"), "{text}");
+}
+
+#[test]
 fn board_check_takes_one_pose_and_its_timeout() {
     let parsed = Args::try_parse_from([
         "fc_diag",
@@ -841,6 +895,14 @@ fn board_check_takes_one_pose_and_its_timeout() {
         ["fc_diag", "board-check", "--pose", "flat", "--gnss"],
         ["fc_diag", "board-check", "--pose", "sideways", "--json"],
         ["fc_diag", "board-check", "--pose-timeout-s", "0", "--auto"],
+        // Shorter than the 1 s hold: no pose could pass.
+        [
+            "fc_diag",
+            "board-check",
+            "--pose-timeout-s",
+            "0.9",
+            "--auto",
+        ],
     ] {
         let error = Args::try_parse_from(refused).err().expect("refused");
         check!(error.exit_code() == 2, "{refused:?}");

@@ -124,6 +124,12 @@ struct FakeBench {
     /// Raw readings, counting from 0, whose gyro swings as a hand on the board would.
     moving_raw: usize,
     raws: usize,
+    /// What the large frame does: its length, whether the board drops it decoded, whether it
+    /// fails to decode, and whether a reconnect reboots the board.
+    frame_len: usize,
+    frame_dropped: bool,
+    frame_undecoded: bool,
+    reconnect_reboots: bool,
 }
 
 impl FakeBench {
@@ -146,6 +152,10 @@ impl FakeBench {
             asks: 0,
             moving_raw: 0,
             raws: 0,
+            frame_len: 150,
+            frame_dropped: true,
+            frame_undecoded: false,
+            reconnect_reboots: false,
         }
     }
 }
@@ -204,12 +214,16 @@ impl Bench for FakeBench {
     fn send_large_frame(&mut self) -> Option<Result<usize, AskError>> {
         self.serial.then(|| {
             self.report.link.frames_in += 1;
-            self.report.link.dropped_in += 1;
-            Ok(150)
+            self.report.link.dropped_in += u32::from(self.frame_dropped);
+            self.report.link.decode_errors += u32::from(self.frame_undecoded);
+            Ok(self.frame_len)
         })
     }
 
     fn reconnect(&mut self) -> Option<Result<(), AskError>> {
+        if self.reconnect_reboots {
+            self.report.uptime_ms = 0;
+        }
         self.serial.then_some(Ok(()))
     }
 
@@ -393,6 +407,28 @@ fn yawed_mount(prompt: &str) -> Option<(Attitude, Vec3)> {
     }
 }
 
+/// An operator who tilts each the wrong way: the left edge up, the nose down.
+fn wrong_sign(prompt: &str) -> Option<(Attitude, Vec3)> {
+    if prompt.contains("right edge") {
+        Some((attitude(30.0, 1.0, 10.0), force_at(30.0, 1.0)))
+    } else if prompt.contains("nose") {
+        Some((attitude(1.0, -30.0, 10.0), force_at(1.0, -30.0)))
+    } else {
+        operator(prompt)
+    }
+}
+
+#[test]
+fn a_tilt_the_wrong_way_fails() {
+    let mut bench = FakeBench {
+        respond: wrong_sign,
+        ..FakeBench::new()
+    };
+    let rows = run(&mut bench, &options(false)).expect("answers");
+    check!(verdict_of(&rows, RIGHT_EDGE_UP.pose.check) == Verdict::Fail);
+    check!(verdict_of(&rows, NOSE_UP.pose.check) == Verdict::Fail);
+}
+
 #[test]
 fn a_wrong_board_rotation_fails_the_guided_tilts() {
     let mut bench = FakeBench {
@@ -445,9 +481,18 @@ fn never_flat(prompt: &str) -> Option<(Attitude, Vec3)> {
     }
 }
 
+/// An operator who turns the board a quarter turn but tilts it 15° while holding it there.
+fn turned_tilted(prompt: &str) -> Option<(Attitude, Vec3)> {
+    if prompt.contains("quarter turn") {
+        Some((attitude(15.0, 0.5, 98.0), force_at(15.0, 0.5)))
+    } else {
+        operator(prompt)
+    }
+}
+
 #[test]
 fn a_turn_the_heading_doesnt_follow_fails() {
-    for respond in [counterclockwise as Response, never_flat] {
+    for respond in [counterclockwise as Response, never_flat, turned_tilted] {
         let mut bench = FakeBench {
             respond,
             ..FakeBench::new()
@@ -489,37 +534,31 @@ fn a_silent_board_is_no_answer() {
 }
 
 #[test]
-fn a_frame_the_board_didnt_decode_fails_the_link() {
-    struct Undecoded(FakeBench);
-    impl Bench for Undecoded {
-        fn ask(&mut self, r: DiagnosticsRequest) -> Result<DiagnosticsReply, AskError> {
-            self.0.ask(r)
-        }
-        fn attitude(&mut self) -> Result<Option<Attitude>, AskError> {
-            self.0.attitude()
-        }
-        fn params(&mut self, n: &[&'static str]) -> Result<Option<Vec<f32>>, AskError> {
-            self.0.params(n)
-        }
-        fn send_large_frame(&mut self) -> Option<Result<usize, AskError>> {
-            self.0.report.link.decode_errors += 1;
-            Some(Ok(150))
-        }
-        fn reconnect(&mut self) -> Option<Result<(), AskError>> {
-            // The board rebooted: its uptime starts again.
-            self.0.report.uptime_ms = 0;
-            Some(Ok(()))
-        }
-        fn prompt(&mut self, text: &str) {
-            self.0.prompt(text);
-        }
-        fn pause(&mut self, d: Duration) {
-            self.0.pause(d);
+fn each_link_fault_fails_its_row() {
+    const FRAME: &str = "link: a frame over 64 B decodes";
+    const RECONNECT: &str = "link: reconnects with no reboot";
+    // (case, the fault, the row it fails)
+    type Fault = fn(&mut FakeBench);
+    let cases: [(&str, Fault, &str); 4] = [
+        ("one packet", |b| b.frame_len = USB_PACKET_BYTES, FRAME),
+        ("not dropped", |b| b.frame_dropped = false, FRAME),
+        // Dropped, as a good frame is, but counted a decode error too.
+        ("undecoded", |b| b.frame_undecoded = true, FRAME),
+        ("rebooted", |b| b.reconnect_reboots = true, RECONNECT),
+    ];
+    for (case, fault, failed) in cases {
+        let mut bench = FakeBench::new();
+        fault(&mut bench);
+        let rows = run(&mut bench, &options(true)).expect("answers");
+        for check in [FRAME, RECONNECT] {
+            let want = if check == failed {
+                Verdict::Fail
+            } else {
+                Verdict::Pass
+            };
+            check!(verdict_of(&rows, check) == want, "{case}: {check}");
         }
     }
-    let rows = run(&mut Undecoded(FakeBench::new()), &options(true)).expect("answers");
-    check!(verdict_of(&rows, "link: a frame over 64 B decodes") == Verdict::Fail);
-    check!(verdict_of(&rows, "link: reconnects with no reboot") == Verdict::Fail);
 }
 
 #[test]
@@ -737,7 +776,7 @@ fn a_board_that_never_held_still_fails_the_gyro_bias() {
 fn stillness_reads_the_gyro_spread() {
     let degps = |x: f32| Vec3::new(x.to_radians(), 0.0, 0.0);
     // (case, readings, still)
-    let cases: [(&str, Vec<Vec3>, bool); 6] = [
+    let cases: [(&str, Vec<Vec3>, bool); 7] = [
         (
             "bench noise",
             vec![degps(-0.7), degps(-0.9), degps(-0.8)],
@@ -752,7 +791,9 @@ fn stillness_reads_the_gyro_spread() {
             vec![degps(5.0), degps(-2.0), degps(4.0)],
             false,
         ),
-        ("NaN", vec![degps(f32::NAN), degps(0.0)], false),
+        // Still: the bias row fails the NaN at once, not after the whole wait.
+        ("NaN", vec![degps(f32::NAN), degps(0.0)], true),
+        ("inf", vec![degps(f32::INFINITY), degps(0.0)], true),
         ("none", vec![], true),
     ];
     for (case, readings, still) in cases {
@@ -891,11 +932,19 @@ fn gnss_needs_a_good_fix_when_plugged_in_or_required() {
             false,
             Verdict::Pass,
         ),
+        // Indoors: the receiver answers, but nothing asked for a fix.
         (
             "2D",
             Some(fix(GnssFix::Fix2d, 12, 1.2)),
             true,
             false,
+            Verdict::Skip,
+        ),
+        (
+            "2D, required",
+            Some(fix(GnssFix::Fix2d, 12, 1.2)),
+            true,
+            true,
             Verdict::Fail,
         ),
         (
@@ -929,7 +978,7 @@ fn gnss_needs_a_good_fix_when_plugged_in_or_required() {
         ),
         (
             "plugged in, not built with one, poor fix",
-            Some(fix(GnssFix::Fix2d, 12, 1.2)),
+            Some(fix(GnssFix::Fix3d, 12, 3.5)),
             false,
             false,
             Verdict::Fail,
@@ -1029,6 +1078,10 @@ fn attitude_from_a_quaternion_reads_a_compass_heading() {
     check!((a.roll_deg - 0.2_f32.to_degrees()).abs() < 1e-3);
     check!((a.pitch_deg + 0.1_f32.to_degrees()).abs() < 1e-3);
     check!((a.heading_deg - 270.0).abs() < 1e-3);
+    // Just west of north: rem_euclid alone rounds it to 360.
+    let q = UnitQuaternion::from_euler_angles(0.0_f32, 0.0, (-0.00001_f32).to_radians());
+    let heading_deg = Attitude::from_quaternion(&q).expect("finite").heading_deg;
+    check!((0.0..360.0).contains(&heading_deg), "{heading_deg}");
     let nan = UnitQuaternion::new_unchecked(lapwing_link::lapwing::nalgebra::Quaternion::new(
         f32::NAN,
         0.0,

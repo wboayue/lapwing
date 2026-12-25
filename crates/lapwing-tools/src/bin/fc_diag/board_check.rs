@@ -16,8 +16,8 @@
 //! - **IMU**, **barometer**, **magnetometer**: each task's rate and its bus's errors, then at rest
 //!   gravity's magnitude, the gyro's bias, the barometer's height and noise, and the calibrated
 //!   field's strength;
-//! - **GNSS**: a 3D fix, satellites, and accuracy, with a receiver (outdoors; `--gnss` requires
-//!   one);
+//! - **GNSS**, whenever a receiver answers: its rate, and with a 3D fix its satellites and
+//!   accuracy (`--gnss`, outdoors: a receiver and a 3D fix required);
 //! - **estimator**: trusted for tilt, heading, and height with nothing blocking an arm; guided,
 //!   level at rest, the right edge raised reads negative roll and the nose raised positive pitch
 //!   (each matching the accelerometer's tilt), and a quarter turn clockwise moves the heading
@@ -166,8 +166,19 @@ impl Attitude {
             .then(|| Self {
                 roll_deg: roll_rad.to_degrees(),
                 pitch_deg: pitch_rad.to_degrees(),
-                heading_deg: yaw_rad.to_degrees().rem_euclid(360.0),
+                heading_deg: compass_deg(yaw_rad.to_degrees()),
             })
+    }
+}
+
+/// `heading_deg` in [0, 360): `rem_euclid` rounds a heading just west of north to 360.0, so
+/// that folds to 0.
+fn compass_deg(heading_deg: f32) -> f32 {
+    let wrapped_deg = heading_deg.rem_euclid(360.0);
+    if wrapped_deg >= 360.0 {
+        0.0
+    } else {
+        wrapped_deg
     }
 }
 
@@ -565,9 +576,13 @@ fn sample_once(bench: &mut dyn Bench) -> Result<Rest, AskError> {
 }
 
 /// Whether gyro readings, in rad/s, spread no more than [`STILL_MAX_SPREAD_DEGPS`] (σ) on every
-/// axis. No readings count as still: the bias row reports the missing gyro.
+/// axis. No readings, or one not finite, count as still: waiting can't mend them, and the bias
+/// row fails them.
 pub(crate) fn is_still(gyro_radps: &[Vec3]) -> bool {
-    let Some(mean_radps) = mean(gyro_radps) else {
+    let finite = gyro_radps
+        .iter()
+        .all(|rate| rate.iter().all(|a| a.is_finite()));
+    let Some(mean_radps) = mean(gyro_radps).filter(|_| finite) else {
         return true;
     };
     let count = gyro_radps.len() as f32;
@@ -592,13 +607,16 @@ const SENSOR_RATE_TOLERANCE: f32 = 0.05;
 /// Standard gravity, in m/s².
 const STANDARD_GRAVITY_MPS2: f32 = 9.806_65;
 /// How far the accelerometer's magnitude at rest may stray from [`STANDARD_GRAVITY_MPS2`]:
-/// its sensitivity tolerance (±0.5%, 0.05 m/s²) plus its zero-g tolerance along the axis
-/// gravity loads (±20 mg, 0.20 m/s²) (IIM-42653 datasheet DS-000529, accelerometer
-/// specifications), plus local gravity's spread from 9.78 to 9.83 m/s² (0.03).
+/// its sensitivity spread (±0.5%, 0.05 m/s²) plus its zero-g spread along the axis gravity
+/// loads (±20 mg, 0.20 m/s²), plus local gravity's spread from 9.78 to 9.83 m/s² (0.03). The
+/// datasheet gives those as typical figures from characterization, with no production limit
+/// (IIM-42653 datasheet DS-000529, accelerometer specifications).
 const GRAVITY_TOLERANCE_MPS2: f32 = 0.28;
-/// The gyro's largest bias at rest, per axis, in °/s: its board-level initial zero-rate
-/// tolerance at 25 °C (±0.5 °/s) plus its drift up to a 45 °C board (±0.04 °/s per °C, 0.8)
-/// (IIM-42653 datasheet DS-000529, gyroscope specifications).
+/// The gyro's largest bias at rest, per axis, in °/s: its typical board-level zero-rate output
+/// at 25 °C (±0.5 °/s) plus its typical drift (±0.04 °/s per °C) over a 20 °C allowance for a
+/// board warmer than 25 °C, 0.8 (IIM-42653 datasheet DS-000529, gyroscope specifications; the
+/// datasheet sets no production limit). The suite doesn't read the IMU's temperature, so the
+/// allowance is an assumption; the bench board read up to 0.82 °/s (#820).
 const GYRO_BIAS_MAX_DEGPS: f32 = 1.3;
 
 fn imu_rows(report: &HealthReport, rest: &Rest, rows: &mut Vec<Row>) {
@@ -652,8 +670,9 @@ fn imu_rows(report: &HealthReport, rest: &Rest, rows: &mut Vec<Row>) {
 
 /// The barometer's height above boot at rest: the bench check's band.
 const BARO_REST_MAX_M: f32 = 0.5;
-/// The barometer's noise at rest, as a standard deviation: the ±0.25 m between readings
-/// measured on the bench (docs/hardware/bmp3xx.md, Observed) bounds it.
+/// The barometer's noise at rest, as a standard deviation over [`REST_SAMPLES`] readings. Four
+/// runs on the bench read σ 0.096 to 0.157 m (#820), matching the spec sheet's about ±0.25 m
+/// between readings (docs/hardware/bmp3xx.md, Observed); 0.25 leaves 1.6 times the worst.
 const BARO_NOISE_MAX_M: f32 = 0.25;
 
 fn baro_rows(report: &HealthReport, rest: &Rest, rows: &mut Vec<Row>) {
@@ -784,6 +803,14 @@ fn gnss_rows(report: &HealthReport, last: &RawSensors, required: bool, rows: &mu
         SENSOR_RATE_TOLERANCE,
         source,
     ));
+    // A receiver indoors answers with no 3D fix: only `--gnss` (outdoors) asks for one.
+    if gnss.fix != GnssFix::Fix3d && !required {
+        rows.push(Row::skip(
+            check,
+            format!("{:?}: no 3D fix (--gnss requires one)", gnss.fix),
+        ));
+        return;
+    }
     rows.push(Row::new(
         check,
         gnss.fix == GnssFix::Fix3d
@@ -857,7 +884,7 @@ fn trusted(report: &HealthReport) -> bool {
 // --- guided -----------------------------------------------------------------------------------
 
 /// How long a pose must hold before it counts: a board swung through it doesn't.
-const STEADY: Duration = Duration::from_secs(1);
+pub(crate) const STEADY: Duration = Duration::from_secs(1);
 /// Between attitude polls.
 const GUIDED_POLL: Duration = Duration::from_millis(100);
 
@@ -872,13 +899,17 @@ struct Pose {
 
 /// Level within the bench check's 2°.
 const LEVEL_MAX_DEG: f32 = 2.0;
-/// The least tilt a guided tilt must read: plainly a tilt, past the arm tilt blocker, and well
-/// short of what a hand holds steady.
-const TILT_MIN_DEG: f32 = 20.0;
-/// The most a guided tilt may read about the other axis: a hand's tilt isn't pure.
+/// The least tilt a guided tilt must read. Asked for about 30°, a hand held 20.7° to 28.6° on
+/// the bench (ARK FPV, #820), so 15° passes a short tilt with 5° to spare while staying clear
+/// of [`CROSS_AXIS_MAX_DEG`]: a tilt about the wrong axis can't pass as this one.
+const TILT_MIN_DEG: f32 = 15.0;
+/// The most a guided tilt may read about the other axis: a hand's tilt isn't pure. The bench
+/// read at most 0.9° (#820); 10° allows a careless hand and still fails a board rotated in
+/// config, which moves the whole tilt to the other axis.
 const CROSS_AXIS_MAX_DEG: f32 = 10.0;
-/// How far the estimate's tilt may stray from the accelerometer's at a held pose: the
-/// estimator blends the accelerometer in over seconds, and a hand wavers a few degrees.
+/// How far the estimate's tilt may stray from the accelerometer's at a held pose. The bench
+/// read them within 0.6° of each other (#820); 5° allows the estimator's seconds-long blend of
+/// the accelerometer while a hand wavers.
 const ACCEL_AGREEMENT_MAX_DEG: f32 = 5.0;
 
 const LEVEL: Pose = Pose {
@@ -902,7 +933,7 @@ const RIGHT_EDGE_UP: Tilt = Tilt {
     pose: Pose {
         check: "right edge up reads negative roll",
         prompt: "raise the board's right edge (the USB side) about 30° and hold it",
-        band: "roll ≤ -20°, pitch within ± 10°",
+        band: "roll ≤ -15°, pitch within ± 10°",
         source: "ark-fpv README, bench check 3",
         holds: |a| a.roll_deg <= -TILT_MIN_DEG && a.pitch_deg.abs() <= CROSS_AXIS_MAX_DEG,
     },
@@ -915,7 +946,7 @@ const NOSE_UP: Tilt = Tilt {
     pose: Pose {
         check: "nose up reads positive pitch",
         prompt: "raise the board's nose (its arrow) about 30° and hold it",
-        band: "pitch ≥ 20°, roll within ± 10°",
+        band: "pitch ≥ 15°, roll within ± 10°",
         source: "ark-fpv README, bench check 3",
         holds: |a| a.pitch_deg >= TILT_MIN_DEG && a.roll_deg.abs() <= CROSS_AXIS_MAX_DEG,
     },

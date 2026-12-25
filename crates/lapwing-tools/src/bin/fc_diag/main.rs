@@ -234,7 +234,7 @@ enum Request {
         pose: Option<board_check::PoseStep>,
         /// How long the operator gets to reach each pose, in s: time to read a prompt and move
         /// the board.
-        #[arg(long = "pose-timeout-s", value_name = "S", default_value = "20", value_parser = parse_timeout)]
+        #[arg(long = "pose-timeout-s", value_name = "S", default_value = "20", value_parser = parse_pose_timeout)]
         pose_timeout: Duration,
     },
 }
@@ -334,6 +334,19 @@ fn parse_timeout(s: &str) -> Result<Duration, String> {
         Ok(timeout) if !timeout.is_zero() => Ok(timeout),
         _ => Err(format!("must be positive and finite seconds, got {s}")),
     }
+}
+
+/// Parses `--pose-timeout-s`: a timeout no shorter than the hold a pose needs, which a
+/// shorter one could never see.
+fn parse_pose_timeout(s: &str) -> Result<Duration, String> {
+    let timeout = parse_timeout(s)?;
+    if timeout < board_check::STEADY {
+        return Err(format!(
+            "must be at least the {} s a pose is held, got {s}",
+            board_check::STEADY.as_secs_f32()
+        ));
+    }
+    Ok(timeout)
 }
 
 /// Exit status: answered yes.

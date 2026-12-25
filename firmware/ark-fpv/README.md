@@ -305,7 +305,8 @@ It checks the firmware is the commit checked out; the flight loop's rate, overru
 reset; every sensor's health, rate, and bus; the link (no decode errors, a frame over a 64-byte
 USB packet decoded, a reconnect with no reboot: `--serial` only); at rest, gravity's magnitude,
 the gyro's bias, the barometer's height and noise, and the calibrated field's strength; GNSS
-with a receiver (`--gnss` requires a fix); the estimate trusted with no arm blockers; and,
+whenever a receiver answers, its satellites and accuracy once it has a 3D fix (`--gnss`,
+outdoors: a receiver and a fix required); the estimate trusted with no arm blockers; and,
 guided, level, the right edge and the nose raised, and a quarter turn. Each row names its band's
 source (the datasheet, a spec sheet in [`docs/hardware/`](../../docs/hardware/README.md), or a
 bench check below); exit 0 when none fails. It covers bench checks 2, 3, 5, and 4 at rest; the
