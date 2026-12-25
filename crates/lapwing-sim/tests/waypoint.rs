@@ -457,9 +457,9 @@ const QUADCOPTER_X_LEG_START_DIP: f32 = 0.15;
 /// below it: measured 0.201, 1.2× margin; 0.347 unshaped (#970).
 const QUAIL_X4_LEG_START_DIP: f32 = 0.24;
 
-/// Most the roll or pitch setpoint may move in one tick across those switches, in radians:
-/// measured 1.4–1.5°, a braking request passing the jerk limit at once and ramped over the
-/// navigation period; unshaped, 19.4° (#970).
+/// Most the roll or pitch setpoint may move in one tick at a leg's start, in radians: measured
+/// 1.4–1.5° across the figure-eight's switches (a braking request passing the jerk limit at once,
+/// ramped over the navigation period), 1.7× margin; unshaped, 19.4° (#970).
 const LEG_START_TILT_STEP_RAD: f32 = 2.5_f32.to_radians();
 
 /// The start of a lateral leg leans the vehicle over gradually and turns it with a rate that

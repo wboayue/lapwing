@@ -129,8 +129,33 @@ mod tests {
         let mut ramp = TiltRamp::default();
         ramp.start(Vec2::new(0.3, 0.0));
         ramp.step(DT_S, 0.02);
+        assert!(!ramp.is_fresh());
         ramp.reset();
+        assert!(ramp.is_fresh());
         ramp.start(Vec2::new(-0.1, 0.0));
         assert_relative_eq!(ramp.step(DT_S, 0.02), Vec2::new(-0.1, 0.0));
+    }
+
+    /// A tilt given after a reset is ramped from like a flown one; a non-finite one is ignored,
+    /// leaving the ramp fresh.
+    #[test]
+    fn ramps_from_a_given_tilt() {
+        let mut ramp = TiltRamp::default();
+        ramp.start_from(Vec2::new(0.1, 0.0));
+        assert!(!ramp.is_fresh());
+        ramp.start(Vec2::new(0.6, 0.0));
+        assert_relative_eq!(ramp.step(DT_S, 0.02), Vec2::new(0.2, 0.0), epsilon = 1e-6);
+
+        for invalid in [
+            Vec2::new(f32::NAN, 0.0),
+            Vec2::new(0.0, f32::INFINITY),
+            Vec2::new(f32::NEG_INFINITY, 0.0),
+        ] {
+            let mut ramp = TiltRamp::default();
+            ramp.start_from(invalid);
+            assert!(ramp.is_fresh(), "{invalid:?}");
+            ramp.start(Vec2::new(0.6, 0.0));
+            assert_relative_eq!(ramp.step(DT_S, 0.02), Vec2::new(0.6, 0.0));
+        }
     }
 }

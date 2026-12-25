@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Shaping for the start of a copter waypoint leg (#970):
   - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,
     5 m/s³, ArduPilot's `PSC_NE_JERK`): most the lateral acceleration request grows per second;
+  - `LateralController::start_from`: the acceleration the jerk limit grows the first request
+    from;
   - `CopterGuidanceConfig::tilt_ramp_share` (`GUID_TILT_RAMP`, `DEFAULT_TILT_RAMP_SHARE`, 1):
     the share of the navigation period the waypoint tilt ramps over between lateral loop runs;
   - `CopterGuidanceConfig::waypoint_yaw_accel_radps2` (`GUID_YAW_ACC`,
@@ -90,7 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shapes a lateral leg's start (#970):
   - the acceleration it asks for grows at most 5 m/s³ while speeding up, braking and shrinking
     at once;
-  - the tilt ramps between lateral loop runs instead of stepping;
+  - the tilt ramps between lateral loop runs instead of stepping, and entering waypoint flight
+    from another input (altitude hold, sticks) the ramp and the jerk limit start from the tilt
+    the vehicle flies (`LateralController::start_from`);
   - the leg's turn builds to its 60°/s and eases onto the leg at 40°/s².
   At a figure-eight's lateral waypoint switches the tilt setpoint stepped up to 29° in one
   tick, and the yaw turn started at full rate. That pinned the roll and pitch moments and took

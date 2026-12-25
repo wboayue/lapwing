@@ -1818,6 +1818,62 @@ fn tilt_for_acceleration_points_thrust_along_the_demand() {
     }
 }
 
+/// `acceleration_for_tilt` undoes `tilt_for_acceleration` at any heading; level is zero, a
+/// tilt near 90° stays finite, and a non-finite tilt or heading gives no finite acceleration.
+#[test]
+fn acceleration_for_tilt_inverts_tilt_for_acceleration() {
+    use crate::GRAVITY;
+    let accels = [
+        Vec2::new(GRAVITY, 0.0),
+        Vec2::new(0.0, -GRAVITY),
+        Vec2::new(0.6 * GRAVITY, 0.8 * GRAVITY),
+        Vec2::new(-0.1, 0.05),
+    ];
+    for heading_rad in [0.0, 1.0, -2.5, PI] {
+        for accel in accels {
+            let round_trip =
+                acceleration_for_tilt(tilt_for_acceleration(accel, heading_rad), heading_rad);
+            assert!(
+                (round_trip - accel).amax() < 1e-4,
+                "{accel:?} at {heading_rad} rad came back {round_trip:?}"
+            );
+        }
+    }
+    assert!(acceleration_for_tilt(Vec2::zeros(), 1.0) == Vec2::zeros());
+    let steep = acceleration_for_tilt(Vec2::new(0.0, -FRAC_PI_2), 0.0);
+    assert!(all_finite(&steep) && steep.x > 100.0 * GRAVITY, "{steep:?}");
+    // (case, tilt, heading)
+    let invalid = [
+        ("NaN tilt", Vec2::new(f32::NAN, 0.1), 0.0),
+        ("infinite tilt", Vec2::new(f32::INFINITY, 0.0), 0.0),
+        ("NaN heading", Vec2::new(0.1, 0.0), f32::NAN),
+        ("infinite heading", Vec2::new(0.1, 0.0), f32::INFINITY),
+    ];
+    for (case, tilt, heading_rad) in invalid {
+        let accel = acceleration_for_tilt(tilt, heading_rad);
+        assert!(!all_finite(&accel), "{case}: {accel:?}");
+    }
+}
+
+/// Entering waypoint flight, the tilt ramps from the vehicle's own roll and pitch, not from the
+/// lateral loop's first run: banked 0.2 rad, the first tick is a fifth of the way from it.
+#[test]
+fn entering_waypoint_flight_ramps_from_the_vehicles_tilt() {
+    let banked = VehicleState {
+        attitude: nalgebra::UnitQuaternion::from_euler_angles(0.2, -0.1, 0.0),
+        ..state_at(0.0, 0.0, 10.0)
+    };
+    let waypoint = ControlInput::Waypoint(near_waypoint());
+    let mut stepped = CopterGuidance::new(stepped_tilt());
+    let mut ramped = CopterGuidance::new(CopterGuidanceConfig::default());
+    let run = attitude(stepped.guide(0.004, FlightRegime::Copter, &waypoint, &banked));
+    let first = attitude(ramped.guide(0.004, FlightRegime::Copter, &waypoint, &banked));
+    let flown = Vec2::new(0.2, -0.1);
+    let expected = flown + (Vec2::new(run.roll_rad, run.pitch_rad) - flown) * 0.2;
+    approx::assert_relative_eq!(first.roll_rad, expected.x, epsilon = 1e-5);
+    approx::assert_relative_eq!(first.pitch_rad, expected.y, epsilon = 1e-5);
+}
+
 /// The hold band is the one passed: a 0.8 m/s correction in still air under a 1 m/s band gets
 /// no push, and under the default band one against it.
 #[test]

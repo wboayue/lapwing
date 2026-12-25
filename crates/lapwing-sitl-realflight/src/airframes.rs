@@ -388,9 +388,9 @@ pub fn explora_vtol()
                 // into the wind is `wind_heading_min_mps`'s job (#470).
                 waypoint_yaw_radps: 0.0,
                 heading_yield_s: 0.0,
-                // The eXplora's: the tilt steps between lateral loop runs. Ramped over the period,
-                // its lag lifts the sim's soft pitch tune's held 1.5 m/s descent swing from 0.83° to 1.04°,
-                // past RealFlight's held 0.04–0.9° (#970).
+                // The eXplora's: the tilt steps between lateral loop runs. Ramped over the
+                // period, its lag lifts the sim's soft pitch tune's held 1.5 m/s descent swing
+                // from 0.83° to 1.04°, past RealFlight's held 0.04–0.9° (#970).
                 tilt_ramp_share: 0.0,
                 // The rate that turned the wing 90° in 3 mph wind without losing the hold
                 // (#417).

@@ -46,8 +46,9 @@ pub struct LateralControllerConfig {
     /// request then leans the vehicle over gradually, instead of in one tick: at the default,
     /// the default 27° tilt cap's 5 m/s² takes 1 s (ArduPilot `PSC_NE_JERK`,
     /// `shape_accel_xy`; PX4 `MPC_JERK_AUTO`). A request that brakes (points against the
-    /// velocity) or shrinks passes at once, so stopping is never delayed; while the limit
-    /// cuts the request, the integral doesn't grow toward it. Higher: leans over sooner, the
+    /// velocity) or shrinks passes at once, so stopping is never delayed; a turn at speed
+    /// brakes part of the velocity, so it passes at once too. While the limit cuts the
+    /// request, the integral doesn't grow toward it. Higher: leans over sooner, the
     /// moments pinning as the tilt setpoint steps (#970). Must be non-negative and finite.
     /// Defaults to [`DEFAULT_MAX_JERK_MPS3`].
     pub max_jerk_mps3: f32,
@@ -442,6 +443,7 @@ pub const DEFAULT_MAX_JERK_MPS3: f32 = 5.0;
 
 /// Whether `requested_mps2` grows the acceleration from `last_mps2` while speeding the vehicle
 /// up: larger, and not against `velocity_mps`. False for a non-finite request or velocity.
+// TODO(#973): a corner or reversal at speed reads as braking and steps the tilt.
 fn grows(last_mps2: Vec2, requested_mps2: Vec2, velocity_mps: Vec2) -> bool {
     requested_mps2.dot(&velocity_mps) >= 0.0 && requested_mps2.norm() > last_mps2.norm()
 }
@@ -1313,6 +1315,43 @@ mod tests {
             approx::assert_relative_eq!(second.x, expected, epsilon = 1e-5);
             check!(second.y == 0.0, "{case}: {second:?}");
         }
+    }
+
+    /// Started from an acceleration, the first request grows from it like any other; a
+    /// non-finite one is ignored, and a call after the first run changes nothing.
+    #[test]
+    fn grows_from_the_acceleration_it_starts_from() {
+        let far = at(Vec2::new(10.0, 0.0)); // asks 10 m/s² north
+        let run = |controller: &mut LateralController| {
+            controller.control(
+                &jerk_limited(5.0),
+                0.1,
+                far,
+                moving(Vec2::zeros()),
+                Vec2::zeros(),
+            )
+        };
+        // (case, started from, expected first request north)
+        let cases = [
+            ("level", Vec2::zeros(), 0.5),
+            ("leaning north", Vec2::new(2.0, 0.0), 2.5),
+            ("NaN", Vec2::new(f32::NAN, 0.0), 10.0),
+            ("infinite", Vec2::new(0.0, f32::INFINITY), 10.0),
+        ];
+        for (case, start_mps2, expected) in cases {
+            let mut controller = LateralController::default();
+            controller.start_from(start_mps2);
+            let accel = run(&mut controller);
+            approx::assert_relative_eq!(accel.x, expected, epsilon = 1e-5);
+            check!(accel.y == 0.0, "{case}: {accel:?}");
+        }
+
+        let mut controller = LateralController::default();
+        let first = run(&mut controller);
+        controller.start_from(Vec2::zeros());
+        let second = run(&mut controller);
+        check!(first == Vec2::new(10.0, 0.0));
+        check!(second == first, "a later start changes nothing: {second:?}");
     }
 
     /// A large first request passes at once: there is no earlier one to grow from.
