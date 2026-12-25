@@ -116,7 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     rate at `waypoint_yaw_accel_radps2` as a leg's turn does, carrying a turn under way: a 90°
     turn at the default 60°/s takes 3.0 s instead of 1.5 s (3.75 s at the eXplora's 30°/s).
   A hold taking over upside down brakes its first swing back under the limit too: the sim's
-  quad_x rights at 173–198°/s instead of 195–207°/s and loses up to 2 m more, the
+  quad_x rights at 173–198°/s instead of 195–207°/s and loses up to 2.3 m more, the
   RealFlight-fitted QuadCopterX up to 0.7 m more. Set `GUID_LAT_BJERK` and `GUID_YAW_ACC` to 0
   for the old behavior.
 - **Breaking (behavior):** `CopterGuidance`'s drag feedforward pushes against the drag of the
