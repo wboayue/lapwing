@@ -84,8 +84,8 @@ pub struct BellyForces {
     /// Drag along body `z` per m/s of air along it, as acceleration, in 1/s. Non-negative; 0
     /// for none.
     pub drag_per_s: f32,
-    /// Distance behind the center of mass, along body `−x`, where the drag acts, in m. Non-negative;
-    /// 0 for a drag through the center of mass, which pitches nothing.
+    /// Distance behind the center of mass, along body `−x`, where the drag acts, in m.
+    /// Non-negative; 0 for a drag through the center of mass, which pitches nothing.
     pub drag_arm_m: f32,
 }
 
@@ -289,7 +289,8 @@ impl PropWash {
     /// ```
     /// use lapwing_sim::{PropWash, SinkLossCurve};
     ///
-    /// let wash = PropWash::props(2, 0.254, 0.4, 0.24).with_sink_loss_curve(SinkLossCurve::Exponential);
+    /// let wash = PropWash::props(2, 0.254, 0.4, 0.24)
+    ///     .with_sink_loss_curve(SinkLossCurve::Exponential);
     /// assert_eq!(wash.sink_loss_curve, SinkLossCurve::Exponential);
     /// ```
     pub fn with_sink_loss_curve(self, sink_loss_curve: SinkLossCurve) -> Self {

@@ -673,6 +673,59 @@ fn fly_diagonal(hover: CopterStabilizerConfig, sink_mps: f32, north_m: f32) -> D
 /// (`docs/findings/explora-belly-forces.md`).
 #[test]
 fn the_hover_moves_along_its_belly_with_its_pitch_acceleration() {
+    let rows = kicked_hover_rows();
+    // Force = push·accel + drag·speed + offset: the push.
+    let [push_m, ..] = least_squares(&rows, |row| [row.pitch_accel_radps2, row.belly_mps, 1.0]);
+    check!(
+        (REALFLIGHT_PUSH_LOW_M..=REALFLIGHT_PUSH_HIGH_M).contains(&push_m),
+        "{push_m} m/s² per rad/s²"
+    );
+}
+
+/// Kicked as above, the hover's belly force follows its pitch rate as RealFlight's calm hovers'
+/// does: with the pitch rate added to the fit, its term runs within [`PITCH_RATE_TERM_BAND`]
+/// of RealFlight's. The belly drag acts behind the center of mass, where a nose-up rate swings
+/// the belly out into the air; through the center of mass the term is about zero (−0.05) (#966).
+#[test]
+fn the_hovers_belly_force_follows_its_pitch_rate_as_realflights() {
+    let rows = kicked_hover_rows();
+    // Force = push·accel + drag·speed + rate term·rate + offset: the rate term.
+    let [_, _, rate_term_mps2_per_radps, _] = least_squares(&rows, |row| {
+        [
+            row.pitch_accel_radps2,
+            row.belly_mps,
+            row.pitch_rate_radps,
+            1.0,
+        ]
+    });
+    let (low, high) = PITCH_RATE_TERM_BAND;
+    check!(
+        (low..=high).contains(&rate_term_mps2_per_radps),
+        "{rate_term_mps2_per_radps} m/s² per rad/s"
+    );
+}
+
+/// The pitch-rate term RealFlight's calm hovers leave in the belly force, m/s² per rad/s:
+/// −0.9 to −1.4 (#962's fits, `docs/findings/explora-belly-forces.md`), widened by 0.4 either
+/// way, under the 0.5 its hovers spread across. The sim's kick fits −0.70, 0.2 short of
+/// RealFlight's range.
+const PITCH_RATE_TERM_BAND: (f32, f32) = (-1.8, -0.5);
+
+/// One tick of a kicked hover, as the belly fits read it.
+struct KickRow {
+    /// Pitch acceleration, rad/s², nose up positive.
+    pitch_accel_radps2: f32,
+    /// Pitch rate, rad/s, nose up positive.
+    pitch_rate_radps: f32,
+    /// Speed along body `z`, m/s, positive out the belly.
+    belly_mps: f32,
+    /// Specific force along body `z`, m/s², positive out the belly.
+    belly_force_mps2: f32,
+}
+
+/// The [`TailsitterPlant::clean`] eXplora settled in a hover on [`realflight_tune`], kicked 5°
+/// nose up for 0.5 s, a row each tick through the kick and its recovery.
+fn kicked_hover_rows() -> Vec<KickRow> {
     let plant = TailsitterPlant::clean(airframes::explora());
     let mut flight_loop = hover_view_loop(&plant, realflight_tune(), common::hover_follower());
     common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
@@ -696,17 +749,14 @@ fn the_hover_moves_along_its_belly_with_its_pitch_acceleration() {
         // Out the belly is body `z`; the specific force is what the accelerometer reads, the
         // acceleration less gravity's (up, `z` up).
         let specific_force_mps2 = state.acceleration_mps2 + Vec3::new(0.0, 0.0, GRAVITY_MPS2);
-        rows.push([
+        rows.push(KickRow {
             pitch_accel_radps2,
-            common::in_body_axes(state, state.velocity_mps).z,
-            common::in_body_axes(state, specific_force_mps2).z,
-        ]);
+            pitch_rate_radps: rate_radps,
+            belly_mps: common::in_body_axes(state, state.velocity_mps).z,
+            belly_force_mps2: common::in_body_axes(state, specific_force_mps2).z,
+        });
     }
-    let push_m = belly_push_fit_m(&rows);
-    check!(
-        (REALFLIGHT_PUSH_LOW_M..=REALFLIGHT_PUSH_HIGH_M).contains(&push_m),
-        "{push_m} m/s² per rad/s²"
-    );
+    rows
 }
 
 /// A north-east-up vector lands on the body axes the frame contract puts it on: a climb is out
@@ -757,33 +807,44 @@ const REALFLIGHT_PUSH_HIGH_M: f32 = 0.47;
 /// Gravity, in m/s².
 const GRAVITY_MPS2: f32 = 9.81;
 
-/// The push, in m/s² per rad/s², from rows of (pitch acceleration rad/s², belly speed m/s,
-/// specific force out the belly m/s²): least squares on the pitch acceleration, the speed, and
-/// a constant, as RealFlight's was fitted.
-fn belly_push_fit_m(rows: &[[f32; 3]]) -> f32 {
-    // Normal equations for force = push·accel + drag·speed + offset, in f64.
-    let mut normal = [[0.0_f64; 3]; 3];
-    let mut rhs = [0.0_f64; 3];
+/// The least-squares coefficients fitting each row's belly force on the `N` regressors
+/// `regressors` takes from it, in f64 (normal equations, Gaussian elimination with partial
+/// pivoting).
+fn least_squares<const N: usize>(
+    rows: &[KickRow],
+    regressors: impl Fn(&KickRow) -> [f32; N],
+) -> [f32; N] {
+    let mut normal = [[0.0_f64; N]; N];
+    let mut rhs = [0.0_f64; N];
     for row in rows {
-        let x = [f64::from(row[0]), f64::from(row[1]), 1.0];
-        for i in 0..3 {
-            rhs[i] += x[i] * f64::from(row[2]);
-            for j in 0..3 {
+        let x = regressors(row).map(f64::from);
+        for i in 0..N {
+            rhs[i] += x[i] * f64::from(row.belly_force_mps2);
+            for j in 0..N {
                 normal[i][j] += x[i] * x[j];
             }
         }
     }
-    let det = |m: [[f64; 3]; 3]| {
-        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-    };
-    // Cramer's rule for the first unknown, the push.
-    let mut push_column = normal;
-    for i in 0..3 {
-        push_column[i][0] = rhs[i];
+    for col in 0..N {
+        let pivot = (col..N)
+            .max_by(|&a, &b| normal[a][col].abs().total_cmp(&normal[b][col].abs()))
+            .expect("a row");
+        normal.swap(col, pivot);
+        rhs.swap(col, pivot);
+        for row in col + 1..N {
+            let factor = normal[row][col] / normal[col][col];
+            for k in col..N {
+                normal[row][k] -= factor * normal[col][k];
+            }
+            rhs[row] -= factor * rhs[col];
+        }
     }
-    (det(push_column) / det(normal)) as f32
+    let mut solution = [0.0_f64; N];
+    for row in (0..N).rev() {
+        let known: f64 = (row + 1..N).map(|k| normal[row][k] * solution[k]).sum();
+        solution[row] = (rhs[row] - known) / normal[row][row];
+    }
+    solution.map(|value| value as f32)
 }
 
 /// The push along the belly that RealFlight's hovering eXplora shows, as a force arm on the
@@ -794,8 +855,8 @@ fn belly_push_fit_m(rows: &[[f32; 3]]) -> f32 {
 const REALFLIGHT_PITCH_FORCE_ARM_M: f32 = 0.43;
 
 /// [`REALFLIGHT_PITCH_FORCE_ARM_M`] and 16% more. The hover settles to a 0.53 m arm and cycles
-/// from 0.55 (0.13 rad/s rms, #966); leaning the drag feedforward on the wind estimate, it cycled at
-/// RealFlight's push (`docs/findings/explora-hover-pitch-cycle.md`).
+/// from 0.55 (0.13 rad/s rms, #966); leaning the drag feedforward on the wind estimate, it
+/// cycled at RealFlight's push (`docs/findings/explora-hover-pitch-cycle.md`).
 const PITCH_FORCE_ARM_MARGIN_M: f32 = 0.50;
 
 /// [`realflight`] with the hover pushed along its belly with its pitch at `pitch_force_arm_m`,
