@@ -572,6 +572,33 @@ fn a_turn_under_way_carries_into_the_next_legs() {
     }
 }
 
+/// A turn under way onto a leg already along the heading lands on it at once and stops,
+/// rather than turning on past it. Turning left, so the rate is negative.
+#[test]
+fn a_turn_under_way_lands_on_a_leg_along_the_heading() {
+    let config = CopterGuidanceConfig::default();
+    let mut leg = LegHeading::default();
+    let state = VehicleState::default();
+    let west = WaypointCommand {
+        position_m: Vec2::new(0.0, -100.0),
+        ..Default::default()
+    };
+    let north_west = WaypointCommand {
+        position_m: Vec2::new(100.0, -100.0),
+        ..Default::default()
+    };
+    let mut target_rad = 0.0;
+    for _ in 0..ticks_for(0.5) {
+        target_rad = leg.target_rad(0.004, &config, target_rad, &west, None, &state);
+    }
+    assert!(target_rad < 0.0, "turning left: {target_rad} rad");
+    let along_rad = -FRAC_PI_4;
+    let landed = leg.target_rad(0.004, &config, along_rad, &north_west, None, &state);
+    approx::assert_relative_eq!(landed, along_rad, epsilon = 1e-6);
+    let held = leg.target_rad(0.004, &config, landed, &north_west, None, &state);
+    approx::assert_relative_eq!(held, along_rad, epsilon = 1e-6);
+}
+
 /// A NaN heading-hold target passes through the leg turn's acceleration: the turn neither
 /// panics nor keeps a NaN rate, and turns on from rest once the target is finite again.
 #[test]

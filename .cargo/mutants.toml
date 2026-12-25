@@ -36,4 +36,10 @@ exclude_re = [
     'guidance/copter\.rs:.*replace > with >= in CopterGuidance::climb_toward',
     # At exactly `max_climb_mps` both branches give `max_climb_mps`.
     'guidance/copter\.rs:.*replace > with >= in CopterGuidance::ramped_climb_mps',
+    # A ramp time of exactly 0 gives `elapsed / 0`, infinite (or NaN at a dt of 0, which
+    # `min` drops), so the share is 1 either way.
+    'tilt_ramp\.rs:.*replace > with >= in TiltRamp::step',
+    # The two differ only for a request of exactly the last one's size turned in direction, a
+    # pair no f32 flight lands on.
+    'controllers/lateral\.rs:.*replace > with >= in grows',
 ]
