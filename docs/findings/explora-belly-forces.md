@@ -47,7 +47,9 @@ wind along the view's `x`). The push is in m/s² per rad/s² of pitch accelerati
   belly, elevons 0.225) and back first at 1.25 m/s (+4.46 m/s², elevons −0.032), against the
   hover's elevons at 0.113: 4.45/1.07 and 4.46/1.25 are 4.2 and 3.6/s (3.7 and 3.9/s less
   the hover's −0.47 m/s² offset). The elevons' shift that flips with the direction, 0.128,
-  trims the drag's moment if it acts about 0.2 m behind the center of mass.
+  trims the drag's moment if it acts about 0.2 m behind the center of mass: on the sim's hover
+  elevon authority (17.7 rad/s² per unit of elevon, fitted to RealFlight's hover rate steps,
+  #539) and 0.235 kg·m² of pitch inertia it is 0.54 N·m against 2.8 N of drag, 0.19 m (#966).
 - **The elevons trim nose up harder the faster it sinks:** their mean through each descent,
   0.146 at 1.5 m/s (0.145 on the soft tune), 0.155 at 2, 0.169 at 2.5, and 0.198 at 3 (0.225
   on the soft tune), against 0.079 climbing to the top.
@@ -85,7 +87,7 @@ the belly axis in NED (`z` down) with the velocity and force on north-east-up ax
 
 **Tail first, the zero-α pitch moment sets the descent's trim:** sinking, the free stream comes
 up from the tail, and the sim's `c_pitch_0` (with the trim knee's low-speed boost) pitches the
-wing at full size, about −0.11·V² rad/s², so its trim grows with the sink far faster than
+wing at full size, −0.112·V² rad/s² (−1.01 at 3 m/s; 0.25 of it at the shipped share), so its trim grows with the sink far faster than
 RealFlight's. Mean elevon through the descents (#966's sweep; autotuned at 1.5 and 3 m/s, soft
 at 2 and 2.5), with view pitch sd and the back ramps:
 
@@ -100,8 +102,11 @@ at 2 and 2.5), with view pitch sd and the back ramps:
 | 0.42, 0.25 | 0.107 / 0.121 / 0.150 / 0.198 | 0.02° | 0.14° | 1.07° | 3.92° | — | — | stalls |
 | 0.40, 1 | 0.125 / 0.165 / 0.250 / — | 0.02° | 0.53° | 1.89° | 5.72° | — | — | stalls |
 | 0.40, 0.2 | 0.105 / 0.117 / 0.143 / 0.178 | 0.02° | 0.12° | 0.82° | 3.39° | 6.77° | 7.83° | elevon 0.96, sinks 3.05 m/s |
+| 0.40, 0.21 | 0.106 / 0.118 / 0.144 / 0.182 | 0.02° | 0.12° | 0.82° | 3.43° | 6.80° | 7.77° | stalls |
 | 0.40, 0.22 | 0.106 / 0.119 / 0.145 / 0.186 | 0.02° | 0.13° | 0.82° | 3.47° | 6.84° | 7.71° | stalls |
+| 0.40, 0.24 | 0.106 / 0.120 / 0.148 / 0.194 | 0.02° | 0.14° | 0.82° | 3.57° | 6.89° | 7.58° | stalls |
 | **0.40, 0.25 (`explora()`)** | 0.107 / 0.121 / 0.150 / 0.198 | 0.02° | 0.14° | 0.83° | 3.62° | 6.92° | 7.51° | stalls |
+| 0.40, 0.26 | 0.107 / 0.121 / 0.151 / 0.202 | 0.02° | 0.15° | 0.83° | 3.67° | 6.95° | 7.45° | stalls |
 | 0.40, 0.3 | 0.108 / 0.124 / 0.157 / 0.218 | 0.02° | 0.17° | 0.86° | 3.87° | 7.03° | 7.18° | stalls |
 | 0.40, 0.35 | 0.109 / 0.127 / 0.163 / 0.237 | 0.02° | 0.20° | 0.92° | 4.11° | 7.05° | 6.84° | stalls |
 | 0.40, 0.4 | 0.110 / 0.130 / 0.170 / 0.257 | 0.02° | 0.23° | 0.99° | 4.33° | 7.05° | 6.56° | stalls |
@@ -114,6 +119,8 @@ RealFlight's 0.079, so the sim trims a slow sink less nose up than its climb, wh
 RealFlight's trims it more: the residual, 0.039 at 1.5 m/s.
 
 **So:** `explora()` flies a 0.40 m arm, its push 0.397 against RealFlight's 0.39–0.42, and
-keeps a quarter of its zero-α pitch moment tail first, so its descent trim grows as
-RealFlight's (within 0.039) and the soft tune swings 3.62° at 2 m/s against 3.09°. The belly
+keeps a quarter of its zero-α pitch moment tail first, so its descent trim sits within 0.039
+of RealFlight's at each sink and lands on its 0.198 at 3 m/s, though it grows faster with the
+sink (0.091 from 1.5 to 3 m/s against 0.052), and the soft tune swings 3.62° at 2 m/s against
+3.09°. The belly
 drag stays out (#966).

@@ -200,8 +200,8 @@ pub struct AeroCoefficients {
     /// air straight from behind, as a tailsitter sinking tail first meets it; non-negative. The
     /// moment scales from whole with the air from ahead or broadside to this share tail first,
     /// by `max(−cos α, 0)`: a section's zero-α moment comes from its shape (camber, reflexed
-    /// elevons), which the reversed flow meets back to front. Same sign as `c_pitch_0`'s (nose
-    /// up positive); 1 keeps it whole.
+    /// elevons), which the reversed flow meets back to front. A multiplier on that moment, so
+    /// the moment keeps `c_pitch_0`'s sign; 1 keeps it whole, 0 removes it tail first.
     pub c_pitch_0_tail_first_share: f32,
     /// Pitch moment per unit of `sin α`, per rad at small α (static stability; negative is
     /// stable).
