@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,14 +22,153 @@ const PILOT: &str = env!("CARGO_BIN_EXE_lapwing-pilot");
 const WAIT: Duration = Duration::from_secs(10);
 
 /// A localhost address no one listens on now (a port the OS just handed out and took back).
-fn free_udp() -> String {
-    let socket = UdpSocket::bind("127.0.0.1:0").expect("binds");
-    socket.local_addr().expect("bound").to_string()
-}
-
+/// Another socket can take it before its user binds it: [`Pilot::start`] starts again when one
+/// did.
 fn free_tcp() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     listener.local_addr().expect("bound").to_string()
+}
+
+/// A pilot serving HTTP at `http`, with the test as its flight controller (`fc`) and a ground
+/// station that never answers. Killed when dropped, its log printed if the test is failing.
+struct Pilot {
+    child: Child,
+    http: String,
+    fc: UdpLink,
+    log: Arc<Mutex<String>>,
+    /// Holds the port the pilot sends its MAVLink to, so nothing else is sent it.
+    _gcs: UdpSocket,
+}
+
+/// Most starts [`Pilot::start`] tries before giving up on finding free ports.
+const START_TRIES: usize = 5;
+
+impl Pilot {
+    /// Starts a pilot with `args` after its link, ground station, and HTTP options, its stdout
+    /// from `stdout`, and returns once it serves HTTP.
+    fn start(args: &[&str], stdout: fn() -> Stdio) -> Self {
+        Self::start_on(free_tcp, args, stdout)
+    }
+
+    /// [`start`](Self::start), with the HTTP address of each try from `http_addr`.
+    ///
+    /// The pilot binds two ports the test picked and released (its link's and its HTTP
+    /// server's), and another socket can take either first (#976). A pilot that exits because
+    /// one was in use is started again on fresh ones. It is up once its own log says it serves
+    /// HTTP: a connection to the port would also be answered by whoever took it.
+    fn start_on(
+        mut http_addr: impl FnMut() -> String,
+        args: &[&str],
+        stdout: fn() -> Stdio,
+    ) -> Self {
+        let mut logs = Vec::new();
+        for _ in 0..START_TRIES {
+            // The link's port stays held until the test's own sockets are bound, so none of
+            // them is handed it.
+            let link_port = UdpSocket::bind("127.0.0.1:0").expect("binds");
+            let pilot_addr = link_port.local_addr().expect("bound").to_string();
+            let http = http_addr();
+            let gcs = UdpSocket::bind("127.0.0.1:0").expect("binds");
+            let gcs_addr = gcs.local_addr().expect("bound");
+            // Bound before the pilot starts and kept: the flight controller's port is never
+            // released.
+            let fc = UdpLink::bind("127.0.0.1:0", &pilot_addr).expect("binds");
+            let fc_addr = fc.local_addr().expect("bound");
+            drop(link_port);
+            let mut child = Command::new(PILOT)
+                .args(["--link", &format!("udp:{pilot_addr},{fc_addr}")])
+                .args(["--gcs", &format!("udpout:{gcs_addr}")])
+                .args(["--http-bind", &http, "--no-metadata"])
+                .args(args)
+                .env("RUST_LOG", "info")
+                .stdout(stdout())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("starts");
+
+            // The log, kept for a failing test and read on a thread so the pilot never blocks
+            // on a full pipe.
+            let stderr = child.stderr.take().expect("piped");
+            let log = Arc::new(Mutex::new(String::new()));
+            let (lines_tx, lines) = mpsc::channel();
+            let kept = Arc::clone(&log);
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                    kept.push_str(&line);
+                    kept.push('\n');
+                    drop(kept);
+                    let _ = lines_tx.send(line);
+                }
+            });
+            let mut pilot = Pilot {
+                child,
+                http,
+                fc,
+                log,
+                _gcs: gcs,
+            };
+
+            let serving = format!("http://{}/diagnostics/", pilot.http);
+            let deadline = Instant::now() + WAIT;
+            loop {
+                match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(line) if line.contains(&serving) => return pilot,
+                    Ok(_) => {}
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        panic!("the HTTP server never came up")
+                    }
+                    // The log closed: the pilot exited.
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            let exit = pilot.child.wait().expect("exits");
+            let log = pilot.log();
+            assert!(
+                exit.code() == Some(i32::from(EXIT_START_FAILED))
+                    && log.contains("Address already in use"),
+                "the pilot exited {exit} while starting"
+            );
+            eprintln!("a port the pilot was given was taken; starting it again");
+            logs.push(log);
+        }
+        panic!("no free ports in {START_TRIES} starts: {logs:#?}");
+    }
+
+    /// What the pilot logged so far.
+    fn log(&self) -> String {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Drop for Pilot {
+    fn drop(&mut self) {
+        // A failing test leaves no pilot behind, holding its ports.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if thread::panicking() {
+            eprintln!("the pilot's log:\n{}", self.log());
+        }
+    }
+}
+
+/// A pilot told to serve HTTP on a port something else holds exits, and whatever holds the port
+/// answers a connection to it: the start moves to a free port instead of taking that answer for
+/// the pilot's (#976).
+#[test]
+fn a_pilot_whose_http_port_is_taken_starts_on_another() {
+    let taken = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let taken_addr = taken.local_addr().expect("bound").to_string();
+    let mut first = Some(taken_addr.clone());
+    let pilot = Pilot::start_on(|| first.take().unwrap_or_else(free_tcp), &[], Stdio::null);
+    // Fatal: a request to the taken port would never be answered.
+    assert!(pilot.http != taken_addr);
+    let status: serde_json::Value =
+        serde_json::from_str(&get(&pilot.http, "/status")).expect("JSON status");
+    check!(status["active_source"] == "gcs");
 }
 
 fn heartbeat() -> Downlink {
@@ -116,20 +255,13 @@ fn a_malformed_command_line_exits_two() {
 /// and nothing more sent to the flight controller.
 #[test]
 fn reports_the_flight_controller_and_stops_cleanly_on_sigterm() {
-    let (pilot_addr, fc_addr, http) = (free_udp(), free_udp(), free_tcp());
     let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("process-test.log");
-    let mut child = Command::new(PILOT)
-        .args(["--link", &format!("udp:{pilot_addr},{fc_addr}")])
-        .args(["--gcs", &format!("udpout:{}", free_udp())])
-        .args(["--http-bind", &http, "--no-metadata", "--json", "--log"])
-        .arg(&log)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("starts");
+    let log_arg = log.to_str().expect("a UTF-8 path");
+    let mut pilot = Pilot::start(&["--json", "--log", log_arg], Stdio::piped);
+    let http = pilot.http.clone();
 
     // Events, one JSON object a line, read on a thread so the test can time out.
-    let stdout = child.stdout.take().expect("piped");
+    let stdout = pilot.child.stdout.take().expect("piped");
     let (lines_tx, lines) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -137,7 +269,7 @@ fn reports_the_flight_controller_and_stops_cleanly_on_sigterm() {
         }
     });
 
-    let mut fc = UdpLink::bind(&fc_addr, &pilot_addr).expect("binds");
+    let fc = &mut pilot.fc;
     let mut buf = [0u8; MAX_FRAME_LEN];
     let deadline = Instant::now() + WAIT;
     let mut events = Vec::new();
@@ -162,14 +294,14 @@ fn reports_the_flight_controller_and_stops_cleanly_on_sigterm() {
         serde_json::from_str(&get(&http, "/events?since=1")).expect("JSON events");
     check!(page["events"][0]["event"] == "connected");
 
-    terminate(&child);
-    let exit = child.wait().expect("exits");
+    terminate(&pilot.child);
+    let exit = pilot.child.wait().expect("exits");
     check!(exit.code() == Some(i32::from(EXIT_STOPPED)));
 
     // With no ground station alive, the pilot sent its param listing and no control.
     thread::sleep(Duration::from_millis(300));
     let mut after = Vec::new();
-    while let Ok(Some(uplink)) = fc.recv_message::<Uplink>(&mut buf) {
+    while let Ok(Some(uplink)) = pilot.fc.recv_message::<Uplink>(&mut buf) {
         after.push(uplink);
     }
     check!(
@@ -202,27 +334,15 @@ const SIGNAL_TRIES: usize = 10;
 
 /// Starts a pilot, sends it SIGTERM and SIGINT together, and returns its exit status.
 fn stop_with_two_signals() -> Option<i32> {
-    let http = free_tcp();
-    let mut child = Command::new(PILOT)
-        .args(["--link", &format!("udp:{},{}", free_udp(), free_udp())])
-        .args(["--gcs", &format!("udpout:{}", free_udp())])
-        .args(["--http-bind", &http, "--no-metadata"])
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("starts");
     // Serving HTTP means the signal handlers are in: they install first.
-    let deadline = Instant::now() + WAIT;
-    while TcpStream::connect(&http).is_err() {
-        assert!(Instant::now() < deadline, "the HTTP server never came up");
-        thread::sleep(Duration::from_millis(20));
-    }
+    let mut pilot = Pilot::start(&[], Stdio::inherit);
 
-    signal(&child, "STOP");
-    signal(&child, "TERM");
-    signal(&child, "INT");
-    signal(&child, "CONT");
+    signal(&pilot.child, "STOP");
+    signal(&pilot.child, "TERM");
+    signal(&pilot.child, "INT");
+    signal(&pilot.child, "CONT");
 
-    child.wait().expect("exits").code()
+    pilot.child.wait().expect("exits").code()
 }
 
 /// A flight controller sitting disarmed at the origin, home there, as its heartbeat says.
@@ -251,16 +371,9 @@ const TAKEOFF_PLAN: &str = r#"{"fileType": "Plan", "version": 1, "groundStation"
 /// control, arms the disarmed vehicle, and once armed flies the takeoff.
 #[test]
 fn an_agent_uploads_a_plan_and_starts_it_with_no_ground_station() {
-    let (pilot_addr, fc_addr, http) = (free_udp(), free_udp(), free_tcp());
-    let mut child = Command::new(PILOT)
-        .args(["--link", &format!("udp:{pilot_addr},{fc_addr}")])
-        .args(["--gcs", &format!("udpout:{}", free_udp())])
-        .args(["--http-bind", &http, "--no-metadata"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("starts");
-    let mut fc = UdpLink::bind(&fc_addr, &pilot_addr).expect("binds");
+    let mut pilot = Pilot::start(&[], Stdio::null);
+    let http = pilot.http.clone();
+    let fc = &mut pilot.fc;
     let mut buf = [0u8; MAX_FRAME_LEN];
     let mut tell = |fc: &mut UdpLink, armed: bool| {
         fc.send_message(&on_the_ground(armed), &mut buf)
@@ -271,13 +384,9 @@ fn an_agent_uploads_a_plan_and_starts_it_with_no_ground_station() {
 
     // The pilot sees the vehicle, and where it is.
     let deadline = Instant::now() + WAIT;
-    while TcpStream::connect(&http).is_err() {
-        assert!(Instant::now() < deadline, "the HTTP server never came up");
-        thread::sleep(Duration::from_millis(20));
-    }
     loop {
         assert!(Instant::now() < deadline, "no position on /status");
-        tell(&mut fc, false);
+        tell(fc, false);
         thread::sleep(Duration::from_millis(50));
         let Ok(status) = serde_json::from_str::<serde_json::Value>(&get(&http, "/status")) else {
             continue;
@@ -311,10 +420,10 @@ fn an_agent_uploads_a_plan_and_starts_it_with_no_ground_station() {
             }
         }
     };
-    wait_for(&mut fc, false, &|u| {
+    wait_for(fc, false, &|u| {
         matches!(u, Uplink::Control(Control::Arm(true)))
     });
-    wait_for(&mut fc, true, &|u| {
+    wait_for(fc, true, &|u| {
         matches!(u, Uplink::Control(Control::Command(c))
             if matches!(c.input, ControlInput::Waypoint(w) if w.altitude_m == 10.0))
     });
@@ -324,6 +433,6 @@ fn an_agent_uploads_a_plan_and_starts_it_with_no_ground_station() {
     check!(status["active_source"] == "mission");
     check!(status["mission"]["state"] == "active");
 
-    terminate(&child);
-    check!(child.wait().expect("exits").code() == Some(i32::from(EXIT_STOPPED)));
+    terminate(&pilot.child);
+    check!(pilot.child.wait().expect("exits").code() == Some(i32::from(EXIT_STOPPED)));
 }
