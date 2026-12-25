@@ -64,8 +64,8 @@ D on the measured value doesn't ([D on measurement](https://github.com/wboayue/l
   the position term plus the target velocity, capped at the speed limit; with
   `max_accel_mps2` set it moves toward that at most that fast, and its change is fed forward.
   The acceleration asked for grows at most `max_jerk_mps3` per second while speeding the
-  vehicle up, from the one the vehicle flies when the loop takes over, braking and shrinking at
-  once. `CopterGuidance` turns the acceleration into a
+  vehicle up, and changes at most `max_brake_jerk_mps3` per second otherwise (braking, turning,
+  easing off), from the one the vehicle flies when the loop takes over. `CopterGuidance` turns the acceleration into a
   tilt, capped at `max_tilt_rad`, and ramps it between the loop's runs.
 - **Plane attitude:** the rate target is the error over `time_constant_s`, clamped to
   `max_attitude_rate_radps`, plus the turn rates for the current bank.

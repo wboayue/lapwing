@@ -177,7 +177,7 @@ mod metadata {
             NAVIGATION
                 .param(
                     "GUID_HDG_RATE",
-                    "Rate waypoint flight turns to a waypoint's heading",
+                    "Most rate waypoint flight turns to a waypoint's heading",
                 )
                 .with_units("deg/s")
                 .above(0.0),
@@ -465,7 +465,7 @@ mod metadata {
             NAVIGATION
                 .param(
                     "GUID_YAW_ACC",
-                    "Most the leg turn's rate changes per second (0: GUID_YAW_SLEW at once)",
+                    "Most a waypoint turn's rate changes per second (0: the full rate at once)",
                 )
                 .with_units("deg/s/s")
                 .at_least(0.0),

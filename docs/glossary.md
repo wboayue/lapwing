@@ -154,7 +154,8 @@ Code comments and docs link here instead of redefining a term.
   becomes a ramp.
 - **Jerk / jerk limit:** how fast an acceleration changes, in m/s³. A copter's tilt follows its
   lateral acceleration, so a jerk limit (`GUID_LAT_JERK`) leans it over gradually at a new
-  leg instead of stepping the tilt setpoint, as ArduPilot's and PX4's trajectories do.
+  leg instead of stepping the tilt setpoint, as ArduPilot's and PX4's trajectories do; a
+  faster one (`GUID_LAT_BJERK`) swings it while braking or turning at speed.
 - **Leash:** a limit on how far a moving target may run ahead of the vehicle.
 - **Braking curve:** the speed toward a target that a set deceleration can still bring to zero
   on it, `√(2 · a · distance)` far out and proportional to distance close in (ArduPilot's
