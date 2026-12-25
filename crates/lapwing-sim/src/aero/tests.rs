@@ -290,6 +290,67 @@ fn pitch_trim_moment_leaves_dynamic_pressure_either_side_of_its_knee() {
     }
 }
 
+/// With the air from behind the zero-α pitch moment, knee and all, falls to
+/// `c_pitch_0_tail_first_share` of it, scaled by `max(−cos α, 0)`: whole from ahead and
+/// broadside, the share straight from behind; a share of 1 leaves it whole.
+#[test]
+fn zero_alpha_pitch_moment_keeps_its_tail_first_share_from_behind() {
+    let knee = PitchTrimKnee {
+        knee_mps: 10.0,
+        exponent: 1.0,
+        low_exponent: 0.0,
+        floor_mps: 5.0,
+    };
+    let whole = FixedWingModel {
+        aero: AeroCoefficients {
+            c_pitch_0_knee: Some(knee),
+            ..model().aero
+        },
+        ..model()
+    };
+    let shared = FixedWingModel {
+        aero: AeroCoefficients {
+            c_pitch_0_tail_first_share: 0.25,
+            ..whole.aero
+        },
+        ..whole
+    };
+    // Below the knee, so the knee's change counts too.
+    let speed_mps = 6.0;
+    let pitch_nm = |model: &FixedWingModel, alpha_rad: f32| {
+        wrench(
+            model,
+            air(speed_mps, alpha_rad, 0.0),
+            Vec3::zeros(),
+            Vec3::zeros(),
+            Wash::default(),
+        )
+        .torque_nm
+        .y
+    };
+    let c_pitch_0 = whole.aero.c_pitch_0;
+    let zero_alpha_nm = c_pitch_0
+        * pressure_area_n(&whole, speed_mps)
+        * whole.chord_m
+        * libm::powf(knee.knee_mps / speed_mps, 2.0 - knee.low_exponent);
+    // (case, α in rad, share of the zero-α moment kept)
+    let cases = [
+        ("from ahead", 0.0, 1.0),
+        ("broadside", FRAC_PI_2, 1.0),
+        ("60° off the tail", 2.0 * PI / 3.0, 1.0 - 0.5 * 0.75),
+        ("straight from behind", PI, 0.25),
+    ];
+    for (case, alpha_rad, share) in cases {
+        let change_nm = pitch_nm(&shared, alpha_rad) - pitch_nm(&whole, alpha_rad);
+        let expected_nm = (share - 1.0) * zero_alpha_nm;
+        check!(
+            (change_nm - expected_nm).abs() < 1e-4 * zero_alpha_nm.abs(),
+            "{case}: {change_nm} N·m against {expected_nm}"
+        );
+    }
+    check!(model().aero.c_pitch_0_tail_first_share == 1.0);
+}
+
 /// The pitch moment at zero α and no rates or deflection is the coefficient's, and a rate's
 /// damping grows with airspeed (its term is per unit of it).
 #[test]
