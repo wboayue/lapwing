@@ -161,6 +161,14 @@ pub fn explora() -> TailsitterAirframe {
                 // ramp's elevons 0.23 from 8 (#666).
                 floor_mps: 7.0,
             }),
+            // Sinking tail first in a hover, the wing keeps a quarter of its zero-α moment, so the
+            // elevons' mean through RealFlight's descents grows as RealFlight's does: 0.107,
+            // 0.121, 0.150, 0.198 at 1.5, 2, 2.5, 3 m/s against 0.146, 0.155, 0.169, 0.198.
+            // Whole, it trims 0.250 at 2.5 m/s and the soft tune swings 1.89° at 1.5 m/s. Higher:
+            // the trim grows faster with the sink, 0.257 at 3 m/s from 0.4. Lower: at 0.2 the
+            // 0.65 back ramp no longer stalls at full elevon
+            // (`docs/findings/explora-belly-forces.md`).
+            c_pitch_0_tail_first_share: 0.25,
             // Calibrated to RealFlight (#342, run 0): default-gain 30°/s roll doublets peak at
             // 3.2× in their first half, here 3.24×.
             c_roll_aileron: 2.4 * base.model.wing.aero.c_roll_aileron,
@@ -217,8 +225,9 @@ pub fn explora() -> TailsitterAirframe {
         // and `∫1`), so the split is fitted, not derived. The wash damps the span it covers.
         // Sinking, the wash leaves the elevons 1.4 times as fast as momentum theory has it:
         // fitted on RealFlight's hover descents, where a soft pitch tune swings the nose from
-        // 2.5 m/s of sink and the autotuned one holds at 3 m/s. Higher: from 1.6 the autotuned
-        // tune swings at 3 m/s too (`docs/findings/explora-descent-swing.md`).
+        // 2 m/s of sink and the autotuned one holds at 3 m/s. Higher: at 1.5 the soft tune
+        // spreads 1.73° at 1.5 m/s, and at 1.6 the autotuned one swings at 3 m/s
+        // (`docs/findings/explora-descent-swing.md`).
         // The wash pitches the wing nose down, so the hover holds about 0.1 of nose-up elevon
         // as RealFlight's does, and harder past the stall nose first, so the back ramp at 0.65
         // thrust stalls at full elevon where 0.70 holds on half
@@ -236,13 +245,13 @@ pub fn explora() -> TailsitterAirframe {
         .with_pitch_moment(-0.13)
         .with_stall_pitch_moment(-2.0),
         // RealFlight's hover moves out the belly 0.39–0.42 m/s² per rad/s² of pitch
-        // acceleration, hovering and swinging in descents; the wing's own surface forces give
-        // 0.10 of it here, and a 0.32 m arm the rest (0.415 fitted through a kick). Its belly
-        // drag (4.1–4.6/s hovering, 6.7–10.1/s sinking) is left out: any from 1.5/s keeps the
-        // 0.65 back ramp from stalling and steadies the soft tune's descents, which RealFlight's
-        // swing (`docs/findings/explora-belly-forces.md`, TODO(#966)).
+        // acceleration, hovering and swinging in descents; here the arm gives all of it (0.397
+        // fitted through a kick). Higher: from 0.42 the soft tune's 1.5 m/s descent swings past
+        // 1°. Its belly drag (4.1–4.6/s hovering, 6.7–10.1/s sinking) is left out: any from
+        // 1.5/s keeps the 0.65 back ramp from stalling and steadies the soft tune's descents,
+        // which RealFlight's swing (`docs/findings/explora-belly-forces.md`, TODO(#966)).
         belly: BellyForces {
-            pitch_force_arm_m: 0.32,
+            pitch_force_arm_m: 0.40,
             drag_per_s: 0.0,
         },
     };

@@ -335,11 +335,10 @@ fn hover_descents_swing_as_in_realflight() {
     ]);
 }
 
-/// The soft pitch tune's swing setting in at 2 m/s as RealFlight's does, 3.09°. The sim swings
-/// it 4.80°: the row moves with the push (1.36° with none, 5.72° at a 0.40 m arm) and with the
-/// belly drag the sim leaves out (`docs/findings/explora-belly-forces.md`).
+/// The soft pitch tune's swing setting in at 2 m/s as RealFlight's does, 3.09°: the row moves
+/// with the push and with the zero-α pitch moment tail first, which together set where the
+/// elevons trim in a sink (`docs/findings/explora-belly-forces.md`).
 #[test]
-#[ignore = "the sim's swing onset in a sink isn't fitted yet (#966)"]
 fn soft_pitch_descent_swings_as_realflights_at_2_mps() {
     check_descents(&[("soft pitch, 2 m/s", soft_pitch_tune(), 2.0, Some(3.09))]);
 }
@@ -349,7 +348,7 @@ fn soft_pitch_descent_swings_as_realflights_at_2_mps() {
 /// where it swung. Rows: (case, hover, sink limit m/s, RealFlight's view pitch sd in °).
 fn check_descents(cases: &[(&str, CopterStabilizerConfig, f32, Option<f32>)]) {
     for &(case, hover, sink_mps, realflight_sd_deg) in cases {
-        let sd_deg = descent_pitch_sd_deg(hover, sink_mps);
+        let sd_deg = fly_descent(hover, sink_mps).pitch_sd_deg;
         match realflight_sd_deg {
             None => {
                 check!(sd_deg <= HOLD_SD_DEG, "{case}: view pitch sd {sd_deg}°");
@@ -363,6 +362,33 @@ fn check_descents(cases: &[(&str, CopterStabilizerConfig, f32, Option<f32>)]) {
         }
     }
 }
+
+/// The elevons trim each descent as RealFlight's do: their mean through it grows with the sink
+/// as RealFlight's, 0.146 at 1.5 m/s to 0.198 at 3, within [`TRIM_AGREEMENT`]. Tail first, the
+/// free stream meets the wing's zero-α pitch moment back to front, so the sim keeps a quarter
+/// of it there; whole, the trim at 2.5 m/s ran 0.250 (`docs/findings/explora-belly-forces.md`).
+#[test]
+fn hover_descents_trim_their_elevons_as_in_realflight() {
+    // (case, hover, sink limit m/s, RealFlight's mean elevon through the descent)
+    let cases = [
+        ("tune, 1.5 m/s", realflight_tune(), 1.5, 0.146),
+        ("soft pitch, 2 m/s", soft_pitch_tune(), 2.0, 0.155),
+        ("soft pitch, 2.5 m/s", soft_pitch_tune(), 2.5, 0.169),
+        ("tune, 3 m/s", realflight_tune(), 3.0, 0.198),
+    ];
+    for (case, hover, sink_mps, realflight_elevon) in cases {
+        let elevon = fly_descent(hover, sink_mps).mean_elevon;
+        check!(
+            (elevon - realflight_elevon).abs() <= TRIM_AGREEMENT,
+            "{case}: mean elevon {elevon} against RealFlight's {realflight_elevon}"
+        );
+    }
+}
+
+/// Most a descent's mean elevon may sit off RealFlight's, in elevon command: measured 0.039 off
+/// at worst (1.5 m/s), where RealFlight's two tunes' means at 3 m/s sit 0.027 apart (0.198,
+/// 0.225).
+const TRIM_AGREEMENT: f32 = 0.05;
 
 /// Most a held descent's view pitch spreads, standard deviation in °: RealFlight's autotuned
 /// hover spread 0.04–0.9° at 1.5–3 m/s (`docs/findings/explora-descent-swing.md`,
@@ -395,10 +421,17 @@ const DESCENT_END_CLEAR_M: f32 = 2.5;
 /// Simulated seconds the climb and descent take, at 1.5 m/s and margin.
 const DESCENT_FLIGHT_S: f32 = 70.0;
 
+/// What a hover descent shows through its read: the view pitch's standard deviation, in °, and
+/// the elevons' mean command (nose up positive).
+struct Descent {
+    pitch_sd_deg: f32,
+    mean_elevon: f32,
+}
+
 /// The [`realflight`] eXplora on `hover` climbs over the start and descends from
-/// [`DESCENT_TOP_M`] to [`DESCENT_BOTTOM_M`] sinking at most `sink_mps`; returns its view
-/// pitch's standard deviation through the descent, in °.
-fn descent_pitch_sd_deg(hover: CopterStabilizerConfig, sink_mps: f32) -> f32 {
+/// [`DESCENT_TOP_M`] to [`DESCENT_BOTTOM_M`] sinking at most `sink_mps`, read
+/// [`DESCENT_END_CLEAR_M`] clear of each end.
+fn fly_descent(hover: CopterStabilizerConfig, sink_mps: f32) -> Descent {
     let mut plant = realflight();
     plant.airframe.guidance.hover.max_descent_mps = sink_mps;
     let follower = WaypointFollower::new([
@@ -411,6 +444,7 @@ fn descent_pitch_sd_deg(hover: CopterStabilizerConfig, sink_mps: f32) -> f32 {
     let mut reached_top = false;
     let mut lowest_m = f32::INFINITY;
     let mut pitches_deg = Vec::new();
+    let mut elevons = Vec::new();
     common::fly(&mut flight_loop, DESCENT_FLIGHT_S, |flight_loop, _| {
         let state = flight_loop.state();
         let height_m = state.position_m.z;
@@ -423,6 +457,14 @@ fn descent_pitch_sd_deg(hover: CopterStabilizerConfig, sink_mps: f32) -> f32 {
         if reached_top && descending {
             let (_, pitch_rad, _) = view_angles(state);
             pitches_deg.push(pitch_rad.to_degrees());
+            let servos = flight_loop
+                .telemetry()
+                .last()
+                .expect("a tick")
+                .actuators
+                .servos;
+            // The two elevons: their mean pitches the wing.
+            elevons.push((servos[0] + servos[1]) / 2.0);
         }
     });
     // The whole descent was read, not one cut short by the flight's time.
@@ -430,14 +472,23 @@ fn descent_pitch_sd_deg(hover: CopterStabilizerConfig, sink_mps: f32) -> f32 {
         lowest_m <= DESCENT_BOTTOM_M + DESCENT_END_CLEAR_M,
         "descended only to {lowest_m} m"
     );
-    let count = pitches_deg.len() as f32;
-    let mean_deg = pitches_deg.iter().sum::<f32>() / count;
-    let variance = pitches_deg
-        .iter()
-        .map(|pitch_deg| (pitch_deg - mean_deg).powi(2))
-        .sum::<f32>()
-        / count;
-    variance.sqrt()
+    let mean_elevon = mean(&elevons);
+    let mean_deg = mean(&pitches_deg);
+    let variance = mean(
+        &pitches_deg
+            .iter()
+            .map(|pitch_deg| (pitch_deg - mean_deg).powi(2))
+            .collect::<Vec<_>>(),
+    );
+    Descent {
+        pitch_sd_deg: variance.sqrt(),
+        mean_elevon,
+    }
+}
+
+/// The mean of `values`.
+fn mean(values: &[f32]) -> f32 {
+    values.iter().sum::<f32>() / values.len() as f32
 }
 
 /// Kicked 5° nose up for 0.5 s, `explora()`'s hover moves along its belly with its pitch
@@ -467,14 +518,13 @@ fn the_hover_moves_along_its_belly_with_its_pitch_acceleration() {
         let rate_radps = state.angular_velocity_radps.y;
         let pitch_accel_radps2 = (rate_radps - last_rate_radps) / common::TICK.as_secs_f32();
         last_rate_radps = rate_radps;
-        // Out the belly, world frame (north, east, up); the specific force is what the
-        // accelerometer reads, the acceleration less gravity's.
-        let belly = state.attitude * Vec3::z();
+        // Out the belly is body `z`; the specific force is what the accelerometer reads, the
+        // acceleration less gravity's (up, `z` up).
         let specific_force_mps2 = state.acceleration_mps2 + Vec3::new(0.0, 0.0, GRAVITY_MPS2);
         rows.push([
             pitch_accel_radps2,
-            state.velocity_mps.dot(&belly),
-            specific_force_mps2.dot(&belly),
+            common::in_body_axes(state, state.velocity_mps).z,
+            common::in_body_axes(state, specific_force_mps2).z,
         ]);
     }
     let push_m = belly_push_fit_m(&rows);
@@ -526,15 +576,14 @@ fn belly_push_fit_m(rows: &[[f32; 3]]) -> f32 {
 /// The push along the belly that RealFlight's hovering eXplora shows, as a force arm on the
 /// sim: over its 2.45–2.49 Hz pitch cycle the belly speed runs 0.41–0.43 m/s per rad/s of pitch
 /// rate, which through [`REALFLIGHT_BELLY_DRAG_PER_S`] is 0.43 m/s² per rad/s² of pitch
-/// acceleration (`docs/findings/explora-hover-pitch-cycle.md`); the sim wing's own surface
-/// forces give 0.10 of it ([`the_hover_moves_along_its_belly_with_its_pitch_acceleration`]).
-const REALFLIGHT_PITCH_FORCE_ARM_M: f32 = 0.33;
+/// acceleration (`docs/findings/explora-hover-pitch-cycle.md`); on the sim the push is the
+/// arm's alone ([`the_hover_moves_along_its_belly_with_its_pitch_acceleration`]).
+const REALFLIGHT_PITCH_FORCE_ARM_M: f32 = 0.43;
 
-/// [`REALFLIGHT_PITCH_FORCE_ARM_M`] with the push 16% past RealFlight's, 0.50 in all. The hover
-/// settles to a 0.50 m arm and cycles from 0.54 (0.44 rad/s rms); leaning the drag feedforward
-/// on the wind estimate, it cycled at RealFlight's push
-/// (`docs/findings/explora-hover-pitch-cycle.md`).
-const PITCH_FORCE_ARM_MARGIN_M: f32 = 0.40;
+/// [`REALFLIGHT_PITCH_FORCE_ARM_M`] and 16% more. The hover settles to a 0.52 m arm and cycles
+/// from 0.53 (0.16 rad/s rms); leaning the drag feedforward on the wind estimate, it cycled at
+/// RealFlight's push (`docs/findings/explora-hover-pitch-cycle.md`).
+const PITCH_FORCE_ARM_MARGIN_M: f32 = 0.50;
 
 /// RealFlight's eXplora's linear drag along its belly in a hover, in 1/s (#473).
 const REALFLIGHT_BELLY_DRAG_PER_S: f32 = 4.76;
@@ -558,7 +607,7 @@ fn realflight_with_belly(pitch_force_arm_m: f32) -> TailsitterPlant {
 
 /// Most a settled hover's pitch rate may run, rms in rad/s: 5°/s, the roll and pitch rate
 /// ArduPilot's copter autotune counts as level before a test (`AC_AutoTune::currently_level`,
-/// `AUTOTUNE_LEVEL_RATE_RP_CD`). Measured 0.012–0.013 here; leaning the drag feedforward on
+/// `AUTOTUNE_LEVEL_RATE_RP_CD`). Measured 0.012–0.015 here; leaning the drag feedforward on
 /// the wind estimate, 0.86 (`docs/findings/explora-hover-pitch-cycle.md`).
 const LEVEL_PITCH_RATE_RADPS: f32 = 5.0 * core::f32::consts::PI / 180.0;
 

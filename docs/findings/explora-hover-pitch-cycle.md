@@ -47,7 +47,8 @@ The hovers on `85e9c68b`, 60 s each, read over 15–60 s:
 - **The sim reproduces it from the fitted push:** `lapwing-sim`'s eXplora on the committed
   gains, flown on RealFlight's wind model (`explora_vtol()`'s, 4.76/s and 0.24/s), with
   `BellyForces { pitch_force_arm_m, drag_per_s: 4.76 }`, kicked 5° nose up for 0.5 s, pitch
-  rate rms 5–15 s after (`tests/explora.rs`):
+  rate rms 5–15 s after (`tests/explora.rs`), the push on the elevators' moment alone as #949
+  flew it:
 
   | Force arm | Feedforward through the wind estimate | Commanded leg only |
   |---|---|---|
@@ -63,6 +64,10 @@ The hovers on `85e9c68b`, 60 s each, read over 15–60 s:
   The design search from the committed gains fails its first stage, roll rate, unsettled at
   0.43 and 0.46 m through the estimate; on the commanded leg alone it runs all nine stages at
   0.43, 0.46, and 0.50 m, and fails pitch rate's search unsettled at 0.54 m.
+
+  With the push on the body's whole pitch moment, where the sim's push is its arm's (#962,
+  #966), the commanded leg alone reads 0.012 rad/s at 0.43 m, 0.015 at 0.50, 0.023 at 0.51,
+  0.055 at 0.52, 0.16 at 0.53, 0.45 at 0.54, and 1.25 at 0.60.
 
 **So:** the drag feedforward leaves the wind estimate out, and a hold in wind is the lateral
 loop's I term's (#949). The margin left is thin: the committed pitch gains cycle on their own
