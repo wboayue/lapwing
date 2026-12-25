@@ -140,7 +140,7 @@ pub(crate) fn wrench(
     let pitch_nm = symmetric_area_n
         * chord
         * (pitch_coefficient(c, alpha_rad, blend, sin_alpha, cos_alpha)
-            + pitch_0_off_knee(c, symmetric_speed_mps));
+            + pitch_0_change(c, symmetric_speed_mps, cos_alpha));
     let yaw_nm = pressure_area_n * span * c.c_yaw_beta * beta_rad;
     let static_nm = Vec3::new(roll_nm, pitch_nm, yaw_nm);
     // Past the stall, flying nose first, the wash pitches the wing harder as the free stream
@@ -201,6 +201,20 @@ fn pitch_coefficient(
     }
     let plate = c.c_pitch_0 + flat_plate_pitch(c, alpha_rad, sin_alpha, cos_alpha);
     on_sin_alpha + plate_share * (plate - on_sin_alpha)
+}
+
+/// What the knee and the flow from behind add to the zero-α pitch moment coefficient at
+/// `speed_mps` and `cos_alpha` (finite, as [`pitch_0_off_knee`]'s): the coefficient with its
+/// knee ([`pitch_0_off_knee`]), scaled toward
+/// [`c_pitch_0_tail_first_share`](AeroCoefficients::c_pitch_0_tail_first_share) by how far tail
+/// first the air comes, `max(−cos α, 0)`, less [`c_pitch_0`](AeroCoefficients::c_pitch_0).
+/// Exactly the knee's with a share of 1.
+fn pitch_0_change(c: &AeroCoefficients, speed_mps: f32, cos_alpha: f32) -> f32 {
+    let knee = pitch_0_off_knee(c, speed_mps);
+    // 0 from ahead and broadside, 1 straight from behind.
+    let tail_first = (-cos_alpha).max(0.0);
+    let lost_share = tail_first * (1.0 - c.c_pitch_0_tail_first_share);
+    knee - lost_share * (c.c_pitch_0 + knee)
 }
 
 /// What [`c_pitch_0_knee`](AeroCoefficients::c_pitch_0_knee) adds to the zero-α pitch moment

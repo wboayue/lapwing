@@ -196,6 +196,13 @@ pub struct AeroCoefficients {
     /// Where [`c_pitch_0`](Self::c_pitch_0)'s moment leaves dynamic pressure; `None` grows with
     /// it at every airspeed.
     pub c_pitch_0_knee: Option<PitchTrimKnee>,
+    /// Share of [`c_pitch_0`](Self::c_pitch_0)'s moment (with its knee) the wing keeps with the
+    /// air straight from behind, as a tailsitter sinking tail first meets it; non-negative. The
+    /// moment scales from whole with the air from ahead or broadside to this share tail first,
+    /// by `max(−cos α, 0)`: a section's zero-α moment comes from its shape (camber, reflexed
+    /// elevons), which the reversed flow meets back to front. Same sign as `c_pitch_0`'s (nose
+    /// up positive); 1 keeps it whole.
+    pub c_pitch_0_tail_first_share: f32,
     /// Pitch moment per unit of `sin α`, per rad at small α (static stability; negative is
     /// stable).
     pub c_pitch_alpha: f32,
@@ -268,10 +275,11 @@ impl FixedWingModel {
     /// [`ModelError::NotPositive`] for a mass, inertia, wing area, span, chord, stall angle,
     /// stall sharpness, Oswald efficiency, max thrust, time constant, or max step that isn't
     /// positive and finite; [`ModelError::Negative`] for a max deflection, parasitic drag,
-    /// friction, or motor delay that is negative or not finite; [`ModelError::DelayTooLong`] for
-    /// a motor delay over [`MAX_ACTUATOR_DELAY_S`]; [`ModelError::NotFraction`] for a stall
-    /// share outside `[0, 1]`; [`ModelError::NotFinite`] for any other coefficient that isn't
-    /// finite (a [`PitchTrimKnee`]'s knee and floor must be positive).
+    /// friction, motor delay, or tail-first pitch share that is negative or not finite;
+    /// [`ModelError::DelayTooLong`] for a motor delay over [`MAX_ACTUATOR_DELAY_S`];
+    /// [`ModelError::NotFraction`] for a stall share outside `[0, 1]`; [`ModelError::NotFinite`]
+    /// for any other coefficient that isn't finite (a [`PitchTrimKnee`]'s knee and floor must be
+    /// positive).
     pub fn validate(&self) -> Result<(), ModelError> {
         let aero = &self.aero;
         check_positive(&[
@@ -298,6 +306,10 @@ impl FixedWingModel {
             ("aero.c_drag_0", aero.c_drag_0),
             ("ground_friction", self.ground_friction),
             ("motor_delay_s", self.motor_delay_s),
+            (
+                "aero.c_pitch_0_tail_first_share",
+                aero.c_pitch_0_tail_first_share,
+            ),
         ])?;
         match self.thrust_falloff {
             ThrustFalloff::Linear { n_per_mps } => {

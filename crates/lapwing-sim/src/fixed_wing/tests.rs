@@ -16,7 +16,7 @@ fn rejects_each_out_of_range_parameter() {
     let model = airframes::plane().model;
     // (case, edit, error)
     type Edit = fn(&mut FixedWingModel);
-    let cases: [(&str, Edit, ModelError); 17] = [
+    let cases: [(&str, Edit, ModelError); 19] = [
         (
             "zero span",
             |m| m.span_m = 0.0,
@@ -76,6 +76,16 @@ fn rejects_each_out_of_range_parameter() {
             "NaN surface stall share",
             |m| m.aero.surface_stall_share = f32::NAN,
             ModelError::NotFraction("aero.surface_stall_share"),
+        ),
+        (
+            "negative tail-first pitch share",
+            |m| m.aero.c_pitch_0_tail_first_share = -0.1,
+            ModelError::Negative("aero.c_pitch_0_tail_first_share"),
+        ),
+        (
+            "NaN tail-first pitch share",
+            |m| m.aero.c_pitch_0_tail_first_share = f32::NAN,
+            ModelError::Negative("aero.c_pitch_0_tail_first_share"),
         ),
         (
             "zero pitch trim knee",
