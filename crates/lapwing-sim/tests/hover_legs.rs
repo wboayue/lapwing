@@ -71,7 +71,8 @@ const SETTLED_S: f32 = 35.0;
 /// Settling band for `explora()`, in s from the leg's command: RealFlight's eXplora settled its
 /// calm 3 m/s belly-first leg in 27.6 s (#949); the sim's belly drag slows the last 0.2 m, and
 /// its legs settle in 40.0 s at most (belly first at 1.5 and 3 m/s, both held to the tilt cap's
-/// 1.1 m/s; 39.9 s through the span wind, 15.9–20.8 s along the span, #966). 45 s leaves 5 s over the sim's and 1.6× RealFlight's.
+/// 1.1 m/s; 39.9 s through the span wind, 15.9–20.8 s along the span, #966). 45 s leaves 5 s
+/// over the sim's and 1.6× RealFlight's.
 const EXPLORA_SETTLED_S: f32 = 45.0;
 
 /// Belly first and along the span, at the eXplora scripts' 3 m/s and at 1.5 m/s, and belly

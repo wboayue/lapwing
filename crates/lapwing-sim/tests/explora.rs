@@ -541,10 +541,11 @@ const REALFLIGHT_DIAGONALS: [(f32, RealFlightDiagonal, RealFlightDiagonal); 3] =
     (2.5, (0.44, 0.643), (-0.34, -0.306)),
 ];
 
-/// Share the belly air, belly and back first's mean size, may stray from RealFlight's: the sim
-/// reads 0.57, 0.52, and 0.475 m/s at 1.5, 2, and 2.5 m/s against 0.58, 0.46, and 0.39, 22%
-/// over at 2.5 (#966). RealFlight's own pair splits 0.44 and 0.34 at 2.5 m/s, where the sim's
-/// sits even.
+/// Share the belly air may stray from RealFlight's, held on the pair's mean (belly first's and
+/// back first's sizes averaged): the sim reads 0.57, 0.52, and 0.475 m/s at 1.5, 2, and 2.5 m/s
+/// against 0.58, 0.46, and 0.39, 22% over at 2.5 (#966). Each direction alone isn't held: back
+/// first at 2.5 m/s reads 0.48 against RealFlight's 0.34, 41% over, where RealFlight's pair
+/// splits 0.44 and 0.34 and the sim's sits even.
 const DIAGONAL_AIR_AGREEMENT: f32 = 0.25;
 
 /// Most the elevons' halves may stray from RealFlight's, in elevon command: the half that
@@ -560,7 +561,8 @@ const DIAGONAL_MIN_ON_CAP: f32 = 0.95;
 /// Diagonal descents, `flights/explora_descent_diagonal.csv` and `_back.csv`: from 60 m over the
 /// start to 20 m 25 m north, belly first, or south, back first, at 3 m/s cruise, on the tilt
 /// cap through the steady sink. They drag and trim as RealFlight's: the belly's air (which the
-/// cap's fixed lean makes the drag's measure) within [`DIAGONAL_AIR_AGREEMENT`], each half of the
+/// cap's fixed lean makes the drag's measure), the pair's mean within [`DIAGONAL_AIR_AGREEMENT`]
+/// (back first at 2.5 m/s alone runs 41% over RealFlight's), each half of the
 /// elevons within [`DIAGONAL_ELEVON_BAND`], and the nose held within [`HOLD_SD_DEG`]. With no
 /// belly drag the sim's diagonals run 0.76–1.17 m/s of belly air and swing the nose at 1.5 and
 /// 2 m/s (`docs/findings/explora-belly-forces.md`).
