@@ -22,8 +22,8 @@ fn realflight_plant() -> Plant {
 /// The RealFlight runs on main that the hold took over upside down (past 110°) and that pass
 /// the tick-rate screen, each flown here with the stream RealFlight's ran (its time to the
 /// handover less [`LAST_RATES_S`]). The handover tilt lands within 6° of RealFlight's (4°
-/// measured), the height lost within 1.0 m (0.6 m measured), and the time to level within
-/// 0.75 s (0.51 s measured, at 170°/s and 165°). Without the drag's torque the 170°/s rows lose
+/// measured), the height lost within 1.0 m (0.7 m measured), and the time to level within
+/// 0.75 s (0.53 s measured, at 170°/s and 165°). Without the drag's torque the 170°/s rows lose
 /// 18–20 m. These runs are in the fit's set: no run is held out.
 ///
 /// Left out: m170c and m720a, which ran below 245 Hz around the roll; and the runs handed over

@@ -18,15 +18,16 @@ const ROLL_DEGPS: f32 = 170.0;
 
 /// Least peak rate, in °/s, at which a hold must turn an upside-down `quad_x` back: halfway
 /// between its everyday cap (115°/s) and the righting rate (220°/s), so the rate loop's
-/// overshoot past either doesn't decide it. Measured 195–207°/s, and 114–125°/s with the
-/// righting rate at 0.
+/// overshoot past either doesn't decide it. Measured 173–198°/s (195–207°/s with the braking
+/// jerk limit off, #973), and 114–125°/s with the righting rate at 0.
 const RIGHTING_MIN_DEGPS: f32 = 167.5;
 
 /// A hold taking over `quad_x` upside down turns it back past the everyday rate cap, at the
 /// righting rate: the tilt and its error are both past the righting angle. On `quad_x`, whose
 /// drag acts through its center of mass, the attitude loop alone turns it upright; there it
-/// comes level in 1.2–2.6 s and loses 17–21 m, against 2.1–3.1 s and 23–25 m at the everyday
-/// cap.
+/// comes level in 1.1–2.6 s and loses 18–21 m, against 2.1–3.1 s and 23–25 m at the everyday
+/// cap. The braking jerk limit slows the hold's first swing back: with it off, 1.2–2.6 s and
+/// 17–21 m at 195–207°/s (#973).
 #[test]
 fn a_hold_turns_an_upside_down_vehicle_back_at_the_righting_rate() {
     let plant = Plant::clean(airframes::quad_x());
