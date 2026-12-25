@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are new variants. Both ends must be rebuilt.
 - **Breaking:** `PROTOCOL_VERSION` 30 (#942): `StageTiming` carries `estimate_parts`, and
   `DiagnosticsRequest::StageTimingReset` is a new variant. Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 31 (#820): `RawSensors` carries `gyro_radps`, the gyro's
+  rate before its bias is taken off, for the board suite's bias check. Both ends must be rebuilt.
 
 ### Fixed
 

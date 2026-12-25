@@ -39,6 +39,10 @@ const ACCEL_OFFSET_MPS2: Vec3 = Vec3::new(0.0, 0.0, 0.0);
 /// board's, so it holds however the board is mounted.
 pub static RAW_SPECIFIC_FORCE: RawReading<Vec3> = RawReading::new();
 
+/// The newest reading's rate in the board's axes, as [`RAW_SPECIFIC_FORCE`], before the
+/// estimator's bias and the board's rotation: at rest, the bias the board suite bands (#820).
+pub static RAW_GYRO: RawReading<Vec3> = RawReading::new();
+
 /// Data ready's EXTI line: PF2 is line 2.
 const DRDY_LINE: usize = 2;
 /// SYSCFG EXTICR's code for port F.
@@ -114,6 +118,7 @@ impl Imu {
         };
         let mut sample = reading.to_body(&MOUNT);
         RAW_SPECIFIC_FORCE.set(sample.specific_force_mps2);
+        RAW_GYRO.set(sample.gyro_radps);
         sample.specific_force_mps2 -= ACCEL_OFFSET_MPS2;
         Ok(self.average.push(sample))
     }

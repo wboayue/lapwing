@@ -40,6 +40,7 @@ pub fn answer(
         DiagnosticsRequest::RawSensors => DiagnosticsReply::RawSensors(RawSensors {
             mag_ut: mag::RAW.get(),
             specific_force_mps2: imu::RAW_SPECIFIC_FORCE.get(),
+            gyro_radps: imu::RAW_GYRO.get(),
             baro_altitude_m: baro::RAW_ALTITUDE.get(),
             gnss: gnss::RAW.get(),
         }),

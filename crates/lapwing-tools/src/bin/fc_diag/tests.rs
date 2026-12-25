@@ -302,6 +302,7 @@ fn raw_readings_print_or_say_none() {
     let full = RawSensors {
         mag_ut: Some(Vec3::new(21.5, -3.25, 44.0)),
         specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.81)),
+        gyro_radps: Some(Vec3::new(0.0012, -0.0034, 0.0)),
         baro_altitude_m: Some(-0.456),
         gnss: Some(GnssSample {
             fix: GnssFix::Fix3d,
@@ -320,6 +321,7 @@ fn raw_readings_print_or_say_none() {
     check!(status == ANSWERED);
     check!(text.contains("mag (µT, board forward right down, uncalibrated): 21.50, -3.25, 44.00"));
     check!(text.contains("accel (m/s², board forward right down, no offset): 0.10, 0.00, -9.81"));
+    check!(text.contains("gyro (°/s, board forward right down, bias in): 0.07, -0.19, 0.00"));
     check!(text.contains("baro (m above boot, up): -0.46"));
     check!(text.contains(
         "gnss: 3D, 14 sats, 47.3977420° 8.5455940°, 488.12 m ellipsoid (± 0.95 m horizontal, \
@@ -327,7 +329,7 @@ fn raw_readings_print_or_say_none() {
     ));
     let (text, status) = answer(&DiagnosticsReply::RawSensors(RawSensors::default()), false);
     check!(status == ANSWERED);
-    check!(text.matches("none").count() == 4);
+    check!(text.matches("none").count() == 5);
     let (text, _) = answer(&DiagnosticsReply::RawSensors(full), true);
     let json: Value = serde_json::from_str(&text).expect("JSON");
     check!(json["raw"]["mag_ut"][0] == 21.5);

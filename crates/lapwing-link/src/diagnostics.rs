@@ -377,6 +377,7 @@ pub struct PartHealth {
 /// let raw = RawSensors {
 ///     mag_ut: Some(Vec3::new(21.0, -3.5, 44.0)),
 ///     specific_force_mps2: Some(Vec3::new(0.1, 0.0, -9.8)),
+///     gyro_radps: Some(Vec3::new(0.001, -0.002, 0.0)),
 ///     baro_altitude_m: Some(0.4),
 ///     gnss: None,
 /// };
@@ -395,6 +396,11 @@ pub struct RawSensors {
     /// its offset is taken off and the board's rotation in the airframe turns it; `None`
     /// without an IMU.
     pub specific_force_mps2: Option<Vec3>,
+    /// The gyro's rate, in rad/s about the board's forward, right, and down (right-handed:
+    /// positive rolls the right side down), before the estimator takes its bias off and the
+    /// board's rotation in the airframe turns it; at rest, the gyro's bias. `None` without an
+    /// IMU.
+    pub gyro_radps: Option<Vec3>,
     /// The barometer's height above where the board booted, in meters (up positive), before
     /// the estimator blends it with the accelerometer; `None` without a barometer or before it
     /// has set where it booted.
