@@ -259,4 +259,7 @@ RealFlight's 27.6 s. Drag 4.2 passes every row too (its legs settle in 43.1 s).
 With the drag's moment in the pitch moment the push follows, the kick fits the push at 0.413
 on the 0.40 m arm (0.362 at 0.35, 0.393 at 0.38, 0.434 at 0.42, 0.516 at 0.50, against
 RealFlight's 0.39–0.42); a longer arm swings the soft tune harder at 2 m/s (3.42° at 0.35,
-4.25° at 0.50) and leaves the onset map and the diagonals within 0.08° and 0.01 m/s.
+4.25° at 0.50) and leaves the onset map and the diagonals within 0.08° and 0.01 m/s. With
+the pitch rate added to the kick's fit, as #962 fitted the calm hovers, the sim's rate term is
+−0.70 m/s² per rad/s (push 0.404, drag 3.99/s), against RealFlight's −0.9 to −1.4 (push
+0.37–0.39, drag 4.1–4.45/s); with the drag through the center of mass it is −0.05.
