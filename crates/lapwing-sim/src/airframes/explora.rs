@@ -251,9 +251,10 @@ pub fn explora() -> TailsitterAirframe {
         .with_stall_pitch_moment(-2.0),
         belly: BellyForces {
             // RealFlight's hover moves out the belly 0.39–0.42 m/s² per rad/s² of pitch
-            // acceleration, hovering and swinging in descents; here the arm gives all of it
-            // (0.397 fitted through a kick). Higher: from 0.42 the soft tune's 1.5 m/s descent
-            // swings past 1°.
+            // acceleration, hovering and swinging in descents; here the arm and the drag's
+            // moment give 0.413 through a kick. Higher: the soft tune's 2 m/s swing grows (4.25°
+            // at 0.50 against RealFlight's 3.09°) and the kick fits 0.516, past RealFlight's;
+            // lower: the kick fits 0.362 at 0.35, under it (#966).
             pitch_force_arm_m: 0.40,
             // RealFlight's drags 2.8–3.6/s on the whole belly air in its diagonal descents on
             // the tilt cap (sinking 1.5–2.5 m/s), about 4.3/s level; here the sink's thinning
