@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the share of the navigation period the waypoint tilt ramps over between lateral loop runs;
   - `CopterGuidanceConfig::waypoint_yaw_accel_radps2` (`GUID_YAW_ACC`,
     `DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2`, 40°/s²): most a leg turn's rate changes per second.
+- `LateralControllerConfig::max_brake_jerk_mps3` (param `GUID_LAT_BJERK`,
+  `DEFAULT_MAX_BRAKE_JERK_MPS3`, 40 m/s³): most the lateral acceleration request changes per
+  second while braking, turning, or easing off (#973).
 - `CopterGuidanceConfig::max_climb_mps` (param `GUID_CLIMB_MAX`, `DEFAULT_MAX_WAYPOINT_CLIMB_MPS`,
   3 m/s, PX4's `MPC_Z_V_AUTO_UP`): the fastest climb waypoint flight asks for (#958).
 - `FusionNavConfig::max_fuses_per_tick` (`DEFAULT_MAX_FUSES_PER_TICK`, 1): the most readings
@@ -101,6 +104,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a motor to 0 on RealFlight's Quail X4; the sim quail_x4's least motor rises from 0.16 to 0.35
   and the lap is 0.3 s slower. Set `GUID_LAT_JERK`, `GUID_TILT_RAMP` and `GUID_YAW_ACC` to 0
   for the old behavior.
+- **Breaking (behavior):** copter waypoint guidance shapes turns at speed and commanded headings
+  (#973):
+  - a request that brakes, turns, or eases off moves at `max_brake_jerk_mps3` instead of at
+    once: a reversal or a 90° corner commanded at 7 m/s stepped the tilt setpoint up to 10.2°
+    in one tick on the sim, and now swings it at most 0.9° a tick, carrying up to 0.5 m
+    farther;
+  - entering waypoint flight tilted past `max_tilt_rad`, the jerk limit starts from the cap's
+    acceleration, not the tilt's (up to g · tan 90° upside down);
+  - a turn to a waypoint's heading, or to the wingtip heading in wind, builds and eases its
+    rate at `waypoint_yaw_accel_radps2` as a leg's turn does, carrying a turn under way: a 90°
+    turn at the default 60°/s takes 3.0 s instead of 1.5 s.
+  Set `GUID_LAT_BJERK` and `GUID_YAW_ACC` to 0 for the old behavior.
 - **Breaking (behavior):** `CopterGuidance`'s drag feedforward pushes against the drag of the
   lateral loop's commanded velocity alone, as through still air, without the wind estimate
   (#949): a hold in wind leans on the lateral loop's I term alone, and a leg's feedforward no
