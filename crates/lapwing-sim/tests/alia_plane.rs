@@ -459,7 +459,7 @@ impl Mixer for RudderHold {
 /// The sideslip, in rad: the angle of the velocity out of the plane of symmetry, positive with
 /// the air coming from the right. Calm air, so the ground velocity is the air's.
 fn sideslip_rad(state: &VehicleState) -> f32 {
-    let body_mps = state.attitude.inverse_transform_vector(&state.velocity_mps);
+    let body_mps = common::in_body_axes(state, state.velocity_mps);
     libm::asinf(body_mps.y / body_mps.norm().max(1.0))
 }
 
