@@ -53,11 +53,12 @@ on the sim before it's fixed; one the sim can't reproduce is a sim gap.
 
 ### Board suite: hardware
 
-`just board-check` runs from the host over the link and `fc_diag`: the board alive and on time,
-each sensor present, at its rate, plausible at rest, and oriented right (guided tilts and turns),
-and the outputs with props off ([#820](https://github.com/wboayue/lapwing/issues/820),
-planned; until then the [LED bench check](../../firmware/ark-fpv/README.md#leds)). Each driver
-adds its check when it lands. Bands cite a datasheet or the part's
+`just board-check` (`fc_diag board-check`) runs from the host over the link: the board alive and
+on time, the link decoding frames larger than a USB packet and surviving a reconnect, each sensor
+present, at its rate, and plausible at rest, and the estimate oriented right (guided tilts and a
+turn). RC, the outputs with props off, and battery voltage wait on their drivers (#134, #135,
+#137); each driver adds its check when it lands, and the
+[bench checks](../../firmware/ark-fpv/README.md#verification) cover what the suite doesn't. Bands cite a datasheet or the part's
 [spec sheet](../hardware/README.md). The firmware only answers diagnostics; the host judges.
 
 ### Rejected
