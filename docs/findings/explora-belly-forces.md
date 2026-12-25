@@ -255,3 +255,8 @@ flip with direction 0.041 over; the slow descents trim 0.034 under RealFlight's 
 0.146 at 1.5 m/s) and the trim grows 0.108 from 1.5 to 3 m/s against 0.052; the 3 m/s
 diagonal, unflown, departs belly first; and the hover legs settle in 40.0 s against
 RealFlight's 27.6 s. Drag 4.2 passes every row too (its legs settle in 43.1 s).
+
+With the drag's moment in the pitch moment the push follows, the kick fits the push at 0.413
+on the 0.40 m arm (0.362 at 0.35, 0.393 at 0.38, 0.434 at 0.42, 0.516 at 0.50, against
+RealFlight's 0.39–0.42); a longer arm swings the soft tune harder at 2 m/s (3.42° at 0.35,
+4.25° at 0.50) and leaves the onset map and the diagonals within 0.08° and 0.01 m/s.
