@@ -1295,9 +1295,10 @@ fn raw_text(raw: &RawSensors) -> String {
         .baro_altitude_m
         .map_or_else(|| "none".to_owned(), |m| format!("{m:.2}"));
     format!(
-        "mag (µT, board forward right down, uncalibrated): {}\naccel (m/s², board forward right down, no offset): {}\nbaro (m above boot, up): {}\ngnss: {}",
+        "mag (µT, board forward right down, uncalibrated): {}\naccel (m/s², board forward right down, no offset): {}\ngyro (°/s, board forward right down, bias in): {}\nbaro (m above boot, up): {}\ngnss: {}",
         vector(raw.mag_ut),
         vector(raw.specific_force_mps2),
+        vector(raw.gyro_radps.map(|rate| rate.map(f32::to_degrees))),
         baro,
         raw.gnss
             .as_ref()
