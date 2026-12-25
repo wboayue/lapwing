@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Shaping for the start of a copter waypoint leg (#970):
+  - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,
+    5 m/s³, ArduPilot's `PSC_NE_JERK`): most the lateral acceleration request grows per second;
+  - `LateralController::start_from`: the acceleration the jerk limit grows the first request
+    from;
+  - `CopterGuidanceConfig::tilt_ramp_share` (`GUID_TILT_RAMP`, `DEFAULT_TILT_RAMP_SHARE`, 1):
+    the share of the navigation period the waypoint tilt ramps over between lateral loop runs;
+  - `CopterGuidanceConfig::waypoint_yaw_accel_radps2` (`GUID_YAW_ACC`,
+    `DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2`, 40°/s²): most a leg turn's rate changes per second.
 - `CopterGuidanceConfig::max_climb_mps` (param `GUID_CLIMB_MAX`, `DEFAULT_MAX_WAYPOINT_CLIMB_MPS`,
   3 m/s, PX4's `MPC_Z_V_AUTO_UP`): the fastest climb waypoint flight asks for (#958).
 - `FusionNavConfig::max_fuses_per_tick` (`DEFAULT_MAX_FUSES_PER_TICK`, 1): the most readings
@@ -79,6 +88,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** copter waypoint flight (and a tailsitter's or quadplane's hover)
+  shapes a lateral leg's start (#970):
+  - the acceleration it asks for grows at most 5 m/s³ while speeding up, braking and shrinking
+    at once;
+  - the tilt ramps between lateral loop runs instead of stepping, and entering waypoint flight
+    from another input (altitude hold, sticks) the ramp and the jerk limit start from the tilt
+    the vehicle flies (`LateralController::start_from`);
+  - the leg's turn builds to its 60°/s and eases onto the leg at 40°/s².
+  At a figure-eight's lateral waypoint switches the tilt setpoint stepped up to 29° in one
+  tick, and the yaw turn started at full rate. That pinned the roll and pitch moments and took
+  a motor to 0 on RealFlight's Quail X4; the sim quail_x4's least motor rises from 0.16 to 0.35
+  and the lap is 0.3 s slower. Set `GUID_LAT_JERK`, `GUID_TILT_RAMP` and `GUID_YAW_ACC` to 0
+  for the old behavior.
 - **Breaking (behavior):** `CopterGuidance`'s drag feedforward pushes against the drag of the
   lateral loop's commanded velocity alone, as through still air, without the wind estimate
   (#949): a hold in wind leans on the lateral loop's I term alone, and a leg's feedforward no

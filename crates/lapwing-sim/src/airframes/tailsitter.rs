@@ -185,6 +185,10 @@ pub fn tailsitter() -> TailsitterAirframe {
             // never yield it.
             waypoint_yaw_radps: 0.0,
             heading_yield_s: 0.0,
+            // The eXplora's: the tilt steps between lateral loop runs. Ramped over the period,
+            // its lag lifts the soft pitch tune's held 1.5 m/s descent swing from 0.83° to 1.04°,
+            // past RealFlight's held 0.04–0.9° (#970).
+            tilt_ramp_share: 0.0,
             // The model's own drag in a hover, fitted on the steady lean in 0.5–3 m/s winds:
             // bluff, k = ½ρ/B, 0.29/m across the belly and 0.016/m along the span. It feeds the
             // drag of a leg's speed forward, so the lateral I doesn't learn it and carry it past

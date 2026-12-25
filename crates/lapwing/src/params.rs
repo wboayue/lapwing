@@ -64,7 +64,9 @@
 //! | `GUID_LAT_ACC` | `lateral.max_accel_mps2` |
 //! | `GUID_LAT_BRK` | `lateral.brake_mps2` |
 //! | `GUID_LAT_BRK_SHR` | `lateral.braking_share` |
+//! | `GUID_LAT_JERK` | `lateral.max_jerk_mps3` |
 //! | `GUID_NAV_PERIOD` | `navigation_period_s` |
+//! | `GUID_TILT_RAMP` | `tilt_ramp_share` |
 //! | `GUID_TILT_MAX` | `max_tilt_rad` |
 //! | `GUID_DESC_MAX` | `max_descent_mps` |
 //! | `GUID_CLIMB_MAX` | `max_climb_mps` |
@@ -72,6 +74,7 @@
 //! | `GUID_CLIMB_DEC` | `climb_decel_mps2` |
 //! | `GUID_LAND_SPD` | `land_speed_mps` |
 //! | `GUID_YAW_SLEW` | `waypoint_yaw_radps` |
+//! | `GUID_YAW_ACC` | `waypoint_yaw_accel_radps2` |
 //! | `GUID_HDG_RATE` | `heading_rate_radps` |
 //! | `GUID_YAW_MIN_LEG` | `waypoint_yaw_min_leg_m` |
 //! | `GUID_YAW_YLD_ERR` | `heading_yield_rad` |

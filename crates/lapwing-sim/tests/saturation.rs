@@ -61,21 +61,6 @@ fn each_limit_reports_itself() {
     let cases = [
         ("holding the hover", None, Saturation::default()),
         (
-            // A 15 m/s leg asks for more than guidance's 27° tilt cap; pitching over to it
-            // clips the pitch moment.
-            "a fast leg north",
-            Some(ControlInput::Waypoint(WaypointCommand {
-                position_m: Vec2::new(100.0, 0.0),
-                altitude_m: HOVER_ALTITUDE_M,
-                cruise_speed_mps: 15.0,
-                ..Default::default()
-            })),
-            flagged(|s| {
-                s.tilt = true;
-                s.moments[1] = true;
-            }),
-        ),
-        (
             // Past the stabilizer's 45° cap; rolling to it clips the roll moment.
             "a 60° bank",
             Some(ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
@@ -118,6 +103,26 @@ fn each_limit_reports_itself() {
     for (scenario, input, expected) in cases {
         check!(flags(input) == expected, "{scenario}");
     }
+}
+
+/// A 15 m/s leg asks for more than guidance's 27° tilt cap; pitching over to it clips the
+/// pitch moment. With the lateral jerk unlimited, so the request reaches the cap within
+/// [`FLY_S`]: at the default 5 m/s³, the cap's 5 m/s² takes 1 s.
+#[test]
+fn a_fast_leg_reports_the_tilt_cap() {
+    let mut airframe = airframes::quad_x();
+    airframe.guidance.lateral.max_jerk_mps3 = 0.0;
+    let input = Some(ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::new(100.0, 0.0),
+        altitude_m: HOVER_ALTITUDE_M,
+        cruise_speed_mps: 15.0,
+        ..Default::default()
+    }));
+    let expected = flagged(|s| {
+        s.tilt = true;
+        s.moments[1] = true;
+    });
+    check!(flags_on(airframe, input) == expected);
 }
 
 /// A climb past what the motors give clips the altitude loop's thrust: a waypoint 55 m above,

@@ -291,7 +291,10 @@ where RealFlight flies P 1.08, which misses this model's step spec (rise 212 ms,
 no transport delay, where RealFlight's fits read 40 ms, and its design search, which passes here,
 rings on RealFlight's Quail X4 ([#959](https://github.com/wboayue/lapwing/issues/959)). With
 its props near idle braking a fast climb it keeps its attitude, where RealFlight's rolled past
-90° ([#958](https://github.com/wboayue/lapwing/issues/958)).
+90° ([#958](https://github.com/wboayue/lapwing/issues/958)). At a lateral leg's start, unshaped,
+its least motor fell to 0.12–0.16, where RealFlight's reached 0 on the same gains
+([#970](https://github.com/wboayue/lapwing/issues/970)): the sim's motors dip less than
+RealFlight's for the same moments, so a motor band passing here doesn't show one kept off 0 there.
 
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
 (the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from

@@ -26,6 +26,9 @@ rotors' thrust and moments are weighted by a lift share, and the wing flies in f
   tail first it can flip ([#427](https://github.com/wboayue/lapwing/issues/427)).
   Forward thrust hands the nose-down pitch to the pusher (below). Waypoint legs turn the nose
   along the leg first (`GUID_YAW_SLEW`, 60°/s; 0 holds the heading), so the pusher can help.
+  The turn's rate builds and eases off at `GUID_YAW_ACC` (40°/s²), and the leg leans over at
+  `GUID_LAT_JERK` (5 m/s³), so neither the yaw moment nor the tilt steps at a leg's start
+  ([#970](https://github.com/wboayue/lapwing/issues/970)).
   Waypoint and offboard position flight slow while the nose is more than 20° off the
   waypoint, as ArduPilot's quadplane does: `OFFNOSE_SPD` (15 m/s) just past `OFFNOSE_FREE`
   (20°), divided by `OFFNOSE_DIV` (3: 5 m/s) from `OFFNOSE_FULL` (160°), tail first. Uncut,

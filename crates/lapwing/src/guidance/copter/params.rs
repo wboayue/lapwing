@@ -69,6 +69,9 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_DSC_SPD", descend.speed_mps),
         param!("GUID_DSC_ACC_MAX", descend.max_accel_mps2),
         param!("GUID_DSC_BOOST", descend.max_tilt_boost),
+        param!("GUID_LAT_JERK", lateral.max_jerk_mps3),
+        param!(deg "GUID_YAW_ACC", waypoint_yaw_accel_radps2),
+        param!("GUID_TILT_RAMP", tilt_ramp_share),
     ];
 }
 
@@ -444,6 +447,27 @@ mod metadata {
                     "Most a descend raises its thrust for tilt, as a multiplier",
                 )
                 .at_least(1.0),
+            LATERAL
+                .param(
+                    "GUID_LAT_JERK",
+                    "Most the acceleration request grows per second, braking aside (0: off)",
+                )
+                .with_units("m/s/s/s")
+                .at_least(0.0),
+            NAVIGATION
+                .param(
+                    "GUID_YAW_ACC",
+                    "Most the leg turn's rate changes per second (0: GUID_YAW_SLEW at once)",
+                )
+                .with_units("deg/s/s")
+                .at_least(0.0),
+            NAVIGATION
+                .param(
+                    "GUID_TILT_RAMP",
+                    "Share of GUID_NAV_PERIOD the tilt ramps over between runs (0: steps)",
+                )
+                .at_least(0.0)
+                .at_most(1.0),
         ];
     }
 }
