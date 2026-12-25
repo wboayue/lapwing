@@ -121,6 +121,9 @@ struct FakeBench {
     /// The ask that gets no answer, counting from 0; `None`: every one answers.
     silent_after: Option<usize>,
     asks: usize,
+    /// Raw readings, counting from 0, whose gyro swings as a hand on the board would.
+    moving_raw: usize,
+    raws: usize,
 }
 
 impl FakeBench {
@@ -141,6 +144,8 @@ impl FakeBench {
             prompts: Vec::new(),
             silent_after: None,
             asks: 0,
+            moving_raw: 0,
+            raws: 0,
         }
     }
 }
@@ -175,7 +180,15 @@ impl Bench for FakeBench {
                 DiagnosticsReply::Health(self.report.clone())
             }
             DiagnosticsRequest::CrashReport => DiagnosticsReply::CrashReport(self.crash.clone()),
-            DiagnosticsRequest::RawSensors => DiagnosticsReply::RawSensors(self.raw),
+            DiagnosticsRequest::RawSensors => {
+                let mut raw = self.raw;
+                if self.raws < self.moving_raw {
+                    let swing_radps = if self.raws % 2 == 0 { 0.1 } else { -0.05 };
+                    raw.gyro_radps = Some(Vec3::new(swing_radps, 0.0, 0.0));
+                }
+                self.raws += 1;
+                DiagnosticsReply::RawSensors(raw)
+            }
             other => panic!("the suite doesn't ask {other:?}"),
         })
     }
@@ -257,6 +270,29 @@ fn a_healthy_board_passes_every_check_guided() {
         .collect();
     check!(waiting.len() == 3);
     check!(bench.prompts.len() == 5, "{:?}", bench.prompts);
+}
+
+#[test]
+fn a_hand_left_on_the_board_is_waited_out_before_the_rest_readings() {
+    let mut bench = FakeBench::new();
+    // The first sample's 25 readings and a few of the second's swing.
+    bench.moving_raw = 30;
+    let rows = run(&mut bench, &options(false)).expect("answers");
+    check!(passed(&rows));
+    check!(bench.prompts.iter().any(|p| p.contains("hands off")));
+}
+
+#[test]
+fn a_board_that_never_holds_still_fails_its_gyro_bias() {
+    let mut bench = FakeBench::new();
+    bench.moving_raw = usize::MAX;
+    let rows = run(&mut bench, &options(true)).expect("answers");
+    let row = rows
+        .iter()
+        .find(|r| r.check == "IMU: gyro bias at rest")
+        .expect("a bias row");
+    check!(row.verdict == Verdict::Fail);
+    check!(row.value == "the board never held still");
 }
 
 #[test]
@@ -559,6 +595,7 @@ fn buses_fail_on_an_error_or_no_transfers() {
 
 fn rest(force: Option<Vec3>, gyro_radps: Option<Vec3>) -> Rest {
     Rest {
+        still: true,
         specific_force_mps2: force.into_iter().collect(),
         gyro_radps: gyro_radps.into_iter().collect(),
         ..Rest::default()
@@ -624,6 +661,44 @@ fn imu_at_rest_bands() {
         let (got_gravity, got_bias) = imu_verdicts(&rest(force, gyro));
         check!((got_gravity == Verdict::Pass) == gravity, "{case}");
         check!((got_bias == Verdict::Pass) == bias, "{case}");
+    }
+}
+
+#[test]
+fn a_board_that_never_held_still_fails_the_gyro_bias() {
+    let moving = Rest {
+        still: false,
+        ..rest(Some(Vec3::new(0.0, 0.0, -9.81)), Some(Vec3::zeros()))
+    };
+    let (gravity, bias) = imu_verdicts(&moving);
+    check!(gravity == Verdict::Pass);
+    check!(bias == Verdict::Fail);
+}
+
+#[test]
+fn stillness_reads_the_gyro_spread() {
+    let degps = |x: f32| Vec3::new(x.to_radians(), 0.0, 0.0);
+    // (case, readings, still)
+    let cases: [(&str, Vec<Vec3>, bool); 6] = [
+        (
+            "bench noise",
+            vec![degps(-0.7), degps(-0.9), degps(-0.8)],
+            true,
+        ),
+        // A σ of 0.4 °/s, clear of the 0.5 limit.
+        ("just under", vec![degps(0.4), degps(-0.4)], true),
+        // A σ of 0.6 °/s.
+        ("just over", vec![degps(0.6), degps(-0.6)], false),
+        (
+            "a hand on it",
+            vec![degps(5.0), degps(-2.0), degps(4.0)],
+            false,
+        ),
+        ("NaN", vec![degps(f32::NAN), degps(0.0)], false),
+        ("none", vec![], true),
+    ];
+    for (case, readings, still) in cases {
+        check!(is_still(&readings) == still, "{case}");
     }
 }
 
@@ -748,7 +823,7 @@ fn fix(fix: GnssFix, satellites: u8, horizontal_accuracy_m: f32) -> GnssSample {
 }
 
 #[test]
-fn gnss_needs_a_good_fix_when_fitted_or_required() {
+fn gnss_needs_a_good_fix_when_plugged_in_or_required() {
     // (case, solution, receiver enabled, required, verdict)
     let cases = [
         (
@@ -788,11 +863,18 @@ fn gnss_needs_a_good_fix_when_fitted_or_required() {
         ),
         ("no receiver", None, false, false, Verdict::Skip),
         (
-            "not built with one",
+            "plugged in, not built with one",
             Some(fix(GnssFix::Fix3d, 12, 1.2)),
             false,
             false,
-            Verdict::Skip,
+            Verdict::Pass,
+        ),
+        (
+            "plugged in, not built with one, poor fix",
+            Some(fix(GnssFix::Fix2d, 12, 1.2)),
+            false,
+            false,
+            Verdict::Fail,
         ),
         ("required, none", None, false, true, Verdict::Fail),
     ];

@@ -30,7 +30,6 @@ use lapwing_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, HealthReport, RawSensors,
     TaskHealth, TaskId,
 };
-use lapwing_link::lapwing::estimation::SensorKind;
 use lapwing_link::lapwing::estimation::mount::MountConfig;
 use lapwing_link::lapwing::nalgebra::UnitQuaternion;
 use lapwing_link::lapwing::params::ParamTable;
@@ -468,6 +467,9 @@ pub(crate) const USB_PACKET_BYTES: usize = 64;
 /// The raw readings over [`REST_SAMPLES`] polls, a second, with the board still.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Rest {
+    /// Whether the gyro held still over the polls ([`is_still`]); the board never did when
+    /// false, and the readings are the last attempt's.
+    pub(crate) still: bool,
     pub(crate) specific_force_mps2: Vec<Vec3>,
     pub(crate) gyro_radps: Vec<Vec3>,
     pub(crate) baro_altitude_m: Vec<f32>,
@@ -481,7 +483,31 @@ const REST_SAMPLES: usize = 25;
 /// Between them: 25 polls over a second, half the barometer's and magnetometer's 50 Hz.
 const REST_POLL: Duration = Duration::from_millis(40);
 
+/// The most the gyro's readings may spread, per axis, for the board to count as still, in °/s:
+/// a hand on the board moves it by several °/s, and a board left on the bench reads a σ of
+/// 0.07 to 0.08 °/s over 20 polls (ARK FPV, #820), so 0.5 leaves it six times its noise and
+/// stays under the bias band.
+const STILL_MAX_SPREAD_DEGPS: f32 = 0.5;
+
+/// Samples the raw readings until the board holds still over a whole sample, for up to
+/// [`GUIDED_TIMEOUT`]: an operator's hand still on the board reads as gyro bias.
 fn sample_at_rest(bench: &mut dyn Bench) -> Result<Rest, AskError> {
+    let sample_time = REST_POLL * REST_SAMPLES as u32;
+    let attempts = (GUIDED_TIMEOUT.as_millis() / sample_time.as_millis()).max(1);
+    let mut rest = Rest::default();
+    for attempt in 0..attempts {
+        if attempt == 1 {
+            bench.prompt("hold still: hands off the board");
+        }
+        rest = sample_once(bench)?;
+        if rest.still {
+            break;
+        }
+    }
+    Ok(rest)
+}
+
+fn sample_once(bench: &mut dyn Bench) -> Result<Rest, AskError> {
     let mut rest = Rest::default();
     for _ in 0..REST_SAMPLES {
         let raw = raw(bench)?;
@@ -492,7 +518,25 @@ fn sample_at_rest(bench: &mut dyn Bench) -> Result<Rest, AskError> {
         rest.last = raw;
         bench.pause(REST_POLL);
     }
+    rest.still = is_still(&rest.gyro_radps);
     Ok(rest)
+}
+
+/// Whether gyro readings, in rad/s, spread no more than [`STILL_MAX_SPREAD_DEGPS`] (σ) on every
+/// axis. No readings count as still: the bias row reports the missing gyro.
+pub(crate) fn is_still(gyro_radps: &[Vec3]) -> bool {
+    let Some(mean_radps) = mean(gyro_radps) else {
+        return true;
+    };
+    let count = gyro_radps.len() as f32;
+    (0..3).all(|axis| {
+        let variance = gyro_radps
+            .iter()
+            .map(|rate| (rate[axis] - mean_radps[axis]).powi(2))
+            .sum::<f32>()
+            / count;
+        variance.sqrt().to_degrees() <= STILL_MAX_SPREAD_DEGPS
+    })
 }
 
 fn mean(vectors: &[Vec3]) -> Option<Vec3> {
@@ -537,6 +581,13 @@ fn imu_rows(report: &HealthReport, rest: &Rest, rows: &mut Vec<Row>) {
         None => Row::new("IMU: gravity at rest", false, "no reading", "", source),
     });
     rows.push(match mean(&rest.gyro_radps) {
+        Some(_) if !rest.still => Row::new(
+            "IMU: gyro bias at rest",
+            false,
+            "the board never held still",
+            format!("each axis within ± {GYRO_BIAS_MAX_DEGPS} °/s"),
+            source,
+        ),
         Some(rate) => {
             let bias_degps = rate.map(f32::to_degrees);
             Row::new(
@@ -674,8 +725,9 @@ fn gnss_rows(report: &HealthReport, last: &RawSensors, required: bool, rows: &mu
     use lapwing_link::lapwing::estimation::GnssFix;
     let check = "GNSS: fix";
     let source = "ark-fpv README, bench check 7";
-    let enabled = report.sensors.status(SensorKind::Gnss).enabled;
-    let Some(gnss) = last.gnss.filter(|_| enabled) else {
+    // Judged whenever the receiver answers: the ARK FPV isn't built with one (`enabled`), but
+    // flies on it when one is plugged in.
+    let Some(gnss) = last.gnss else {
         rows.push(if required {
             Row::new(check, false, "no receiver", "a 3D fix", source)
         } else {
