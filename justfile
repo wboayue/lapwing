@@ -210,7 +210,7 @@ bridge *ARGS:
 fc-diag *ARGS:
     cargo run --bin fc_diag -- {{ARGS}}
 
-# The board suite on an attached ARK FPV (#820): the board, each sensor, and the estimate against their bands, through `just pilot` or `--serial <port>` (also the link checks); guided tilts and a turn on stderr (`--auto`: none, the board flat and still; `--gnss`: a fix required; `--json`: as data); exits 0 all pass, 1 a check failed, 3 no answer
+# The board suite on an attached ARK FPV (#820): the board, each sensor, and the estimate against their bands, through `just pilot` or `--serial <port>` (also the link checks); guided tilts and a turn on stderr (`--auto`: none, the board flat and still; `--pose <flat|right-edge-up|nose-up|turn>`: that step alone; `--pose-timeout-s`: each pose's wait, 20; `--gnss`: a fix required; `--json`: as data); exits 0 all pass, 1 a check failed, 3 no answer
 board-check *ARGS:
     cargo run --bin fc_diag -- board-check {{ARGS}}
 

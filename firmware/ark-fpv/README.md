@@ -294,7 +294,12 @@ desk and nothing else on its port:
 just board-check --serial /dev/cu.usbmodem2101   # guided: prompts on stderr for each pose
 just board-check --serial /dev/cu.usbmodem2101 --auto --json   # unattended, the board flat and still
 just board-check                                 # through a running just pilot (no link checks)
+just board-check --serial /dev/cu.usbmodem2101 --pose right-edge-up --pose-timeout-s 60   # one guided step
 ```
+
+`--pose` (`flat`, `right-edge-up`, `nose-up`, `turn`) runs one guided step and prints only its
+rows, so an agent can drive the guided checks: it tells whoever holds the board what to do,
+then runs that step. `--pose-timeout-s` (20 s) is how long each pose may take.
 
 It checks the firmware is the commit checked out; the flight loop's rate, overruns, and last
 reset; every sensor's health, rate, and bus; the link (no decode errors, a frame over a 64-byte
