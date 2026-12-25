@@ -1874,6 +1874,37 @@ fn entering_waypoint_flight_ramps_from_the_vehicles_tilt() {
     approx::assert_relative_eq!(first.pitch_rad, expected.y, epsilon = 1e-5);
 }
 
+/// Entering waypoint flight banked on a NaN heading starts neither the ramp nor the jerk limit,
+/// so the next run starts both from the level vehicle: its first tilt is as small as on a
+/// finite entry.
+#[test]
+fn entering_waypoint_flight_on_a_nan_heading_starts_from_the_next_run() {
+    let level = state_at(0.0, 0.0, 10.0);
+    // Banked, so its tilt gives an acceleration the NaN heading can't place.
+    let lost = VehicleState {
+        attitude: nalgebra::UnitQuaternion::from_euler_angles(0.2, 0.0, 0.0),
+        heading_rad: f32::NAN,
+        ..level
+    };
+    let far = ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::new(100.0, 0.0),
+        altitude_m: 10.0,
+        ..Default::default()
+    });
+    let first_tilt = |entry: &VehicleState| {
+        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        guidance.guide(0.02, FlightRegime::Copter, &far, entry);
+        let run = attitude(guidance.guide(0.02, FlightRegime::Copter, &far, &level));
+        Vec2::new(run.roll_rad, run.pitch_rad).norm()
+    };
+    let from_finite = first_tilt(&level);
+    let from_nan = first_tilt(&lost);
+    // Grown 5 m/s³ · 0.02 s a run from level, about 0.01 rad, against the 27° (0.47 rad) cap
+    // a run unlimited asks for.
+    assert!(from_finite < 0.05, "{from_finite} rad");
+    assert!(from_nan < 0.05, "{from_nan} rad");
+}
+
 /// The hold band is the one passed: a 0.8 m/s correction in still air under a 1 m/s band gets
 /// no push, and under the default band one against it.
 #[test]

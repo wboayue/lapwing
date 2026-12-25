@@ -32,7 +32,8 @@
 //! vehicle, keeps a braking overshoot or a hold drifting in wind from turning the nose around.
 //! The
 //! altitude and lateral loops start fresh each time waypoint or land flight is entered, with
-//! the altitude target starting from the vehicle's altitude.
+//! the altitude target starting from the vehicle's altitude, and the tilt and the lateral
+//! acceleration growing from the tilt the vehicle flies.
 
 use core::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -1480,11 +1481,15 @@ impl CopterGuidance {
         if self.tilt_ramp.is_fresh() {
             // Entering waypoint flight, the tilt ramps, and the acceleration grows, from what
             // the vehicle flies, rather than stepping to the lateral loop's first run (#970).
+            // Both or neither: a non-finite attitude or heading leaves both fresh, to start
+            // from the next run's vehicle.
             let (roll_rad, pitch_rad, _) = euler_angles(&estimated_state.attitude);
             let flown_rad = Vec2::new(roll_rad, pitch_rad);
-            self.tilt_ramp.start_from(flown_rad);
-            self.lateral
-                .start_from(acceleration_for_tilt(flown_rad, heading_rad));
+            let flown_mps2 = acceleration_for_tilt(flown_rad, heading_rad);
+            if all_finite(&flown_mps2) {
+                self.tilt_ramp.start_from(flown_rad);
+                self.lateral.start_from(flown_mps2);
+            }
         }
 
         // A non-finite target or estimate gets level for this tick only (input policy). The
