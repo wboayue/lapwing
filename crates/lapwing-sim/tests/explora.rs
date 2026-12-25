@@ -10,6 +10,7 @@ use assert2::check;
 use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::controllers::Gains;
 use lapwing::estimation::wind::WindConfig;
+use lapwing::nalgebra::UnitQuaternion;
 use lapwing::stabilizers::copter::{CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ, TunedLoop};
 use lapwing::tuning::autotune::{AutotuneEvent, COPTER_TILT_STEP, Envelope, Outcome, StagePlan};
 use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, StepConfig, StepSummary};
@@ -532,6 +533,44 @@ fn the_hover_moves_along_its_belly_with_its_pitch_acceleration() {
         (REALFLIGHT_PUSH_LOW_M..=REALFLIGHT_PUSH_HIGH_M).contains(&push_m),
         "{push_m} m/s² per rad/s²"
     );
+}
+
+/// A north-east-up vector lands on the body axes the frame contract puts it on: a climb is out
+/// the nose hovering nose up and out the back (body `−z`) flying level, and north is to the
+/// left (body `−y`) heading east. The belly push above reads through this.
+#[test]
+fn body_axes_read_the_world_up_as_up() {
+    let state_at = |roll_rad: f32, pitch_rad: f32, heading_rad: f32| lapwing::VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(roll_rad, pitch_rad, heading_rad),
+        ..lapwing::VehicleState::default()
+    };
+    let climb = Vec3::new(0.0, 0.0, 1.0);
+    let north = Vec3::new(1.0, 0.0, 0.0);
+    // (case, state, world vector north-east-up, body vector forward-right-down)
+    let cases = [
+        (
+            "climbing, level",
+            state_at(0.0, 0.0, 0.0),
+            climb,
+            Vec3::new(0.0, 0.0, -1.0),
+        ),
+        (
+            "climbing, nose up",
+            state_at(0.0, core::f32::consts::FRAC_PI_2, 0.0),
+            climb,
+            Vec3::new(1.0, 0.0, 0.0),
+        ),
+        (
+            "north, heading east",
+            state_at(0.0, 0.0, core::f32::consts::FRAC_PI_2),
+            north,
+            Vec3::new(0.0, -1.0, 0.0),
+        ),
+    ];
+    for (case, state, world_neu, body) in cases {
+        let got = common::in_body_axes(&state, world_neu);
+        check!((got - body).norm() < 1e-5, "{case}: {got:?}");
+    }
 }
 
 /// Fewest and most m/s² out the belly per rad/s² of pitch acceleration RealFlight's eXplora
