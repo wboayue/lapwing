@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use lapwing_bridge::http::{Response, Routes, error_body, method_not_allowed};
 use lapwing_bridge::{MissionRefused, Missions};
-use lapwing_link::lapwing::Vec3;
+use lapwing_link::lapwing::nalgebra::UnitQuaternion;
+use lapwing_link::lapwing::{Vec3, euler_angles};
 use lapwing_mavlink::FlatEarth;
 use lapwing_mavlink::mission::MissionItem;
 use serde::Serialize;
@@ -29,6 +30,9 @@ pub struct Status {
     /// Where the vehicle is, from the flight controller's latest state; `null` while it isn't
     /// on the link or has no position.
     pub position: Option<Position>,
+    /// How the vehicle is turned, from the flight controller's latest state; `null` while it
+    /// isn't on the link or its attitude isn't finite.
+    pub attitude: Option<Attitude>,
     /// The service that commands the flight controller; `null`: none.
     pub active_source: Option<&'static str>,
     /// Each service the pilot hosts.
@@ -69,6 +73,41 @@ impl Position {
             latitude_deg: global.map(|g| g.0),
             longitude_deg: global.map(|g| g.1),
             altitude_m: global.map(|g| g.2),
+        })
+    }
+}
+
+/// How the vehicle is turned: [`Status`]'s `attitude`, the flight controller's estimate as
+/// Euler angles (yaw, then pitch, then roll, from north-east-down to the body's forward, right,
+/// and down; [`euler_angles`]).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Attitude {
+    /// Roll in degrees, right side down positive, in [-180, 180].
+    pub roll_deg: f32,
+    /// Pitch in degrees, nose up positive, in [-90, 90].
+    pub pitch_deg: f32,
+    /// Heading in degrees, clockwise from north seen from above, in [0, 360).
+    pub heading_deg: f32,
+}
+
+impl Attitude {
+    /// `attitude` (north-east-down to the body) in degrees; `None` unless every angle is finite.
+    pub fn new(attitude: &UnitQuaternion<f32>) -> Option<Self> {
+        let (roll_rad, pitch_rad, yaw_rad) = euler_angles(attitude);
+        if ![roll_rad, pitch_rad, yaw_rad].iter().all(|a| a.is_finite()) {
+            return None;
+        }
+        // `rem_euclid` maps west's negative yaw to the compass's 180..360.
+        let heading_deg = yaw_rad.to_degrees().rem_euclid(360.0);
+        Some(Self {
+            roll_deg: roll_rad.to_degrees(),
+            pitch_deg: pitch_rad.to_degrees(),
+            // -0.0001° rounds up to 360.0 in f32: fold it back to north.
+            heading_deg: if heading_deg >= 360.0 {
+                0.0
+            } else {
+                heading_deg
+            },
         })
     }
 }
@@ -144,7 +183,7 @@ pub struct Shared {
 /// let api = Api::new(Arc::new(Mutex::new(Shared::default())), plan, switch);
 /// let (status, body) = api.route("GET", "/status", "", b"").expect("a pilot route");
 /// assert_eq!(status, "200 OK");
-/// assert_eq!(body, br#"{"fc":null,"position":null,"active_source":null,"services":[],"mission":null}"#);
+/// assert_eq!(body, br#"{"fc":null,"position":null,"attitude":null,"active_source":null,"services":[],"mission":null}"#);
 /// let (status, _) = api.route("POST", "/mission/start", "", b"").expect("a pilot route");
 /// assert_eq!(status, "409 Conflict");
 /// ```

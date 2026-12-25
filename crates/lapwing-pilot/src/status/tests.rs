@@ -36,6 +36,11 @@ fn api() -> Api {
                 home: Default::default(),
             }),
             position: None,
+            attitude: Some(Attitude {
+                roll_deg: 10.0,
+                pitch_deg: -5.0,
+                heading_deg: 270.0,
+            }),
             active_source: Some("gcs"),
             services: vec![ServiceStatus {
                 name: "gcs",
@@ -73,6 +78,48 @@ fn answers_status() {
     check!(json["fc"]["landed"] == false);
     check!(json["services"][0] == serde_json::json!({"name": "gcs", "alive": true}));
     check!(json["mission"] == serde_json::json!({"item": 2, "total": 5, "state": "active"}));
+    check!(
+        json["attitude"]
+            == serde_json::json!({"roll_deg": 10.0, "pitch_deg": -5.0, "heading_deg": 270.0})
+    );
+}
+
+#[test]
+fn attitude_reads_degrees_with_a_compass_heading() {
+    use lapwing_link::lapwing::nalgebra::UnitQuaternion;
+    // (roll, pitch, yaw in degrees as flown, expected heading in degrees)
+    let cases = [
+        (0.0, 0.0, 0.0, 0.0),
+        (20.0, -10.0, 90.0, 90.0),
+        (-20.0, 10.0, -90.0, 270.0),
+        (0.0, 0.0, 180.0, 180.0),
+        (0.0, 0.0, -0.000_01, 0.0),
+    ];
+    for (roll_deg, pitch_deg, yaw_deg, heading_deg) in cases {
+        let q = UnitQuaternion::from_euler_angles(
+            f32::to_radians(roll_deg),
+            f32::to_radians(pitch_deg),
+            f32::to_radians(yaw_deg),
+        );
+        let attitude = Attitude::new(&q).expect("finite");
+        check!((attitude.roll_deg - roll_deg).abs() < 1e-3, "{yaw_deg}");
+        check!((attitude.pitch_deg - pitch_deg).abs() < 1e-3, "{yaw_deg}");
+        check!(
+            (attitude.heading_deg - heading_deg).abs() < 1e-3,
+            "{yaw_deg}: {}",
+            attitude.heading_deg
+        );
+        check!((0.0..360.0).contains(&attitude.heading_deg));
+    }
+}
+
+#[test]
+fn attitude_is_none_unless_finite() {
+    use lapwing_link::lapwing::nalgebra::{Quaternion, UnitQuaternion};
+    for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let q = UnitQuaternion::new_unchecked(Quaternion::new(v, 0.0, 0.0, 0.0));
+        check!(Attitude::new(&q).is_none(), "{v}");
+    }
 }
 
 #[test]

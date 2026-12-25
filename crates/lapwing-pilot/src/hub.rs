@@ -6,6 +6,7 @@ use std::time::Instant;
 use lapwing_bridge::ErrorReport;
 use lapwing_link::flight_log::LogWriter;
 use lapwing_link::lapwing::Vec3;
+use lapwing_link::lapwing::nalgebra::UnitQuaternion;
 use lapwing_link::{
     Downlink, LinkError, LinkRx, LinkTx, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink,
 };
@@ -16,7 +17,7 @@ use thiserror::Error;
 use crate::events::Event;
 use crate::fc::{DEFAULT_FC_TIMEOUT, FcHeartbeat, FcTracker};
 use crate::service::Service;
-use crate::status::{Position, ServiceStatus, Status};
+use crate::status::{Attitude, Position, ServiceStatus, Status};
 
 #[cfg(test)]
 mod tests;
@@ -102,6 +103,8 @@ pub struct Hub<R, T> {
     fc: FcTracker,
     /// The flight controller's latest position, local north, east, up.
     position_m: Option<Vec3>,
+    /// The vehicle's attitude from the flight controller's latest state.
+    attitude: Option<UnitQuaternion<f32>>,
     /// Where the local frame sits on the earth, for [`Status`]'s position.
     earth: Option<FlatEarth>,
     events: Vec<Event>,
@@ -129,6 +132,7 @@ where
             active: None,
             fc: FcTracker::new(DEFAULT_FC_TIMEOUT),
             position_m: None,
+            attitude: None,
             earth: None,
             events: Vec::new(),
             uplinks: Vec::new(),
@@ -228,7 +232,7 @@ where
         self.events.drain(..)
     }
 
-    /// The flight controller and the vehicle's position (while connected) and the services, as
+    /// The flight controller and the vehicle's position and attitude (while connected) and the services, as
     /// of the last [`step`](Self::step); each service's liveness as of `now`. The mission is the
     /// host's to fill in.
     pub fn status(&self, now: Instant) -> Status {
@@ -238,6 +242,7 @@ where
             position: fc
                 .and(self.position_m)
                 .and_then(|p| Position::new(p, self.earth.as_ref())),
+            attitude: fc.and(self.attitude).and_then(|q| Attitude::new(&q)),
             active_source: self.active.map(|i| self.services[i].name()),
             services: self
                 .services
@@ -321,6 +326,7 @@ where
         }
         if let Downlink::State(state) = msg {
             self.position_m = Some(state.position_m);
+            self.attitude = Some(state.attitude);
         }
         for service in &mut self.services {
             service.on_downlink(msg, now);
