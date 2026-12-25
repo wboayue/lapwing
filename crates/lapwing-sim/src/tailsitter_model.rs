@@ -39,19 +39,27 @@ pub struct TailsitterModel {
 
 /// Forces along body `z` (out the belly: horizontal in a nose-up hover) that the wing's
 /// aerodynamics leave out: a push that follows the body's pitch acceleration, and a drag linear
-/// in the air's speed along the belly. Both 0 by default (`BellyForces::default()`). Both fade
-/// as the free stream takes the surfaces' pressure from the wash, so they act in a hover and
-/// leave the plane side alone.
+/// in the air's speed along the belly, acting at a point behind the center of mass. All 0 by
+/// default (`BellyForces::default()`). Both fade as the free stream takes the surfaces'
+/// pressure from the wash, so they act in a hover and leave the plane side alone.
 ///
 /// Pitching the body pushes it along the belly: a nose-up pitch acceleration pushes it out the
 /// belly. With [`pitch_force_arm_m`](Self::pitch_force_arm_m) `a`, the body accelerates `a`
-/// m/s² along `z` per rad/s² of pitch acceleration from all the moments on it, so a pitch rate
-/// carries it along its belly at about `a` m/s per rad/s. An empirical fit: RealFlight's
-/// hovering eXplora shows it on its pitch acceleration as a whole, not on its elevons' share
-/// (`docs/findings/explora-belly-forces.md`).
+/// m/s² along `z` per rad/s² of pitch acceleration from all the moments on it, the drag's
+/// own included, so a pitch rate carries it along its belly at about `a` m/s per rad/s. An
+/// empirical fit: RealFlight's hovering eXplora shows it on its pitch acceleration as a whole,
+/// not on its elevons' share (`docs/findings/explora-belly-forces.md`).
 ///
-/// [`drag_per_s`](Self::drag_per_s) `k` decelerates the body `k` m/s² per m/s of air along its
-/// belly: RealFlight's eXplora fits 4.76/s hovering in wind (#473).
+/// The drag pushes back on the air the belly moves through: [`drag_per_s`](Self::drag_per_s)
+/// `k` decelerates the body `k` m/s² per m/s of it. It acts [`drag_arm_m`](Self::drag_arm_m)
+/// `d` behind the center of mass (toward the tail), so it reads the air there, the body's belly
+/// air plus the pitch rate's `q·d` (a nose-up rate swings the tail out the belly), and pitches
+/// the body by its force times `d`: air from the belly side (the body moving out the belly)
+/// drags the tail back and pitches the nose down. The belly air is all of it along body `z`,
+/// the horizontal air across a tilted hover and a sink's share alike. A tail-first sink thins
+/// the wash and with it the drag: it fades as the square root of the wash pressure the sink
+/// leaves ([`PropWash`]), the wash's speed, as RealFlight's eXplora drags 4.3/s level on its
+/// tilt cap and 3.2–3.6/s sinking 1.5–2 m/s (#966).
 ///
 /// # Examples
 ///
@@ -60,8 +68,9 @@ pub struct TailsitterModel {
 ///
 /// let model = TailsitterModel {
 ///     belly: BellyForces {
-///         pitch_force_arm_m: 0.43,
-///         drag_per_s: 4.76,
+///         pitch_force_arm_m: 0.40,
+///         drag_per_s: 3.8,
+///         drag_arm_m: 0.17,
 ///     },
 ///     ..lapwing_sim::airframes::explora().model
 /// };
@@ -75,25 +84,67 @@ pub struct BellyForces {
     /// Drag along body `z` per m/s of air along it, as acceleration, in 1/s. Non-negative; 0
     /// for none.
     pub drag_per_s: f32,
+    /// Distance behind the center of mass, along body `−x`, where the drag acts, in m. Non-negative;
+    /// 0 for a drag through the center of mass, which pitches nothing.
+    pub drag_arm_m: f32,
+}
+
+/// The air a [`BellyForces`] acts in, on one step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BellyAir {
+    /// The body's speed through the air along body `z` at its center of mass, in m/s:
+    /// positive moving out the belly.
+    pub belly_mps: f32,
+    /// The body's pitch rate, in rad/s, positive nose up.
+    pub pitch_rate_radps: f32,
+    /// The wash's share of the dynamic pressure over the surfaces, in `[0, 1]`.
+    pub wash_share: f32,
+    /// The share of the still wash's pressure a tail-first sink leaves, in `[0, 1]`: 1 nose
+    /// first or still ([`Wash::kept_share`]).
+    pub wash_kept: f32,
+}
+
+/// What [`BellyForces`] put on the body on one step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct BellyLoads {
+    /// Force along body `z`, in N, positive out the belly.
+    pub force_n: f32,
+    /// The drag's pitch moment, in N·m, positive nose up.
+    pub pitch_nm: f32,
 }
 
 impl BellyForces {
-    /// The force along body `z`, in N, on a body of `mass_kg` and pitch inertia
-    /// `pitch_inertia_kgm2` under a pitch moment of `pitch_nm` (all of it, positive nose up)
-    /// while it moves through the air at `belly_air_mps` along body `z`, with the wash making
-    /// `wash_share` (in [0, 1]) of the dynamic pressure over the surfaces.
-    pub(crate) fn force_n(
+    /// The belly's force and the drag's pitch moment on a body of `mass_kg` and pitch inertia
+    /// `pitch_inertia_kgm2` under a pitch moment of `pitch_nm` from everything else (positive
+    /// nose up), in `air`.
+    pub(crate) fn loads(
         &self,
         mass_kg: f32,
         pitch_inertia_kgm2: f32,
         pitch_nm: f32,
-        belly_air_mps: f32,
-        wash_share: f32,
-    ) -> f32 {
-        let pitch_radps2 = pitch_nm / pitch_inertia_kgm2;
-        let push_mps2 = self.pitch_force_arm_m * pitch_radps2;
-        let drag_mps2 = -self.drag_per_s * belly_air_mps;
-        mass_kg * wash_share * (push_mps2 + drag_mps2)
+        air: BellyAir,
+    ) -> BellyLoads {
+        // The wash's speed, the square root of its pressure: 1 nose first or still. A NaN
+        // share reads as no wash left.
+        let wash_kept = if air.wash_kept.is_nan() {
+            0.0
+        } else {
+            air.wash_kept.clamp(0.0, 1.0)
+        };
+        let drag_fade = air.wash_share * libm::sqrtf(wash_kept);
+        // Body `z` air at the drag's point, `drag_arm_m` toward the tail: a nose-up rate moves
+        // the tail out the belly.
+        let drag_point_air_mps = air.belly_mps + air.pitch_rate_radps * self.drag_arm_m;
+        let drag_mps2 = -self.drag_per_s * drag_fade * drag_point_air_mps;
+        let drag_n = mass_kg * drag_mps2;
+        // A force out the belly behind the center of mass pitches the nose up.
+        let drag_pitch_nm = self.drag_arm_m * drag_n;
+        let pitch_radps2 = (pitch_nm + drag_pitch_nm) / pitch_inertia_kgm2;
+        let push_n = mass_kg * air.wash_share * self.pitch_force_arm_m * pitch_radps2;
+        BellyLoads {
+            force_n: push_n + drag_n,
+            pitch_nm: drag_pitch_nm,
+        }
     }
 }
 
@@ -147,6 +198,9 @@ pub struct PropWash {
     /// swings sinking sooner. An empirical fit for the flow momentum theory misses near the
     /// disc, not a model of it.
     pub sink_loss: f32,
+    /// How the sink's loss grows with the sink: [`SinkLossCurve::Linear`]
+    /// ([`props`](Self::props)), momentum theory's, or [`SinkLossCurve::Exponential`].
+    pub sink_loss_curve: SinkLossCurve,
     /// Pitch moment coefficient the wash puts on the wing, on the pressure the surfaces see
     /// (as [`AeroCoefficients::c_pitch_0`](crate::AeroCoefficients::c_pitch_0) on the free
     /// stream's, times wing area and chord), positive nose up. 0 ([`props`](Self::props)): the
@@ -164,6 +218,21 @@ pub struct PropWash {
 /// [`PropWash::sink_loss`] by momentum theory alone.
 pub const DEFAULT_SINK_LOSS: f32 = 1.0;
 
+/// How a tail-first sink takes the wash's pressure away ([`PropWash::sink_loss_curve`]). With
+/// `x = k·ρ·v·V / (T/A) = 2kV/v`, the loss as a share of the still wash's `T/A` (sink `V`,
+/// static jet `v`, [`sink_loss`](PropWash::sink_loss) `k`):
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SinkLossCurve {
+    /// `T/A·(1 − x)`: momentum theory's, the wash gone at `x = 1` and the surfaces' pressure
+    /// below the free stream's past it.
+    #[default]
+    Linear,
+    /// `T/A·e^−x`: the same loss in a slow sink, falling off as it grows, so a little wash is
+    /// always left. The eXplora's elevons keep their nose through a sink RealFlight's swings
+    /// past on a narrow band of `k` this way (#966).
+    Exponential,
+}
+
 impl PropWash {
     /// `count` props of `diameter_m`, with `surface_fraction` of their wake over the surfaces,
     /// roll and pitch alike, and `damping_fraction` of the wing's rate damping in it.
@@ -175,6 +244,7 @@ impl PropWash {
             roll_fraction: surface_fraction,
             damping_fraction,
             sink_loss: DEFAULT_SINK_LOSS,
+            sink_loss_curve: SinkLossCurve::Linear,
             pitch_moment: 0.0,
             stall_pitch_moment: 0.0,
         }
@@ -210,6 +280,23 @@ impl PropWash {
     /// ```
     pub fn with_sink_loss(self, sink_loss: f32) -> Self {
         PropWash { sink_loss, ..self }
+    }
+
+    /// This wash with a sink taking its pressure along `sink_loss_curve`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing_sim::{PropWash, SinkLossCurve};
+    ///
+    /// let wash = PropWash::props(2, 0.254, 0.4, 0.24).with_sink_loss_curve(SinkLossCurve::Exponential);
+    /// assert_eq!(wash.sink_loss_curve, SinkLossCurve::Exponential);
+    /// ```
+    pub fn with_sink_loss_curve(self, sink_loss_curve: SinkLossCurve) -> Self {
+        PropWash {
+            sink_loss_curve,
+            ..self
+        }
     }
 
     /// This wash pitching the wing by `pitch_moment` on its pressure over the surfaces,
@@ -272,8 +359,15 @@ impl PropWash {
         let added_pa = self.added_pa(thrust_n, axial_mps);
         let flow_mps = libm::sqrtf(2.0 * added_pa.max(0.0) / AIR_DENSITY_KGPM3);
         let pressure_pa = self.surface_fraction * added_pa;
+        let still_pa = thrust_n / self.disc_area_m2;
+        let kept_share = if still_pa > 0.0 {
+            (added_pa / still_pa).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         Wash {
             pressure_pa,
+            kept_share,
             pitch_moment_pa: self.pitch_moment * pressure_pa.max(0.0),
             stall_pitch_moment_pa: self.stall_pitch_moment * pressure_pa.max(0.0),
             roll_pressure_pa: self.roll_fraction * added_pa,
@@ -288,14 +382,20 @@ impl PropWash {
     /// Nose first, `T/A`. Tail first at speed `V` against a static jet of speed
     /// `v = √(2T/ρA)`, the surfaces see `½ρ(v − V)²` in place of the free stream's `½ρV²`:
     /// `T/A − ρ·v·V`; with the sink's loss scaled by [`sink_loss`](Self::sink_loss) `k`,
-    /// `T/A − k·ρ·v·V`.
+    /// `T/A − k·ρ·v·V`. [`SinkLossCurve::Exponential`] takes the same loss as `T/A·e^−x`,
+    /// `x = k·ρ·v·V / (T/A)`.
     fn added_pa(&self, thrust_n: f32, axial_mps: f32) -> f32 {
         let disc_pa = thrust_n / self.disc_area_m2;
-        if axial_mps < 0.0 {
-            let jet_mps = libm::sqrtf(2.0 * disc_pa / AIR_DENSITY_KGPM3);
-            disc_pa - self.sink_loss * AIR_DENSITY_KGPM3 * jet_mps * -axial_mps
-        } else {
-            disc_pa
+        if axial_mps >= 0.0 {
+            return disc_pa;
+        }
+        let jet_mps = libm::sqrtf(2.0 * disc_pa / AIR_DENSITY_KGPM3);
+        let loss_pa = self.sink_loss * AIR_DENSITY_KGPM3 * jet_mps * -axial_mps;
+        match self.sink_loss_curve {
+            SinkLossCurve::Linear => disc_pa - loss_pa,
+            // No thrust, no wash to lose (and no 0/0).
+            SinkLossCurve::Exponential if disc_pa <= 0.0 => disc_pa,
+            SinkLossCurve::Exponential => disc_pa * libm::expf(-loss_pa / disc_pa),
         }
     }
 }
@@ -314,6 +414,7 @@ impl TailsitterModel {
         check_non_negative(&[
             ("belly.pitch_force_arm_m", self.belly.pitch_force_arm_m),
             ("belly.drag_per_s", self.belly.drag_per_s),
+            ("belly.drag_arm_m", self.belly.drag_arm_m),
         ])?;
         check_positive(&[
             ("motor_arm_m", self.motor_arm_m),

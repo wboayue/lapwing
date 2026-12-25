@@ -92,5 +92,7 @@ pub use quadplane::SimQuadPlane;
 pub use quadplane_model::{LiftRotors, QuadPlaneModel};
 pub use start::Start;
 pub use tailsitter::SimTailsitter;
-pub use tailsitter_model::{BellyForces, DEFAULT_SINK_LOSS, PropWash, TailsitterModel};
+pub use tailsitter_model::{
+    BellyForces, DEFAULT_SINK_LOSS, PropWash, SinkLossCurve, TailsitterModel,
+};
 pub use wind::{Gust, Wind};

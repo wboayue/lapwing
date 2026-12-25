@@ -37,6 +37,14 @@ belly and a quarter of the zero-α pitch moment tail first (#966), the sim's sof
 hover holds 0.14° at 3 m/s. At sink loss 1.5 the soft tune spreads 1.73° at 1.5 m/s, and at
 1.6 the autotuned hover swings 9.07° at 3 m/s.
 
-**So:** `explora()` flies `sink_loss` 1.4, and its descent rows (`tests/explora.rs`) hold the
+With the belly drag (#966), which damps the swing, the linear loss at 1.4 holds the soft tune
+at 0.17° at 2 m/s and 2.32° at 2.5. The sink now takes the wash on an exponential curve,
+`T/A·e^−x` with `x = 2kV/v` (`SinkLossCurve::Exponential`), at `k` 3.2: the soft tune holds
+0.20° at 1.5 m/s and swings 3.75°, 5.64°, 6.50°, and 9.80° at 2, 2.25, 2.5, and 3 m/s, and the
+autotuned hover holds 0.12° at 3 m/s. The window is narrow: at 3.1 the soft tune's swing at
+3 m/s on pitch rate P 0.6 falls to 1.34° against RealFlight's 3.12°, and at 3.3 its 2 m/s
+swing grows to 4.67° against 3.09° ([belly forces](explora-belly-forces.md)).
+
+**So:** `explora()` flies the exponential sink loss at 3.2, and its descent rows (`tests/explora.rs`) hold the
 sim to these numbers; a descent limit is a property of the pitch tune, so re-check it on the
 sim and in RealFlight after a hover retune.

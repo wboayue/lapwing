@@ -17,7 +17,7 @@ use super::tailsitter::{TailsitterAirframe, tailsitter};
 use super::{hover_thrust, motor_count, on_square_root_curve, square_root_curve_slope};
 use crate::fixed_wing::{AeroCoefficients, FixedWingModel, PitchTrimKnee, ThrustFalloff};
 use crate::motors::QUADRATIC;
-use crate::{BellyForces, PropWash, TailsitterModel};
+use crate::{BellyForces, PropWash, SinkLossCurve, TailsitterModel};
 
 /// The RealFlight eXplora VTOL (`eXplora_Tailsiter_VTOL.RFX`) as flown in RealFlight: the
 /// tailsitter's layout ([`tailsitter`]: two motors, elevons in their wash) sized from the
@@ -161,16 +161,15 @@ pub fn explora() -> TailsitterAirframe {
                 // ramp's elevons 0.23 from 8 (#666).
                 floor_mps: 7.0,
             }),
-            // Sinking tail first in a hover, the wing keeps a quarter of its zero-α moment, so the
-            // elevons' mean through RealFlight's descents sits within 0.04 of RealFlight's and
-            // lands on its 0.198 at 3 m/s: 0.107, 0.121, 0.150, 0.198 at 1.5, 2, 2.5, 3 m/s
-            // against 0.146, 0.155, 0.169, 0.198 (0.194 at 0.24, 0.202 at 0.26). It still grows
-            // faster with the sink, 0.091 from 1.5 to 3 m/s against RealFlight's 0.052. Whole,
-            // it trims 0.250 at 2.5 m/s and the soft tune swings 1.89° at 1.5 m/s. Higher: the
-            // trim grows faster still, 0.257 at 3 m/s from 0.4. Lower: the 3 m/s trim falls
-            // under RealFlight's (0.182 at 0.21), and at 0.2 the 0.65 back ramp no longer stalls
-            // at full elevon (`docs/findings/explora-belly-forces.md`).
-            c_pitch_0_tail_first_share: 0.25,
+            // Sinking tail first in a hover, the wing keeps three tenths of its zero-α moment, so
+            // the elevons' mean through RealFlight's descents sits within 0.035 of RealFlight's:
+            // 0.112, 0.138, 0.155, 0.220 at 1.5, 2, 2.5, 3 m/s against 0.146, 0.155, 0.169,
+            // 0.198. It grows faster with the sink, 0.108 from 1.5 to 3 m/s against RealFlight's
+            // 0.052. Higher: the diagonal descents' trim at 2.5 m/s runs past RealFlight's (0.219
+            // against 0.169 at 0.35). Lower: the soft tune's swing at 3 m/s damps faster with its
+            // pitch rate P (1.48° at P 0.6 at 0.25, against RealFlight's 3.12°;
+            // `docs/findings/explora-belly-forces.md`).
+            c_pitch_0_tail_first_share: 0.30,
             // Calibrated to RealFlight (#342, run 0): default-gain 30°/s roll doublets peak at
             // 3.2× in their first half, here 3.24×.
             c_roll_aileron: 2.4 * base.model.wing.aero.c_roll_aileron,
@@ -225,10 +224,13 @@ pub fn explora() -> TailsitterAirframe {
         // 0.14 rolling them apart (view yaw: the hand tune's steps end at 0.24–0.36, here too).
         // The washed strip is a third of the elevons' span for roll and pitch alike (by `∫y`
         // and `∫1`), so the split is fitted, not derived. The wash damps the span it covers.
-        // Sinking, the wash leaves the elevons 1.4 times as fast as momentum theory has it:
-        // fitted on RealFlight's hover descents, where a soft pitch tune swings the nose from
-        // 2 m/s of sink and the autotuned one holds at 3 m/s. Higher: at 1.5 the soft tune
-        // spreads 1.73° at 1.5 m/s, and at 1.6 the autotuned one swings at 3 m/s
+        // Sinking, the wash leaves the elevons along an exponential, 3.2 times as fast as
+        // momentum theory has it in a slow sink: fitted on RealFlight's hover descents, where a
+        // soft pitch tune swings the nose from 2 m/s of sink and the autotuned one holds at
+        // 3 m/s, and on its diagonals. The window is narrow: at 3.3 the soft tune swings 4.67°
+        // at 2 m/s against RealFlight's 3.09°, and at 3.1 its swing at 3 m/s on pitch rate P
+        // 0.6 falls to 1.34° against 3.12°. Momentum theory's linear loss at 1.4 holds the soft
+        // tune at 0.17° at 2 m/s once the belly drag damps it
         // (`docs/findings/explora-descent-swing.md`).
         // The wash pitches the wing nose down, so the hover holds about 0.1 of nose-up elevon
         // as RealFlight's does, and harder past the stall nose first, so the back ramp at 0.65
@@ -243,18 +245,31 @@ pub fn explora() -> TailsitterAirframe {
             PropWash::span_damping_share(MOTOR_ARM_M, PROP_DIAMETER_M, SPAN_M),
         )
         .with_roll_fraction(0.14)
-        .with_sink_loss(1.4)
+        .with_sink_loss(3.2)
+        .with_sink_loss_curve(SinkLossCurve::Exponential)
         .with_pitch_moment(-0.13)
         .with_stall_pitch_moment(-2.0),
-        // RealFlight's hover moves out the belly 0.39–0.42 m/s² per rad/s² of pitch
-        // acceleration, hovering and swinging in descents; here the arm gives all of it (0.397
-        // fitted through a kick). Higher: from 0.42 the soft tune's 1.5 m/s descent swings past
-        // 1°. Its belly drag (4.1–4.6/s hovering, 6.7–10.1/s sinking) is left out: any from
-        // 1.5/s keeps the 0.65 back ramp from stalling and steadies the soft tune's descents,
-        // which RealFlight's swing (`docs/findings/explora-belly-forces.md`, TODO(#966)).
         belly: BellyForces {
+            // RealFlight's hover moves out the belly 0.39–0.42 m/s² per rad/s² of pitch
+            // acceleration, hovering and swinging in descents; here the arm gives all of it
+            // (0.397 fitted through a kick). Higher: from 0.42 the soft tune's 1.5 m/s descent
+            // swings past 1°.
             pitch_force_arm_m: 0.40,
-            drag_per_s: 0.0,
+            // RealFlight's drags 2.8–3.6/s on the whole belly air in its diagonal descents on
+            // the tilt cap (sinking 1.5–2.5 m/s), about 4.3/s level; here the sink's thinning
+            // of the wash takes the 3.8 down. The diagonals' belly air runs 0.57, 0.52, and
+            // 0.475 m/s against RealFlight's 0.58, 0.46, and 0.39. Lower: the belly air runs
+            // fast (0.515 m/s at 2.5 m/s at 3.4, 32% over); higher: the hover legs settle
+            // slower (43.1 s at 4.2). None: the diagonals depart, and the soft tune swings
+            // 9.29° at 1.5 m/s (`docs/findings/explora-belly-forces.md`).
+            drag_per_s: 3.8,
+            // RealFlight's elevons trim the diagonals' drag moment as a drag 0.19–0.49 m behind
+            // the center of mass on the sim's no-sink authority; here 0.17, as the wash's
+            // authority falls with the sink too, puts the elevons' half that flips with the
+            // direction at 0.245, 0.351, 0.507 against 0.244, 0.337, 0.475 at 1.5–2.5 m/s.
+            // Higher: that half runs past RealFlight's (0.534 at 2.5 m/s at 0.19); lower: the
+            // 0.65 back ramp no longer stalls at full elevon (0.86 at 0.15).
+            drag_arm_m: 0.17,
         },
     };
     let plane_stabilizer = PlaneStabilizerConfig {
@@ -272,6 +287,12 @@ pub fn explora() -> TailsitterAirframe {
     // 2.5 m/s across the belly it leans on its tilt cap): bluff, k = ½ρ/B, 0.84/m across the
     // belly and 0.56/m along the span (#609).
     guidance.hover.wind.ballistic_kgpm2 = Vec2::new(0.73, 1.1);
+    // The belly's linear drag as `explora_vtol()`'s hover feeds it forward, fitted against
+    // RealFlight's own wind: 4.76/s across the belly and 0.24 along the span, 0.45 m/s² of
+    // residual (#473). Without it the belly drag carries a 3 m/s belly-first leg 0.93 m past
+    // its waypoint.
+    guidance.hover.wind.momentum_per_s = Vec2::new(4.76, 0.24);
+    guidance.hover.wind.force_noise_mps2 = 0.45;
     guidance.hover.altitude.hover_thrust = hover_thrust(
         MASS_KG,
         max_thrust_n,

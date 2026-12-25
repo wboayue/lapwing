@@ -294,6 +294,7 @@ fn belly_forces_push_with_the_pitch_and_drag_along_the_belly() {
     let belly = BellyForces {
         pitch_force_arm_m: 0.4,
         drag_per_s: 4.0,
+        drag_arm_m: 0.0,
     };
     let model = TailsitterModel {
         belly,
@@ -373,6 +374,7 @@ fn belly_push_follows_the_thrust_lines_pitch_too() {
         belly: BellyForces {
             pitch_force_arm_m: 0.4,
             drag_per_s: 0.0,
+            drag_arm_m: 0.0,
         },
         ..airframe.model
     };
@@ -398,4 +400,71 @@ fn belly_push_follows_the_thrust_lines_pitch_too() {
         model.wing.mass_kg * 0.4 * loads.torque_nm.y / model.wing.inertia_kgm2.y,
         max_relative = 1e-5
     );
+}
+
+/// The belly drag acts behind the center of mass: moving out the belly, or pitching nose up,
+/// drags the tail back and pitches the nose down by the drag times its arm; sinking tail
+/// first thins the wash and the drag with it.
+#[test]
+fn belly_drag_pitches_from_behind_the_center_of_mass_and_thins_in_a_sink() {
+    let airframe = airframes::tailsitter();
+    let dragged = TailsitterModel {
+        belly: BellyForces {
+            pitch_force_arm_m: 0.0,
+            drag_per_s: 4.0,
+            drag_arm_m: 0.25,
+        },
+        ..airframe.model
+    };
+    let mass_kg = dragged.wing.mass_kg;
+    // (belly force N, pitch moment N·m, wash share) after one step far longer than the lags.
+    let loads = |model: &TailsitterModel, velocity_mps: Vec3, pitch_rate_radps: f32| {
+        let mut dynamics = FixedWing::new(
+            model.wing,
+            &airframe.mixer,
+            Rotors::tailsitter(model),
+            UnitQuaternion::identity(),
+        );
+        dynamics.begin(100.0);
+        let body = Body {
+            velocity_ned_mps: velocity_mps,
+            angular_velocity_radps: Vec3::new(0.0, pitch_rate_radps, 0.0),
+            ..Body::default()
+        };
+        let loads = dynamics.loads(&command([0.7; 2], [0.0, 0.0]), &body, Vec3::zeros());
+        (
+            loads.force_ned_n.z - dynamics.aero.force_n.z,
+            loads.torque_nm.y,
+            dynamics.aero.wash_share,
+        )
+    };
+    // The drag's force and moment: the dragged body's less the undragged one's.
+    let drag = |velocity_mps: Vec3, pitch_rate_radps: f32| {
+        let (force_n, pitch_nm, share) = loads(&dragged, velocity_mps, pitch_rate_radps);
+        let (_, plain_nm, _) = loads(&airframe.model, velocity_mps, pitch_rate_radps);
+        (force_n, pitch_nm - plain_nm, share)
+    };
+
+    // 0.5 m/s out the belly: back against it, nose down, as the wash holds the surfaces.
+    let (belly_n, belly_nm, belly_share) = drag(Vec3::new(0.0, 0.0, 0.5), 0.0);
+    assert_relative_eq!(
+        belly_n,
+        -mass_kg * 4.0 * belly_share * 0.5,
+        max_relative = 1e-4
+    );
+    assert_relative_eq!(belly_nm, 0.25 * belly_n, max_relative = 1e-4);
+    check!(belly_nm < 0.0);
+
+    // 2 rad/s nose up swings the drag's point out the belly at 0.5 m/s: the same, still.
+    let (rate_n, rate_nm, rate_share) = drag(Vec3::zeros(), 2.0);
+    check!(rate_share == 1.0);
+    assert_relative_eq!(rate_n, -mass_kg * 4.0 * 0.5, max_relative = 1e-4);
+    assert_relative_eq!(rate_nm, 0.25 * rate_n, max_relative = 1e-4);
+
+    // Sinking 2 m/s tail first as well: the sink thins the wash, and more of the drag than
+    // the wash's share of the surfaces' pressure.
+    let (sink_n, sink_nm, sink_share) = drag(Vec3::new(-2.0, 0.0, 0.5), 0.0);
+    check!(sink_n < 0.0);
+    check!(sink_n / belly_n < sink_share / belly_share);
+    assert_relative_eq!(sink_nm, 0.25 * sink_n, max_relative = 1e-4);
 }

@@ -556,6 +556,7 @@ fn wash_works_the_surfaces_and_damps_the_rates() {
     let c = &model.aero;
     let wash = Wash {
         pressure_pa: 200.0,
+        kept_share: 1.0,
         roll_pressure_pa: 200.0,
         damping_mps: 4.0,
         pitch_moment_pa: 0.0,
@@ -725,6 +726,7 @@ fn roll_pressure_works_the_ailerons_alone() {
     let c = &model.aero;
     let wash = Wash {
         pressure_pa: 200.0,
+        kept_share: 1.0,
         roll_pressure_pa: 50.0,
         damping_mps: 0.0,
         pitch_moment_pa: 0.0,
@@ -750,6 +752,7 @@ fn stalled_surfaces_work_in_the_wash_alone() {
     stalling.aero.surface_stall_share = 1.0;
     let wash = Wash {
         pressure_pa: 50.0,
+        kept_share: 1.0,
         roll_pressure_pa: 50.0,
         damping_mps: 0.0,
         pitch_moment_pa: 0.0,
