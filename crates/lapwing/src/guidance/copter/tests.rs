@@ -945,7 +945,9 @@ fn entering_waypoint_flight_past_the_tilt_cap_starts_from_the_cap() {
         altitude_m: 10.0,
         ..Default::default()
     });
-    for roll_deg in [60.0_f32, 120.0, 170.0] {
+    // Rolled 60°, the seed (17 m/s²) bleeds off at the braking jerk limit within the 0.5 s
+    // anyway, so only rows past 90°, where it reads up to g · tan(90°), need the cap.
+    for roll_deg in [120.0_f32, 170.0] {
         let mut guidance = CopterGuidance::new(config);
         let rolled = VehicleState {
             attitude: nalgebra::UnitQuaternion::from_euler_angles(roll_deg.to_radians(), 0.0, 0.0),
@@ -4012,6 +4014,107 @@ fn turns_a_wingtip_into_the_wind_while_holding_or_landing() {
             "{case}: {heading_deg}°"
         );
     }
+}
+
+/// The largest change of the heading-hold target's rate between ticks `dt` apart, in rad/s,
+/// from rest before the first: the last tick of a turn lands on its heading, cutting what is
+/// left of the rate, so it is left out.
+fn largest_rate_change_radps(headings_rad: &[f32], dt: f32) -> f32 {
+    let rates: Vec<f32> = core::iter::once(0.0)
+        .chain(
+            headings_rad
+                .windows(2)
+                .map(|pair| wrap_angle(pair[1] - pair[0]) / dt),
+        )
+        .collect();
+    let landed = rates.iter().rposition(|rate| *rate != 0.0).unwrap_or(0);
+    rates[..landed]
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0_f32, f32::max)
+}
+
+/// A hold or a land turning a wingtip into the wind builds the turn's rate and eases it off at
+/// `waypoint_yaw_accel_radps2`, as a turn to a waypoint's heading does, and ends on the
+/// wingtip heading (−10° from 30°, as in
+/// [`turns_a_wingtip_into_the_wind_while_holding_or_landing`]).
+#[test]
+fn a_wingtip_turn_builds_its_rate() {
+    const DT: f32 = 0.01;
+    const TICKS: usize = 1000;
+    let hold = ControlInput::Waypoint(WaypointCommand {
+        altitude_m: 10.0,
+        ..Default::default()
+    });
+    let land = ControlInput::Land(LandCommand::default());
+    // (case, input, sink m/s)
+    let cases = [
+        ("hold", &hold, 0.0),
+        ("land", &land, DEFAULT_LAND_SPEED_MPS),
+    ];
+    for (case, input, sink_mps) in cases {
+        let (mut guidance, mut state) = in_east_wind(1.0);
+        state.velocity_mps.z = -sink_mps;
+        let accel_step_radps = guidance.config().waypoint_yaw_accel_radps2 * DT + 1e-4;
+        let mut headings = vec![state.heading_rad];
+        for _ in 0..TICKS {
+            let setpoint = attitude(guidance.guide(DT, FlightRegime::Copter, input, &state));
+            headings.push(setpoint.heading_rad);
+        }
+        let largest_change = largest_rate_change_radps(&headings, DT);
+        let last_deg = wrap_angle(*headings.last().unwrap_or(&f32::NAN)).to_degrees();
+        assert2::check!(
+            largest_change <= accel_step_radps,
+            "{case}: {largest_change} rad/s a tick"
+        );
+        assert2::check!(
+            (last_deg + 10.0).abs() < 0.5,
+            "{case}: ended at {last_deg}°"
+        );
+    }
+}
+
+/// A land with no wingtip heading holds the heading and stops the turn under way, so a turn
+/// to a waypoint's heading after it builds its rate from rest, not from the leg's.
+#[test]
+fn a_land_without_a_wingtip_heading_stops_the_turn() {
+    const DT: f32 = 0.004;
+    let config = CopterGuidanceConfig::default();
+    let mut guidance = CopterGuidance::new(config);
+    let state = VehicleState::default();
+    prime_aloft(&mut guidance, &state);
+    let east_leg = ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::new(0.0, 100.0),
+        ..Default::default()
+    });
+    let land = ControlInput::Land(LandCommand::default());
+    let facing = ControlInput::Waypoint(WaypointCommand {
+        heading_rad: Some(-FRAC_PI_2),
+        ..Default::default()
+    });
+    for _ in 0..ticks_for(0.5) {
+        guidance.guide(DT, FlightRegime::Copter, &east_leg, &state);
+    }
+    let mut held = f32::NAN;
+    for _ in 0..ticks_for(0.1) {
+        held = heading_of(guidance.guide(DT, FlightRegime::Copter, &land, &state));
+    }
+    let mut headings = vec![held];
+    for _ in 0..ticks_for(6.0) {
+        headings.push(heading_of(guidance.guide(
+            DT,
+            FlightRegime::Copter,
+            &facing,
+            &state,
+        )));
+    }
+    // Plus the f32 resolution of a heading near 1 rad over one tick, read twice.
+    let accel_step_radps = config.waypoint_yaw_accel_radps2 * DT + 1e-4;
+    let largest_change = largest_rate_change_radps(&headings, DT);
+    assert2::check!(
+        largest_change <= accel_step_radps,
+        "{largest_change} rad/s a tick"
+    );
 }
 
 /// A hold on its waypoint doesn't lean on the wind estimate: as the estimate of a 2 m/s east
