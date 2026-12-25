@@ -41,7 +41,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The eXplora's and the Titan Cobra's thrust go as motor command^1.8](vtol-thrust-curves.md) | 2026-12-22 | #759 |
 | [Quail X4's thrust goes as motor command^1.50](quail-x4-thrust.md) | 2026-12-24 | #956 |
 | [The eXplora's hover pitch cycles at 2.5 Hz when the drag feedforward leans on the wind estimate](explora-hover-pitch-cycle.md) | 2026-12-22–23 | #949 |
-| [The eXplora's hover moves along its belly with its pitch acceleration; its belly drag doubles in a sink](explora-belly-forces.md) | 2026-12-24 | #962 |
+| [The eXplora's hover moves along its belly with its pitch acceleration; its belly drag doubles in a sink](explora-belly-forces.md) | 2026-12-24 | #962, #966 |
 
 ## Format
 
