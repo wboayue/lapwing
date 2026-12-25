@@ -120,7 +120,9 @@ const MAX_TURN_OVERSHOOT: f32 = 0.10;
 
 /// Most seconds from the end of the turn's slew until the heading stays within
 /// [`TURN_SETTLE_DEG`] of the target on QuadCopterX's yaw: RealFlight's 1.6 s plus 0.4 s (#383,
-/// #558).
+/// #558). RealFlight's turn slewed at the full rate at once; the guidance's slew now builds and
+/// eases its rate, which ends it gently, so the band is looser for the shaped turn than for the
+/// one flown (0.74–0.83 s measured, #973).
 const MAX_TURN_SETTLE_S: f32 = 2.0;
 
 /// How close to the target a turn's heading counts as settled, in degrees.
@@ -174,7 +176,7 @@ fn heading_turn(airframe: Airframe, turn_deg: f32) -> Turn {
 
 /// QuadCopterX's yaw turns the heading 30° either way, against and with its yaw trim, and
 /// settles without ringing: within RealFlight's measured overshoot and settle plus a margin
-/// (#383). With yaw rate P 0.6, the loop overshoots 28% and rings for 4.1 s.
+/// (#383). With yaw rate P 0.6, the loop overshoots 18% and rings for 2.7 s past the slew.
 #[test]
 fn quadcopter_x_heading_turn_settles_without_ringing() {
     for turn_deg in [30.0, -30.0] {

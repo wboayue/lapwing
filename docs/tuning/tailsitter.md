@@ -321,8 +321,8 @@ against `sp_pitch`, `sp_thrust`, and `elevon_*`.
   and the hold leans to the tilt cap (`GUID_TILT_MAX`) and drifts. With a wingtip into the
   wind it needs little lean. `GUID_WND_HDG_SPD` turns it there: holding a waypoint or
   landing, a wind at least that fast, whose direction the [wind estimate](#wind-estimate)
-  knows within 15° (`GUID_WND_HDG_SD`), turns the heading at `GUID_HDG_RATE` to put the
-  wingtip nearer the heading into the wind, the belly 80° off where it comes from
+  knows within 15° (`GUID_WND_HDG_SD`), turns the heading at up to `GUID_HDG_RATE`, the rate
+  building and easing off at `GUID_YAW_ACC`, to put the wingtip nearer the heading into the wind, the belly 80° off where it comes from
   (`GUID_WND_HDG_OFF`), moving it only past 10° (`GUID_WND_HDG_DB`). A script's `heading` wins,
   and longer legs keep their heading until within `GUID_YAW_MIN_LEG` of the waypoint. Why
   80°: square on (88°), the eXplora's pitch swung 9.3–12.7° off its setpoint early in a
@@ -352,7 +352,8 @@ eXplora (#417), 3 mph RealFlight wind (stronger at height), 60 m to 20 m:
 - **Symptoms:**
   - The hold sits at `sp_pitch` = the tilt cap and drifts downwind: the wing is broadside;
     turn a wingtip into the wind: `GUID_WND_HDG_SPD` (with the wind estimate's coefficients
-    set), or a `heading` on the script's hold waypoints, turned to at `GUID_HDG_RATE`.
+    set), or a `heading` on the script's hold waypoints, turned to at up to `GUID_HDG_RATE`
+    (its rate building at `GUID_YAW_ACC`).
   - `sp_thrust` drops to `GUID_THR_MIN` as a descent starts and the nose follows: lower
     `GUID_DESC_ACC`.
 
@@ -515,7 +516,7 @@ velocity target at the vehicle's velocity and gains speed at that rate, so a leg
 |---|---|---|
 | `GUID_LAT_ACC` | `hover.lateral.max_accel_mps2` | 1 m/s² (core default 0: off) |
 | `GUID_YAW_SLEW` | `hover.waypoint_yaw_radps` | 0: holds the heading (core default 60°/s): facing a leg flies it belly first |
-| `GUID_HDG_RATE` | `hover.heading_rate_radps` | 30°/s (core default 60°/s): turns to a waypoint's `heading`; turned 90° in 3 mph wind and held (#417) |
+| `GUID_HDG_RATE` | `hover.heading_rate_radps` | 30°/s (core default 60°/s): turns to a waypoint's `heading`, the rate building and easing off at `GUID_YAW_ACC` (40°/s²: 90° in 3.75 s); turned 90° at the full rate at once in 3 mph wind and held (#417) |
 | `GUID_YAW_YLD_S` | `hover.heading_yield_s` | 0: never yields the heading (core default 1 s); `GUID_WND_HDG_SPD` turns a wingtip into the wind ([#470](https://github.com/wboayue/lapwing/issues/470)) |
 
 eXplora (#418), `explora_transition_lap.csv --end land`, runs at 250 Hz around the handover:
