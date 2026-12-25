@@ -1,0 +1,993 @@
+//! `board-check`: the board suite. Asks the flight controller for its health, crash record, raw
+//! readings, params, and attitude, and checks each against a band from a datasheet, a spec sheet
+//! in `docs/hardware/`, or a bench measurement; the firmware only answers. Guided steps prompt
+//! the operator on stderr ("raise the right edge") and wait for the reading to follow; `--auto`
+//! skips them, for a board left flat and still on the bench.
+//!
+//! The checks:
+//!
+//! - **alive**: the firmware is the commit checked out, the protocol matches, the flight loop runs
+//!   at its rate with no overruns, the last reset was no panic or fault, and every sensor the
+//!   board is built with is healthy;
+//! - **link**: no frame failed to decode; with `--serial`, a frame larger than one 64-byte USB
+//!   packet reaches the board and decodes, and the port closed and opened again finds the board
+//!   still up (no reboot);
+//! - **IMU**, **barometer**, **magnetometer**: each task's rate and its bus's errors, then at rest
+//!   gravity's magnitude, the gyro's bias, the barometer's height and noise, and the calibrated
+//!   field's strength;
+//! - **GNSS**: a 3D fix, satellites, and accuracy, with a receiver (outdoors; `--gnss` requires
+//!   one);
+//! - **estimator**: trusted for tilt, heading, and height with nothing blocking an arm; guided,
+//!   level at rest, the right edge raised reads negative roll and the nose raised positive pitch
+//!   (each matching the accelerometer's tilt), and a quarter turn clockwise moves the heading
+//!   90°;
+//! - RC, ESC output, and battery voltage wait on their drivers (#134, #135, #137).
+
+use std::time::Duration;
+
+use lapwing_link::PROTOCOL_VERSION;
+use lapwing_link::diagnostics::{
+    BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, HealthReport, RawSensors,
+    TaskHealth, TaskId,
+};
+use lapwing_link::lapwing::estimation::SensorKind;
+use lapwing_link::lapwing::estimation::mount::MountConfig;
+use lapwing_link::lapwing::nalgebra::UnitQuaternion;
+use lapwing_link::lapwing::params::ParamTable;
+use lapwing_link::lapwing::{Vec3, euler_angles};
+use lapwing_tools::mag_fit::{MAX_FIELD_UT, MIN_FIELD_UT};
+use serde_json::{Value, json};
+
+use super::{AskError, unhealthy_sensors};
+
+#[cfg(test)]
+mod tests;
+
+/// What to check beyond the readings themselves.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Options {
+    /// Skip the guided steps: the board sits flat and still.
+    pub(crate) auto: bool,
+    /// The commit the firmware should carry (its first 10 hex digits); `None` skips the check.
+    pub(crate) commit: Option<String>,
+    /// A GNSS receiver must be attached and have a fix.
+    pub(crate) gnss: bool,
+}
+
+/// A check's outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Within its band.
+    Pass,
+    /// Outside its band, or not measured when it had to be.
+    Fail,
+    /// Not run: guided under `--auto`, a link check through the pilot, no receiver.
+    Skip,
+    /// Its driver hasn't landed; the source names the issue.
+    Waits,
+}
+
+/// One check: what it measured against what it needs, and where the band comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Row {
+    pub(crate) check: String,
+    pub(crate) verdict: Verdict,
+    pub(crate) value: String,
+    pub(crate) band: String,
+    pub(crate) source: &'static str,
+}
+
+impl Verdict {
+    /// Its name in the table and the JSON.
+    fn name(self) -> &'static str {
+        match self {
+            Verdict::Pass => "pass",
+            Verdict::Fail => "fail",
+            Verdict::Skip => "skip",
+            Verdict::Waits => "waits",
+        }
+    }
+}
+
+impl Row {
+    /// The row as JSON: `check`, `verdict` (`pass`, `fail`, `skip`, `waits`), `value`, `band`,
+    /// `source`.
+    pub(crate) fn json(&self) -> Value {
+        json!({
+            "check": self.check,
+            "verdict": self.verdict.name(),
+            "value": self.value,
+            "band": self.band,
+            "source": self.source,
+        })
+    }
+
+    fn new(
+        check: impl Into<String>,
+        pass: bool,
+        value: impl Into<String>,
+        band: impl Into<String>,
+        source: &'static str,
+    ) -> Self {
+        Self {
+            check: check.into(),
+            verdict: if pass { Verdict::Pass } else { Verdict::Fail },
+            value: value.into(),
+            band: band.into(),
+            source,
+        }
+    }
+
+    fn skip(check: impl Into<String>, why: impl Into<String>) -> Self {
+        Self {
+            check: check.into(),
+            verdict: Verdict::Skip,
+            value: why.into(),
+            band: String::new(),
+            source: "",
+        }
+    }
+}
+
+/// How the vehicle is turned, in degrees: roll right side down positive, pitch nose up, heading
+/// clockwise from north in [0, 360).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Attitude {
+    pub(crate) roll_deg: f32,
+    pub(crate) pitch_deg: f32,
+    pub(crate) heading_deg: f32,
+}
+
+impl Attitude {
+    /// `attitude` (north-east-down to the body's forward, right, down) in degrees; `None`
+    /// unless every angle is finite.
+    pub(crate) fn from_quaternion(attitude: &UnitQuaternion<f32>) -> Option<Self> {
+        let (roll_rad, pitch_rad, yaw_rad) = euler_angles(attitude);
+        [roll_rad, pitch_rad, yaw_rad]
+            .iter()
+            .all(|a| a.is_finite())
+            .then(|| Self {
+                roll_deg: roll_rad.to_degrees(),
+                pitch_deg: pitch_rad.to_degrees(),
+                heading_deg: yaw_rad.to_degrees().rem_euclid(360.0),
+            })
+    }
+}
+
+/// The board, and the operator beside it.
+pub(crate) trait Bench {
+    /// Sends `request` and waits for its reply.
+    fn ask(&mut self, request: DiagnosticsRequest) -> Result<DiagnosticsReply, AskError>;
+    /// The flight controller's latest attitude; `None` while it isn't finite.
+    fn attitude(&mut self) -> Result<Option<Attitude>, AskError>;
+    /// The values of `names`; `None` when the flight controller lacks one.
+    fn params(&mut self, names: &[&'static str]) -> Result<Option<Vec<f32>>, AskError>;
+    /// Sends a frame larger than one USB packet that the board decodes and drops, and returns
+    /// its length; `None` where frames can't be sent (through the pilot).
+    fn send_large_frame(&mut self) -> Option<Result<usize, AskError>>;
+    /// Closes the link and opens it again; `None` where it can't (through the pilot).
+    fn reconnect(&mut self) -> Option<Result<(), AskError>>;
+    /// Tells the operator what to do next.
+    fn prompt(&mut self, text: &str);
+    /// Waits `duration`.
+    fn pause(&mut self, duration: Duration);
+}
+
+/// Runs every check in order. `Err` when the flight controller stops answering.
+pub(crate) fn run(bench: &mut dyn Bench, options: &Options) -> Result<Vec<Row>, AskError> {
+    let mut rows = Vec::new();
+    let report = health(bench)?;
+    let crash = crash(bench)?;
+    alive_rows(
+        &report,
+        crash.as_ref(),
+        options.commit.as_deref(),
+        &mut rows,
+    );
+    link_rows(bench, &report, &mut rows)?;
+
+    if options.auto {
+        rows.push(Row::skip(LEVEL.check, "--auto"));
+    } else {
+        bench.prompt(LEVEL.prompt);
+        rows.push(hold(bench, &LEVEL)?.0);
+    }
+    let rest = sample_at_rest(bench)?;
+    let calibration = mag_calibration(bench)?;
+    let report = health(bench)?;
+    imu_rows(&report, &rest, &mut rows);
+    baro_rows(&report, &rest, &mut rows);
+    mag_rows(&report, &rest, calibration.as_ref(), &mut rows);
+    gnss_rows(&report, &rest.last, options.gnss, &mut rows);
+    estimator_rows(bench, &mut rows)?;
+
+    if options.auto {
+        for check in [
+            RIGHT_EDGE_UP.pose.check,
+            RIGHT_EDGE_UP.check,
+            NOSE_UP.pose.check,
+            NOSE_UP.check,
+            QUARTER_TURN_CHECK,
+        ] {
+            rows.push(Row::skip(check, "--auto"));
+        }
+    } else {
+        tilt_rows(bench, &RIGHT_EDGE_UP, &mut rows)?;
+        tilt_rows(bench, &NOSE_UP, &mut rows)?;
+        rows.push(quarter_turn(bench)?);
+    }
+
+    for (check, source) in WAITING {
+        rows.push(Row {
+            check: check.to_owned(),
+            verdict: Verdict::Waits,
+            value: "its driver hasn't landed".to_owned(),
+            band: String::new(),
+            source,
+        });
+    }
+    Ok(rows)
+}
+
+/// The checks that wait on their drivers, and the issue each waits on.
+const WAITING: [(&str, &str); 3] = [
+    ("RC link and channel mapping", "#134"),
+    ("ESC output, props off", "#135"),
+    ("battery voltage", "#137"),
+];
+
+/// Whether `rows` pass: none failed (skipped and waiting rows don't fail the suite).
+pub(crate) fn passed(rows: &[Row]) -> bool {
+    rows.iter().all(|row| row.verdict != Verdict::Fail)
+}
+
+fn health(bench: &mut dyn Bench) -> Result<HealthReport, AskError> {
+    match bench.ask(DiagnosticsRequest::Health)? {
+        DiagnosticsReply::Health(report) => Ok(report),
+        other => Err(unexpected(&other)),
+    }
+}
+
+fn crash(bench: &mut dyn Bench) -> Result<Option<CrashReport>, AskError> {
+    match bench.ask(DiagnosticsRequest::CrashReport)? {
+        DiagnosticsReply::CrashReport(crash) => Ok(crash),
+        other => Err(unexpected(&other)),
+    }
+}
+
+fn raw(bench: &mut dyn Bench) -> Result<RawSensors, AskError> {
+    match bench.ask(DiagnosticsRequest::RawSensors)? {
+        DiagnosticsReply::RawSensors(raw) => Ok(raw),
+        other => Err(unexpected(&other)),
+    }
+}
+
+fn unexpected(reply: &DiagnosticsReply) -> AskError {
+    AskError::BadResponse(format!("an answer of the wrong kind: {reply:?}"))
+}
+
+// --- alive ------------------------------------------------------------------------------------
+
+/// How far the flight loop's measured rate may stray from its target: the blue LED's band
+/// (ark-fpv README, LEDs), which the IMU's clock, 0.6% fast on the bench (#130), stays inside.
+const LOOP_RATE_TOLERANCE: f32 = 0.02;
+
+fn alive_rows(
+    report: &HealthReport,
+    crash: Option<&CrashReport>,
+    commit: Option<&str>,
+    rows: &mut Vec<Row>,
+) {
+    let version = report.firmware_version.as_str();
+    rows.push(match commit {
+        Some(commit) => Row::new(
+            "firmware is the commit checked out",
+            version.split('-').next() == Some(commit),
+            version,
+            commit,
+            "ark-fpv README, bench check 2",
+        ),
+        None => Row::skip("firmware is the commit checked out", "no git commit"),
+    });
+    rows.push(Row::new(
+        "protocol version",
+        report.protocol_version == PROTOCOL_VERSION,
+        report.protocol_version.to_string(),
+        PROTOCOL_VERSION.to_string(),
+        "lapwing-link PROTOCOL_VERSION",
+    ));
+    rows.push(rate_row(
+        report,
+        TaskId::FlightLoop,
+        "flight loop rate",
+        LOOP_RATE_TOLERANCE,
+        "ark-fpv README, LEDs (blue)",
+    ));
+    let overruns = task(report, TaskId::FlightLoop).map(|t| t.overruns);
+    rows.push(Row::new(
+        "flight loop overruns",
+        overruns == Some(0),
+        overruns.map_or("no flight loop".to_owned(), |n| n.to_string()),
+        "0",
+        "ark-fpv README, bench check 2",
+    ));
+    let (clean, value) = match crash {
+        Some(crash) => (
+            crash.panic.is_none() && crash.fault.is_none(),
+            format!(
+                "{:?}{}{}",
+                crash.reset_cause,
+                if crash.panic.is_some() {
+                    ", a panic"
+                } else {
+                    ""
+                },
+                if crash.fault.is_some() {
+                    ", a fault"
+                } else {
+                    ""
+                }
+            ),
+        ),
+        None => (true, "no record kept".to_owned()),
+    };
+    rows.push(Row::new(
+        "last reset: no panic or fault",
+        clean,
+        value,
+        "no panic, no fault",
+        "ark-fpv README, bench check 9",
+    ));
+    let unhealthy = unhealthy_sensors(report);
+    rows.push(Row::new(
+        "sensors healthy",
+        unhealthy.is_empty(),
+        if unhealthy.is_empty() {
+            "all".to_owned()
+        } else {
+            format!("unhealthy: {}", unhealthy.join(", "))
+        },
+        "every sensor the board is built with",
+        "ark-fpv README, bench check 2",
+    ));
+}
+
+fn task(report: &HealthReport, id: TaskId) -> Option<&TaskHealth> {
+    report.tasks.iter().find(|t| t.task == id)
+}
+
+fn bus(report: &HealthReport, id: lapwing_link::diagnostics::BusId) -> Option<&BusHealth> {
+    report.buses.iter().find(|b| b.bus == id)
+}
+
+/// `id`'s measured rate within `tolerance` (a fraction) of its target.
+fn rate_row(
+    report: &HealthReport,
+    id: TaskId,
+    check: &str,
+    tolerance: f32,
+    source: &'static str,
+) -> Row {
+    let Some(t) = task(report, id) else {
+        return Row::new(check, false, "no such task", "", source);
+    };
+    let target_hz = f32::from(t.target_rate_hz);
+    let band = format!("{target_hz:.0} Hz ± {:.0}%", tolerance * 100.0);
+    let within = (t.rate_hz - target_hz).abs() <= target_hz * tolerance;
+    Row::new(check, within, format!("{:.1} Hz", t.rate_hz), band, source)
+}
+
+/// `id`'s transfers since boot, none failed.
+fn bus_row(report: &HealthReport, id: lapwing_link::diagnostics::BusId, check: &str) -> Row {
+    let source = "ark-fpv README, bench check 2";
+    match bus(report, id) {
+        Some(b) => Row::new(
+            check,
+            b.errors == 0 && b.transactions > 0,
+            format!("{} errors in {} transfers", b.errors, b.transactions),
+            "transfers, 0 errors",
+            source,
+        ),
+        None => Row::new(check, false, "no such bus", "", source),
+    }
+}
+
+// --- link -------------------------------------------------------------------------------------
+
+/// How long the board gets to count a frame it was sent before it's asked: a link poll comes
+/// between every 4 ms tick, so this is many polls.
+const FRAME_SETTLE: Duration = Duration::from_millis(200);
+
+fn link_rows(
+    bench: &mut dyn Bench,
+    report: &HealthReport,
+    rows: &mut Vec<Row>,
+) -> Result<(), AskError> {
+    let source = "#155";
+    rows.push(Row::new(
+        "link: frames decode",
+        report.link.decode_errors == 0,
+        format!(
+            "{} of {} failed",
+            report.link.decode_errors, report.link.frames_in
+        ),
+        "0 failed",
+        source,
+    ));
+
+    let check = "link: a frame over 64 B decodes";
+    match bench.send_large_frame() {
+        None => rows.push(Row::skip(check, "--serial only")),
+        Some(sent) => {
+            let len = sent?;
+            bench.pause(FRAME_SETTLE);
+            let after = health(bench)?;
+            // The board decodes the frame and drops it (nothing outside hardware in the loop
+            // consumes it): one more drop, no more decode errors.
+            let decoded = after.link.dropped_in > report.link.dropped_in
+                && after.link.decode_errors == report.link.decode_errors;
+            rows.push(Row::new(
+                check,
+                decoded && len > USB_PACKET_BYTES,
+                format!(
+                    "{len} B: dropped {} → {}, decode errors {} → {}",
+                    report.link.dropped_in,
+                    after.link.dropped_in,
+                    report.link.decode_errors,
+                    after.link.decode_errors
+                ),
+                format!("> {USB_PACKET_BYTES} B, decoded and dropped"),
+                source,
+            ));
+        }
+    }
+
+    let check = "link: reconnects with no reboot";
+    match bench.reconnect() {
+        None => rows.push(Row::skip(check, "--serial only")),
+        Some(reconnected) => {
+            reconnected?;
+            let before_ms = health(bench)?.uptime_ms;
+            rows.push(Row::new(
+                check,
+                before_ms > report.uptime_ms,
+                format!("uptime {} ms → {before_ms} ms", report.uptime_ms),
+                "uptime grows",
+                source,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A full-speed USB bulk packet, the most one transfer carries.
+pub(crate) const USB_PACKET_BYTES: usize = 64;
+
+// --- at rest ----------------------------------------------------------------------------------
+
+/// The raw readings over [`REST_SAMPLES`] polls, a second, with the board still.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Rest {
+    pub(crate) specific_force_mps2: Vec<Vec3>,
+    pub(crate) gyro_radps: Vec<Vec3>,
+    pub(crate) baro_altitude_m: Vec<f32>,
+    pub(crate) mag_ut: Vec<Vec3>,
+    /// The last poll's readings, for the GNSS solution.
+    pub(crate) last: RawSensors,
+}
+
+/// Polls of the raw readings at rest.
+const REST_SAMPLES: usize = 25;
+/// Between them: 25 polls over a second, half the barometer's and magnetometer's 50 Hz.
+const REST_POLL: Duration = Duration::from_millis(40);
+
+fn sample_at_rest(bench: &mut dyn Bench) -> Result<Rest, AskError> {
+    let mut rest = Rest::default();
+    for _ in 0..REST_SAMPLES {
+        let raw = raw(bench)?;
+        rest.specific_force_mps2.extend(raw.specific_force_mps2);
+        rest.gyro_radps.extend(raw.gyro_radps);
+        rest.baro_altitude_m.extend(raw.baro_altitude_m);
+        rest.mag_ut.extend(raw.mag_ut);
+        rest.last = raw;
+        bench.pause(REST_POLL);
+    }
+    Ok(rest)
+}
+
+fn mean(vectors: &[Vec3]) -> Option<Vec3> {
+    (!vectors.is_empty()).then(|| vectors.iter().sum::<Vec3>() / vectors.len() as f32)
+}
+
+/// The rate band for the sensor tasks: wider than the loop's, since each task's rate is
+/// counted over the host's window, which a 50 Hz task straddles by a reading.
+const SENSOR_RATE_TOLERANCE: f32 = 0.05;
+
+/// Standard gravity, in m/s².
+const STANDARD_GRAVITY_MPS2: f32 = 9.806_65;
+/// How far the accelerometer's magnitude at rest may stray from [`STANDARD_GRAVITY_MPS2`]:
+/// its sensitivity tolerance (±0.5%, 0.05 m/s²) plus its zero-g tolerance along the axis
+/// gravity loads (±20 mg, 0.20 m/s²) (IIM-42653 datasheet DS-000529, accelerometer
+/// specifications), plus local gravity's spread from 9.78 to 9.83 m/s² (0.03).
+const GRAVITY_TOLERANCE_MPS2: f32 = 0.28;
+/// The gyro's largest bias at rest, per axis, in °/s: its board-level initial zero-rate
+/// tolerance at 25 °C (±0.5 °/s) plus its drift up to a 45 °C board (±0.04 °/s per °C, 0.8)
+/// (IIM-42653 datasheet DS-000529, gyroscope specifications).
+const GYRO_BIAS_MAX_DEGPS: f32 = 1.3;
+
+fn imu_rows(report: &HealthReport, rest: &Rest, rows: &mut Vec<Row>) {
+    use lapwing_link::diagnostics::BusId;
+    rows.push(rate_row(
+        report,
+        TaskId::Imu,
+        "IMU rate",
+        LOOP_RATE_TOLERANCE,
+        "ark-fpv README, LEDs (blue); docs/hardware/iim-42653.md",
+    ));
+    rows.push(bus_row(report, BusId::Spi(1), "IMU bus SPI1"));
+    let source = "IIM-42653 datasheet DS-000529";
+    rows.push(match mean(&rest.specific_force_mps2) {
+        Some(force) => Row::new(
+            "IMU: gravity at rest",
+            (force.norm() - STANDARD_GRAVITY_MPS2).abs() <= GRAVITY_TOLERANCE_MPS2,
+            format!("{:.3} m/s²", force.norm()),
+            format!("{STANDARD_GRAVITY_MPS2:.2} ± {GRAVITY_TOLERANCE_MPS2} m/s²"),
+            source,
+        ),
+        None => Row::new("IMU: gravity at rest", false, "no reading", "", source),
+    });
+    rows.push(match mean(&rest.gyro_radps) {
+        Some(rate) => {
+            let bias_degps = rate.map(f32::to_degrees);
+            Row::new(
+                "IMU: gyro bias at rest",
+                // Each axis compared on its own: a NaN axis fails, as a max would skip it.
+                bias_degps
+                    .iter()
+                    .all(|axis| axis.abs() <= GYRO_BIAS_MAX_DEGPS),
+                format!(
+                    "{:.2}, {:.2}, {:.2} °/s",
+                    bias_degps.x, bias_degps.y, bias_degps.z
+                ),
+                format!("each axis within ± {GYRO_BIAS_MAX_DEGPS} °/s"),
+                source,
+            )
+        }
+        None => Row::new("IMU: gyro bias at rest", false, "no reading", "", source),
+    });
+}
+
+/// The barometer's height above boot at rest: the bench check's band.
+const BARO_REST_MAX_M: f32 = 0.5;
+/// The barometer's noise at rest, as a standard deviation: the ±0.25 m between readings
+/// measured on the bench (docs/hardware/bmp3xx.md, Observed) bounds it.
+const BARO_NOISE_MAX_M: f32 = 0.25;
+
+fn baro_rows(report: &HealthReport, rest: &Rest, rows: &mut Vec<Row>) {
+    use lapwing_link::diagnostics::BusId;
+    rows.push(rate_row(
+        report,
+        TaskId::Baro,
+        "barometer rate",
+        SENSOR_RATE_TOLERANCE,
+        "ark-fpv README, bench check 2",
+    ));
+    rows.push(bus_row(report, BusId::I2c(2), "barometer bus I2C2"));
+    let heights = &rest.baro_altitude_m;
+    if heights.is_empty() {
+        let source = "ark-fpv README, bench check 4";
+        rows.push(Row::new(
+            "barometer: height at rest",
+            false,
+            "no reading",
+            "",
+            source,
+        ));
+        return;
+    }
+    let mean_m = heights.iter().sum::<f32>() / heights.len() as f32;
+    let variance_m2 =
+        heights.iter().map(|h| (h - mean_m).powi(2)).sum::<f32>() / heights.len() as f32;
+    let noise_m = variance_m2.sqrt();
+    rows.push(Row::new(
+        "barometer: height at rest",
+        mean_m.abs() <= BARO_REST_MAX_M,
+        format!("{mean_m:.2} m above boot"),
+        format!("within ± {BARO_REST_MAX_M} m"),
+        "ark-fpv README, bench check 4",
+    ));
+    rows.push(Row::new(
+        "barometer: noise at rest",
+        noise_m <= BARO_NOISE_MAX_M,
+        format!("σ {noise_m:.3} m over {} readings", heights.len()),
+        format!("σ ≤ {BARO_NOISE_MAX_M} m"),
+        "docs/hardware/bmp3xx.md, Observed",
+    ));
+}
+
+/// The `MAG_` params' names, in [`MountConfig::PARAMS`]' order.
+fn mag_param_names() -> Vec<&'static str> {
+    MountConfig::PARAMS
+        .iter()
+        .map(|param| param.name())
+        .filter(|name| name.starts_with("MAG_"))
+        .collect()
+}
+
+/// The board's magnetometer calibration from its `MAG_` params; `None` when it has none.
+fn mag_calibration(bench: &mut dyn Bench) -> Result<Option<MountConfig>, AskError> {
+    let names = mag_param_names();
+    let Some(values) = bench.params(&names)? else {
+        return Ok(None);
+    };
+    let mut config = MountConfig::default();
+    let mag = MountConfig::PARAMS
+        .iter()
+        .filter(|param| param.name().starts_with("MAG_"));
+    for (param, value) in mag.zip(values) {
+        param.set(&mut config, value);
+    }
+    Ok(Some(config))
+}
+
+fn mag_rows(
+    report: &HealthReport,
+    rest: &Rest,
+    calibration: Option<&MountConfig>,
+    rows: &mut Vec<Row>,
+) {
+    use lapwing_link::diagnostics::BusId;
+    rows.push(rate_row(
+        report,
+        TaskId::Mag,
+        "magnetometer rate",
+        SENSOR_RATE_TOLERANCE,
+        "ark-fpv README, bench check 2",
+    ));
+    rows.push(bus_row(report, BusId::I2c(4), "magnetometer bus I2C4"));
+    let check = "magnetometer: field strength";
+    let source = "PX4's bounds, as mag-cal checks (lapwing_tools::mag_fit)";
+    let Some(calibration) = calibration else {
+        rows.push(Row::skip(check, "no MAG_ params"));
+        return;
+    };
+    let Some(raw_ut) = mean(&rest.mag_ut) else {
+        rows.push(Row::new(check, false, "no reading", "", source));
+        return;
+    };
+    let field_ut = calibration.mag_calibration.apply(&raw_ut).norm();
+    rows.push(Row::new(
+        check,
+        (MIN_FIELD_UT as f32..=MAX_FIELD_UT as f32).contains(&field_ut),
+        format!("{field_ut:.1} µT, calibrated"),
+        format!("{MIN_FIELD_UT:.0} to {MAX_FIELD_UT:.0} µT"),
+        source,
+    ));
+}
+
+/// Satellites a fix needs under open sky, and the horizontal accuracy it reports: the bench
+/// check's bands, which an ARK SAM GPS met within a minute (docs/hardware/ark-sam-gps.md).
+const GNSS_MIN_SATELLITES: u8 = 8;
+const GNSS_MAX_HORIZONTAL_ACCURACY_M: f32 = 3.0;
+
+fn gnss_rows(report: &HealthReport, last: &RawSensors, required: bool, rows: &mut Vec<Row>) {
+    use lapwing_link::lapwing::estimation::GnssFix;
+    let check = "GNSS: fix";
+    let source = "ark-fpv README, bench check 7";
+    let enabled = report.sensors.status(SensorKind::Gnss).enabled;
+    let Some(gnss) = last.gnss.filter(|_| enabled) else {
+        rows.push(if required {
+            Row::new(check, false, "no receiver", "a 3D fix", source)
+        } else {
+            Row::skip(check, "no receiver (--gnss requires one)")
+        });
+        return;
+    };
+    rows.push(rate_row(
+        report,
+        TaskId::Gnss,
+        "GNSS rate",
+        SENSOR_RATE_TOLERANCE,
+        source,
+    ));
+    rows.push(Row::new(
+        check,
+        gnss.fix == GnssFix::Fix3d
+            && gnss.satellites >= GNSS_MIN_SATELLITES
+            && gnss.horizontal_accuracy_m < GNSS_MAX_HORIZONTAL_ACCURACY_M,
+        format!(
+            "{:?}, {} sats, ± {:.1} m",
+            gnss.fix, gnss.satellites, gnss.horizontal_accuracy_m
+        ),
+        format!(
+            "3D, ≥ {GNSS_MIN_SATELLITES} sats, < {GNSS_MAX_HORIZONTAL_ACCURACY_M} m horizontal"
+        ),
+        source,
+    ));
+}
+
+// --- estimator --------------------------------------------------------------------------------
+
+/// How long the estimate gets to trust tilt, heading, and height at rest: heading clears about
+/// 10 s after the board is set down (ark-fpv README, bench check 8); three times that.
+const ESTIMATOR_WAIT: Duration = Duration::from_secs(30);
+/// Between health polls while waiting.
+const ESTIMATOR_POLL: Duration = Duration::from_millis(500);
+
+fn estimator_rows(bench: &mut dyn Bench, rows: &mut Vec<Row>) -> Result<(), AskError> {
+    let polls = ESTIMATOR_WAIT.as_millis() / ESTIMATOR_POLL.as_millis();
+    let mut report = health(bench)?;
+    for _ in 0..polls {
+        if trusted(&report) && report.arm_blockers.is_empty() {
+            break;
+        }
+        bench.pause(ESTIMATOR_POLL);
+        report = health(bench)?;
+    }
+    let e = &report.estimator;
+    let source = "ark-fpv README, bench check 8";
+    rows.push(Row::new(
+        "estimate trusted at rest",
+        trusted(&report),
+        format!(
+            "tilt {}, heading {}, vertical {}",
+            e.tilt, e.heading, e.vertical
+        ),
+        format!("all, within {} s", ESTIMATOR_WAIT.as_secs()),
+        source,
+    ));
+    let blockers: Vec<String> = report
+        .arm_blockers
+        .iter()
+        .map(|b| format!("{b:?}"))
+        .collect();
+    rows.push(Row::new(
+        "arm blockers at rest",
+        blockers.is_empty(),
+        if blockers.is_empty() {
+            "none".to_owned()
+        } else {
+            blockers.join(", ")
+        },
+        "none",
+        source,
+    ));
+    Ok(())
+}
+
+fn trusted(report: &HealthReport) -> bool {
+    let e = &report.estimator;
+    e.tilt && e.heading && e.vertical
+}
+
+// --- guided -----------------------------------------------------------------------------------
+
+/// How long the operator gets to reach a pose.
+const GUIDED_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a pose must hold before it counts: a board swung through it doesn't.
+const STEADY: Duration = Duration::from_secs(1);
+/// Between attitude polls.
+const GUIDED_POLL: Duration = Duration::from_millis(100);
+
+/// A pose the operator holds the board in, and whether an attitude reads it.
+struct Pose {
+    check: &'static str,
+    prompt: &'static str,
+    band: &'static str,
+    source: &'static str,
+    holds: fn(&Attitude) -> bool,
+}
+
+/// Level within the bench check's 2°.
+const LEVEL_MAX_DEG: f32 = 2.0;
+/// The least tilt a guided tilt must read: plainly a tilt, past the arm tilt blocker, and well
+/// short of what a hand holds steady.
+const TILT_MIN_DEG: f32 = 20.0;
+/// The most a guided tilt may read about the other axis: a hand's tilt isn't pure.
+const CROSS_AXIS_MAX_DEG: f32 = 10.0;
+/// How far the estimate's tilt may stray from the accelerometer's at a held pose: the
+/// estimator blends the accelerometer in over seconds, and a hand wavers a few degrees.
+const ACCEL_AGREEMENT_MAX_DEG: f32 = 5.0;
+
+const LEVEL: Pose = Pose {
+    check: "estimate level at rest",
+    prompt: "set the board flat and still",
+    band: "roll and pitch within ± 2°",
+    source: "ark-fpv README, bench check 3",
+    holds: |a| a.roll_deg.abs() <= LEVEL_MAX_DEG && a.pitch_deg.abs() <= LEVEL_MAX_DEG,
+};
+
+/// A guided tilt: the pose, and the accelerometer's tilt it must match.
+struct Tilt {
+    pose: Pose,
+    check: &'static str,
+    /// The estimate's angle that the pose tilts, and the accelerometer's.
+    estimate_deg: fn(&Attitude) -> f32,
+    accel_deg: fn(&Vec3) -> f32,
+}
+
+const RIGHT_EDGE_UP: Tilt = Tilt {
+    pose: Pose {
+        check: "right edge up reads negative roll",
+        prompt: "raise the board's right edge (the USB side) about 30° and hold it",
+        band: "roll ≤ -20°, pitch within ± 10°",
+        source: "ark-fpv README, bench check 3",
+        holds: |a| a.roll_deg <= -TILT_MIN_DEG && a.pitch_deg.abs() <= CROSS_AXIS_MAX_DEG,
+    },
+    check: "right edge up: estimate matches the accelerometer",
+    estimate_deg: |a| a.roll_deg,
+    accel_deg: accel_roll_deg,
+};
+
+const NOSE_UP: Tilt = Tilt {
+    pose: Pose {
+        check: "nose up reads positive pitch",
+        prompt: "raise the board's nose (its arrow) about 30° and hold it",
+        band: "pitch ≥ 20°, roll within ± 10°",
+        source: "ark-fpv README, bench check 3",
+        holds: |a| a.pitch_deg >= TILT_MIN_DEG && a.roll_deg.abs() <= CROSS_AXIS_MAX_DEG,
+    },
+    check: "nose up: estimate matches the accelerometer",
+    estimate_deg: |a| a.pitch_deg,
+    accel_deg: accel_pitch_deg,
+};
+
+/// The roll the accelerometer reads, in degrees, right side down positive. At rest it feels
+/// the ground's push, `-g` along down turned into the body: forward `g sin θ`, right
+/// `-g sin φ cos θ`, down `-g cos φ cos θ`.
+pub(crate) fn accel_roll_deg(specific_force_mps2: &Vec3) -> f32 {
+    f32::atan2(-specific_force_mps2.y, -specific_force_mps2.z).to_degrees()
+}
+
+/// The pitch the accelerometer reads, in degrees, nose up positive (as [`accel_roll_deg`]).
+pub(crate) fn accel_pitch_deg(specific_force_mps2: &Vec3) -> f32 {
+    let f = specific_force_mps2;
+    f32::atan2(f.x, f.y.hypot(f.z)).to_degrees()
+}
+
+/// Waits up to [`GUIDED_TIMEOUT`] for `pose` to hold for [`STEADY`], and returns its row and the
+/// attitude it held at (the last one read when it didn't).
+fn hold(bench: &mut dyn Bench, pose: &Pose) -> Result<(Row, Option<Attitude>), AskError> {
+    let polls = GUIDED_TIMEOUT.as_millis() / GUIDED_POLL.as_millis();
+    let steady_polls = STEADY.as_millis() / GUIDED_POLL.as_millis();
+    let mut held = 0;
+    let mut last = None;
+    for _ in 0..polls {
+        last = bench.attitude()?;
+        held = match last {
+            Some(attitude) if (pose.holds)(&attitude) => held + 1,
+            _ => 0,
+        };
+        if held >= steady_polls {
+            break;
+        }
+        bench.pause(GUIDED_POLL);
+    }
+    let value = last.map_or("no attitude".to_owned(), |a| {
+        format!("roll {:.1}°, pitch {:.1}°", a.roll_deg, a.pitch_deg)
+    });
+    let row = Row::new(
+        pose.check,
+        held >= steady_polls,
+        value,
+        pose.band,
+        pose.source,
+    );
+    Ok((row, last))
+}
+
+fn tilt_rows(bench: &mut dyn Bench, tilt: &Tilt, rows: &mut Vec<Row>) -> Result<(), AskError> {
+    bench.prompt(tilt.pose.prompt);
+    let (row, attitude) = hold(bench, &tilt.pose)?;
+    let held = row.verdict == Verdict::Pass;
+    rows.push(row);
+    let force = raw(bench)?.specific_force_mps2;
+    let source = "the estimate's tilt is the accelerometer's at rest";
+    rows.push(match (held, attitude, force) {
+        (true, Some(attitude), Some(force)) => {
+            let estimate_deg = (tilt.estimate_deg)(&attitude);
+            let accel_deg = (tilt.accel_deg)(&force);
+            Row::new(
+                tilt.check,
+                (estimate_deg - accel_deg).abs() <= ACCEL_AGREEMENT_MAX_DEG,
+                format!("estimate {estimate_deg:.1}°, accelerometer {accel_deg:.1}°"),
+                format!("within ± {ACCEL_AGREEMENT_MAX_DEG}°"),
+                source,
+            )
+        }
+        (true, _, None) => Row::new(tilt.check, false, "no accelerometer", "", source),
+        _ => Row::skip(tilt.check, "the pose wasn't held"),
+    });
+    Ok(())
+}
+
+const QUARTER_TURN_CHECK: &str = "heading follows a quarter turn";
+/// A quarter turn's heading change within the bench check's 15° of a compass.
+const QUARTER_TURN_DEG: f32 = 90.0;
+const HEADING_TOLERANCE_DEG: f32 = 15.0;
+
+fn quarter_turn(bench: &mut dyn Bench) -> Result<Row, AskError> {
+    bench.prompt("set the board flat, away from steel and the laptop");
+    let (level, start) = hold(bench, &LEVEL)?;
+    let source = "ark-fpv README, bench check 5";
+    let band = format!("+{QUARTER_TURN_DEG}° ± {HEADING_TOLERANCE_DEG}°");
+    let (Verdict::Pass, Some(start)) = (level.verdict, start) else {
+        return Ok(Row::new(
+            QUARTER_TURN_CHECK,
+            false,
+            "never held level",
+            band,
+            source,
+        ));
+    };
+    bench.prompt("keeping it flat, turn the board a quarter turn clockwise (seen from above)");
+    // A `Pose` can't hold the start heading, so the turn is judged here.
+    let polls = GUIDED_TIMEOUT.as_millis() / GUIDED_POLL.as_millis();
+    let steady_polls = STEADY.as_millis() / GUIDED_POLL.as_millis();
+    let mut held = 0;
+    let mut turn_deg = f32::NAN;
+    for _ in 0..polls {
+        if let Some(now) = bench.attitude()? {
+            turn_deg = heading_change_deg(start.heading_deg, now.heading_deg);
+            let flat = now.roll_deg.abs() <= CROSS_AXIS_MAX_DEG
+                && now.pitch_deg.abs() <= CROSS_AXIS_MAX_DEG;
+            held = if flat && (turn_deg - QUARTER_TURN_DEG).abs() <= HEADING_TOLERANCE_DEG {
+                held + 1
+            } else {
+                0
+            };
+        }
+        if held >= steady_polls {
+            break;
+        }
+        bench.pause(GUIDED_POLL);
+    }
+    Ok(Row::new(
+        QUARTER_TURN_CHECK,
+        held >= steady_polls,
+        format!("{turn_deg:+.1}° from {:.0}°", start.heading_deg),
+        band,
+        source,
+    ))
+}
+
+/// The heading change from `from_deg` to `to_deg`, clockwise positive, in (-180, 180].
+pub(crate) fn heading_change_deg(from_deg: f32, to_deg: f32) -> f32 {
+    let change = (to_deg - from_deg).rem_euclid(360.0);
+    if change > 180.0 {
+        change - 360.0
+    } else {
+        change
+    }
+}
+
+// --- report -----------------------------------------------------------------------------------
+
+/// `rows` as a markdown table, then the verdict.
+pub(crate) fn table(rows: &[Row]) -> String {
+    use std::fmt::Write as _;
+    let mut out =
+        String::from("| check | result | value | band | source |\n|---|---|---|---|---|\n");
+    for row in rows {
+        let verdict = match row.verdict {
+            Verdict::Fail => "FAIL",
+            other => other.name(),
+        };
+        let _ = writeln!(
+            out,
+            "| {} | {verdict} | {} | {} | {} |",
+            row.check, row.value, row.band, row.source
+        );
+    }
+    let failed: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.verdict == Verdict::Fail)
+        .map(|row| row.check.as_str())
+        .collect();
+    if failed.is_empty() {
+        out.push_str("\nboard check passed");
+    } else {
+        let _ = write!(out, "\nboard check FAILED: {}", failed.join("; "));
+    }
+    out
+}

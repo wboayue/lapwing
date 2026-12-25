@@ -210,6 +210,10 @@ bridge *ARGS:
 fc-diag *ARGS:
     cargo run --bin fc_diag -- {{ARGS}}
 
+# The board suite on an attached ARK FPV (#820): the board, each sensor, and the estimate against their bands, through `just pilot` or `--serial <port>` (also the link checks); guided tilts and a turn on stderr (`--auto`: none, the board flat and still; `--gnss`: a fix required; `--json`: as data); exits 0 all pass, 1 a check failed, 3 no answer
+board-check *ARGS:
+    cargo run --bin fc_diag -- board-check {{ARGS}}
+
 # Scripted figure-eight in RealFlight; args: [script.csv] [--airframe quadcopter-x|quail-x4] [--host host:port] [--end hold|loop|land] [--estimator complementary|fusion-nav] [--fly-on truth|estimate]
 fly-auto *ARGS:
     cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- {{ARGS}}

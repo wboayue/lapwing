@@ -52,6 +52,14 @@
 //!   `refused: EstimatorTilt`, `disarmed`. Not with `--serial`: only the pilot keeps
 //!   heartbeating an armed vehicle (exit 2).
 //!
+//! - `board-check`: the board suite ([`board_check`]): the board, each sensor, the link, and
+//!   the estimate against their bands, as a markdown table of check, result (`pass`, `FAIL`,
+//!   `skip`, `waits`), value, band, and the band's source. Guided steps prompt on stderr;
+//!   `--auto` skips them (the board flat and still), `--gnss` requires a fix. Through the pilot
+//!   it reads the attitude from `GET /status`; on `--serial`, from the board's state stream,
+//!   and it also sends a frame over 64 B and reopens the port. Any subcommand takes the global
+//!   options after it too (`board-check --serial <port>`).
+//!
 //! `--json` prints one JSON object instead: `health` as `{"healthy", "unhealthy", "report"}`
 //! (`report` the bridge's `HealthReport`, arm blockers by name), `crash` as `{"crash"}` (`null`
 //! for none), `raw` as `{"raw"}`, `mag-cal` as `{"fit"}` (`hard_iron_ut`, `soft_iron` by rows,
@@ -70,13 +78,14 @@
 //! whether `--reset` zeroed it), `arm` and `disarm` as the pilot's answer (`result` one of
 //! `armed`, `already_armed`, `disarmed`, `already_disarmed`, `refused`, `flying`, `busy`,
 //! `no_flight_controller`, `no_answer`; `armed`, `hold_s`, `blockers` by name, `error`) plus
-//! `http_status`, and a failed request as
+//! `http_status`, `board-check` as `{"checks", "passed"}` (each check `{"check", "verdict",
+//! "value", "band", "source"}`), and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing, armed or disarmed (or already) |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm while `landed` reads false, or a mission commanding the vehicle or another arm or disarm pending |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing, armed or disarmed (or already), every board check passed or skipped |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm while `landed` reads false, or a mission commanding the vehicle or another arm or disarm pending, a board check failed |
 //! | 2 | usage error: also `arm` or `disarm` with `--serial`, or a `--hold-s` the pilot refuses |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse; with `--apply`, a param with no echo (what is set is unknown) |
 //!
@@ -94,6 +103,8 @@
 //! cargo run --bin fc_diag -- stages --reset
 //! cargo run --bin fc_diag -- arm --hold-s 300   # through the pilot, held 5 minutes
 //! cargo run --bin fc_diag -- --json disarm
+//! cargo run --bin fc_diag -- board-check --serial /dev/cu.usbmodem2101
+//! cargo run --bin fc_diag -- board-check --auto --json
 //! ```
 
 use std::fmt::Write as _;
@@ -117,6 +128,8 @@ use serde_json::{Map, Value, json};
 use thiserror::Error;
 
 mod apply;
+mod bench;
+mod board_check;
 #[cfg(test)]
 mod tests;
 
@@ -125,22 +138,22 @@ mod tests;
 #[command(name = "fc_diag")]
 struct Args {
     /// The bridge's HTTP server (its `--http-bind`).
-    #[arg(long, default_value = "127.0.0.1:14580")]
+    #[arg(long, global = true, default_value = "127.0.0.1:14580")]
     bridge: String,
     /// Ask the board on this serial port (its USB, e.g. `/dev/cu.usbmodem*` or
     /// `/dev/ttyACM0`) directly, not through the bridge.
-    #[arg(long, value_name = "PATH", conflicts_with = "bridge")]
+    #[arg(long, global = true, value_name = "PATH", conflicts_with = "bridge")]
     serial: Option<String>,
     /// How long to wait for the bridge's answer, in s: longer than the bridge's own wait for
     /// the flight controller (3 s).
-    #[arg(long = "timeout-s", value_name = "S", default_value = "5", value_parser = parse_timeout)]
+    #[arg(long = "timeout-s", global = true, value_name = "S", default_value = "5", value_parser = parse_timeout)]
     timeout: Duration,
     /// How long `params-save` and `params-erase` wait for the save or erase to end, in s: a
     /// sector's erase takes up to 4 s (2 s typical), and an erase clears two.
     #[arg(long = "store-wait-s", value_name = "S", default_value = "15", value_parser = parse_timeout)]
     store_wait: Duration,
     /// Print one JSON object rather than tables.
-    #[arg(long)]
+    #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
     command: Request,
@@ -204,6 +217,16 @@ enum Request {
     /// Disarm the vehicle through the pilot; exits 1 when refused (guidance reads it in the air, a mission
     /// flying). Needs the pilot: not with `--serial`.
     Disarm,
+    /// The board suite: checks the board and each sensor against its bands, guiding the
+    /// operator through tilts and a turn; exits 1 when a check fails.
+    BoardCheck {
+        /// Skip the guided steps: the board sits flat and still.
+        #[arg(long)]
+        auto: bool,
+        /// Require a GNSS receiver with a fix (outdoors).
+        #[arg(long)]
+        gnss: bool,
+    },
 }
 
 impl Args {
@@ -251,7 +274,7 @@ impl Request {
             Request::Log => DiagnosticsRequest::FlightLog,
             Request::Stages { reset: false } => DiagnosticsRequest::StageTiming,
             Request::Stages { reset: true } => DiagnosticsRequest::StageTimingReset,
-            Request::Arm { .. } | Request::Disarm => return None,
+            Request::Arm { .. } | Request::Disarm | Request::BoardCheck { .. } => return None,
         };
         Some(request)
     }
@@ -259,20 +282,35 @@ impl Request {
     /// The bridge route's method and path.
     fn route(self) -> (&'static str, &'static str) {
         match self {
-            Request::Health => ("GET", "/diagnostics/health"),
-            Request::Crash => ("GET", "/diagnostics/crash"),
-            Request::Raw | Request::MagCal { .. } => ("GET", "/diagnostics/raw-sensors"),
-            Request::Reboot => ("POST", "/diagnostics/reboot"),
-            Request::Dfu => ("POST", "/diagnostics/dfu"),
-            Request::Params => ("GET", "/diagnostics/params"),
-            Request::ParamsSave => ("POST", "/diagnostics/params/save"),
-            Request::ParamsErase => ("POST", "/diagnostics/params/erase"),
-            Request::Log => ("GET", "/diagnostics/log"),
-            Request::Stages { reset: false } => ("GET", "/diagnostics/stages"),
-            Request::Stages { reset: true } => ("POST", "/diagnostics/stages/reset"),
             Request::Arm { .. } => ("POST", "/arm"),
             Request::Disarm => ("POST", "/disarm"),
+            Request::BoardCheck { .. } => ("GET", "/status"),
+            request => match request.link_request() {
+                Some(link_request) => diagnostics_route(link_request),
+                None => unreachable!("only arm, disarm, and board-check go over no link request"),
+            },
         }
+    }
+}
+
+/// The bridge's route for a diagnostics request: its method and path.
+fn diagnostics_route(request: DiagnosticsRequest) -> (&'static str, &'static str) {
+    match request {
+        DiagnosticsRequest::Health => ("GET", "/diagnostics/health"),
+        DiagnosticsRequest::CrashReport => ("GET", "/diagnostics/crash"),
+        DiagnosticsRequest::RawSensors => ("GET", "/diagnostics/raw-sensors"),
+        DiagnosticsRequest::Reboot {
+            to_bootloader: false,
+        } => ("POST", "/diagnostics/reboot"),
+        DiagnosticsRequest::Reboot {
+            to_bootloader: true,
+        } => ("POST", "/diagnostics/dfu"),
+        DiagnosticsRequest::ParamStore => ("GET", "/diagnostics/params"),
+        DiagnosticsRequest::SaveParams => ("POST", "/diagnostics/params/save"),
+        DiagnosticsRequest::EraseParams => ("POST", "/diagnostics/params/erase"),
+        DiagnosticsRequest::FlightLog => ("GET", "/diagnostics/log"),
+        DiagnosticsRequest::StageTiming => ("GET", "/diagnostics/stages"),
+        DiagnosticsRequest::StageTimingReset => ("POST", "/diagnostics/stages/reset"),
     }
 }
 
@@ -317,6 +355,7 @@ fn main() {
         ),
         Request::ParamsSave | Request::ParamsErase => store_action(&args),
         Request::Arm { .. } | Request::Disarm => arm_switch(&args),
+        Request::BoardCheck { auto, gnss } => board_check_run(&args, auto, gnss),
         // The reply doesn't say it was reset; the request does.
         request @ Request::Stages { reset: true } => match ask(args.via(), request, args.timeout) {
             Ok(DiagnosticsReply::StageTiming(timing)) => {
@@ -717,13 +756,28 @@ fn ask_serial(
         .link_request()
         .ok_or_else(|| serial("only the pilot arms and disarms".to_owned()))?;
     let mut link = SerialLink::open(path, baud).map_err(|e| serial(e.to_string()))?;
+    recv_reply(&mut link, path, link_request, timeout)
+}
+
+/// Sends `request` on `link` (the port at `path`) and waits up to `timeout` for its reply,
+/// skipping the telemetry it streams meanwhile.
+fn recv_reply(
+    link: &mut SerialLink,
+    path: &str,
+    request: DiagnosticsRequest,
+    timeout: Duration,
+) -> Result<DiagnosticsReply, AskError> {
+    let serial = |why: String| AskError::Serial {
+        path: path.to_owned(),
+        why,
+    };
     let mut buf = [0u8; MAX_FRAME_LEN];
-    link.send_message(&Uplink::Diagnostics(link_request), &mut buf)
+    link.send_message(&Uplink::Diagnostics(request), &mut buf)
         .map_err(|e| serial(e.to_string()))?;
     let start = Instant::now();
     while start.elapsed() < timeout {
         match link.recv_message::<Downlink>(&mut buf) {
-            Ok(Some(Downlink::Diagnostics(reply))) if answers(&reply, link_request) => {
+            Ok(Some(Downlink::Diagnostics(reply))) if answers(&reply, request) => {
                 return Ok(reply);
             }
             Ok(Some(_)) | Err(LinkError::Decode(_)) => {}
@@ -789,6 +843,75 @@ fn ask_bridge(
 ) -> Result<DiagnosticsReply, AskError> {
     let (method, path) = request.route();
     parse_response(&http(addr, method, path, "", timeout)?)
+}
+
+/// Sends the diagnostics `request` to the bridge at `addr` and reads the flight controller's
+/// reply.
+fn ask_bridge_request(
+    addr: &str,
+    request: DiagnosticsRequest,
+    timeout: Duration,
+) -> Result<DiagnosticsReply, AskError> {
+    let (method, path) = diagnostics_route(request);
+    parse_response(&http(addr, method, path, "", timeout)?)
+}
+
+/// Runs the board suite ([`board_check`]) through the pilot or on the serial port, against the
+/// commit checked out, and prints its table (or `{"checks", "passed"}` as JSON). Exits
+/// [`ANSWERED`] when no check fails, [`ANSWERED_NO`] when one does, [`NO_ANSWER`] when the
+/// flight controller stops answering.
+fn board_check_run(args: &Args, auto: bool, gnss: bool) -> (String, i32) {
+    let options = board_check::Options {
+        auto,
+        commit: checked_out_commit(),
+        gnss,
+    };
+    let rows = match args.via() {
+        Via::Bridge(addr) => board_check::run(
+            &mut bench::PilotBench {
+                addr,
+                timeout: args.timeout,
+            },
+            &options,
+        ),
+        Via::Serial { path, baud } => board_check::run(
+            &mut bench::SerialBench {
+                path,
+                baud,
+                timeout: args.timeout,
+                link: None,
+            },
+            &options,
+        ),
+    };
+    match rows {
+        Ok(rows) => board_check_answer(&rows, args.json),
+        Err(error) => failure(&error, args.json),
+    }
+}
+
+/// The board suite's `rows` as text or JSON, and the exit status they mean.
+fn board_check_answer(rows: &[board_check::Row], as_json: bool) -> (String, i32) {
+    let passed = board_check::passed(rows);
+    let status = if passed { ANSWERED } else { ANSWERED_NO };
+    let text = if as_json {
+        let checks: Vec<Value> = rows.iter().map(board_check::Row::json).collect();
+        json!({"checks": checks, "passed": passed}).to_string()
+    } else {
+        board_check::table(rows)
+    };
+    (text, status)
+}
+
+/// The commit checked out, its first 10 hex digits as the firmware's stamp gives them; `None`
+/// outside a git checkout.
+fn checked_out_commit() -> Option<String> {
+    let output = process::Command::new("git")
+        .args(["rev-parse", "--short=10", "HEAD"])
+        .output()
+        .ok()?;
+    let commit = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !commit.is_empty()).then_some(commit)
 }
 
 /// Sends one HTTP request with `body` to the bridge at `addr` and reads the whole response.
