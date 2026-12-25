@@ -39,6 +39,9 @@ pub(crate) struct Wash {
     /// Dynamic pressure added over the surfaces on top of the free stream's, in Pa; negative
     /// where the wash opposes it (the sum is never below zero).
     pub pressure_pa: f32,
+    /// Share of the still wash's pressure a tail-first sink leaves, in `[0, 1]`: 1 nose first
+    /// or still, 0 with no thrust or no wash.
+    pub kept_share: f32,
     /// The same for the surfaces' roll (aileron) action, in Pa.
     pub roll_pressure_pa: f32,
     /// Pitch moment the wash puts on the wing undeflected, over wing area times chord, in Pa:

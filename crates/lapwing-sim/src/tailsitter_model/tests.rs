@@ -142,10 +142,30 @@ fn rejects_out_of_range_parameters() {
             ModelError::Negative("belly.drag_per_s"),
         ),
     ];
+    let drag_arm = |drag_arm_m| TailsitterModel {
+        belly: BellyForces {
+            drag_arm_m,
+            ..BellyForces::default()
+        },
+        ..model()
+    };
+    let drag_arm_error = ModelError::Negative("belly.drag_arm_m");
+    let cases = cases.into_iter().chain([
+        ("drag arm NaN", drag_arm(f32::NAN), drag_arm_error),
+        ("drag arm infinite", drag_arm(f32::INFINITY), drag_arm_error),
+        (
+            "drag arm -infinite",
+            drag_arm(f32::NEG_INFINITY),
+            drag_arm_error,
+        ),
+        ("drag arm negative", drag_arm(-0.1), drag_arm_error),
+    ]);
     for (case, model, error) in cases {
         check!(model.validate() == Err(error), "{case}");
     }
     check!(super::TailsitterModel { ..model() }.validate() == Ok(()));
+    check!(drag_arm(0.0).validate() == Ok(()));
+    check!(airframes::explora().model.validate() == Ok(()));
 }
 
 /// Momentum theory: nose first, the far wake adds thrust over disc area; tail first, the sink
@@ -159,6 +179,7 @@ fn wash_pressure_follows_momentum_theory() {
         roll_fraction: 1.0,
         damping_fraction: 1.0,
         sink_loss: DEFAULT_SINK_LOSS,
+        sink_loss_curve: SinkLossCurve::Linear,
         pitch_moment: 0.0,
         stall_pitch_moment: 0.0,
     };
@@ -237,6 +258,79 @@ fn wash_pressure_follows_momentum_theory() {
     check!((sunk.pitch_moment_pa, sunk.stall_pitch_moment_pa) == (0.0, 0.0));
 }
 
+/// The exponential sink loss takes momentum theory's loss in a slow sink and falls off as the
+/// sink grows: `T/A·e^−x` with `x = k·ρ·v·V / (T/A)`, never below zero, and nothing nose first
+/// or with no thrust. The share kept is the pressure over the still wash's, in `[0, 1]`.
+#[test]
+fn exponential_sink_loss_leaves_some_wash() {
+    let linear = PropWash::props(1, 0.4, 1.0, 1.0).with_sink_loss(3.2);
+    let wash = linear.with_sink_loss_curve(SinkLossCurve::Exponential);
+    let thrust_n = 20.0;
+    let still_pa = thrust_n / wash.disc_area_m2;
+    let jet_mps = libm::sqrtf(2.0 * still_pa / AIR_DENSITY_KGPM3);
+    // `x` is 2kV/v.
+    let kept = |sink_mps: f32| libm::expf(-2.0 * 3.2 * sink_mps / jet_mps);
+    // (case, thrust N, axial m/s, added pressure Pa, share kept)
+    let cases = [
+        ("no thrust", 0.0, -1.0, 0.0, 0.0),
+        ("still", thrust_n, 0.0, still_pa, 1.0),
+        ("climbing", thrust_n, 5.0, still_pa, 1.0),
+        (
+            "sinking 1 m/s",
+            thrust_n,
+            -1.0,
+            still_pa * kept(1.0),
+            kept(1.0),
+        ),
+        (
+            "sinking 3 m/s",
+            thrust_n,
+            -3.0,
+            still_pa * kept(3.0),
+            kept(3.0),
+        ),
+        (
+            "sinking at the jet's speed",
+            thrust_n,
+            -jet_mps,
+            still_pa * kept(jet_mps),
+            kept(jet_mps),
+        ),
+    ];
+    for (case, thrust_n, axial_mps, expected_pa, expected_kept) in cases {
+        let Wash {
+            pressure_pa,
+            kept_share,
+            ..
+        } = wash.wash(thrust_n, axial_mps);
+        assert_relative_eq!(
+            pressure_pa,
+            expected_pa,
+            max_relative = 1e-4,
+            epsilon = 1e-6
+        );
+        assert_relative_eq!(
+            kept_share,
+            expected_kept,
+            max_relative = 1e-4,
+            epsilon = 1e-6
+        );
+        check!(pressure_pa >= 0.0, "{case}");
+    }
+    // A slow sink loses about what momentum theory's does; a fast one far less.
+    let loss_pa =
+        |wash: PropWash, sink_mps: f32| still_pa - wash.wash(thrust_n, -sink_mps).pressure_pa;
+    assert_relative_eq!(
+        loss_pa(wash, 0.01),
+        loss_pa(linear, 0.01),
+        max_relative = 0.01
+    );
+    check!(loss_pa(wash, jet_mps / 2.0) < loss_pa(linear, jet_mps / 2.0));
+    // The linear loss's share kept bottoms at 0 past the jet's speed.
+    check!(linear.wash(thrust_n, -jet_mps).kept_share == 0.0);
+    check!(linear.wash(thrust_n, 0.0).kept_share == 1.0);
+}
+
 /// The damping share is `∫y²` over the washed strip over `∫y²` to the tip: (arm m, diameter m,
 /// span m, share).
 #[test]
@@ -260,36 +354,148 @@ fn span_damping_share_weights_the_strip_by_its_distance_squared() {
     }
 }
 
-/// The belly force: the pitch acceleration times the force arm, less the linear
-/// drag on the air along the belly, times the mass; none by default.
+/// The belly force: the pitch acceleration (the drag's moment included) times the force arm,
+/// less the linear drag on the air at the drag's point, times the mass, the drag faded as the
+/// wash's speed a sink leaves; and the drag's moment, its force times its arm behind the center
+/// of mass. None by default.
 #[test]
-fn belly_force_pushes_with_the_pitch_and_drags_linearly() {
-    let push = BellyForces {
-        pitch_force_arm_m: 0.4,
-        drag_per_s: 0.0,
+fn belly_force_pushes_with_the_pitch_and_drags_behind_the_center_of_mass() {
+    let forces = |pitch_force_arm_m, drag_per_s, drag_arm_m| BellyForces {
+        pitch_force_arm_m,
+        drag_per_s,
+        drag_arm_m,
     };
-    let drag = BellyForces {
-        pitch_force_arm_m: 0.0,
-        drag_per_s: 4.0,
+    let push = forces(0.4, 0.0, 0.0);
+    let drag = forces(0.0, 4.0, 0.0);
+    let both = forces(0.4, 4.0, 0.0);
+    let behind = forces(0.0, 4.0, 0.25);
+    let pushed_behind = forces(0.4, 4.0, 0.25);
+    let air = |belly_mps, pitch_rate_radps, wash_share, wash_kept| BellyAir {
+        belly_mps,
+        pitch_rate_radps,
+        wash_share,
+        wash_kept,
     };
-    let both = BellyForces {
-        pitch_force_arm_m: 0.4,
-        drag_per_s: 4.0,
-    };
+    let still = |belly_mps| air(belly_mps, 0.0, 1.0, 1.0);
     // 2 kg, 0.5 kg·m²: 1 N·m pitches 2 rad/s², pushing 0.8 m/s², 1.6 N; 0.5 m/s of air along
-    // the belly drags 2 m/s², 4 N.
-    // (case, forces, pitch N·m, belly air m/s, expected N)
+    // the belly drags 2 m/s², 4 N, and 0.25 m behind the center of mass pitches 1 N·m nose
+    // down.
+    // (case, forces, other pitch N·m, air, expected N, expected drag moment N·m)
     let cases = [
-        ("none", BellyForces::default(), 1.0, 0.5, 0.0),
-        ("nose up pushes out the belly", push, 1.0, 0.0, 1.6),
-        ("nose down pushes in", push, -1.0, 0.0, -1.6),
-        ("push ignores the air", push, 1.0, 0.5, 1.6),
-        ("drag against the air", drag, 0.0, 0.5, -4.0),
-        ("drag ignores the pitch", drag, 1.0, -0.5, 4.0),
-        ("both add", both, 1.0, 0.5, 1.6 - 4.0),
+        ("none", BellyForces::default(), 1.0, still(0.5), 0.0, 0.0),
+        (
+            "nose up pushes out the belly",
+            push,
+            1.0,
+            still(0.0),
+            1.6,
+            0.0,
+        ),
+        ("nose down pushes in", push, -1.0, still(0.0), -1.6, 0.0),
+        ("push ignores the air", push, 1.0, still(0.5), 1.6, 0.0),
+        ("drag against the air", drag, 0.0, still(0.5), -4.0, 0.0),
+        ("drag ignores the pitch", drag, 1.0, still(-0.5), 4.0, 0.0),
+        ("both add", both, 1.0, still(0.5), 1.6 - 4.0, 0.0),
+        (
+            "belly air pitches the nose down",
+            behind,
+            0.0,
+            still(0.5),
+            -4.0,
+            -1.0,
+        ),
+        (
+            "back air pitches the nose up",
+            behind,
+            0.0,
+            still(-0.5),
+            4.0,
+            1.0,
+        ),
+        (
+            "a nose-up rate swings the drag's point out the belly",
+            behind,
+            0.0,
+            air(0.0, 2.0, 1.0, 1.0),
+            -4.0,
+            -1.0,
+        ),
+        // −1 N·m pitches −2 rad/s², pushing −1.6 N.
+        (
+            "the push reads the drag's moment",
+            pushed_behind,
+            0.0,
+            still(0.5),
+            -5.6,
+            -1.0,
+        ),
+        (
+            "half the wash, half of each",
+            both,
+            1.0,
+            air(0.5, 0.0, 0.5, 1.0),
+            0.8 - 2.0,
+            0.0,
+        ),
+        // A quarter of the pressure is half the wash's speed.
+        (
+            "a sink thins the drag",
+            pushed_behind,
+            1.0,
+            air(0.5, 0.0, 1.0, 0.25),
+            1.6 - 2.0 - 0.8,
+            -0.5,
+        ),
+        (
+            "no wash left, no drag",
+            both,
+            1.0,
+            air(0.5, 0.0, 1.0, 0.0),
+            1.6,
+            0.0,
+        ),
+        (
+            "no wash share, nothing",
+            pushed_behind,
+            1.0,
+            air(0.5, 2.0, 0.0, 1.0),
+            0.0,
+            0.0,
+        ),
+        (
+            "a NaN share kept reads as none",
+            both,
+            1.0,
+            air(0.5, 0.0, 1.0, f32::NAN),
+            1.6,
+            0.0,
+        ),
+        (
+            "an infinite share kept reads as all",
+            both,
+            1.0,
+            air(0.5, 0.0, 1.0, f32::INFINITY),
+            1.6 - 4.0,
+            0.0,
+        ),
+        (
+            "a negative share kept reads as none",
+            both,
+            1.0,
+            air(0.5, 0.0, 1.0, f32::NEG_INFINITY),
+            1.6,
+            0.0,
+        ),
     ];
-    for (case, forces, pitch_nm, belly_air_mps, expected_n) in cases {
-        let force_n = forces.force_n(2.0, 0.5, pitch_nm, belly_air_mps, 1.0);
-        check!((force_n - expected_n).abs() < 1e-5, "{case}: {force_n}");
+    for (case, forces, pitch_nm, air, expected_n, expected_nm) in cases {
+        let loads = forces.loads(2.0, 0.5, pitch_nm, air);
+        check!(
+            (loads.force_n - expected_n).abs() < 1e-5,
+            "{case}: {loads:?}"
+        );
+        check!(
+            (loads.pitch_nm - expected_nm).abs() < 1e-5,
+            "{case}: {loads:?}"
+        );
     }
 }

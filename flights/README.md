@@ -51,7 +51,9 @@ switch mid-maneuver reads like a loop's fault there. Judge the change on the iso
 `alia_plane_tune.csv`.
 
 **Measurements and estimator checks** (data for a fit or a probe, or the wind estimate's
-check): `alia_plane_probe.csv`, `cobra_probe.csv` (surface directions), `explora_span_drag.csv`,
+check): `alia_plane_probe.csv`, `cobra_probe.csv` (surface directions),
+`explora_descent_diagonal.csv` and `explora_descent_diagonal_back.csv` (the belly drag in a
+sink, belly and back first, on the tilt cap), `explora_span_drag.csv`,
 `explora_wind_cal.csv`, `explora_wind_check.csv`.
 
 **Demonstrations:** `alia_honolulu_coast.csv`, `alia_vegas_strip.csv` (and

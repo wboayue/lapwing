@@ -16,7 +16,7 @@ use crate::lockstep::Dynamics;
 use crate::motors::{MotorLayout, Motors};
 use crate::quadplane_model::{LiftRotors, QuadPlaneModel};
 use crate::surfaces::Surfaces;
-use crate::tailsitter_model::{BellyForces, PropWash, TailsitterModel};
+use crate::tailsitter_model::{BellyAir, BellyForces, PropWash, TailsitterModel};
 
 #[cfg(test)]
 mod tests;
@@ -294,14 +294,19 @@ impl Dynamics for FixedWing {
                 lift.wrench(&command.motors, air_mps)
             });
         let torque_nm = self.aero.torque_nm + motor_torque_nm + thrust_line_nm + lift_torque_nm;
-        let belly_n = self.rotors.belly.force_n(
+        let belly = self.rotors.belly.loads(
             self.model.mass_kg,
             self.model.inertia_kgm2.y,
             torque_nm.y,
-            air_mps.z,
-            self.aero.wash_share,
+            BellyAir {
+                belly_mps: air_mps.z,
+                pitch_rate_radps: body.angular_velocity_radps.y,
+                wash_share: self.aero.wash_share,
+                wash_kept: wash.kept_share,
+            },
         );
-        self.force_n = self.aero.force_n + Vec3::new(thrust_n, 0.0, belly_n) + lift_force_n;
+        let torque_nm = torque_nm + Vec3::new(0.0, belly.pitch_nm, 0.0);
+        self.force_n = self.aero.force_n + Vec3::new(thrust_n, 0.0, belly.force_n) + lift_force_n;
         self.time_s += f64::from(self.step_s);
         Loads {
             force_ned_n: body.attitude * self.force_n,
