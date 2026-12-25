@@ -1,0 +1,7 @@
+# Diagonal hover descent, belly first (eXplora VTOL), calm air: climb to 60 m facing north (belly north), hold, then 25 m north
+# while descending 40 m to 20 m, the leg on the tilt cap at 3 m/s cruise as #949's legs were; the sink rate is GUID_DESC_MAX.
+# Measures the belly's drag in a sink and its pitch moment against explora_descent_diagonal_back.csv (#966).
+# Coordinates are m north and east of where the vehicle starts, altitudes m above it.
+x,y,altitude,cruise_speed,regime,heading,hold_s
+0.00,0.00,60.0,3.0,copter,0,10
+25.00,0.00,20.0,3.0,copter,0,10
