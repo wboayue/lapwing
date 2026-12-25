@@ -30,7 +30,7 @@ use lapwing::tuning::autotune::{
 use lapwing::tuning::{ProbeConfig, ProbeStatus};
 use lapwing::{
     Command, Commander, ControlInput, FlightLoop, Guidance, Mixer, Stabilizer, TelemetryPublisher,
-    Vec2, Vehicle, VehicleState, WaypointCommand,
+    Vec2, Vec3, Vehicle, VehicleState, WaypointCommand,
 };
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{Perturbations, SimCopter, Wind};
@@ -76,6 +76,15 @@ pub const CALM_ANGLE_DEG: f32 = 1.0;
 /// degrees: PX4's heading acceptance at a waypoint (`MIS_YAW_ERR`,
 /// `src/modules/navigator/mission_params.yaml`).
 pub const FACING_DEG: f32 = 12.0;
+
+/// `world_neu` (a velocity or acceleration on the frame contract's translation axes: north,
+/// east, up) on `state`'s FRD body axes (forward, right, down). `attitude` rotates from NED
+/// (`z` down), so the up axis flips before the rotation: rotating `velocity_mps` as it stands
+/// reads a climb as a sink.
+pub fn in_body_axes(state: &VehicleState, world_neu: Vec3) -> Vec3 {
+    let world_ned = Vec3::new(world_neu.x, world_neu.y, -world_neu.z);
+    state.attitude.inverse_transform_vector(&world_ned)
+}
 
 /// How far `heading_rad` is off `bearing_rad` the shorter way round, in degrees.
 pub fn heading_error_deg(heading_rad: f32, bearing_rad: f32) -> f32 {
