@@ -670,7 +670,7 @@ fn imu_rows(report: &HealthReport, rest: &Rest, rows: &mut Vec<Row>) {
 
 /// The barometer's height above boot at rest: the bench check's band.
 const BARO_REST_MAX_M: f32 = 0.5;
-/// The barometer's noise at rest, as a standard deviation over [`REST_SAMPLES`] readings. Four
+/// The barometer's noise at rest, as a standard deviation over [`REST_SAMPLES`] readings. Five
 /// runs on the bench read σ 0.096 to 0.157 m (#820), matching the spec sheet's about ±0.25 m
 /// between readings (docs/hardware/bmp3xx.md, Observed); 0.25 leaves 1.6 times the worst.
 const BARO_NOISE_MAX_M: f32 = 0.25;
@@ -899,12 +899,12 @@ struct Pose {
 
 /// Level within the bench check's 2°.
 const LEVEL_MAX_DEG: f32 = 2.0;
-/// The least tilt a guided tilt must read. Asked for about 30°, a hand held 20.7° to 28.6° on
+/// The least tilt a guided tilt must read. Asked for about 30°, a hand held 20.7° to 32.2° on
 /// the bench (ARK FPV, #820), so 15° passes a short tilt with 5° to spare while staying clear
 /// of [`CROSS_AXIS_MAX_DEG`]: a tilt about the wrong axis can't pass as this one.
 const TILT_MIN_DEG: f32 = 15.0;
 /// The most a guided tilt may read about the other axis: a hand's tilt isn't pure. The bench
-/// read at most 0.9° (#820); 10° allows a careless hand and still fails a board rotated in
+/// read at most 1.2° (#820); 10° allows a careless hand and still fails a board rotated in
 /// config, which moves the whole tilt to the other axis.
 const CROSS_AXIS_MAX_DEG: f32 = 10.0;
 /// How far the estimate's tilt may stray from the accelerometer's at a held pose. The bench
