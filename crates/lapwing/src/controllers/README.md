@@ -32,7 +32,7 @@ D on the measured value doesn't ([D on measurement](https://github.com/wboayue/l
 | Loop | Code | Input → output | Form | D acts on | Feedforward | I term |
 |---|---|---|---|---|---|---|
 | Lateral position | `lateral.rs` | position error (m) → velocity target (m/s) | P, or a braking curve | no D | target velocity | none |
-| Lateral velocity | `lateral.rs` | velocity error (m/s) → acceleration (m/s²) | PID (D 0 by default) | error | the velocity target's change, with `max_accel_mps2` set | ∫e, clamped; doesn't grow along the capped acceleration |
+| Lateral velocity | `lateral.rs` | velocity error (m/s) → acceleration (m/s²) | PID (D 0 by default) | error | the velocity target's change, with `max_accel_mps2` set | ∫e, clamped; doesn't grow along the capped or jerk-limited acceleration |
 | Altitude | `altitude.rs` | altitude error (m) → thrust [0, 1] | PID | climb-rate error | hover thrust | ∫e, clamped; grows only within 1 m of the target |
 | Attitude (roll, pitch) | `attitude.rs` | attitude error (rad) → body rate (rad/s) | PID | error | none | ∫e, clamped |
 | Heading | `yaw.rs` | wrapped heading error (rad) → yaw rate (rad/s) | PID (I 0 by default) | error | none | ∫e, clamped |
@@ -62,8 +62,10 @@ D on the measured value doesn't ([D on measurement](https://github.com/wboayue/l
   braking curve: `P·e` near the target and farther out the speed the vehicle can still stop
   from in the distance left (`LateralControllerConfig::brake_mps2`). The velocity target is
   the position term plus the target velocity, capped at the speed limit; with
-  `max_accel_mps2` set it moves toward that at most that fast, and its change is fed forward. `CopterGuidance` turns the acceleration into a tilt, capped at
-  `max_tilt_rad`.
+  `max_accel_mps2` set it moves toward that at most that fast, and its change is fed forward.
+  The acceleration asked for grows at most `max_jerk_mps3` per second while speeding the
+  vehicle up, braking and shrinking at once. `CopterGuidance` turns the acceleration into a
+  tilt, capped at `max_tilt_rad`, and ramps it between the loop's runs.
 - **Plane attitude:** the rate target is the error over `time_constant_s`, clamped to
   `max_attitude_rate_radps`, plus the turn rates for the current bank.
 - **Plane rate:** `s²·(P·e + I·∫e + trim) + s·FF·setpoint`, `s` = trim airspeed ÷ airspeed.

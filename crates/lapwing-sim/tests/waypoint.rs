@@ -467,7 +467,7 @@ const LEG_START_TILT_STEP_RAD: f32 = 2.5_f32.to_radians();
 /// setpoint stepped 19.4° in a tick and quail_x4's least motor fell 0.35 under hover; on
 /// RealFlight's Quail X4 a motor reached 0 (#970). With the jerk limit off, quadcopter_x dips
 /// 0.207 and the tilt steps 3.9°; with the tilt ramp off, quail_x4 dips 0.305 and the tilt steps
-/// 8.0°; turning at the full yaw rate at once, quadcopter_x dips 0.249.
+/// 8.0°; turning at the full yaw rate at once, quadcopter_x dips 0.249 and the tilt steps 3.9°.
 #[test]
 fn a_lateral_leg_starts_without_a_tilt_step_or_a_motor_dip() {
     for (name, airframe, allowed_dip) in [
