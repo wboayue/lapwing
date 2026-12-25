@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `GET /diagnostics/raw-sensors` carries the gyro's rate, `gyro_radps`, before its bias is
+  removed (#820).
+
 - QGC's param metadata covers a board's rotation, `SENS_BOARD_ROT`, listing its rotations by
   name (`values`) and saying a change needs a reboot (`rebootRequired`) (#843).
 - QGC's param metadata covers a board's magnetometer calibration, the nine `MAG_` params, with

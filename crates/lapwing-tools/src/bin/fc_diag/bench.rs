@@ -34,18 +34,7 @@ impl Bench for PilotBench<'_> {
         let response = http(self.addr, "GET", "/status", "", self.timeout)?;
         let status: Value = serde_json::from_str(ok_body(&response)?)
             .map_err(|e| AskError::BadResponse(e.to_string()))?;
-        let attitude = &status["attitude"];
-        let angle = |name: &str| attitude[name].as_f64().map(|v| v as f32);
-        Ok(
-            match (angle("roll_deg"), angle("pitch_deg"), angle("heading_deg")) {
-                (Some(roll_deg), Some(pitch_deg), Some(heading_deg)) => Some(Attitude {
-                    roll_deg,
-                    pitch_deg,
-                    heading_deg,
-                }),
-                _ => None,
-            },
-        )
+        Ok(status_attitude(&status))
     }
 
     fn params(&mut self, names: &[&'static str]) -> Result<Option<Vec<f32>>, AskError> {
@@ -220,6 +209,18 @@ fn params(link: &mut dyn ParamLink, names: &[&'static str]) -> Result<Option<Vec
         Err(LinkFailure::Missing(_)) => Ok(None),
         Err(failure) => Err(AskError::BadResponse(format!("params: {failure}"))),
     }
+}
+
+/// The `attitude` of the pilot's `GET /status` body; `None` when it's `null` (no flight
+/// controller on the link) or lacks an angle.
+pub(crate) fn status_attitude(status: &Value) -> Option<Attitude> {
+    let attitude = &status["attitude"];
+    let angle = |name: &str| attitude[name].as_f64().map(|v| v as f32);
+    Some(Attitude {
+        roll_deg: angle("roll_deg")?,
+        pitch_deg: angle("pitch_deg")?,
+        heading_deg: angle("heading_deg")?,
+    })
 }
 
 fn prompt(text: &str) {
