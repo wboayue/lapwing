@@ -73,7 +73,9 @@ impl Default for LinkPublisherConfig {
 /// of failsafe state is announced once as [`Downlink::Status`] text for the pilot ("Link quiet:
 /// holding position", "Link back: move the sticks to take control", "Flying from the link"),
 /// and each new [`ModeRefusal`] in the record's [`flight_mode`](TelemetryRecord::flight_mode)
-/// the same way ("Transition refused: too low"), except `Unsupported`, the airframe's own.
+/// the same way ("Transition refused: too low"), except `Unsupported`, the airframe's own. The
+/// heartbeat's `crashed` follows the record's [`crashed`](TelemetryRecord::crashed), and a crash
+/// disarm is announced once, "Crash: disarmed", when it starts reading `true`.
 ///
 /// # Examples
 ///
@@ -110,6 +112,8 @@ pub struct LinkPublisher<'a, T, L = NoLog> {
     failsafe: Option<FailsafeState>,
     /// The mode refusal last seen, to send [`Downlink::Status`] when a new one appears.
     refusal: Option<ModeRefusal>,
+    /// Whether the last record read crashed, to send [`Downlink::Status`] when a crash disarms.
+    crashed: bool,
     /// Limits hit since the last [`Downlink::Output`].
     saturation: Saturation,
     /// Home from the latest arming, fed every record.
@@ -138,6 +142,7 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
             send_errors: 0,
             failsafe: None,
             refusal: None,
+            crashed: false,
             saturation: Saturation::default(),
             home: HomeTracker::default(),
         }
@@ -183,6 +188,7 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
             send_errors: self.send_errors,
             failsafe: self.failsafe,
             refusal: self.refusal,
+            crashed: self.crashed,
             saturation: self.saturation,
             home: self.home,
         }
@@ -289,6 +295,12 @@ impl<T: LinkTx, L: LinkTx> TelemetryPublisher for LinkPublisher<'_, T, L> {
                 self.send(&Downlink::Status(text));
             }
         }
+        if record.crashed != self.crashed {
+            self.crashed = record.crashed;
+            if record.crashed {
+                self.send(&Downlink::Status(crash_status()));
+            }
+        }
         let refusal = record.flight_mode.refusal;
         if refusal != self.refusal {
             self.refusal = refusal;
@@ -303,6 +315,7 @@ impl<T: LinkTx, L: LinkTx> TelemetryPublisher for LinkPublisher<'_, T, L> {
                 flight_mode: record.flight_mode,
                 link_ok: record.failsafe != Some(FailsafeState::Fallback),
                 landed: record.landed,
+                crashed: record.crashed,
                 home: self.home.home(),
             });
         }
@@ -361,6 +374,15 @@ fn failsafe_status(state: FailsafeState, mode: ControlMode) -> Option<StatusText
     // Each text is well under `MAX_STATUS_LEN`.
     StatusText::try_from(text).ok()
 }
+
+/// What a ground station tells the pilot when the crash check disarms the vehicle
+/// ([`TelemetryRecord::crashed`]), as ArduCopter's "Crash: Disarming" does.
+fn crash_status() -> StatusText {
+    StatusText::try_from(CRASH_STATUS).unwrap_or_else(|_| unreachable!("well under MAX_STATUS_LEN"))
+}
+
+/// [`crash_status`]'s text.
+const CRASH_STATUS: &str = "Crash: disarmed";
 
 /// What a ground station should tell the pilot when guidance starts refusing a regime for
 /// `refusal`. [`ModeRefusal::Unsupported`] announces nothing: it is the airframe's, not the

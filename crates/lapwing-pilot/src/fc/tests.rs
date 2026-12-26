@@ -14,6 +14,7 @@ fn disarmed() -> FcHeartbeat {
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: None,
+        crashed: false,
         home: Home::default(),
     }
 }
@@ -75,6 +76,14 @@ fn reports_each_change_between_heartbeats() {
             vec![Event::LinkFailsafe { active: true }],
         ),
         (
+            "crash disarm",
+            FcHeartbeat {
+                crashed: true,
+                ..base
+            },
+            vec![Event::Crashed],
+        ),
+        (
             "home moved: no event",
             FcHeartbeat {
                 home: Home {
@@ -108,6 +117,23 @@ fn reports_each_change_between_heartbeats() {
         check!(events == expected, "{case}");
         check!(fc.heartbeat() == Some(next), "{case}");
     }
+}
+
+/// A crash clearing (the vehicle armed again) is no event: the arm is.
+#[test]
+fn a_crash_clearing_is_no_event() {
+    let mut fc = FcTracker::new(TIMEOUT);
+    let mut events = Vec::new();
+    let now = Instant::now();
+    let crashed = FcHeartbeat {
+        crashed: true,
+        ..disarmed()
+    };
+    fc.on_heartbeat(crashed, now, &mut events);
+    events.clear();
+    fc.on_heartbeat(crashed, now, &mut events);
+    fc.on_heartbeat(disarmed(), now, &mut events);
+    check!(events.is_empty());
 }
 
 #[test]
@@ -177,6 +203,7 @@ fn only_a_heartbeat_reads_as_one() {
         flight_mode: FlightModeReport::default(),
         link_ok: false,
         landed: Some(false),
+        crashed: false,
         home: Home::default(),
     };
     let expected = FcHeartbeat {

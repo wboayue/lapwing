@@ -39,6 +39,7 @@ fn tick(setpoint: Setpoint, input: ControlInput) -> RecordedTick {
         wind: None,
         landed: None,
         estimator_health: None,
+        crashed: false,
     }
 }
 
@@ -684,4 +685,30 @@ fn records_the_nominal_period_and_a_copters_rate_setpoint_and_motors() {
 
     let lines = recorded(QuadPlaneColumns, &[tick]);
     check!(field(&lines[0], &lines[1], "dt_s") == "0.00400");
+}
+
+/// The `crashed` column reads 1 on a tick the crash check disarmed, 0 otherwise, in every column
+/// set (#986).
+#[test]
+fn records_a_crash_disarm() {
+    let tailsitter = TailsitterColumns {
+        view: UnitQuaternion::identity(),
+    };
+    for crashed in [false, true] {
+        let tick = RecordedTick {
+            crashed,
+            ..tick(attitude_setpoint(), attitude_sticks(0.0))
+        };
+        let expected = if crashed { "1" } else { "0" };
+        for lines in [
+            recorded(CopterColumns, std::slice::from_ref(&tick)),
+            recorded(tailsitter, std::slice::from_ref(&tick)),
+            recorded(QuadPlaneColumns, std::slice::from_ref(&tick)),
+        ] {
+            check!(
+                field(&lines[0], &lines[1], "crashed") == expected,
+                "{crashed}"
+            );
+        }
+    }
 }

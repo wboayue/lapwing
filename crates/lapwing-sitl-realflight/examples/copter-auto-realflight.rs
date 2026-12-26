@@ -29,6 +29,10 @@
 //! didn't measure at its start: the recording shows how far its heading turns off, whether it is
 //! distrusted (`est_heading_ok`), and how fast it comes back.
 //!
+//! A `CrashDisarm` wraps the script: a copter that stays far off its attitude setpoint, leaning
+//! and still, for 2 s (upside down after a crash) disarms and stays disarmed, the log says
+//! `crash check: disarmed`, and the record's `crashed` column reads 1.
+//!
 //! ```text
 //! cargo run -p lapwing-pilot   # once, in a second terminal
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight
@@ -47,7 +51,7 @@ use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, info, warn};
 
-use lapwing::commanders::RouteEnd;
+use lapwing::commanders::{CrashCheckConfig, CrashDisarm, RouteEnd};
 use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::estimation::{Estimator, EstimatorHealth, SensorFrame};
@@ -322,6 +326,9 @@ fn main() {
     let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
+    // Disarms a crashed copter, whatever the script asks.
+    let commander =
+        CrashDisarm::new(commander, CrashCheckConfig::default()).expect("valid crash check config");
     let mut flight_loop = FlightLoop::new(
         commander,
         vehicle,
@@ -354,25 +361,39 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
+    let mut crashed = false;
     let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
         |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
         |flight_loop, _| {
-            if !flight_loop.commander().ready
+            let setpoint = *flight_loop.setpoint();
+            flight_loop.commander_mut().observe(setpoint);
+            if flight_loop.commander().crashed() && !crashed {
+                warn!("crash check: disarmed");
+            }
+            crashed = flight_loop.commander().crashed();
+            if !flight_loop.commander().inner().ready
                 && args
                     .fly_on
                     .ready(flight_loop.vehicle().sensed().estimator().health())
             {
                 info!("estimator ready: arming");
-                flight_loop.commander_mut().ready = true;
+                flight_loop.commander_mut().inner_mut().ready = true;
             }
-            if !complete && flight_loop.commander().script.follower().is_complete() {
+            if !complete
+                && flight_loop
+                    .commander()
+                    .inner()
+                    .script
+                    .follower()
+                    .is_complete()
+            {
                 complete = true;
                 match args.end {
                     End::Land => {
                         let position_m = flight_loop.state().position_m
-                            - flight_loop.commander().script.origin_m();
+                            - flight_loop.commander().inner().script.origin_m();
                         info!(
                             "touched down {:.2} m north, {:.2} m east of the start: disarmed",
                             position_m.x, position_m.y

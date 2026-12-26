@@ -52,14 +52,14 @@ use clap::{CommandFactory, Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, error, info, warn};
 
-use lapwing::commanders::RouteEnd;
+use lapwing::commanders::{CrashCheckConfig, CrashDisarm, RouteEnd};
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::mixers::TableMixer;
 use lapwing::params::Params;
 use lapwing::stabilizers::copter::{CopterStabilizer, TunedLoop};
 use lapwing::tuning::Tunable;
 use lapwing::tuning::autotune::{Autotune, AutotuneEvent, AutotuneStatus, Envelope, StagePlan};
-use lapwing::{Configurable, FlightLoop};
+use lapwing::{Commander, Configurable, FlightLoop};
 use lapwing_link::fc::FcLink;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use lapwing_sitl::autotune::results::AutotuneLog;
@@ -227,6 +227,9 @@ fn main() -> ExitCode {
         .expect("failed to create the record CSV");
     let telemetry = (link, recorder);
 
+    // Disarms a crashed copter.
+    let commander =
+        CrashDisarm::new(commander, CrashCheckConfig::default()).expect("valid crash check config");
     let mut flight_loop =
         FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
     poller.snapshot_defaults(&flight_loop);
@@ -260,6 +263,7 @@ fn main() -> ExitCode {
     let mut timing = HostTiming::default();
     let mut ticks = 0u32;
     let mut inverted_since = None;
+    let mut crashed = false;
     let mut stayed_inverted = false;
     let mut stale_since = None;
     let mut unseen_since = None;
@@ -272,6 +276,12 @@ fn main() -> ExitCode {
         &shutdown,
         |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, stats| {
+            let setpoint = *flight_loop.setpoint();
+            flight_loop.commander_mut().observe(setpoint);
+            if flight_loop.commander().crashed() && !crashed {
+                warn!("crash check: disarmed");
+            }
+            crashed = flight_loop.commander().crashed();
             // Inverted, in any phase (climb, tune, landing), the vehicle never touches down to end
             // the run.
             if !is_inverted(flight_loop.state(), &flight_loop.stabilizer().probe_frame()) {
@@ -346,7 +356,10 @@ fn main() -> ExitCode {
                 return;
             }
             if autotune.status() == AutotuneStatus::Idle
-                && flight_loop.commander().at_hover_point(flight_loop.state())
+                && flight_loop
+                    .commander()
+                    .inner()
+                    .at_hover_point(flight_loop.state())
             {
                 match autotune.start(flight_loop) {
                     Ok(()) => info!("autotune: started"),

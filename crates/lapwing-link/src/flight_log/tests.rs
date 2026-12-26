@@ -209,6 +209,7 @@ fn logs_the_records_the_loop_published_at_the_record_interval() {
             wind: None,
             landed: None,
             estimator_health: None,
+            crashed: false,
         };
         publisher.publish(&telemetry);
         published.push(Record::from(&telemetry));

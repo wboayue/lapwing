@@ -5,7 +5,10 @@
 //! the copter regime: the bridge asks for no other yet (#333).
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
-//! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. Params
+//! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. A
+//! `CrashDisarm` around it disarms a copter that stays far off its attitude setpoint, leaning and
+//! still, for 2 s (upside down after a crash), and holds it disarmed until the link asks to arm
+//! again after 1 s without a request; plane setpoints count nothing. Params
 //! and telemetry go over the same link. The link binds `--link-bind` and talks to the companion
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with QGC through
 //! `just bridge --origin <lat,lon,0>`, taking the origin the vehicle logs at connect, so QGC's
@@ -21,7 +24,10 @@ use clap::Parser;
 use env_logger::Builder;
 use log::{debug, info, warn};
 
-use lapwing::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
+use lapwing::commanders::{
+    CrashCheckConfig, CrashDisarm, FailsafeCommander, FailsafeConfig, HoldCommander,
+    LinkedCommander,
+};
 use lapwing::guidance::vtol::QuadPlaneGuidance;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizer;
 use lapwing::{Commander, FailsafeState, FlightLoop};
@@ -92,6 +98,9 @@ fn main() {
         FailsafeConfig::default(),
     )
     .expect("valid failsafe config");
+    // Disarms a crashed copter, whoever flies it.
+    let commander =
+        CrashDisarm::new(commander, CrashCheckConfig::default()).expect("valid crash check config");
 
     let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, link);
     poller.snapshot_defaults(&flight_loop);
@@ -100,12 +109,25 @@ fn main() {
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
 
     let mut failsafe = None;
+    let mut crashed = false;
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
         |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, _| {
+            // Before the link is polled, so a request arriving this tick is latched after the
+            // crash hold drops the last one.
+            let setpoint = *flight_loop.setpoint();
+            let commander = flight_loop.commander_mut();
+            commander.observe(setpoint);
+            if commander.holds_disarmed() {
+                commander.inner_mut().primary_mut().sync_arm(false);
+            }
+            if flight_loop.commander().crashed() && !crashed {
+                warn!("crash check: disarmed");
+            }
+            crashed = flight_loop.commander().crashed();
             match poller.poll(flight_loop) {
                 Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                     debug!("link: {stats:?}");
@@ -118,7 +140,7 @@ fn main() {
             if state != failsafe {
                 match state {
                     Some(FailsafeState::Fallback)
-                        if flight_loop.commander().fallback().is_landing() =>
+                        if flight_loop.commander().inner().fallback().is_landing() =>
                     {
                         info!("link quiet: landing");
                     }

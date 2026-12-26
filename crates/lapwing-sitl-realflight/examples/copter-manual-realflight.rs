@@ -24,6 +24,10 @@
 //! `EstimatorFailsafe` refuses an arm before then: the log says `estimator ready`. After a
 //! refused arm, press disarm, then arm again; after the failsafe's land, hold disarm 1 s first.
 //!
+//! A `CrashDisarm` around that disarms a copter that stays far off its attitude setpoint, leaning
+//! and still, for 2 s (upside down after a crash): the log says `crash check: disarmed`; hold
+//! disarm 1 s, then arm again.
+//!
 //! ```text
 //! cargo run -p lapwing-pilot   # once, in a second terminal
 //! cargo run -p lapwing-sitl-realflight --example copter-manual-realflight
@@ -41,7 +45,9 @@ use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, info, warn};
 
-use lapwing::commanders::{EstimatorFailsafe, EstimatorFailsafeConfig};
+use lapwing::commanders::{
+    CrashCheckConfig, CrashDisarm, EstimatorFailsafe, EstimatorFailsafeConfig,
+};
 use lapwing::estimation::Estimator;
 use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
@@ -221,6 +227,10 @@ fn fly(commander: impl Commander, args: &Args) {
     // Arms only once the state flown on is trusted.
     let commander = EstimatorFailsafe::new(commander, EstimatorFailsafeConfig::default())
         .expect("valid estimator failsafe config");
+    // Disarms a crashed copter, outermost, so it acts whoever flies; the application hands it
+    // each tick's setpoint (below).
+    let commander =
+        CrashDisarm::new(commander, CrashCheckConfig::default()).expect("valid crash check config");
     let mut flight_loop = FlightLoop::new(
         commander,
         vehicle,
@@ -246,13 +256,21 @@ fn fly(commander: impl Commander, args: &Args) {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut estimator_ready = false;
+    let mut crashed = false;
     let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
         |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
         |flight_loop, _| {
+            // The crash check reads the setpoint the last tick flew against the state it saw.
+            let setpoint = *flight_loop.setpoint();
+            flight_loop.commander_mut().observe(setpoint);
+            if flight_loop.commander().crashed() && !crashed {
+                warn!("crash check: disarmed");
+            }
+            crashed = flight_loop.commander().crashed();
             let health = flight_loop.vehicle().sensed().health();
-            flight_loop.commander_mut().set_health(health);
+            flight_loop.commander_mut().inner_mut().set_health(health);
             if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
                 estimator_ready = true;
                 info!("estimator ready: tilt trusted");

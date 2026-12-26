@@ -35,6 +35,7 @@ fn tick(dt: Duration, arm: bool) -> Record {
         wind: None,
         landed: None,
         estimator_health: None,
+        crashed: false,
     }
 }
 
@@ -194,6 +195,7 @@ fn heartbeat_reports_the_armed_state_and_mode() {
                     flight_mode: FlightModeReport::copter_only(FlightRegime::Plane),
                     link_ok: true,
                     landed: None,
+                    crashed: false,
                     home: Home {
                         position_m: Some(Vec2::zeros()),
                         altitude_m: Some(0.0),
@@ -276,6 +278,29 @@ fn heartbeat_carries_the_ground_reading() {
                 _ => None,
             });
         check!(heartbeat == Some(landed), "{landed:?}");
+    }
+}
+
+#[test]
+fn heartbeat_carries_the_crash_disarm() {
+    for crashed in [false, true] {
+        let loopback = Loopback::<64>::new();
+        let (fc, mut companion) = loopback.split();
+        let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
+        let record = Record {
+            crashed,
+            ..tick(MS(4), false)
+        };
+
+        publisher.publish(&record.telemetry());
+
+        let heartbeat = received(&mut companion)
+            .into_iter()
+            .find_map(|msg| match msg {
+                Downlink::Heartbeat { crashed, .. } => Some(crashed),
+                _ => None,
+            });
+        check!(heartbeat == Some(crashed), "{crashed}");
     }
 }
 
@@ -486,6 +511,34 @@ fn announces_each_failsafe_change_once() {
         record.command.input = input;
         publisher.publish(&record.telemetry());
 
+        check!(
+            status_texts(&mut companion) == Vec::from_iter(expected),
+            "tick {i}"
+        );
+    }
+}
+
+/// A crash disarm is announced once, when `crashed` starts reading `true`, and again after the
+/// vehicle armed and crashed once more (#986).
+#[test]
+fn announces_each_crash_disarm_once() {
+    // (crashed this tick, expected status text sent)
+    let ticks = [
+        (false, None),
+        (true, Some("Crash: disarmed")),
+        (true, None),  // unchanged: once
+        (false, None), // armed again: nothing to announce
+        (true, Some("Crash: disarmed")),
+    ];
+    let loopback = Loopback::<64>::new();
+    let (fc, mut companion) = loopback.split();
+    let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
+    for (i, (crashed, expected)) in ticks.into_iter().enumerate() {
+        let record = Record {
+            crashed,
+            ..tick(MS(4), false)
+        };
+        publisher.publish(&record.telemetry());
         check!(
             status_texts(&mut companion) == Vec::from_iter(expected),
             "tick {i}"

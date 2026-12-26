@@ -1,0 +1,553 @@
+//! Disarming a copter that has crashed: see [`CrashDetector`] for the rule and [`CrashDisarm`]
+//! for the commander that acts on it.
+//!
+//! A copter that ends a crash upside down on the ground keeps its motors armed: guidance reads
+//! it as landed and idles them, and nothing else notices (#986). ArduCopter disarms it from
+//! `Copter::crash_check`, gated by `FS_CRASH_CHECK`; this is the same check.
+
+use core::f32::consts::PI;
+
+use crate::commanders::{
+    ArmHold, DEFAULT_REARM_QUIET_S, EstimatorFailsafe, FailsafeCommander, Fallback, LinkedCommander,
+};
+use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
+use crate::estimation::EstimatorHealth;
+use crate::math::{DEG, attitude_error, lagged, tilt_cosine};
+use crate::params::{ParamError, ParamTable, Params};
+use crate::{Command, Commander, FailsafeState, Setpoint, Vec3, VehicleState};
+
+mod params;
+#[cfg(test)]
+mod tests;
+
+/// Default [`CrashCheckConfig::max_tilt_error_rad`], 30°: ArduCopter's
+/// `CRASH_CHECK_ANGLE_DEVIATION_DEG`.
+pub const DEFAULT_CRASH_TILT_ERROR_RAD: f32 = 30.0 * DEG;
+
+/// Default [`CrashCheckConfig::min_lean_rad`], 15°: ArduCopter's `CRASH_CHECK_ANGLE_MIN_DEG`.
+pub const DEFAULT_CRASH_MIN_LEAN_RAD: f32 = 15.0 * DEG;
+
+/// Default [`CrashCheckConfig::max_accel_mps2`]: ArduCopter's `CRASH_CHECK_ACCEL_MAX`.
+pub const DEFAULT_CRASH_MAX_ACCEL_MPS2: f32 = 3.0;
+
+/// Default [`CrashCheckConfig::accel_filter_s`]: the time constant of ArduCopter's 1 Hz
+/// acceleration filter (`LAND_DETECTOR_ACCEL_LPF_CUTOFF`), 1 / (2π · 1 Hz).
+pub const DEFAULT_CRASH_ACCEL_FILTER_S: f32 = 1.0 / (2.0 * PI);
+
+/// Default [`CrashCheckConfig::max_speed_mps`]: ArduCopter's `CRASH_CHECK_SPEED_MAX`.
+pub const DEFAULT_CRASH_MAX_SPEED_MPS: f32 = 10.0;
+
+/// Default [`CrashCheckConfig::trigger_s`]: ArduCopter's `CRASH_CHECK_TRIGGER_SEC`.
+pub const DEFAULT_CRASH_TRIGGER_S: f32 = 2.0;
+
+/// When a [`CrashDetector`] reads a copter as crashed, and how long a [`CrashDisarm`] holds it
+/// disarmed after.
+///
+/// Every default is ArduCopter's (`Copter::crash_check`). Against them, on `lapwing-sim` and
+/// in RealFlight recordings of the Quail X4, the conditions held together for at most 0.15 s
+/// in the air (a 51° liftoff upset that recovered, righting rolls from upside down, full stick
+/// reversals), and from 2.15 s after the crashed Quail X4 came to rest on its back (#986).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CrashCheckConfig {
+    /// Whether the check runs. Off, a crashed copter stays armed until something else disarms
+    /// it. ArduCopter's `FS_CRASH_CHECK`. Defaults to `true`.
+    pub enabled: bool,
+    /// The tilt error, in rad, past which the copter counts as off its attitude setpoint: the
+    /// angle between its thrust axis and the setpoint's, heading left out. Lower: a crash reads
+    /// sooner, but a hard maneuver (a full stick reversal reaches 120° for a moment) comes
+    /// closer to reading as one. Must be in [0, π]. Defaults to [`DEFAULT_CRASH_TILT_ERROR_RAD`].
+    pub max_tilt_error_rad: f32,
+    /// The lean from level, in rad, the copter must exceed: one sitting level on the ground,
+    /// whatever its setpoint, never counts. Must be in [0, π]. Defaults to
+    /// [`DEFAULT_CRASH_MIN_LEAN_RAD`].
+    pub min_lean_rad: f32,
+    /// The filtered acceleration, in m/s² (gravity out), below which the copter counts as not
+    /// flying. Higher: a vibrating wreck still reads as still, but so may a slow tumble. While
+    /// a righting roll ran past the tilt error it stayed above 4.7 m/s² (#986). Must be
+    /// positive and finite. Defaults to [`DEFAULT_CRASH_MAX_ACCEL_MPS2`].
+    pub max_accel_mps2: f32,
+    /// The acceleration filter's time constant, in s. Longer: the jolts of a wreck on the
+    /// ground (up to 25 m/s² for a tick in RealFlight) break the count less, but the impact
+    /// takes longer to settle out. Must be positive and finite. Defaults to
+    /// [`DEFAULT_CRASH_ACCEL_FILTER_S`].
+    pub accel_filter_s: f32,
+    /// The speed, in m/s, below which the copter counts as not flying; an unknown (NaN) speed
+    /// passes, as ArduCopter's skips the test without a velocity. Must be positive and finite.
+    /// Defaults to [`DEFAULT_CRASH_MAX_SPEED_MPS`].
+    pub max_speed_mps: f32,
+    /// How long, in s, every condition must hold without a break before the copter counts as
+    /// crashed. Longer: a maneuver must stay off its setpoint, slow, longer to read as a crash,
+    /// and a wreck spins its motors longer. Must be positive and finite. Defaults to
+    /// [`DEFAULT_CRASH_TRIGGER_S`].
+    pub trigger_s: f32,
+    /// How long, in s, the inner commander's arm request must stay dropped after a crash disarm
+    /// before a new one arms the vehicle: as [`EstimatorFailsafeConfig::rearm_quiet_s`] after a
+    /// touchdown. Must be non-negative and finite. Defaults to [`DEFAULT_REARM_QUIET_S`].
+    ///
+    /// [`EstimatorFailsafeConfig::rearm_quiet_s`]: crate::commanders::EstimatorFailsafeConfig::rearm_quiet_s
+    pub rearm_quiet_s: f32,
+}
+
+impl Default for CrashCheckConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_tilt_error_rad: DEFAULT_CRASH_TILT_ERROR_RAD,
+            min_lean_rad: DEFAULT_CRASH_MIN_LEAN_RAD,
+            max_accel_mps2: DEFAULT_CRASH_MAX_ACCEL_MPS2,
+            accel_filter_s: DEFAULT_CRASH_ACCEL_FILTER_S,
+            max_speed_mps: DEFAULT_CRASH_MAX_SPEED_MPS,
+            trigger_s: DEFAULT_CRASH_TRIGGER_S,
+            rearm_quiet_s: DEFAULT_REARM_QUIET_S,
+        }
+    }
+}
+
+impl CrashCheckConfig {
+    /// Checks the documented requirement of every field.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] naming the first field out of range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::commanders::CrashCheckConfig;
+    ///
+    /// let config = CrashCheckConfig { trigger_s: 0.0, ..CrashCheckConfig::default() };
+    /// assert_eq!(config.validate().unwrap_err().to_string(), "trigger_s must be positive and finite");
+    /// ```
+    pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check_angle("max_tilt_error_rad", self.max_tilt_error_rad)?;
+        check_angle("min_lean_rad", self.min_lean_rad)?;
+        check_positive("max_accel_mps2", self.max_accel_mps2)?;
+        check_positive("accel_filter_s", self.accel_filter_s)?;
+        check_positive("max_speed_mps", self.max_speed_mps)?;
+        check_positive("trigger_s", self.trigger_s)?;
+        check_limit("rearm_quiet_s", self.rearm_quiet_s)
+    }
+}
+
+/// `Ok` when `value` is an angle in [0, π] rad.
+fn check_angle(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
+    check(field, (0.0..=PI).contains(&value), "in [0, π] rad")
+}
+
+/// Reads a copter as crashed: far off its attitude setpoint, leaning, and neither accelerating
+/// nor moving fast, all at once, for [`trigger_s`](CrashCheckConfig::trigger_s) without a break.
+///
+/// A copter flying a hard maneuver can be far off its setpoint, but it is then accelerating or
+/// moving fast; one lying on its side or back after a crash is off its setpoint and still. So
+/// each tick counts toward a crash when all of these hold, as in ArduCopter's
+/// `Copter::crash_check`:
+///
+/// - the vehicle flew armed, with the check [`enabled`](CrashCheckConfig::enabled);
+/// - the setpoint is a copter attitude ([`Setpoint::Attitude`]): body rates (acro, a flip)
+///   are meant to leave the attitude, so they count nothing, as ArduCopter's ACRO and FLIP
+///   modes opt out;
+/// - the tilt error, the angle between the body's thrust axis and the setpoint's (heading left
+///   out; a NaN roll or pitch target is level, as the stabilizer reads it), exceeds
+///   [`max_tilt_error_rad`](CrashCheckConfig::max_tilt_error_rad);
+/// - the lean from level exceeds [`min_lean_rad`](CrashCheckConfig::min_lean_rad);
+/// - the world acceleration (gravity out), low-passed with
+///   [`accel_filter_s`](CrashCheckConfig::accel_filter_s), is below
+///   [`max_accel_mps2`](CrashCheckConfig::max_accel_mps2): the filter keeps a wreck's jolts on
+///   the ground from breaking the count;
+/// - the speed is below [`max_speed_mps`](CrashCheckConfig::max_speed_mps), or unknown (NaN).
+///
+/// Any tick that doesn't count starts the time over. It doesn't ask whether guidance reads
+/// the vehicle landed, as ArduCopter's does: a copter on its back reads as landed (its thrust
+/// pins it down), and the lean already leaves out one sitting level (#986).
+///
+/// The tilt error is taken from the setpoint guidance gave, before the stabilizer saturates it
+/// to its tilt limit; copter guidance caps its own tilt below that limit, so the two agree.
+///
+/// Input policy: a NaN or infinite attitude, tilt error, or acceleration makes the tick not
+/// count, so unreadable data never disarms; a non-finite acceleration also leaves the filter as
+/// it was. A `dt` that isn't positive and finite counts no time and doesn't move the filter.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing::commanders::{CrashCheckConfig, CrashDetector};
+/// use lapwing::nalgebra::UnitQuaternion;
+/// use lapwing::{AttitudeSetpoint, Setpoint, VehicleState};
+///
+/// let mut detector = CrashDetector::new(CrashCheckConfig::default())?;
+/// let level = Setpoint::Attitude(AttitudeSetpoint::default());
+/// // Upside down and still on the ground, asked to fly level.
+/// let state = VehicleState {
+///     attitude: UnitQuaternion::from_euler_angles(178f32.to_radians(), 0.0, 0.0),
+///     ..Default::default()
+/// };
+/// for _ in 0..7 {
+///     assert!(!detector.update(0.25, true, Some(&level), &state));
+/// }
+/// assert!(detector.update(0.25, true, Some(&level), &state)); // 2 s
+/// # Ok::<(), lapwing::controllers::InvalidConfig>(())
+/// ```
+#[derive(Debug, Clone)]
+pub struct CrashDetector {
+    config: CrashCheckConfig,
+    /// The world acceleration (gravity out), low-passed, in m/s².
+    filtered_accel_mps2: Vec3,
+    /// How long every condition has held without a break, in s.
+    crashing_s: f32,
+}
+
+impl CrashDetector {
+    /// A detector reading crashes per `config`, its filter starting at rest.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`CrashCheckConfig::validate`].
+    pub fn new(config: CrashCheckConfig) -> Result<Self, InvalidConfig> {
+        config.validate()?;
+        Ok(Self {
+            config,
+            filtered_accel_mps2: Vec3::zeros(),
+            crashing_s: 0.0,
+        })
+    }
+
+    /// The config it reads crashes by.
+    pub fn config(&self) -> &CrashCheckConfig {
+        &self.config
+    }
+
+    /// Replaces the config if valid, keeping the filter and the time counted.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`CrashCheckConfig::validate`]; the config is then
+    /// unchanged.
+    pub fn set_config(&mut self, config: CrashCheckConfig) -> Result<(), InvalidConfig> {
+        config.validate()?;
+        self.config = config;
+        Ok(())
+    }
+
+    /// Advances by `dt` s with what the vehicle flew: whether it was `armed`, the `setpoint`
+    /// guidance gave (`None` when unknown), and the `state` that setpoint was given for.
+    /// Returns whether the vehicle has now been crashed for
+    /// [`trigger_s`](CrashCheckConfig::trigger_s).
+    pub fn update(
+        &mut self,
+        dt: f32,
+        armed: bool,
+        setpoint: Option<&Setpoint>,
+        state: &VehicleState,
+    ) -> bool {
+        let dt_valid = dt.is_finite() && dt > 0.0;
+        let accel_mps2 = state.acceleration_mps2;
+        let accel_known = accel_mps2.iter().all(|a| a.is_finite());
+        if dt_valid && accel_known {
+            let time_constant_s = self.config.accel_filter_s;
+            self.filtered_accel_mps2 = self
+                .filtered_accel_mps2
+                .zip_map(&accel_mps2, |filtered, raw| {
+                    lagged(filtered, raw, dt, time_constant_s)
+                });
+        }
+        if !(accel_known && self.counts(armed, setpoint, state)) {
+            self.crashing_s = 0.0;
+            return false;
+        }
+        if dt_valid {
+            self.crashing_s += dt;
+        }
+        self.crashing_s >= self.config.trigger_s
+    }
+
+    /// Whether this tick looks crashed, every condition but the acceleration sample's.
+    fn counts(&self, armed: bool, setpoint: Option<&Setpoint>, state: &VehicleState) -> bool {
+        let config = &self.config;
+        if !(config.enabled && armed) {
+            return false;
+        }
+        let Some(tilt_error_rad) = setpoint.and_then(|s| tilt_error_rad(s, state)) else {
+            return false;
+        };
+        let lean_rad = libm::acosf(tilt_cosine(&state.attitude).clamp(-1.0, 1.0));
+        let speed_mps = state.velocity_mps.norm();
+        // NaN compares false: an unreadable error, lean, or filter never counts. An unknown
+        // speed passes.
+        tilt_error_rad > config.max_tilt_error_rad
+            && lean_rad > config.min_lean_rad
+            && self.filtered_accel_mps2.norm() < config.max_accel_mps2
+            && (speed_mps.is_nan() || speed_mps < config.max_speed_mps)
+    }
+}
+
+/// The angle, in rad from 0 to π, between the body's thrust axis and the one `setpoint` asks
+/// for, heading left out; `None` for a setpoint that isn't a copter attitude. A NaN roll or
+/// pitch target is level, as the stabilizer reads it; a non-finite attitude gives NaN.
+fn tilt_error_rad(setpoint: &Setpoint, state: &VehicleState) -> Option<f32> {
+    let Setpoint::Attitude(target) = setpoint else {
+        return None;
+    };
+    let level_if_nan = |rad: f32| if rad.is_nan() { 0.0 } else { rad };
+    let error = attitude_error(
+        &state.attitude,
+        level_if_nan(target.roll_rad),
+        level_if_nan(target.pitch_rad),
+        0.0,
+    );
+    Some(error.xy().norm())
+}
+
+/// Flies `inner`, disarming the vehicle once a [`CrashDetector`] reads it as crashed, and
+/// holding it disarmed until a fresh arm request.
+///
+/// The application hands it the setpoint guidance gave on the last tick before each tick
+/// ([`observe`](Self::observe), from [`FlightLoop::setpoint`](crate::FlightLoop::setpoint)):
+/// the commander sees the state that setpoint was given for, but never the setpoint itself.
+/// Without one, it never reads a crash. Wrap the whole commander stack, outermost, so it acts
+/// whoever flies.
+///
+/// - **On a crash** the vehicle disarms, [`crashed`](Commander::crashed) reads `true` until it
+///   next arms, and it stays disarmed until the inner commander's arm request has stayed
+///   dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s) and comes back: a script or
+///   a switch held at arm, or a companion repeating its request, never re-arms the wreck.
+///   ArduCopter disarms the same way (`AP_Arming::Method::CRASH`) and needs a new arm.
+/// - **Otherwise** the inner commander's command passes through, and so do its
+///   [`failsafe`](Commander::failsafe) state and params, followed by its own `FS_CRASH_` params
+///   ([`params`](Commander::params)).
+///
+/// An inner commander that latches its arm request (a link's) only drops it on the next disarm
+/// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
+/// disarmed, so the next request counts. Over the board's stack,
+/// [`update`](CrashDisarm::update) does both hand-offs and the sync.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing::commanders::{CrashCheckConfig, CrashDisarm};
+/// use lapwing::nalgebra::UnitQuaternion;
+/// use lapwing::testing::ConstantCommander;
+/// use lapwing::{
+///     AttitudeSetpoint, Command, Commander, ControlInput, Setpoint, VehicleState,
+/// };
+///
+/// let arm = ConstantCommander::new(Command::new(true, ControlInput::default()));
+/// let mut commander = CrashDisarm::new(arm, CrashCheckConfig::default())?;
+/// let upside_down = VehicleState {
+///     attitude: UnitQuaternion::from_euler_angles(178f32.to_radians(), 0.0, 0.0),
+///     ..Default::default()
+/// };
+/// let mut armed = true;
+/// for _ in 0..600 {
+///     // Before each tick: the setpoint the flight loop's last tick flew.
+///     commander.observe(Setpoint::Attitude(AttitudeSetpoint::default()));
+///     armed = commander.next_command(0.004, &upside_down).arm;
+/// }
+/// assert!(!armed && commander.crashed());
+/// assert!(commander.holds_disarmed(), "the request never dropped");
+/// # Ok::<(), lapwing::controllers::InvalidConfig>(())
+/// ```
+#[derive(Debug)]
+pub struct CrashDisarm<C> {
+    inner: C,
+    detector: CrashDetector,
+    /// The setpoint the last tick flew, from [`observe`](Self::observe).
+    setpoint: Option<Setpoint>,
+    /// Holds the vehicle disarmed after a crash until the arm request has stayed dropped.
+    hold: ArmHold,
+    /// Whether the last command flown was armed.
+    armed: bool,
+    /// Disarmed by a crash, and not armed since.
+    crashed: bool,
+}
+
+impl<C: Commander> CrashDisarm<C> {
+    /// Flies `inner`, disarming it on a crash per `config`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`CrashCheckConfig::validate`].
+    pub fn new(inner: C, config: CrashCheckConfig) -> Result<Self, InvalidConfig> {
+        Ok(Self {
+            inner,
+            detector: CrashDetector::new(config)?,
+            setpoint: None,
+            hold: ArmHold::default(),
+            armed: false,
+            crashed: false,
+        })
+    }
+
+    /// Takes the setpoint guidance gave on the last tick, for the coming tick's check.
+    pub fn observe(&mut self, setpoint: Setpoint) {
+        self.setpoint = Some(setpoint);
+    }
+
+    /// The inner commander.
+    pub fn inner(&self) -> &C {
+        &self.inner
+    }
+
+    /// The inner commander, to change between ticks.
+    pub fn inner_mut(&mut self) -> &mut C {
+        &mut self.inner
+    }
+
+    /// The config it checks by.
+    pub fn config(&self) -> &CrashCheckConfig {
+        self.detector.config()
+    }
+
+    /// Replaces the config if valid, between ticks.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`CrashCheckConfig::validate`]; the config is then
+    /// unchanged.
+    pub fn set_config(&mut self, config: CrashCheckConfig) -> Result<(), InvalidConfig> {
+        self.detector.set_config(config)
+    }
+
+    /// Whether the vehicle is held disarmed after a crash, until the inner commander's arm
+    /// request has stayed dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s).
+    pub fn holds_disarmed(&self) -> bool {
+        self.hold.is_held()
+    }
+}
+
+impl<P: LinkedCommander, F: Fallback> CrashDisarm<EstimatorFailsafe<FailsafeCommander<P, F>>> {
+    /// Before each tick, over the board's commander stack: takes the last tick's `setpoint`
+    /// ([`observe`](Self::observe)) and the estimator's `health`
+    /// ([`EstimatorFailsafe::update_health`]), and, while either holds the vehicle disarmed,
+    /// drops the primary commander's latched arm request
+    /// ([`LinkedCommander::sync_arm`]), so its next request is a fresh one. Returns whether
+    /// the vehicle is held disarmed.
+    ///
+    /// Call it once per tick, before the primary's source is polled, as
+    /// [`EstimatorFailsafe::update_health`] requires.
+    pub fn update(&mut self, setpoint: Setpoint, health: EstimatorHealth) -> bool {
+        self.observe(setpoint);
+        let estimator_held = self.inner.update_health(health);
+        let crash_held = self.holds_disarmed();
+        if crash_held {
+            self.inner.inner_mut().primary_mut().sync_arm(false);
+        }
+        estimator_held || crash_held
+    }
+}
+
+impl<C: Commander> Commander for CrashDisarm<C> {
+    fn next_command(&mut self, dt: f32, current_state: &VehicleState) -> Command {
+        let command = self.inner.next_command(dt, current_state);
+        let refused = self.hold.update(dt, command.arm);
+        let mut arm = command.arm && !refused;
+        // The setpoint and the state are the last tick's: they count only if it flew armed.
+        let flew_armed = self.armed && arm;
+        if self
+            .detector
+            .update(dt, flew_armed, self.setpoint.as_ref(), current_state)
+        {
+            arm = false;
+            self.crashed = true;
+            self.hold.start(self.config().rearm_quiet_s);
+        }
+        if arm && !self.armed {
+            self.crashed = false;
+        }
+        self.armed = arm;
+        Command { arm, ..command }
+    }
+
+    fn failsafe(&self) -> Option<FailsafeState> {
+        self.inner.failsafe()
+    }
+
+    fn crashed(&self) -> bool {
+        self.crashed
+    }
+
+    fn params(&self) -> Option<&dyn Params> {
+        Some(self)
+    }
+
+    fn params_mut(&mut self) -> Option<&mut dyn Params> {
+        Some(self)
+    }
+}
+
+/// The inner commander's params, then [`CrashCheckConfig`]'s (`FS_CRASH_`).
+impl<C: Commander> Params for CrashDisarm<C> {
+    fn param_count(&self) -> usize {
+        self.inner_count() + CrashCheckConfig::PARAMS.len()
+    }
+
+    fn param_name(&self, index: usize) -> Option<&'static str> {
+        match self.split(index) {
+            Part::Inner(i) => self.inner.params()?.param_name(i),
+            Part::Own(i) => CrashCheckConfig::PARAMS.get(i).map(|p| p.name()),
+        }
+    }
+
+    fn param_at(&self, index: usize) -> Option<f32> {
+        match self.split(index) {
+            Part::Inner(i) => self.inner.params()?.param_at(i),
+            Part::Own(i) => CrashCheckConfig::PARAMS
+                .get(i)
+                .map(|p| p.get(self.config())),
+        }
+    }
+
+    fn requires_disarmed(&self, index: usize) -> bool {
+        match self.split(index) {
+            Part::Inner(i) => self
+                .inner
+                .params()
+                .is_some_and(|params| params.requires_disarmed(i)),
+            Part::Own(i) => CrashCheckConfig::PARAMS
+                .get(i)
+                .is_some_and(|p| p.is_disarmed_only()),
+        }
+    }
+
+    fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {
+        match self.split(index) {
+            Part::Inner(i) => self
+                .inner
+                .params_mut()
+                .ok_or(ParamError::Unknown)?
+                .set_param_at(i, value),
+            Part::Own(i) => {
+                let param = CrashCheckConfig::PARAMS.get(i).ok_or(ParamError::Unknown)?;
+                if !value.is_finite() {
+                    return Err(ParamError::NotFinite);
+                }
+                params::check_switch(param.name(), value).map_err(ParamError::Invalid)?;
+                let mut config = *self.config();
+                param.set(&mut config, value);
+                self.set_config(config).map_err(ParamError::Invalid)
+            }
+        }
+    }
+}
+
+/// Which part of a [`CrashDisarm`]'s params an index falls in, and the index within it.
+enum Part {
+    Inner(usize),
+    Own(usize),
+}
+
+impl<C: Commander> CrashDisarm<C> {
+    /// How many params the inner commander serves.
+    fn inner_count(&self) -> usize {
+        self.inner.params().map_or(0, |params| params.param_count())
+    }
+
+    /// Where `index` falls: the inner commander's params first.
+    fn split(&self, index: usize) -> Part {
+        let inner = self.inner_count();
+        if index < inner {
+            Part::Inner(index)
+        } else {
+            Part::Own(index - inner)
+        }
+    }
+}

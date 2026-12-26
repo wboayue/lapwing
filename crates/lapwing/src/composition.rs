@@ -27,7 +27,7 @@
 //! // A ground-station sink, a log sink, and `()` where a slot needs no sink.
 //! let mut sinks = (Counter::default(), (Counter::default(), ()));
 //! # let (command, setpoint, state, control, actuators) = (Command::default(), Setpoint::Attitude(Default::default()), VehicleState::default(), ControlOutput::default(), ActuatorCommand::default());
-//! # let record = TelemetryRecord { tick: 0, time: Duration::ZERO, dt: Duration::from_millis(4), elapsed: Duration::from_millis(4), armed: false, command: &command, setpoint: &setpoint, state: &state, control: &control, actuators: &actuators, saturation: Saturation::default(), failsafe: None, flight_mode: Default::default(), wind: None, landed: None, estimator_health: None };
+//! # let record = TelemetryRecord { tick: 0, time: Duration::ZERO, dt: Duration::from_millis(4), elapsed: Duration::from_millis(4), armed: false, command: &command, setpoint: &setpoint, state: &state, control: &control, actuators: &actuators, saturation: Saturation::default(), failsafe: None, flight_mode: Default::default(), wind: None, landed: None, estimator_health: None, crashed: false };
 //! sinks.publish(&record);
 //! assert_eq!((sinks.0.0, sinks.1.0.0), (1, 1));
 //! ```
