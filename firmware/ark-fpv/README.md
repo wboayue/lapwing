@@ -441,7 +441,7 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     about one overrun a second (red lit). Arm (`just fc-diag arm --hold-s 300`), then `just
     fc-diag autotune start` exits 0 (`started`); QGC's messages, or the pilot's log, show
     "AutoTune: 1/9 roll rate", then after three stalled measurements in a row "AutoTune: roll
-    rate failed: stalled" (`StageFailed { reason: Stalled }`), and `just fc-diag autotune stop`
+    rate failed: host stalled" (`StageFailed { reason: Stalled }`), and `just fc-diag autotune stop`
     exits 0 (`stopped: start gains back`). Disarmed, `autotune start` exits 1 (`refused:
     NotArmed`). Reflash the default build after.
 
