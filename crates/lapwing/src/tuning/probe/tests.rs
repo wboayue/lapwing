@@ -13,7 +13,7 @@ fn clearing_leaves_a_buffer_as_fresh() {
     check!(*buffer == ProbeBuffer::new());
 }
 
-/// Debug output leaves out the 34 KB of samples.
+/// Debug output leaves out the 37 KB of samples and sums.
 #[test]
 fn debug_prints_no_samples() {
     check!(format!("{:?}", ProbeBuffer::new()) == "ProbeBuffer { .. }");

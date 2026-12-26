@@ -15,8 +15,8 @@ use crate::{Configurable, FlightLoop, Vec3};
 
 use super::{
     DesignError, IdentifyConfig, IdentifyExtension, LoopShapingConfig, Measurement, ProbeAbort,
-    ProbeConfig, ProbeStatus, RateModel, StepConfig, StepSummary, Tunable, design_angle_p,
-    design_rate,
+    ProbeConfig, ProbeStatus, Progress, RateModel, StepConfig, StepSummary, Tunable,
+    design_angle_p, design_rate,
 };
 
 pub use plane::{
@@ -1049,7 +1049,8 @@ pub struct DesignPlan {
     /// keeps the start's I. Non-negative and finite.
     pub rate_i_per_p: Option<f32>,
     /// Frequency-grid walks an angle design takes per update, deciding again on the next
-    /// ([`design_angle_p`] takes 18, about 1.4 ms each on the ARK FPV's M7 at 400 MHz,
+    /// ([`design_angle_p`] takes 18, about 1.4 ms each on the ARK FPV's M7 at 400 MHz on a
+    /// synthetic model, more where no crossover cuts a walk short,
     /// `docs/findings/ark-fpv-autotune-timing.md`); `None` designs on the update the fit ends.
     /// A rate design is one walk, on that update. A desktop or a simulator designs in well
     /// under a millisecond and takes `None`.
@@ -1655,7 +1656,8 @@ impl<K: Side> Request<K> {
 ///   goes in again; still outside on them after [`Envelope::recovery_s`], the stage fails on
 ///   the breach. A breach while the design itself flies, past the window, ends its hold.
 /// - **Stalls:** [`note_stall`](Self::note_stall) (a freeze) marks the running probe's
-///   measurement as untimely, and breaches for [`Envelope::recovery_s`] after it fail nothing:
+///   measurement as untimely (not once an identification has recorded its window and only
+///   fits it), and breaches for [`Envelope::recovery_s`] after it fail nothing:
 ///   the vehicle moved while the host saw nothing. A candidate or a held design still comes
 ///   out on one, as a stall. A step test runs that step again. While the
 ///   host is slow ([`set_host_slow`](Self::set_host_slow)), the running probe stops at once (a
@@ -1730,6 +1732,10 @@ pub struct Supervisor<K: Side> {
     start_altitude_m: f32,
     /// The host stalled during the running probe ([`note_stall`](Self::note_stall)).
     stalled: bool,
+    /// The running probe has recorded its window and fits it over ticks
+    /// ([`Progress::Identify`]'s `fitting`), as of the last update: a stall from here on
+    /// doesn't touch what it measured.
+    fitting: bool,
     /// The host runs slow ([`set_host_slow`](Self::set_host_slow)).
     host_slow: bool,
     /// The vehicle's state is stale ([`set_state_stale`](Self::set_state_stale)).
@@ -1815,6 +1821,7 @@ impl<K: Side> Supervisor<K> {
             committed: None,
             start_altitude_m: 0.0,
             stalled: false,
+            fitting: false,
             host_slow: false,
             state_stale: false,
             maneuvering: false,
@@ -2088,9 +2095,12 @@ impl<K: Side> Supervisor<K> {
     /// Tells the supervisor the host froze (e.g. a stalled simulator exchange, a tick
     /// much later than the last): the running probe's timing can't be trusted,
     /// so its procedure treats the measurement as invalid, and for [`Envelope::recovery_s`]
-    /// breaches don't count, as the loop catches up with what the vehicle did meanwhile.
+    /// breaches don't count, as the loop catches up with what the vehicle did meanwhile. A
+    /// freeze while an identification fits its recorded window over ticks
+    /// ([`IdentifyConfig::fit_rows_per_tick`]), as of the last update, leaves the measurement
+    /// valid: it records nothing then, so the freeze can't touch it.
     pub fn note_stall(&mut self) {
-        if matches!(self.phase, Phase::Probing { .. }) {
+        if matches!(self.phase, Phase::Probing { .. }) && !self.fitting {
             self.stalled = true;
         }
         if self.is_running() {
@@ -2328,6 +2338,7 @@ impl<K: Side> Supervisor<K> {
                 fit: request.is_fit(),
             };
             self.stalled = false;
+            self.fitting = false;
             return None;
         }
         if timed_out {
@@ -2356,7 +2367,10 @@ impl<K: Side> Supervisor<K> {
         candidate: bool,
     ) -> Option<Event<K>> {
         let (on, event) = match flight_loop.probe::<K::Target>() {
-            Some((_, ProbeStatus::Running(_))) => return None,
+            Some((_, ProbeStatus::Running(progress))) => {
+                self.fitting = matches!(progress, Progress::Identify { fitting: true, .. });
+                return None;
+            }
             Some((target, ProbeStatus::Done(measurement))) => (
                 Decide::Measured {
                     measurement,

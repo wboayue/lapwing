@@ -225,7 +225,8 @@ pub fn design_angle_p(
 
 /// [`design_angle_p`] a frequency-grid walk at a time: one for its least angle P, one for its
 /// most, and one per bisection between them ([`BISECTIONS`]), 18 in all. A walk costs about
-/// 1.4 ms on the ARK FPV's M7 at 400 MHz, the whole design 24.6 ms
+/// 1.4 ms on the ARK FPV's M7 at 400 MHz on a synthetic model (it varies: a walk stops at the
+/// first crossover, and one with none walks the whole grid), the whole design 24.6 ms
 /// (`docs/findings/ark-fpv-autotune-timing.md`), so a board spreads it over its updates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AngleDesign {
