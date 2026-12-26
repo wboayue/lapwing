@@ -20,6 +20,7 @@ impl ParamTable for CrashCheckConfig {
         param!("FS_CRASH_FILT", accel_filter_s),
         param!("FS_CRASH_SPD", max_speed_mps),
         param!("FS_CRASH_TIME", trigger_s),
+        param!("FS_CRASH_QUIET", rearm_quiet_s),
     ];
 }
 
@@ -88,6 +89,13 @@ mod metadata {
                 )
                 .with_units("s")
                 .above(0.0),
+            CRASH
+                .param(
+                    "FS_CRASH_QUIET",
+                    "Time without an arm request after a crash disarm before one arms again",
+                )
+                .with_units("s")
+                .at_least(0.0),
         ];
     }
 }

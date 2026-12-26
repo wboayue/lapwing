@@ -29,8 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ArduCopter's `crash_check` does: tilt more than 30° off the attitude setpoint, leaning past
   15°, filtered acceleration under 3 m/s², and speed under 10 m/s, for 2 s. `CrashCheckConfig`
   with params `FS_CRASH_CHECK`, `FS_CRASH_ANGLE`, `FS_CRASH_LEAN`, `FS_CRASH_ACCEL`,
-  `FS_CRASH_FILT`, `FS_CRASH_SPD`, `FS_CRASH_TIME`; `CrashDisarm::update` feeds it and the
-  estimator failsafe for a link-fed stack.
+  `FS_CRASH_FILT`, `FS_CRASH_SPD`, `FS_CRASH_TIME`, `FS_CRASH_QUIET`; `CrashDisarm::update`
+  feeds it and the estimator failsafe for a link-fed stack.
 - `tilt_cosine`: the cosine of an attitude's tilt from level, from the quaternion (#986).
 - Shaping for the start of a copter waypoint leg (#970):
   - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,

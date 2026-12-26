@@ -82,7 +82,8 @@ pub struct CrashCheckConfig {
     pub trigger_s: f32,
     /// How long, in s, the inner commander's arm request must stay dropped after a crash disarm
     /// before a new one arms the vehicle: as [`EstimatorFailsafeConfig::rearm_quiet_s`] after a
-    /// touchdown. Must be non-negative and finite. Defaults to [`DEFAULT_REARM_QUIET_S`].
+    /// touchdown, set apart (`FS_CRASH_QUIET`). Must be non-negative and finite. Defaults to
+    /// [`DEFAULT_REARM_QUIET_S`].
     ///
     /// [`EstimatorFailsafeConfig::rearm_quiet_s`]: crate::commanders::EstimatorFailsafeConfig::rearm_quiet_s
     pub rearm_quiet_s: f32,
