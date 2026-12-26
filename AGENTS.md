@@ -53,9 +53,11 @@ README owns its usage.
   or network goes in sitl; anything specific to one simulator goes in its
   `lapwing-sitl-<simulator>` crate. Board crates only wire hardware to the pipeline.
 - Outstanding work lives in GitHub issues. Labels: `needs-flight` (needs a simulator or
-  transmitter check), `later` (waits for a real need), `bug`, and `pr:<name>` (issues that land
-  as one PR; the label's description says what it covers). Milestones group issues by goal;
-  put a shared issue in the earliest milestone it unblocks.
+  transmitter check), `later` (waits for a real need), `bug`, `verification` (the test tiers
+  themselves: sim, RealFlight suite, board suite), and `pr:<name>` (issues that land as one PR;
+  the label's description says what it covers). Milestones group issues by a capability flown;
+  put a shared issue in the earliest milestone it unblocks, and leave cross-cutting work (docs,
+  verification) out of milestones unless one needs it.
 - Issues follow the task template (`.github/ISSUE_TEMPLATE/task.yml`): problem first, scope
   with what's out, and a **Done when** checklist of outcomes checkable by a command, test, or
   flight. A number in a box states its basis (a cited spec, or a measurement with its margin):
