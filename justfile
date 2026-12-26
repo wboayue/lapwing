@@ -160,7 +160,7 @@ coverage_toolchain := "nightly-2026-10-06"
 # Line and branch coverage of the workspace's tests (cargo-llvm-cov); examples and firmware excluded: tests never run them. Default: HTML at target/llvm-cov/html/index.html; CI passes `--lcov --output-path coverage/lcov.info`
 cover *ARGS="--html":
     rustup toolchain install {{coverage_toolchain}} --profile minimal --component llvm-tools-preview
-    cargo +{{coverage_toolchain}} llvm-cov --workspace --all-features --branch --locked --ignore-filename-regex '(^|/)(firmware|examples)/' {{ARGS}}
+    cargo +{{coverage_toolchain}} llvm-cov --profile coverage --workspace --all-features --branch --locked --ignore-filename-regex '(^|/)(firmware|examples)/' {{ARGS}}
 
 # Joystick-flown quadcopter in RealFlight (--airframe quadcopter-x, quail-x4), params and telemetry over the native link for `just bridge`, e.g. `just fly-manual --host 192.168.1.20:8080` or `just fly-manual --record flight.csv`
 fly-manual *ARGS:

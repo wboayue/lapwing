@@ -41,3 +41,34 @@ opt-level = 3
 
 [profile.dev.package.nalgebra]
 opt-level = 3
+
+# The sim tests fly minutes of simulated time through core's control math and the sim's
+# physics: unoptimized, they take 631 of CI's 671 s of tests, and opt-level 2 runs them about
+# 30 times faster (opt-level 1, half that gain). Debug assertions and overflow checks stay on,
+# and every flight loop tick in core's, the sim's, and the link's tests matches the unoptimized
+# build's bit for bit. A test input from a std float method can still differ in its last bit
+# between opt-levels, as `powi` did in a plane autotune test's trim (#996).
+[profile.dev.package.lapwing]
+opt-level = 2
+
+[profile.dev.package.lapwing-sim]
+opt-level = 2
+
+[profile.dev.package.libm]
+opt-level = 2
+
+# `just cover`'s profile. At opt-level 2, Coveralls on Linux lost 18 covered lines, all of them
+# one-line forwarders the tests run (`with_wind`, `wind`, `landed`), and turning off function
+# merging didn't bring them back. At opt-level 1 it loses 3: `TableRow::is_pusher`'s body, hit
+# 9,553 times unoptimized. Coverage takes 4.6 min here against 11-18 min unoptimized (#996).
+[profile.coverage]
+inherits = "dev"
+
+[profile.coverage.package.lapwing]
+opt-level = 1
+
+[profile.coverage.package.lapwing-sim]
+opt-level = 1
+
+[profile.coverage.package.libm]
+opt-level = 1
