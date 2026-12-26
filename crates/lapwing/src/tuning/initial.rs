@@ -113,7 +113,8 @@ pub struct InitialConfig {
     /// or I and without angle D, as the autotune's large-copter plan tunes it
     /// ([`LARGE_COPTER_LOOP_SHAPING`]).
     pub large_lag_s: f32,
-    /// The gyro low-pass, in Hz; `None`: from the prop diameter ([`gyro_cutoff_hz`]).
+    /// The gyro low-pass, in Hz; `None`: from the prop diameter ([`gyro_cutoff_hz`]), which
+    /// on props under about 2.7 inches reaches a 250 Hz loop's Nyquist rate (no low-pass).
     pub gyro_cutoff_hz: Option<f32>,
 }
 
@@ -123,9 +124,8 @@ pub const DEFAULT_DT_S: f32 = 0.004;
 /// [`InitialConfig::assumed_latency_s`]'s default, in s: 15 ms, five ticks of delay at 250 Hz.
 /// Its designs meet the step spec on every sim copter, clean and with 10 ms of delay the design
 /// didn't model (the Alia 250's yaw aside, #980), the small copters' rate loops rising in
-/// 0.10–0.18 s clean at rate P 0.16–0.31× their autotuned. No assumed latency overshoots
-/// `quad_x`, `racer`, and the Alia 250 with 10 ms of delay, and 10 ms clips `quad_x`'s heading
-/// steps (#406).
+/// 0.10–0.18 s clean at rate P 0.16–0.31× their autotuned. With no assumed latency, every one misses a
+/// band with 10 ms of delay and four overshoot; at 10 ms, `quad_x`'s heading steps clip (#406).
 pub const DEFAULT_ASSUMED_LATENCY_S: f32 = 0.015;
 
 /// [`InitialConfig::gain_back_off`]'s default: none past the assumed latency (#406).
@@ -506,7 +506,10 @@ const TICK_ROUNDING: f32 = 1e-3;
 /// parameters fit (`ConfigInitialParams`'s `calc_values`, `INS_GYRO_FILTER`), a power law
 /// that falls with prop size, rounded to whole hertz and held at 20 Hz or above: 75 Hz on
 /// 5-inch props, 42 Hz on 10-inch. Bigger props spin slower, so their vibration sits lower and
-/// the filter moves down to meet it, trading the rate loop's lag for less noise.
+/// the filter moves down to meet it, trading the rate loop's lag for less noise. The rule
+/// knows no loop rate: under about 2.7-inch props it gives 125 Hz or more, at or past a 250 Hz
+/// loop's Nyquist rate, which [`GyroFilters`] flies as no low-pass, so such a frame wants
+/// [`InitialConfig::gyro_cutoff_hz`] given.
 ///
 /// # Examples
 ///

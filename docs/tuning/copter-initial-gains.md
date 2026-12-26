@@ -41,15 +41,20 @@ each flag also reads as its file key, and a flag wins over the file.
 ## Knobs
 
 - **Assumed latency** (`assumed_latency_s`, 15 ms): delay the design allows past one tick,
-  rounded up to whole ticks. Higher: lower rate P and D, a slower first hover, more room for a
-  build that answers later than its motors. On the sim, 0 overshoots three of five copters
-  when 10 ms more delay is there, and 10 ms clips `quad_x`'s heading; 15 ms meets the spec on
-  all of them.
+  rounded up to whole ticks, at most 9 ticks (36 ms at 250 Hz: with the loop's own tick, the
+  longest delay the autotune's fit tries). Higher: lower rate P and D, a slower first hover, more room for a
+  build that answers later than its motors. On the sim, with 10 ms more delay there than assumed,
+  0 ms misses a band on all five copters (four overshoot), 10 ms clips `quad_x`'s heading,
+  and 15 ms meets the spec on all of them but the Alia 250's yaw
+  ([#980](https://github.com/wboayue/lapwing/issues/980)).
 - **Gain back-off** (`gain_back_off`, 1): a share of the designed rate P and D kept. The
   latency is the margin to turn first; at 0.5 the Alia 250's angle loop finds no design.
 - **Gyro low-pass** (`gyro_cutoff_hz`): from prop size as Mission Planner's initial
   parameters set `INS_GYRO_FILTER` (`ConfigInitialParams`): 75 Hz on 5-inch props, 42 Hz on
-  10-inch, at least 20 Hz.
+  10-inch, at least 20 Hz. On props under about 2.7 inches the rule gives 125 Hz or more, at
+  or past half a 250 Hz loop's rate, which the gyro filter flies as no low-pass at all: give
+  such a frame `--gyro-cutoff-hz`. There's no D-term cutoff to set: Lapwing has no separate D-term
+  filter, and rate D acts on the gyro-filtered rate, so this low-pass filters both.
 
 ## Symptoms
 

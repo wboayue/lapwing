@@ -261,16 +261,17 @@ the tune share one method and one set of large-copter rules.
   the X arm (`diagonal / (2√2)`) over the inertia give roll and pitch rad/s² per unit moment,
   and the props' drag torque times the mixer's yaw ratio over the yaw inertia gives yaw's. The
   inertia without a measurement is the ring model, half the mass on the motor ring, as
-  ArduPilot SITL's frames take it. That and the motor lag are a `RateModel`. On the five sim
-  copters the predicted acceleration and lag are within 3.5% of `IdentifyProbe`'s fit
-  (`initial_gains` sim test).
+  ArduPilot SITL's frames take it. That and the motor lag are a `RateModel`. Given each sim
+  copter's inertia and yaw torque, the predicted acceleration and lag are within 3.5% of
+  `IdentifyProbe`'s fit (`initial_gains` sim test); the sim tests fly those measured inputs,
+  not the ring model.
 * **Margin:** the model leaves out what a real build adds (ESC and gyro latency, a slower
   loop), so the design assumes 15 ms more delay than the tick, rounded up to whole ticks (10 ms
   at 250 Hz sits on an `f32` half-tick edge). More delay lowers the crossover: lower P and D,
   on the sluggish side. At 15 ms every sim copter meets the step spec clean and with 10 ms of
   delay the design didn't model, but the Alia 250's yaw, which clips
-  ([#980](https://github.com/wboayue/lapwing/issues/980)); at 0 ms three of five overshoot or
-  clip with that delay, and at 10 ms `quad_x`'s heading clips. Rate P comes out 0.16–0.31× the
+  ([#980](https://github.com/wboayue/lapwing/issues/980)); at 0 ms all five miss a band with that
+  delay and four overshoot, and at 10 ms `quad_x`'s heading clips. Rate P comes out 0.16–0.31× the
   small copters' autotuned, D at most theirs.
 * **Gyro low-pass:** from prop size, as Mission Planner's initial parameters set
   `INS_GYRO_FILTER` (`ConfigInitialParams`, a power law in prop inches, floored at 20 Hz): 75 Hz
@@ -284,7 +285,9 @@ Rejected, each rerun on the sim's five copters against the `step_response` spec 
 * Scaling a reference tune (`quad_x`'s) by the ratio of accelerations: it ignores lag, filter,
   and tick, and fails clean steps on three of the four airframes it scales to (the heavy quad
   overshoots, Quail X4 bounces, clips, and overshoots, the Alia's rate P lands at 28× its tune).
-* A closed-form PD for an integrating process with a lag (Skogestad's SIMC): the small quads
-  pass at 10 ms of assumed delay, but the Alia's P lands 9–47× its tune and every step clips.
+* A closed-form PD for an integrating process with a lag (Skogestad's SIMC): at 10 ms of
+  assumed delay the heavy quad and racer pass, but `quad_x`'s yaw overshoots with delay,
+  Quail X4 misses the rate rise and its yaw never settles, and the Alia's P lands 9–47× its
+  tune and every step clips.
 * The design without D: the heavy quad and Quail X4 miss the 0.14 s rate rise (or never
   settle) at every latency and back-off swept, 0–15 ms and 0.6–1.
