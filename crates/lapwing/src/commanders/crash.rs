@@ -165,7 +165,8 @@ fn check_angle(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
 /// tilt limit ([`FlightLoop::limited_setpoint`](crate::FlightLoop::limited_setpoint)), as
 /// ArduCopter measures against its own limited attitude target: a companion asking an absolute
 /// roll of 80° gets a copter held at the 45° limit, and against the 80° that read as a 35° error
-/// while it flew level in the wind, disarming it in the air (#986).
+/// while it hung at the limit into a headwind, still enough for the other tests, disarming it in
+/// the air (#986).
 ///
 /// Input policy: a NaN or infinite attitude, tilt error, or acceleration makes the tick not
 /// count, so unreadable data never disarms; a non-finite acceleration also leaves the filter as
