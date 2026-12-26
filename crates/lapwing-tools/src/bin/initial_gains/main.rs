@@ -50,7 +50,7 @@ use serde_json::{Map, Value, json};
 use thiserror::Error;
 
 use lapwing::Vec3;
-use lapwing::controllers::Gains;
+use lapwing::controllers::{Gains, RATE_I_PER_P, YAW_RATE_I_PER_P};
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::mixers::MixerConfig;
 use lapwing::params::ParamTable;
@@ -611,7 +611,9 @@ fn explain(inputs: &AirframeInputs, config: &InitialConfig, estimate: &InitialEs
             config.large_lag_s
         )
     } else {
-        "D cancels the motor lag (D/P = lag), I = 0.2 x P".into()
+        format!(
+            "roll and pitch: D cancels the motor lag (D/P = lag), I = {RATE_I_PER_P} x P; yaw: no D, I = {YAW_RATE_I_PER_P} x P"
+        )
     };
     let rate = |axis: &str, designed: Gains, flown: Gains| {
         format!(

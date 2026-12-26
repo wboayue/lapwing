@@ -556,7 +556,8 @@ fn a_failed_design_names_its_loop() {
     );
     let message = refused.map(|_| ()).unwrap_err().to_string();
     check!(
-        message.contains("Roll") || message.contains("Pitch"),
+        message.starts_with("no design for the Roll loop: ")
+            || message.starts_with("no design for the Pitch loop: "),
         "{message}"
     );
 }
