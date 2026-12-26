@@ -178,6 +178,7 @@ fn heartbeat() -> Downlink {
         flight_mode: FlightModeReport::default(),
         link_ok: false,
         landed: None,
+        crashed: false,
         home: Default::default(),
     }
 }
@@ -353,6 +354,7 @@ fn on_the_ground(armed: bool) -> Downlink {
         flight_mode: FlightModeReport::default(),
         link_ok: armed,
         landed: Some(true),
+        crashed: false,
         home: Home {
             position_m: Some(Vec2::zeros()),
             altitude_m: Some(0.0),

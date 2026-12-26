@@ -130,6 +130,7 @@ pub enum Uplink {
 ///     flight_mode: FlightModeReport::default(),
 ///     link_ok: true,
 ///     landed: None,
+///     crashed: false,
 ///     home: Default::default(),
 /// };
 /// let mut frame = [0u8; MAX_FRAME_LEN];
@@ -155,6 +156,9 @@ pub enum Downlink {
         /// Whether guidance reads the vehicle on the ground
         /// ([`TelemetryRecord::landed`]); `None` when it reads no ground, or disarmed.
         landed: Option<bool>,
+        /// The flight controller disarmed the vehicle on a crash, and it hasn't armed since
+        /// ([`TelemetryRecord::crashed`]): a level, so a lost frame can't hide it.
+        crashed: bool,
         /// Home, kept by the flight controller from the latest arming
         /// ([`HomeTracker`](lapwing::home::HomeTracker)), so a companion that restarts
         /// in flight still has the takeoff point.
@@ -244,6 +248,7 @@ pub struct Output {
 ///     wind: None,
 ///     landed: None,
 ///     estimator_health: None,
+///     crashed: false,
 /// };
 ///
 /// let record = Record::from(&telemetry);
@@ -284,6 +289,8 @@ pub struct Record {
     /// Which parts of `state` the estimator trusts ([`TelemetryRecord::estimator_health`]);
     /// `None` without an estimator.
     pub estimator_health: Option<EstimatorHealth>,
+    /// Disarmed by a crash and not armed since ([`TelemetryRecord::crashed`]).
+    pub crashed: bool,
 }
 
 impl Record {
@@ -307,6 +314,7 @@ impl Record {
             wind: self.wind,
             landed: self.landed,
             estimator_health: self.estimator_health,
+            crashed: self.crashed,
         }
     }
 }
@@ -330,6 +338,7 @@ impl From<&TelemetryRecord<'_>> for Record {
             wind: record.wind,
             landed: record.landed,
             estimator_health: record.estimator_health,
+            crashed: record.crashed,
         }
     }
 }

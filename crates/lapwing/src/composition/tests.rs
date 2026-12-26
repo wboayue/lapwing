@@ -215,6 +215,7 @@ fn tuple_publisher_fans_out_to_every_sink() {
             wind: None,
             landed: None,
             estimator_health: None,
+            crashed: false,
         });
     }
 

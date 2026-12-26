@@ -175,6 +175,7 @@ pub struct RecordedTick {
     pub wind: Option<WindEstimate>,
     pub landed: Option<bool>,
     pub estimator_health: Option<EstimatorHealth>,
+    pub crashed: bool,
 }
 
 impl RecordedTick {
@@ -197,6 +198,7 @@ impl RecordedTick {
             wind: self.wind,
             landed: self.landed,
             estimator_health: self.estimator_health,
+            crashed: self.crashed,
         }
     }
 }
@@ -220,6 +222,7 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
             wind: record.wind,
             landed: record.landed,
             estimator_health: record.estimator_health,
+            crashed: record.crashed,
         }
     }
 }
@@ -260,6 +263,7 @@ impl From<&TelemetryRecord<'_>> for RecordedTick {
 ///         wind: None,
 ///         landed: None,
 ///         estimator_health: None,
+///         crashed: false,
 ///     });
 /// }
 ///

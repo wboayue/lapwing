@@ -64,6 +64,7 @@ fn record(actuators: ActuatorCommand) -> Record {
         wind: None,
         landed: None,
         estimator_health: None,
+        crashed: false,
     }
 }
 
