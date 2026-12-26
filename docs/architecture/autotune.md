@@ -259,12 +259,19 @@ the tune share one method and one set of large-copter rules.
 * **Model:** around the hover command `(1/thrust_to_weight)^(1/n)`, a unit of moment command
   moves each motor's thrust by the curve's slope times the mixer's headroom; four motors on
   the X arm (`diagonal / (2√2)`) over the inertia give roll and pitch rad/s² per unit moment,
-  and the props' drag torque times the mixer's yaw ratio over the yaw inertia gives yaw's. The
-  inertia without a measurement is the ring model, half the mass on the motor ring, as
-  ArduPilot SITL's frames take it. That and the motor lag are a `RateModel`. Given each sim
-  copter's inertia and yaw torque, the predicted acceleration and lag are within 3.5% of
-  `IdentifyProbe`'s fit (`initial_gains` sim test); the sim tests fly those measured inputs,
-  not the ring model.
+  and the props' drag torque times the mixer's yaw ratio over the yaw inertia gives yaw's. That and
+  the motor lag are a `RateModel`. Given each sim copter's inertia and yaw torque, the
+  predicted acceleration and lag are within 3.5% of `IdentifyProbe`'s fit (`initial_gains` sim
+  test).
+* **Measured inertia and yaw torque:** both are inputs, with no size-based stand-in. The ring
+  model (half the mass on the motor ring, ArduPilot SITL's frames) was the fallback and was
+  rejected: it reads `quad_x`'s inertia at 0.39× and the Alia 250's yaw at 3.1×. `quad_x`'s
+  acceleration comes out over-predicted 2.6× and its rate P at 0.12× its tune, so its rate
+  steps never rise. The Alia's yaw rate P lands 3.4× its tune, and it overshoots, bounces, and
+  clips. A prop-size yaw torque (0.016 m per 5 inches) was the other fallback; it was dropped
+  with it. It's a sim choice, not a measurement: the small sim copters carry it or within 2% of
+  it, and the Alia, whose yaw torque is fitted to X-Plane, reads 23% over. A better size-based model is
+  [#995](https://github.com/wboayue/lapwing/issues/995).
 * **Margin:** the model leaves out what a real build adds (ESC and gyro latency, a slower
   loop), so the design assumes 15 ms more delay than the tick, rounded up to whole ticks (10 ms
   at 250 Hz sits on an `f32` half-tick edge). More delay lowers the crossover: lower P and D,
