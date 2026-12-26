@@ -218,7 +218,16 @@ const INVERTED_FADE_COSINE: f32 = 0.1;
 /// the heading (`cos(roll) · cos(pitch)`). Read from the quaternion directly
 /// (`1 − 2(x² + y²)`, the rotation matrix's `(2, 2)` entry): no trig, no matrix. Non-finite
 /// when the quaternion's `x` or `y` is.
-pub(crate) fn tilt_cosine(attitude: &UnitQuaternion<f32>) -> f32 {
+///
+/// # Examples
+///
+/// ```
+/// use lapwing::nalgebra::UnitQuaternion;
+///
+/// let upside_down = UnitQuaternion::from_euler_angles(core::f32::consts::PI, 0.0, 1.2);
+/// assert!((lapwing::tilt_cosine(&upside_down) + 1.0).abs() < 1e-6);
+/// ```
+pub fn tilt_cosine(attitude: &UnitQuaternion<f32>) -> f32 {
     let (x, y) = (attitude.i, attitude.j);
     1.0 - 2.0 * (x * x + y * y)
 }

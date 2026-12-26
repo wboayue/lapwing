@@ -3,7 +3,7 @@
 use core::f32::consts::PI;
 
 use lapwing::nalgebra::UnitQuaternion;
-use lapwing::{GRAVITY, Vec3, euler_angles};
+use lapwing::{GRAVITY, Vec3, euler_angles, tilt_cosine};
 
 use crate::body::Body;
 
@@ -68,10 +68,4 @@ pub(crate) fn contact(body: &mut Body, ground: &Ground, lift_n: f32, h: f32) -> 
         body.velocity_ned_mps = sliding * ((speed_mps - slowdown_mps).max(0.0) / speed_mps);
     }
     true
-}
-
-/// The cosine of `attitude`'s tilt from level: `1` upright, `0` on its side, `−1` upside down.
-fn tilt_cosine(attitude: &UnitQuaternion<f32>) -> f32 {
-    let (x, y) = (attitude.i, attitude.j);
-    1.0 - 2.0 * (x * x + y * y)
 }
