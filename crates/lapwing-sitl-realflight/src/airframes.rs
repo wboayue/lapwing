@@ -158,7 +158,9 @@ pub fn quadcopter_x() -> CopterAirframe {
 /// mapping. Its props give thrust as command^1.50
 /// ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)),
 /// so the stabilizer's `thrust_curve_exponent` is 1/1.50. Its roll and pitch rate gains are a
-/// hand tune flown in RealFlight, since RealFlight's design search rings on this model; its
+/// hand tune flown in RealFlight, since RealFlight's design search rings on this model, with P
+/// lowered to stop the loop ringing at 9 Hz in turns at speed
+/// ([`quail-x4-rate-ringing`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-rate-ringing.md)); its
 /// angle gains are the sim autotune's on `lapwing-sim`'s `airframes::quail_x4`, a model sized
 /// from the `.RFX` and those measurements; yaw and heading are the sim quads' (`quad_x`'s). The
 /// model has no yaw trim: all four props carry their back torque, where the QuadCopterX's
@@ -174,12 +176,17 @@ pub fn quadcopter_x() -> CopterAirframe {
 /// ```
 pub fn quail_x4() -> CopterAirframe {
     let defaults = CopterStabilizerConfig::default();
-    // Flown in RealFlight: a hover holds pitch rate to 0.007–0.075 rad/s rms (4 s windows) on
-    // these, where P 2.70 wobbles at 4–5 Hz, 0.22–0.29 rad/s rms. Roll and pitch rate steps
-    // rise in 164–168 ms and level off at 0.90–0.92 of the step, half of them unsettled (#956).
+    // Flown in RealFlight. At P 1.08 the loop rings at 9 Hz: on the figure-eight its moments
+    // above 5 Hz have an SD of 0.37 above 3 m/s, and with a turn's yaw a motor reaches 0. P 0.756
+    // cuts that to 0.26 (0.07–0.16 to 0.03 in hover) with no motor at 0 from it; P 0.648 cuts
+    // no more and holds a fast roll setpoint ramp's moments pinned longer (#979). Lower: less
+    // ringing, slower rate response. D is the loop's damping here, not the ringing's source: the
+    // sim's delayed loop rings harder on less D. Hover pitch rate is 0.048 rad/s rms on these,
+    // 0.061 at P 1.08; at P 2.70 a hover wobbles at 4–5 Hz, 0.22–0.29 rad/s rms (#956). Rate
+    // steps at P 1.08 rose in 164–168 ms (#956); unmeasured at this P.
     // TODO(#959): RealFlight's design search, once its roll design stops ringing.
     let rate_roll_pitch = Gains {
-        p: 1.08,
+        p: 0.756,
         i: 0.54,
         d: 0.0981,
     };
