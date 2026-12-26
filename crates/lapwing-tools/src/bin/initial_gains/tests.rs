@@ -224,14 +224,14 @@ fn json_and_explain_name_each_values_source() {
     check!(json["inputs"]["yaw_torque_per_thrust_m"].is_null());
     check!(json["inputs"]["parts"]["arm_end_mass_kg"] == 0.045);
     check!(json["inputs"]["parts"]["battery_size_m"][0] == 0.075);
-    check!(json["config"]["yaw_torque_per_diameter"] == 0.0745);
+    check!(json["config"]["yaw_torque_per_diameter"] == 0.0773);
     check!(json["config"]["least_yaw_torque_per_diameter"] == 0.043);
     check!(json["steps"]["inertia_kgm2"][0].is_number());
     check!(json["steps"]["heading_yaw_accel_radps2"].is_number());
     let explanation = printed.explanation.expect("an explanation");
     for part in [
         "(from the parts: 4 arm ends of 0.045 kg at the motors, a 0.2 kg battery",
-        "yaw torque per thrust: 0.0745 x 0.1270 m prop = 0.0095 m (from the prop diameter)",
+        "yaw torque per thrust: 0.0773 x 0.1270 m prop = 0.0098 m (from the prop diameter)",
         "heading: designed on the weakest yaw the prop fit allows",
     ] {
         check!(explanation.contains(part), "{part}: {explanation}");

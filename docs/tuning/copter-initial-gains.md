@@ -34,7 +34,7 @@ evidence: [architecture](../architecture/autotune.md#initial-gains).
 | Motor lag | `--motor-time-constant-s` | Time to 63% of a thrust step on the stand | required |
 | Prop diameter | `--prop-diameter-m` | The prop | required |
 | One arm end | `--arm-end-mass-kg`, `arm_end_mass_kg` | A motor, its prop, and its mount on the scale together ([Weighing the parts](#weighing-the-parts)) | required, unless the inertia is measured |
-| Battery | `--battery-mass-kg`; `--battery-size-m length,width,height`; `--battery-offset-m` | The pack on the scale; its sides with a ruler, as mounted (length nose to tail); its center's distance above or below the arms | required, unless the inertia is measured |
+| Battery | `--battery-mass-kg`; `--battery-size-m length,width,height`; `--battery-offset-m` | The pack on the scale; its sides with a ruler, as mounted (length nose to tail); its center's distance above or below the arms, positive either way | required, unless the inertia is measured |
 | Inertia | `--inertia-kgm2 roll,pitch,yaw` | A pendulum or CAD ([Measuring inertia](#measuring-inertia)); wins over the parts | from the parts |
 | Yaw torque per thrust | `--yaw-torque-per-thrust-m` | A thrust stand's torque over its thrust near the hover, or the prop maker's torque and thrust tables at hover speed | from the prop diameter ([below](#yaw-torque-from-prop-size)) |
 
@@ -55,8 +55,8 @@ them: four arm ends and the battery weigh no more than it.
 - **Arm end:** a motor, its prop, and the mount that holds it to the arm, weighed together
   (before assembly, or the spares). The model puts four of them at the motors.
 - **Battery:** its mass, its three sides as it sits on the frame, and how far its center is
-  above or below the arms. The model takes it as a solid box at that offset; the arms' plane
-  stands in for the center of mass.
+  above or below the arms, a positive distance either way. The model takes it as a solid box
+  at that offset; the arms' plane stands in for the center of mass.
 - **The rest** of the craft's mass (hub, electronics, tubes, wiring) sits at the center and
   adds nothing.
 
@@ -64,8 +64,9 @@ Each part is a point or a box, so the model leaves out the parts' own extent and
 low inertia is low rate P, the sluggish side. On the Quail X4, against a 34-part sum of its
 parts' shapes (the printed parts from their meshes, motors as cylinders, props spinning, the
 tubes as rods, the wiring as a hub-sized box; its parts' typical weights in
-`quail-x4-model`'s `src/quail_x4.toml`), the model reads 0.899× roll, 0.891× pitch, and 0.983×
-yaw. That sum is the model's basis, not a measurement; a pendulum check on the built Quail is
+`quail-x4-model`'s `src/quail_x4.toml`), the model reads 0.891× roll, 0.884× pitch, and 0.983×
+yaw ([finding](../findings/quail-x4-parts-inertia.md), with the sum's script). That sum is
+the model's basis, not a measurement; a pendulum check on the built Quail is
 [#994](https://github.com/wboayue/lapwing/issues/994). The `initial_gains` sim test flies every
 sim copter's estimate at those shares and at its true inertia, with the yaw torque from the
 prop at both ends of its spread (below), and each meets the step spec and hovers (#995).
@@ -73,33 +74,33 @@ prop at both ends of its spread (below), and each meets the step spec and hovers
 Fewer parts read too low. With only the motor and prop at each arm end (no mount), the Quail
 reads 0.52–0.65×, and `quad_x`, `racer`, `heavy_quad`, and `quail_x4` miss: heading overshoot,
 rate steps that don't settle. The mount, the battery's size and offset are each a few percent
-the design needs; the hub's size adds 3–4% and isn't asked for.
+the design needs; the hub's size adds 3–4% and isn't asked for. At D's shares the Quail's rate steps rise in
+0.196 s against the 0.20 s spec.
 
 ## Yaw torque from prop size
 
 A prop's drag torque over its thrust grows with its diameter: `torque / thrust = k · diameter`,
 with `k = CP / (2π · CT)` from a static test's power and thrust coefficients. Fitted to the
 static tests in the UIUC Propeller Data Site (Brandt, Deters, Ananda, and Selig, volumes 1–4):
-of the 231 static tests read from its 262 files, the 84 props with pitch over diameter 0.3–0.6
+of the 248 static tests read from its 262 files, the 94 props with pitch over diameter 0.3–0.6
 (spec2 and spec3 repeats left out), each prop's `k` averaged over the upper half of its tested
-speeds: median 0.0618, range 0.0430–0.0910, 90th percentile 0.0708. Pitch moves it a little
-(+0.026 per unit of pitch over diameter). The tool takes 0.0745 (`yaw_torque_per_diameter`),
-above all but 6 of the 84, which reads most props' drag high: a low yaw rate P. The 90th
-percentile reads the props with the most drag 0.78× and overshoots two sim copters' yaw rate
-steps; at 0.0745 (0.82×) they meet the spec. A 10-inch prop is 0.0189 m.
+speeds: median 0.0618, range 0.0430–0.0910, 90th percentile 0.0720, 95th 0.0773. Pitch moves
+it a little (+0.022 per unit of pitch over diameter). The fit, its script, and the 94 props are
+in [the finding](../findings/prop-yaw-torque-per-diameter.md). The tool takes the 95th
+percentile, 0.0773 (`yaw_torque_per_diameter`), which reads most props' drag high: a low yaw
+rate P. The 90th percentile reads the props with the most drag 0.79× and overshoots two sim
+copters' yaw rate steps; at 0.0773 (0.85×) they overshoot at most 4.1% against the 5% spec. A
+10-inch prop is 0.0196 m.
 
-Against a real prop that is 0.82× (the most drag) to 1.73× (the least). A yaw weaker than
+Against a real prop that is 0.85× (the most drag) to 1.80× (the least). A yaw weaker than
 predicted leaves the yaw rate loop slower than designed, around which a heading designed on the
 prediction overshoots. So from the prop, heading P is designed on the weakest yaw the spread
 allows, the prediction times `least_yaw_torque_per_diameter / yaw_torque_per_diameter`
-(0.0430 / 0.0745). Across that spread the small sim copters meet the step spec, their yaw rate
-steps rising in 0.636 s at the slowest (Quail X4 at the parts' low end, read 1.73× high; the
+(0.0430 / 0.0773). Across that spread the small sim copters meet the step spec, their yaw rate
+steps rising in 0.676 s at the slowest (Quail X4 at the parts' low end, read 1.80× high; the
 spec's 0.2 s is out of reach behind the margin). A measured yaw torque keeps the heading
 designed on it. The Alia 250's rotors get no heading design this way: its yaw torque is rotor
 drag and toe, which no prop fit covers; give it measured.
-
-The fit's script and the props it read are in the PR that closed
-[#995](https://github.com/wboayue/lapwing/issues/995).
 
 ## Measuring inertia
 
@@ -137,7 +138,7 @@ about the center of mass, the frame as it flies (battery, props, camera on).
   or past half a 250 Hz loop's rate, which the gyro filter flies as no low-pass at all: give
   such a frame `--gyro-cutoff-hz`. There's no D-term cutoff to set: Lapwing has no separate D-term
   filter, and rate D acts on the gyro-filtered rate, so this low-pass filters both.
-- **Prop fit** (`yaw_torque_per_diameter`, 0.0745; `least_yaw_torque_per_diameter`, 0.0430):
+- **Prop fit** (`yaw_torque_per_diameter`, 0.0773; `least_yaw_torque_per_diameter`, 0.0430):
   the yaw torque per thrust over prop diameter, and the least a prop may have. Higher `k`: lower
   yaw rate P. Lower least: a lower heading P. Used only when the yaw torque isn't given.
 

@@ -44,7 +44,7 @@
 //! };
 //! let estimate = estimate(&inputs, &InitialConfig::default()).expect("a design");
 //! assert!((estimate.steps.inertia_kgm2.x - 0.0156).abs() < 0.0001);
-//! assert!((estimate.steps.yaw_torque_per_thrust_m - 0.0189).abs() < 0.0001);
+//! assert!((estimate.steps.yaw_torque_per_thrust_m - 0.0196).abs() < 0.0001);
 //! assert!((estimate.hover_thrust - 0.396).abs() < 0.001);
 //! assert!(estimate.stabilizer.validate().is_ok());
 //! ```
@@ -108,7 +108,7 @@ pub enum Inertia {
 /// The frame is taken as four arm ends at the motors, the battery as a solid box, and the rest
 /// of the mass at the center. Each arm end and the rest are points, so the model leaves out
 /// their own extent (the tubes, the hub's spread) and reads low: on the Quail X4 it reads 0.89×
-/// roll, 0.89× pitch, and 0.98× yaw of a 34-part sum of its parts' shapes
+/// roll, 0.88× pitch, and 0.98× yaw of a 34-part sum of its parts' shapes
 /// (`docs/tuning/copter-initial-gains.md#weighing-the-parts`). Low inertia gives low rate P, the
 /// sluggish side.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,7 +119,8 @@ pub struct WeighedParts {
     pub battery_mass_kg: f32,
     /// The battery's length (nose to tail), width, and height as it is mounted, in m.
     pub battery_size_m: Vec3,
-    /// How far the battery's center sits above or below the arms, in m: the arms' plane stands
+    /// How far the battery's center sits above or below the arms, in m, positive either way
+    /// (the inertia takes its square): the arms' plane stands
     /// in for the center of mass.
     pub battery_offset_m: f32,
 }
@@ -205,18 +206,18 @@ pub const DEFAULT_GAIN_BACK_OFF: f32 = 1.0;
 /// the Alia 250's 0.17 s.
 pub const DEFAULT_LARGE_LAG_S: f32 = 0.1;
 
-/// [`InitialConfig::yaw_torque_per_diameter`]'s default, from the static tests of the UIUC
-/// Propeller Data Site (volumes 1–4): of the 231 static tests read from its 262 files, the 84
-/// props with pitch over diameter 0.3–0.6, each prop's `CP / (2π · CT)` over the upper half of
-/// its tested speeds, have a median of 0.0618 and a range of 0.0430–0.0910; 6 of the 84 read
-/// above 0.0745. Reading most props' drag high gives a low yaw rate P, the sluggish side. The
-/// 90th percentile (0.0708) reads the props with the most drag 0.78× and overshoots `quad_x`'s
-/// and `heavy_quad`'s yaw rate steps with 10 ms of delay; at 0.0745 (0.82×) they meet the spec
-/// (#995, `docs/tuning/copter-initial-gains.md#yaw-torque-from-prop-size`).
-pub const DEFAULT_YAW_TORQUE_PER_DIAMETER: f32 = 0.0745;
+/// [`InitialConfig::yaw_torque_per_diameter`]'s default: the 95th percentile of 94 props'
+/// static tests in the UIUC Propeller Data Site (volumes 1–4, pitch over diameter 0.3–0.6), each
+/// prop's `CP / (2π · CT)` over the upper half of its tested speeds; their median is 0.0618, the
+/// range 0.0430–0.0910 (`docs/findings/prop-yaw-torque-per-diameter.md`). Reading most props'
+/// drag high gives a low yaw rate P, the sluggish side. At this k the props with the most drag
+/// read 0.85×, and `quad_x`'s and `heavy_quad`'s yaw rate steps overshoot at most 4.1% with
+/// 10 ms of delay against the 5% spec; the 90th percentile (0.0720) reads them 0.79× and
+/// overshoots (#995).
+pub const DEFAULT_YAW_TORQUE_PER_DIAMETER: f32 = 0.0773;
 
-/// [`InitialConfig::least_yaw_torque_per_diameter`]'s default: the least of the same 84 props
-/// ([`DEFAULT_YAW_TORQUE_PER_DIAMETER`]). Against the default it allows a yaw 1.73× weaker than
+/// [`InitialConfig::least_yaw_torque_per_diameter`]'s default: the least of the same 94 props
+/// ([`DEFAULT_YAW_TORQUE_PER_DIAMETER`]). Against the default it allows a yaw 1.80× weaker than
 /// predicted.
 pub const DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0430;
 

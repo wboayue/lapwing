@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   thrust, thrust exponent, motor lag, prop size, and the inertia (`Inertia`: measured, or from
   `WeighedParts` by `parts_inertia_kgm2`: four arm ends at the motors and the battery as a box,
   #995) and yaw torque (`YawTorque`: measured, or `InitialConfig::yaw_torque_per_diameter` times
-  the prop diameter, 0.0745 from UIUC's static prop tests, with heading P designed on the
+  the prop diameter, 0.0773 from UIUC's static prop tests, with heading P designed on the
   weakest yaw `least_yaw_torque_per_diameter` allows, #995), and runs the autotune's design on it, with 15 ms of
   assumed latency (`DEFAULT_ASSUMED_LATENCY_S`) as its margin; it returns the stabilizer config,
   the hover thrust, and its `Steps`, or an `InitialError` naming the loop with no design.

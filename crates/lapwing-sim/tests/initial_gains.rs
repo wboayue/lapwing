@@ -202,27 +202,20 @@ const MAX_ESTIMATE_RATE_RISE_S: f32 = 0.20;
 /// delay. Yaw rate: [`small_copters_hold_yaw_steps_on_their_estimates`].
 #[test]
 fn small_copters_meet_the_step_spec_on_their_estimates() {
-    let loops = spec::ALL
+    let loops: Vec<TunedLoop> = spec::ALL
         .into_iter()
-        .filter(|target| *target != TunedLoop::YawRate);
+        .filter(|target| *target != TunedLoop::YawRate)
+        .collect();
     for (name, airframe) in airframes() {
         if estimated(&airframe).steps.large {
             continue;
         }
-        for set in [Set::Clean, Set::Delay10Ms] {
-            let plant = plant(&on_estimate(&airframe), set);
-            for target in loops.clone() {
-                let max_rise_s = matches!(target, TunedLoop::RollRate | TunedLoop::PitchRate)
-                    .then_some(MAX_ESTIMATE_RATE_RISE_S);
-                let plan = spec::plan(target);
-                for step in [plan.step, plan.step.reversed()] {
-                    let row = format!("{name} {set:?} {target:?} {}", step.amplitude);
-                    let m = spec::respond(&plant, target, step).expect("a measurement");
-                    let missed = spec::missed_bands(target, &m, plan.max_saturated_s, max_rise_s);
-                    check!(missed.is_empty(), "{row}: {missed:?} in {m:?}");
-                }
-            }
-        }
+        check_small_steps(
+            name,
+            &on_estimate(&airframe),
+            &loops,
+            MAX_ESTIMATE_YAW_RISE_S,
+        );
     }
 }
 
@@ -235,26 +228,16 @@ const MAX_ESTIMATE_YAW_RISE_S: f32 = 0.30;
 /// 10 ms of delay.
 #[test]
 fn small_copters_hold_yaw_steps_on_their_estimates() {
-    let target = TunedLoop::YawRate;
-    let step = COPTER_YAW_RATE_TEST_STEP;
     for (name, airframe) in airframes() {
         if estimated(&airframe).steps.large {
             continue;
         }
-        for set in [Set::Clean, Set::Delay10Ms] {
-            let plant = plant(&on_estimate(&airframe), set);
-            for step in [step, step.reversed()] {
-                let row = format!("{name} {set:?} {}", step.amplitude);
-                let m = spec::respond(&plant, target, step).expect("a measurement");
-                let missed = spec::missed_bands(
-                    target,
-                    &m,
-                    spec::plan(target).max_saturated_s,
-                    Some(MAX_ESTIMATE_YAW_RISE_S),
-                );
-                check!(missed.is_empty(), "{row}: {missed:?} in {m:?}");
-            }
-        }
+        check_small_steps(
+            name,
+            &on_estimate(&airframe),
+            &[TunedLoop::YawRate],
+            MAX_ESTIMATE_YAW_RISE_S,
+        );
     }
 }
 
@@ -357,15 +340,15 @@ fn check_hovers(name: &str, flown: Airframe) {
 /// they read on the Quail X4 against a 34-part sum of its parts' shapes
 /// (`docs/tuning/copter-initial-gains.md#weighing-the-parts`, #995). The parts are points, so the
 /// model reads at most the true inertia, the band's high end.
-const PARTS_LOW_SHARE: Vec3 = Vec3::new(0.899, 0.891, 0.983);
+const PARTS_LOW_SHARE: Vec3 = Vec3::new(0.891, 0.884, 0.983);
 
 /// The most yaw torque per thrust over prop diameter among the props behind
 /// [`DEFAULT_YAW_TORQUE_PER_DIAMETER`] (the UIUC fit's range 0.0430–0.0910,
 /// `docs/tuning/copter-initial-gains.md#yaw-torque-from-prop-size`).
 const MOST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0910;
 
-/// The prop fit's yaw torque over a prop's, at the fit's two ends: 0.82× (a prop with the most
-/// drag) to 1.73× (the least).
+/// The prop fit's yaw torque over a prop's, at the fit's two ends: 0.85× (a prop with the most
+/// drag) to 1.80× (the least).
 fn yaw_reads() -> [f32; 2] {
     [
         DEFAULT_YAW_TORQUE_PER_DIAMETER / MOST_YAW_TORQUE_PER_DIAMETER,
@@ -374,13 +357,14 @@ fn yaw_reads() -> [f32; 2] {
 }
 
 /// Longest yaw rate rise, on the 1 s yaw step, of an estimate whose yaw torque comes from the
-/// prop's diameter, in s: 0.636 s measured (`quail_x4` at the parts' low end, the yaw torque
-/// read 1.73× high), plus 0.11 s (about 18%), so 0.75 s (#995). A yaw torque read high is a low yaw rate P, the sluggish
-/// side the estimate errs to; the spec's 0.2 s (PX4) is out of reach of the margin at any read.
+/// prop's diameter, in s: 0.676 s measured (`quail_x4` at the parts' low end, the yaw torque
+/// read 1.80× high), plus 0.074 s (11%), so 0.75 s (#995). A yaw torque read high is a low yaw
+/// rate P, the sluggish side the estimate errs to; the spec's 0.2 s (PX4) is out of reach of the
+/// margin at any read.
 const MAX_PROP_SIZE_YAW_RISE_S: f32 = 0.75;
 
 /// Each small copter's estimate from the easy inputs, at the ends of their error band (the
-/// parts' inertia from its low end to the truth, the prop's yaw torque from 0.82× to 1.73× its
+/// parts' inertia from its low end to the truth, the prop's yaw torque from 0.85× to 1.80× its
 /// own, and the low end with a measured yaw torque), meets the step spec as the estimates from
 /// measurements do (the yaw rise within [`MAX_PROP_SIZE_YAW_RISE_S`] when from the prop), clean
 /// and with 10 ms of delay, and hovers.
@@ -406,19 +390,19 @@ fn small_copters_meet_the_specs_across_the_easy_inputs_band() {
             } else {
                 MAX_ESTIMATE_YAW_RISE_S
             };
-            check_small_steps(&row, &flown, max_yaw_rise_s);
+            check_small_steps(&row, &flown, &spec::ALL, max_yaw_rise_s);
             check_hovers(&row, flown);
         }
     }
 }
 
-/// Every copter loop on `flown`, a small copter on an estimate, both ways, clean and with 10 ms
-/// of delay: the spec with the rate rise relaxed to [`MAX_ESTIMATE_RATE_RISE_S`], and yaw rate
-/// on the 1 s yaw step rising within `max_yaw_rise_s`.
-fn check_small_steps(row: &str, flown: &Airframe, max_yaw_rise_s: f32) {
+/// Each of `loops` on `flown`, a small copter on an estimate, both ways, clean and with 10 ms of
+/// delay: the spec with the rate rise relaxed to [`MAX_ESTIMATE_RATE_RISE_S`], and yaw rate on
+/// the 1 s yaw step rising within `max_yaw_rise_s`.
+fn check_small_steps(row: &str, flown: &Airframe, loops: &[TunedLoop], max_yaw_rise_s: f32) {
     for set in [Set::Clean, Set::Delay10Ms] {
         let plant = plant(flown, set);
-        for target in spec::ALL {
+        for &target in loops {
             let plan = spec::plan(target);
             let (step, max_rise_s) = match target {
                 TunedLoop::YawRate => (COPTER_YAW_RATE_TEST_STEP, Some(max_yaw_rise_s)),
