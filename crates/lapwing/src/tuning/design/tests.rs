@@ -15,13 +15,7 @@ const GYRO_HZ: f32 = DEFAULT_GYRO_CUTOFF_HZ;
 /// A rate axis that integrates its moment through one lag: `accel_radps2` per unit moment,
 /// `lag_s`, and `delay_ticks`, as [`RateModel`]'s weights.
 fn model(accel_radps2: f32, lag_s: f32, delay_ticks: usize) -> RateModel {
-    let pole = libm::expf(-DT / lag_s);
-    RateModel {
-        rate_weights: [1.0 + pole, -pole],
-        moment_weights: [accel_radps2 * (1.0 - pole) * DT, 0.0, 0.0],
-        delay_ticks,
-        dt_s: DT,
-    }
+    RateModel::lagged_integrator(accel_radps2, lag_s, delay_ticks, DT)
 }
 
 /// Gains a test starts from: the rate I that the design keeps.
