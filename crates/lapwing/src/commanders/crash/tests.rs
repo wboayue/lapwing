@@ -859,3 +859,26 @@ fn update_drops_a_latched_arm_request_after_a_crash() {
     check!(tick(&mut commander, &VehicleState::default()) == (false, true));
     check!(!commander.crashed());
 }
+
+/// The estimator failsafe's refusal holds through `update` too, with no crash.
+#[test]
+fn update_reports_the_estimator_failsafes_hold() {
+    let link = FailsafeCommander::new(
+        Link(false),
+        HoldCommander::default(),
+        FailsafeConfig::default(),
+    )
+    .expect("valid");
+    let guarded = EstimatorFailsafe::new(link, EstimatorFailsafeConfig::default()).expect("valid");
+    let mut commander = CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid");
+    for _ in 0..QUIET_TICKS {
+        commander.update(level(), TRUSTED);
+        commander.next_command(DT, &VehicleState::default());
+    }
+    // Asked to arm on an estimate it can't trust: refused, and held.
+    commander.inner_mut().inner_mut().primary_mut().0 = true;
+    commander.update(level(), EstimatorHealth::default());
+    check!(!commander.next_command(DT, &VehicleState::default()).arm);
+    check!(commander.update(level(), EstimatorHealth::default()));
+    check!(!commander.holds_disarmed() && !commander.crashed());
+}
