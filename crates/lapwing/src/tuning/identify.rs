@@ -175,6 +175,30 @@ pub struct RateModel {
 }
 
 impl RateModel {
+    /// An axis that integrates its moment through one motor lag: `accel_radps2` of angular
+    /// acceleration per unit moment once the lag settles, the lag's `lag_s`, and `delay_ticks`
+    /// (at least 1) at `dt_s` a tick. The form an [`IdentifyProbe`] fits, here from the
+    /// physics: `p = e^(−dt/lag)`, `r = [1 + p, −p]`, `m₀ = accel · (1 − p) · dt`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::tuning::RateModel;
+    ///
+    /// let model = RateModel::lagged_integrator(27.0, 0.03, 1, 0.004);
+    /// assert!((model.lag_s().unwrap() - 0.03).abs() < 1e-5);
+    /// assert!((model.accel_radps2().unwrap() - 27.0).abs() < 1e-3);
+    /// ```
+    pub fn lagged_integrator(accel_radps2: f32, lag_s: f32, delay_ticks: usize, dt_s: f32) -> Self {
+        let pole = libm::expf(-dt_s / lag_s);
+        Self {
+            rate_weights: [1.0 + pole, -pole],
+            moment_weights: [accel_radps2 * (1.0 - pole) * dt_s, 0.0, 0.0],
+            delay_ticks,
+            dt_s,
+        }
+    }
+
     /// The motor lag's time constant, in s, from its pole `p = −r₂`: `−dt / ln p` for a pole
     /// in `(0, 1)`. A pole at or below 0 is a lag under a tick, which the delay absorbs, so 0
     /// (#563). `None` for a pole at or past 1, which grows rather than lags.

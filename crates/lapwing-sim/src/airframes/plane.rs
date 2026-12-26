@@ -10,7 +10,9 @@ use crate::aero;
 use crate::fixed_wing::{AeroCoefficients, FixedWingModel, ThrustFalloff};
 use crate::start::Start;
 
-use super::{motor_count, thrust_for};
+use lapwing::tuning::initial::thrust_setpoint_for;
+
+use super::motor_count;
 use crate::motors::QUADRATIC;
 
 /// A simulated airplane: its physics, the mixer that drives its prop and surfaces, the
@@ -205,7 +207,7 @@ pub(super) fn rate_feedforward(model: &FixedWingModel, airspeed_mps: f32) -> Vec
 /// The throttle that holds `model` in level flight at `airspeed_mps` on `mixer`'s forward
 /// motors (its pushers, or with none its motors): the thrust that matches the drag at the angle
 /// of attack whose linear lift carries the weight, shared by those motors, through
-/// [`thrust_for`] with the stabilizer's `thrust_curve_exponent` and the mixer's thrust factor
+/// [`thrust_setpoint_for`] with the stabilizer's `thrust_curve_exponent` and the mixer's thrust factor
 /// (`mixer_config`) for motors; pushers span their full range.
 pub(super) fn cruise_thrust<const N: usize>(
     model: &FixedWingModel,
@@ -218,7 +220,7 @@ pub(super) fn cruise_thrust<const N: usize>(
     let lift = model.mass_kg * GRAVITY / pressure_area_n;
     let drag_n = pressure_area_n * aero::drag_coefficient(model, lift);
     let (count, thrust_factor) = forward_motors(mixer, mixer_config);
-    thrust_for(
+    thrust_setpoint_for(
         drag_n / count,
         model.full_thrust_n(airspeed_mps),
         thrust_factor,

@@ -32,6 +32,7 @@ use nalgebra::UnitQuaternion;
 pub mod autotune;
 pub mod design;
 pub mod identify;
+pub mod initial;
 pub mod probe;
 pub mod step;
 pub mod wing;

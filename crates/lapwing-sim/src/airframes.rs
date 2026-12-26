@@ -11,6 +11,7 @@ use lapwing::controllers::{
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::mixers::{MixerConfig, Slot, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
+use lapwing::tuning::initial::{METERS_PER_INCH, thrust_setpoint_for, x_moment_arm_m};
 use lapwing::{Vec2, Vec3};
 
 use crate::model::MultirotorModel;
@@ -42,6 +43,9 @@ pub struct Airframe {
     pub guidance: CopterGuidanceConfig,
     /// Stabilizer configuration.
     pub stabilizer: CopterStabilizerConfig,
+    /// Prop diameter, in m: data for what is worked out from prop size (core's
+    /// `tuning::initial`), not physics the sim flies.
+    pub prop_diameter_m: f32,
 }
 
 /// A 1 kg X quad, 250 mm motor to motor, thrust-to-weight about 2.4: roughly a 5-inch
@@ -90,6 +94,7 @@ pub fn quad_x() -> Airframe {
     };
     build(
         model,
+        5.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune from core's defaults (#373); from rate P × 0.3 to × 3 alike.
             roll_rate: rate_gains(2.70, 0.0567),
@@ -116,7 +121,7 @@ pub fn heavy_quad() -> Airframe {
     const DIAGONAL_M: f32 = 0.35;
     let model = MultirotorModel {
         mass_kg: MASS_KG,
-        inertia_kgm2: ring_inertia(MASS_KG, DIAGONAL_M),
+        inertia_kgm2: ring_inertia_kgm2(MASS_KG, DIAGONAL_M),
         moment_arm_m: x_moment_arm_m(DIAGONAL_M),
         max_thrust_n: max_thrust_n(MASS_KG, 2.0),
         thrust_exponent: QUADRATIC,
@@ -134,6 +139,7 @@ pub fn heavy_quad() -> Airframe {
     };
     build(
         model,
+        7.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune from core's defaults (#373).
             roll_rate: rate_gains(2.47, 0.0559),
@@ -162,7 +168,7 @@ pub fn racer() -> Airframe {
     const DIAGONAL_M: f32 = 0.25;
     let model = MultirotorModel {
         mass_kg: MASS_KG,
-        inertia_kgm2: ring_inertia(MASS_KG, DIAGONAL_M),
+        inertia_kgm2: ring_inertia_kgm2(MASS_KG, DIAGONAL_M),
         moment_arm_m: x_moment_arm_m(DIAGONAL_M),
         max_thrust_n: max_thrust_n(MASS_KG, 8.0),
         thrust_exponent: QUADRATIC,
@@ -177,6 +183,7 @@ pub fn racer() -> Airframe {
     };
     let mut airframe = build(
         model,
+        5.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune from core's defaults at RACER_GYRO_CUTOFF_HZ (#552).
             roll_rate: rate_gains(1.162, 0.00998),
@@ -317,6 +324,7 @@ pub fn quadcopter_x() -> Airframe {
         mixer: TableMixer::quad_x(),
         guidance,
         stabilizer,
+        prop_diameter_m: 8.0 * METERS_PER_INCH,
     }
 }
 
@@ -386,7 +394,7 @@ const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 2.04;
 pub fn quail_x4() -> Airframe {
     const MASS_KG: f32 = 1.473;
     const DIAGONAL_M: f32 = 0.5;
-    let inertia_kgm2 = ring_inertia(MASS_KG, DIAGONAL_M) * quadcopter_x_inertia_over_ring();
+    let inertia_kgm2 = ring_inertia_kgm2(MASS_KG, DIAGONAL_M) * quadcopter_x_inertia_over_ring();
     let model = MultirotorModel {
         mass_kg: MASS_KG,
         inertia_kgm2,
@@ -403,6 +411,7 @@ pub fn quail_x4() -> Airframe {
     };
     build(
         model,
+        10.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune's design search from core's defaults (#956).
             roll_rate: rate_gains(2.553, 0.1074),
@@ -423,7 +432,7 @@ fn quadcopter_x_inertia_over_ring() -> f32 {
         / QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL;
     // The arm is the hubs' distance from the roll axis, so the diagonal is 2√2 times it.
     let diagonal_m = 2.0 * core::f32::consts::SQRT_2 * QUADCOPTER_X_MOMENT_ARM_M;
-    let ring_kgm2 = ring_inertia(QUADCOPTER_X_MASS_KG, diagonal_m).x;
+    let ring_kgm2 = ring_inertia_kgm2(QUADCOPTER_X_MASS_KG, diagonal_m).x;
     fitted_kgm2 / ring_kgm2
 }
 
@@ -446,6 +455,10 @@ const ALIA_MIXER: MixerConfig = MixerConfig {
     thrust_factor: 0.8,
     yaw_ratio: 1.0,
 };
+
+/// The Alia 250's lift rotor diameter, in m: twice the `.acf`'s 6.25 ft blades
+/// (`_blad/0/_semilen_SEG` to `_blad/3/`).
+const ALIA_ROTOR_DIAMETER_M: f32 = 2.0 * 6.25 * 0.3048;
 
 /// The BETA Technologies Alia 250 eVTOL in copter mode, as X-Plane 12 flies it (Laminar's
 /// stock model): four lift rotors on X-Plane's engines 0–3, the pusher idle, at X-Plane's
@@ -508,6 +521,7 @@ pub fn alia250_hover() -> Airframe {
         // throttle, #351).
         ALIA_MIXER,
         1.0 / THRUST_EXPONENT,
+        ALIA_ROTOR_DIAMETER_M,
         Tune {
             // Sim autotune on the large-aircraft plan (`tests/alia.rs`), from rate P 1 and 3
             // with angle P 1 (#351); that plan keeps rate I out (#374).
@@ -583,18 +597,12 @@ const fn square_root_curve_slope(squared_setpoint: f32) -> f32 {
 
 /// Principal inertia (roll, pitch, yaw) of a quad with half its mass on a ring through the
 /// motors, in kg·m²: ArduPilot SITL's model when a frame gives none
-/// (`libraries/SITL/SIM_Frame.cpp`'s `Frame::update_parameters`).
-fn ring_inertia(mass_kg: f32, diagonal_m: f32) -> Vec3 {
+/// (`libraries/SITL/SIM_Frame.cpp`'s `Frame::update_parameters`). `diagonal_m` is the motor to
+/// motor distance across the frame.
+fn ring_inertia_kgm2(mass_kg: f32, diagonal_m: f32) -> Vec3 {
     let radius_m = diagonal_m / 2.0;
     let roll_kgm2 = mass_kg * 0.25 * radius_m * radius_m;
     Vec3::new(roll_kgm2, roll_kgm2, 2.0 * roll_kgm2)
-}
-
-/// Distance from the roll or pitch axis to each motor of an X quad whose motors are
-/// `diagonal_m` apart across the diagonal, in m: the arm (half the diagonal) at 45° to each
-/// axis.
-fn x_moment_arm_m(diagonal_m: f32) -> f32 {
-    diagonal_m / 2.0 * core::f32::consts::FRAC_1_SQRT_2
 }
 
 /// One motor's full thrust, in N, giving a quad of `mass_kg` a thrust-to-weight of
@@ -643,15 +651,16 @@ const fn rate_gains(p: f32, d: f32) -> Gains {
     }
 }
 
-/// `model` on the X-quad mixer, flown by core's configs with `tune`'s gains, the thrust curve
-/// that linearizes the model's motors (1 / `thrust_exponent`), [`ALTITUDE_GAINS`], and the
-/// hover thrust worked out from the model.
-fn build(model: MultirotorModel, tune: Tune) -> Airframe {
+/// `model` on `prop_diameter_m` props and the X-quad mixer, flown by core's configs with
+/// `tune`'s gains, the thrust curve that linearizes the model's motors (1 / `thrust_exponent`),
+/// [`ALTITUDE_GAINS`], and the hover thrust worked out from the model.
+fn build(model: MultirotorModel, prop_diameter_m: f32, tune: Tune) -> Airframe {
     let mut airframe = build_with(
         model,
         TableMixer::quad_x(),
         MixerConfig::default(),
         1.0 / model.thrust_exponent,
+        prop_diameter_m,
         tune,
     );
     airframe.guidance.altitude.gains = ALTITUDE_GAINS;
@@ -665,6 +674,7 @@ fn build_with(
     mixer: TableMixer<4>,
     mixer_config: MixerConfig,
     thrust_curve_exponent: f32,
+    prop_diameter_m: f32,
     tune: Tune,
 ) -> Airframe {
     let mixer = mixer
@@ -722,6 +732,7 @@ fn build_with(
         mixer,
         guidance,
         stabilizer,
+        prop_diameter_m,
     }
 }
 
@@ -739,33 +750,13 @@ fn hover_thrust<const N: usize>(
     thrust_curve_exponent: f32,
 ) -> f32 {
     let motor_n = mass_kg * GRAVITY / motor_count(mixer);
-    thrust_for(
+    thrust_setpoint_for(
         motor_n,
         max_thrust_n,
         mixer_config.thrust_factor,
         thrust_exponent,
         thrust_curve_exponent,
     )
-}
-
-/// The linear thrust setpoint that runs each motor at `motor_n` of `max_thrust_n`, undoing
-/// `max_thrust_n · command^thrust_exponent`, the `thrust_factor` the mixer scales those
-/// motors by (1 for a pusher), and the stabilizer's `thrust_curve_exponent`.
-fn thrust_for(
-    motor_n: f32,
-    max_thrust_n: f32,
-    thrust_factor: f32,
-    thrust_exponent: f32,
-    thrust_curve_exponent: f32,
-) -> f32 {
-    let fraction = motor_n / max_thrust_n;
-    // A square root exactly when quadratic, so the quadratic airframes keep their values.
-    let motor_command = if thrust_exponent == QUADRATIC {
-        libm::sqrtf(fraction)
-    } else {
-        libm::powf(fraction, 1.0 / thrust_exponent)
-    };
-    libm::powf(motor_command / thrust_factor, 1.0 / thrust_curve_exponent)
 }
 
 /// How many motors `mixer` drives, not counting pushers.

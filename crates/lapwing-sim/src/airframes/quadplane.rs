@@ -19,7 +19,9 @@ use crate::quadplane_model::{LiftRotors, QuadPlaneModel};
 use crate::start::Start;
 
 use super::plane::{aerosonde_inertia, cruise_thrust, plane};
-use super::{ALTITUDE_GAINS, hover_thrust, max_thrust_n, x_moment_arm_m};
+use lapwing::tuning::initial::x_moment_arm_m;
+
+use super::{ALTITUDE_GAINS, hover_thrust, max_thrust_n};
 use crate::motors::QUADRATIC;
 
 /// A simulated quadplane: its physics, the mixer that drives its lift rotors, pusher, and
