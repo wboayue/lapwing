@@ -1,3 +1,4 @@
+use core::num::NonZeroUsize;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -845,6 +846,123 @@ fn a_stalled_step_runs_again() {
         .collect();
     check!(stalled.len() == 1);
     check!(stalled[0].amplitude > 0.0 && metrics[0].amplitude > 0.0);
+}
+
+/// A roll rate design flown with its fit spread over ticks ([`StagePlan::spread`]) under
+/// gyro noise that reads its window as noisy, the host freezing once on the first update where
+/// `stall_when` holds for the probe's progress: the events, the run's status, the stabilizer's
+/// config at its end, and whether the probe ever fitted over ticks and the host froze.
+fn spread_design_with_stall(
+    mut stall_when: impl FnMut(Progress) -> bool,
+) -> (
+    Vec<AutotuneEvent>,
+    AutotuneStatus,
+    CopterStabilizerConfig,
+    bool,
+    bool,
+) {
+    let (mut flight_loop, controls) = hovering(1.0);
+    let plan = [design_stage(TunedLoop::RollRate).spread(NonZeroUsize::new(20_000), None)];
+    let mut autotune = started(&flight_loop, &plan);
+    let (mut fitted, mut stalled) = (false, false);
+    let mut events = Vec::new();
+    for tick in 1..=(60.0 / DT) as usize {
+        controls
+            .rate_spike_radps
+            .set(gyro_noise(tick, FIT_NOISE_RADPS));
+        flight_loop.step(Duration::from_secs_f32(DT));
+        if let Some((_, ProbeStatus::Running(progress))) = flight_loop.probe::<TunedLoop>() {
+            fitted |= matches!(progress, Progress::Identify { fitting: true, .. });
+            if !stalled && stall_when(progress) {
+                autotune.note_stall();
+                stalled = true;
+            }
+        }
+        if let Some(event) = autotune.update(&mut flight_loop, DT) {
+            events.push(event);
+        }
+        if !autotune.is_running() {
+            break;
+        }
+    }
+    let config = *flight_loop.stabilizer().config();
+    (events, autotune.status(), config, fitted, stalled)
+}
+
+/// Gyro noise, in rad/s, that reads the design's window as noisy, so it takes the integrated
+/// fit, which [`StagePlan::spread`] runs over ticks.
+const FIT_NOISE_RADPS: f32 = 0.5;
+
+fn stalls(events: &[AutotuneEvent]) -> usize {
+    events
+        .iter()
+        .filter(|event| matches!(event, AutotuneEvent::Stalled { .. }))
+        .count()
+}
+
+/// A freeze while a spread fit works through its recorded window, from the update that saw it
+/// start, leaves the window valid:
+/// the design keeps the fit, as with no freeze at all. A freeze while it records still marks
+/// it stalled.
+#[test]
+fn a_stall_while_the_fit_runs_keeps_the_window() {
+    let (unstalled, unstalled_status, unstalled_config, fitted, _) =
+        spread_design_with_stall(|_| false);
+    assert!(
+        fitted,
+        "the window never took the spread fit: {unstalled:?}"
+    );
+    check!(
+        unstalled_status == AutotuneStatus::Complete,
+        "{unstalled:?}"
+    );
+    check!(stalls(&unstalled) == 0, "{unstalled:?}");
+
+    // On the fit's second tick: the supervisor has seen it start (a freeze before the first
+    // falls on the window's last recorded tick).
+    let mut fitting_ticks = 0;
+    let (events, status, config, _, stalled) = spread_design_with_stall(|progress| {
+        fitting_ticks += usize::from(matches!(progress, Progress::Identify { fitting: true, .. }));
+        fitting_ticks == 2
+    });
+    assert!(stalled);
+    check!(events == unstalled);
+    check!(status == unstalled_status);
+    check!(config == unstalled_config);
+
+    let (events, _, _, _, stalled) = spread_design_with_stall(|progress| {
+        matches!(progress, Progress::Identify { fitting: false, .. })
+    });
+    assert!(stalled);
+    check!(stalls(&events) == 1, "{events:?}");
+}
+
+/// A copter angle design spread one crossing walk an update ([`DesignPlan::walks_per_update`])
+/// computes over updates and commits the one-shot design's gains.
+#[test]
+fn a_spread_angle_design_commits_the_one_shot_gains() {
+    let designed = |walks| {
+        let (mut flight_loop, _controls) = hovering(1.0);
+        let plan = [TunedLoop::RollRate, TunedLoop::Roll]
+            .map(|target| design_stage(target).spread(None, walks));
+        let mut autotune = started(&flight_loop, &plan);
+        let events = run(&mut flight_loop, &mut autotune, 120.0, |_, _| {});
+        (
+            events,
+            autotune.status(),
+            *flight_loop.stabilizer().config(),
+        )
+    };
+    let (events, status, config) = designed(NonZeroUsize::new(1));
+    let (one_shot_events, one_shot_status, one_shot_config) = designed(None);
+
+    check!(
+        one_shot_status == AutotuneStatus::Complete,
+        "{one_shot_events:?}"
+    );
+    check!(status == AutotuneStatus::Complete, "{events:?}");
+    check!(config == one_shot_config);
+    check!(TunedLoop::Roll.gains(&config) != TunedLoop::Roll.gains(&stabilizer_config(1.0)));
 }
 
 /// A step test under a host that turns slow for `slow_s` from the first step's start:

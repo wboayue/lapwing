@@ -106,7 +106,8 @@ pub struct IdentifyConfig {
     /// Rows of the window the integrated fit works through per [`IdentifyProbe::step`] once
     /// the excitation ends, the probe running meanwhile; `None` fits it on the tick the
     /// excitation ends. A row is one tick of the window through one lag or one delay's sums:
-    /// a noisy 8 s window takes about 5.5 million, the M7 at 400 MHz about 0.35 µs each
+    /// a noisy 8 s window takes about 5.5 million, the M7 at 400 MHz about 0.35 µs each (derived
+    /// from the whole fit's time)
     /// (`docs/findings/ark-fpv-autotune-timing.md`), so a board that has 0.5 ms of its tick
     /// to spare takes 1,400 and fits in about 16 s. A desktop or a simulator fits the whole
     /// window in about 12 ms and takes `None`. A
@@ -287,10 +288,13 @@ pub enum IdentifyAbort {
 /// Where an [`IdentifyProbe`] stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum IdentifyStatus {
-    /// Exciting and recording.
+    /// Exciting and recording, or fitting what it recorded.
     Running {
         /// Time since the excitation began, in s.
         elapsed_s: f32,
+        /// Whether the excitation has ended and the integrated fit runs over ticks
+        /// ([`IdentifyConfig::fit_rows_per_tick`]), the probe offsetting nothing.
+        fitting: bool,
     },
     /// The fitted model.
     Done(RateModel),
@@ -327,9 +331,10 @@ pub enum IdentifyStatus {
 /// through noise.
 ///
 /// The probe records the window into its lent [`ProbeBuffer`], feeding the least squares'
-/// sums a tick at a time as it records (about 15 µs a tick on the ARK FPV's M7), and solves
-/// them on the tick the excitation ends. A noisy window's integrated fit (128 lags × 20
-/// delays over an 8 s window, about 5.5 million rows) takes about 12 ms on a desktop and
+/// sums a tick at a time as it records (about 15 µs a tick on the ARK FPV's M7, derived from
+/// the whole fit's time), and solves
+/// them on the tick the excitation ends. A noisy window's integrated fit (129 lags, zero and
+/// 128 from 1 ms to 500 ms, × 20 delays over an 8 s window, about 5.5 million rows) takes about 12 ms on a desktop and
 /// 1.8 s on the M7 with its FPU (`docs/findings/ark-fpv-autotune-timing.md`): it runs on the
 /// tick the excitation ends, or [`fit_rows_per_tick`](IdentifyConfig::fit_rows_per_tick) rows
 /// a tick from there, the probe running until it's fitted. A non-finite rate or moment is
@@ -359,8 +364,6 @@ pub struct IdentifyProbe {
     window: Window,
     /// [`IdentifyConfig::fit_rows_per_tick`], `usize::MAX` for the whole fit.
     fit_rows_per_tick: usize,
-    /// Whether the excitation has ended and the integrated fit runs.
-    fitting: bool,
 }
 
 impl IdentifyProbe {
@@ -376,13 +379,15 @@ impl IdentifyProbe {
         IdentifyProbe {
             duration_s: config.duration_s,
             noisy: config.noisy,
-            status: IdentifyStatus::Running { elapsed_s: 0.0 },
+            status: IdentifyStatus::Running {
+                elapsed_s: 0.0,
+                fitting: false,
+            },
             sweep: SquareSweep::new(config.amplitude, config.washout_tc_s),
             window: Window::new(buffer),
             fit_rows_per_tick: config
                 .fit_rows_per_tick
                 .map_or(usize::MAX, NonZeroUsize::get),
-            fitting: false,
         }
     }
 
@@ -398,12 +403,12 @@ impl IdentifyProbe {
     /// If `dt` is not positive and finite.
     pub fn step(&mut self, dt: f32, rate_radps: f32, last_moment: f32) -> f32 {
         assert_dt(dt);
-        let IdentifyStatus::Running { elapsed_s } = self.status else {
+        let IdentifyStatus::Running { elapsed_s, fitting } = self.status else {
             return 0.0;
         };
         let elapsed_s = elapsed_s + dt;
-        self.status = IdentifyStatus::Running { elapsed_s };
-        if self.fitting {
+        self.status = IdentifyStatus::Running { elapsed_s, fitting };
+        if fitting {
             self.advance_fit();
             return 0.0;
         }
@@ -426,7 +431,10 @@ impl IdentifyProbe {
             Err(abort) => self.status = IdentifyStatus::Aborted(abort),
             Ok(Fit::Integrated) => {
                 self.window.start_integrated();
-                self.fitting = true;
+                self.status = IdentifyStatus::Running {
+                    elapsed_s,
+                    fitting: true,
+                };
                 self.advance_fit();
             }
         }
@@ -1203,7 +1211,8 @@ const TERMS: usize = 6;
 /// clean window, saturated or not; under gyro noise it reads every lag as 0, as the measured
 /// rate is among its terms (#551). Its rate terms are the change and the difference rather
 /// than the two rates: at 250 Hz the last two rates are nearly equal, and fitting them side by
-/// side loses the lag in `f32` (#516). A tick costs about 15 µs on the M7, against 31 ms for
+/// side loses the lag in `f32` (#516). A tick costs about 15 µs on the M7 (derived from the
+/// whole fit's time), against 31 ms for
 /// a whole 8 s window at once (`docs/findings/ark-fpv-autotune-timing.md`).
 #[derive(Clone, Debug, PartialEq)]
 struct DelayFits {

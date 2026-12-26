@@ -302,6 +302,38 @@ fn the_streamed_least_squares_equals_the_batch_fit() {
     }
 }
 
+/// The recorded fit's tick is the window's mean tick summed over its rows and divided back,
+/// as a sum of each row's tick, rounding and all: its model is the one at that tick, not at
+/// the mean tick itself.
+#[test]
+fn the_recorded_fit_reads_its_tick_summed_over_its_rows() {
+    let mut probe = identify_with(
+        single_lag(20.0, 0.03, 0.008),
+        IdentifyProbe::new(CONFIG, test_buffer()),
+        |_, rate_radps| rate_radps,
+    );
+    let (samples, _, fit) = probe.window.split();
+    let window_dt_s = samples.dt_s();
+    let rows_dt_s = (0..fit.recorded.rows).fold(0.0f32, |sum, _| sum + window_dt_s);
+    let summed_dt_s = rows_dt_s / fit.recorded.rows as f32;
+    // The sum rounds, so the two ticks differ and the check below tells them apart.
+    assert!(summed_dt_s != window_dt_s);
+    let solved = fit
+        .recorded
+        .solve(window_dt_s)
+        .expect("a recorded fit")
+        .model;
+    let fits_at = |dt_s| {
+        (1..=MAX_DELAY_TICKS).any(|delay_ticks| {
+            fit.recorded.sums[delay_ticks - 1]
+                .solve()
+                .is_some_and(|(solution, _)| model_at(delay_ticks, &solution, dt_s) == solved)
+        })
+    };
+    check!(fits_at(summed_dt_s));
+    check!(!fits_at(window_dt_s));
+}
+
 /// A probe that fitted a 30 ms lag and 8 ms delay through 0.035 rad/s of gyro noise on
 /// [`EXTENDED`], its integrated fit taking `fit_rows_per_tick` rows a tick.
 fn noisy_probe(fit_rows_per_tick: Option<NonZeroUsize>) -> IdentifyProbe {
@@ -395,7 +427,10 @@ fn step_into_fit(probe: &mut IdentifyProbe, fitting_ticks: usize) {
     let mut plant = Plant::new(single_lag(20.0, 0.03, 0.008), DT);
     let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
     let mut tick = 0;
-    while !probe.fitting && matches!(probe.status(), IdentifyStatus::Running { .. }) {
+    while matches!(
+        probe.status(),
+        IdentifyStatus::Running { fitting: false, .. }
+    ) {
         let rate_radps = plant.measure();
         let offset_rad = probe.step(DT, rate_radps + gyro_noise(tick, 0.035), last_moment);
         let rate_setpoint_radps = ANGLE_P * (offset_rad - angle_rad);
@@ -404,14 +439,23 @@ fn step_into_fit(probe: &mut IdentifyProbe, fitting_ticks: usize) {
         angle_rad += plant.output() * DT;
         tick += 1;
     }
-    assert!(probe.fitting, "{:?}", probe.status());
+    assert!(
+        matches!(
+            probe.status(),
+            IdentifyStatus::Running { fitting: true, .. }
+        ),
+        "{:?}",
+        probe.status()
+    );
     for _ in 0..fitting_ticks {
         check!(probe.step(DT, 0.0, 0.0) == 0.0);
     }
 }
 
 /// While its fit runs over ticks the probe reports running, offsets nothing, and its time
-/// goes on; stopped mid-fit it hands back its buffer, which the next probe starts afresh on.
+/// goes on; stopped mid-fit it hands back its buffer, which the next probe starts afresh on:
+/// a quiet window on another axis fits that axis's model, as on a fresh buffer, with none of
+/// the noisy window's sums.
 #[test]
 fn a_probe_stopped_mid_fit_hands_back_its_buffer() {
     let config = IdentifyConfig {
@@ -420,17 +464,23 @@ fn a_probe_stopped_mid_fit_hands_back_its_buffer() {
     };
     let mut probe = IdentifyProbe::new(config, test_buffer());
     step_into_fit(&mut probe, 10);
-    let IdentifyStatus::Running { elapsed_s } = probe.status() else {
+    let IdentifyStatus::Running { elapsed_s, .. } = probe.status() else {
         panic!("not running: {:?}", probe.status());
     };
     check!(elapsed_s > EXTENDED.noisy.map_or(0.0, |noisy| noisy.duration_s));
-    let buffer = probe.into_buffer();
+    let other_axis = || single_lag(35.0, 0.05, 0.004);
     let reused = identify_with(
-        single_lag(20.0, 0.03, 0.008),
-        IdentifyProbe::new(EXTENDED, buffer),
-        |tick, rate| rate + gyro_noise(tick, 0.035),
+        other_axis(),
+        IdentifyProbe::new(CONFIG, probe.into_buffer()),
+        |_, rate| rate,
     );
-    check!(reused.status() == noisy_probe(None).status());
+    let fresh = identify_with(
+        other_axis(),
+        IdentifyProbe::new(CONFIG, test_buffer()),
+        |_, rate| rate,
+    );
+    check!(matches!(fresh.status(), IdentifyStatus::Done(_)));
+    check!(reused.status() == fresh.status());
 }
 
 /// The square wave's edges fall at PX4's half-periods (1.0, 0.9, 0.8 s, …), and each edge

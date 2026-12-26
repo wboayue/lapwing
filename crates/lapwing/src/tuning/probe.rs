@@ -95,6 +95,9 @@ pub enum Progress {
     Identify {
         /// Seconds since the excitation began.
         elapsed_s: f32,
+        /// Whether the excitation has ended and the probe fits what it recorded over ticks
+        /// ([`IdentifyConfig::fit_rows_per_tick`]); it offsets nothing meanwhile.
+        fitting: bool,
     },
 }
 
@@ -155,7 +158,10 @@ impl From<StepStatus> for ProbeStatus {
 impl From<WingStatus> for ProbeStatus {
     fn from(status: WingStatus) -> Self {
         match status {
-            WingStatus::Running { elapsed_s } => Self::Running(Progress::Identify { elapsed_s }),
+            WingStatus::Running { elapsed_s } => Self::Running(Progress::Identify {
+                elapsed_s,
+                fitting: false,
+            }),
             WingStatus::Done(model) => Self::Done(Measurement::Wing(model)),
             WingStatus::Aborted(abort) => Self::Aborted(ProbeAbort::Identify(abort)),
         }
@@ -165,8 +171,8 @@ impl From<WingStatus> for ProbeStatus {
 impl From<IdentifyStatus> for ProbeStatus {
     fn from(status: IdentifyStatus) -> Self {
         match status {
-            IdentifyStatus::Running { elapsed_s } => {
-                Self::Running(Progress::Identify { elapsed_s })
+            IdentifyStatus::Running { elapsed_s, fitting } => {
+                Self::Running(Progress::Identify { elapsed_s, fitting })
             }
             IdentifyStatus::Done(model) => Self::Done(Measurement::Identify(model)),
             IdentifyStatus::Aborted(abort) => Self::Aborted(ProbeAbort::Identify(abort)),
