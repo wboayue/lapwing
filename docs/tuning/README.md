@@ -11,6 +11,7 @@ How to tune an airframe on Lapwing. Each guide covers:
 | Guide | Airframe type | Reference airframe |
 |---|---|---|
 | [Tailsitter](tailsitter.md) | Two-motor, two-elevon tailsitter (`TailsitterGuidance` + `TailsitterStabilizer`) | RealFlight eXplora VTOL (`airframes::explora_vtol()`) |
+| [Copter initial gains](copter-initial-gains.md) | An X quad's first gains from its bench measurements, before it flies (`initial_gains`) | RealFlight Quail X4 on the sim's inertia (`airframes/test/sim-quail-x4.json`; its real inertia is [#994](https://github.com/wboayue/lapwing/issues/994)) |
 | [Quadplane](quadplane.md) | Lift+cruise VTOL: four lift rotors, a pusher, and plane surfaces (`QuadPlaneGuidance` + `QuadPlaneStabilizer`) | Simulator quadplane (`lapwing_sim::airframes::quadplane()`) |
 
 Each guide quotes the reference airframe's values, but the airframe code is the authority: its

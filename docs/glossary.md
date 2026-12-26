@@ -250,6 +250,17 @@ Code comments and docs link here instead of redefining a term.
   a step response and ends near the starting attitude (`Maneuver::doublet`).
 - **Autotune:** flies step probes on each loop and picks gains from the measured response
   ([architecture](architecture/autotune.md#autotune)).
+- **Initial gains:** a copter's first stabilizer config, worked out from its bench
+  measurements before it flies: the autotune's design run on a predicted model instead of a
+  fitted one ([architecture](architecture/autotune.md#initial-gains)).
+- **Thrust-to-weight:** all the motors' thrust at full command over the vehicle's weight.
+  Above 1 it can lift; the hover command and the moment headroom follow from it.
+- **Motor lag / motor time constant:** how long a motor takes from a command to 63% of the
+  thrust step it asks for (`motor_time_constant_s`); the largest lag in a copter's rate loop.
+- **Ring model:** an inertia estimate that puts half the mass on the ring through the motors,
+  as ArduPilot SITL's frames do and the sim's `heavy_quad` and `racer` are built: roll and
+  pitch `m/2 · r²/2`, yaw twice that, `r` half the motor-to-motor diagonal. Too rough for
+  initial gains, which take a measured inertia.
 - **Envelope (autotune):** the limits a stage must stay inside: tilt, rate, and sink for a
   copter; bank, pitch, rate, sink, and an airspeed band for a plane (the **forward-flight
   envelope**, `PlaneEnvelope`). Leaving it fails the stage and puts the last kept gains back.

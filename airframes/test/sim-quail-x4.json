@@ -1,0 +1,15 @@
+{
+  "description": "Test input only, not a real airframe: the Quail X4's bench inputs (airframes/quail-x4.json) with the lapwing-sim quail_x4 model's inertia and yaw torque, which are the ring model scaled by the QuadCopterX's ratio and a prop-size choice, not measurements (#994). The initial_gains golden test and the bridge's params route test read it.",
+  "mass_kg": 1.473,
+  "diagonal_m": 0.5,
+  "thrust_to_weight": 2.96,
+  "thrust_exponent": 1.5,
+  "motor_time_constant_s": 0.06,
+  "prop_diameter_m": 0.254,
+  "inertia_kgm2": [
+    0.028320717,
+    0.028320717,
+    0.056641433
+  ],
+  "yaw_torque_per_thrust_m": 0.032
+}
