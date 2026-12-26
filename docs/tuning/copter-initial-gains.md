@@ -66,9 +66,10 @@ Each axis's principal inertia, in kg·m², about the center of mass, the frame a
 ## Knobs
 
 - **Assumed latency** (`assumed_latency_s`, 15 ms): delay the design allows past one tick,
-  rounded up to whole ticks, at most 9 ticks (36 ms at 250 Hz: with the loop's own tick, the
-  longest delay the autotune's fit tries). Higher: lower rate P and D, a slower first hover, more room for a
-  build that answers later than its motors. On the sim, with 10 ms more delay there than assumed,
+  rounded up to whole ticks, at most 36 ms or 9 ticks, whichever is longer (at 250 Hz both, with
+  the loop's own tick the longest delay the autotune's fit tries; at 1000 Hz, 36 ticks). Past it
+  the tool exits 1 giving the latency and the bound in seconds and ticks. Higher: lower rate P
+  and D, a slower first hover, more room for a build that answers later than its motors. On the sim, with 10 ms more delay there than assumed,
   0 ms misses a band on all five copters (four overshoot), 10 ms clips `quad_x`'s heading,
   and 15 ms meets the spec on all of them but the Alia 250's yaw
   ([#980](https://github.com/wboayue/lapwing/issues/980)).

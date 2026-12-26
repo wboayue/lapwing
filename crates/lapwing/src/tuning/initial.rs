@@ -1,6 +1,6 @@
-//! A copter's first gains from what can be measured on the bench, with no flight: its mass,
-//! size, thrust, motor lag, prop size, inertia, and yaw torque ([`AirframeInputs`]) go to a stabilizer config and a
-//! hover thrust ([`estimate`]).
+//! A copter's first gains from what can be measured on the bench, with no flight: its mass, size,
+//! thrust, motor lag, prop size, inertia, and yaw torque ([`AirframeInputs`]) go to a stabilizer
+//! config and a hover thrust ([`estimate`]).
 //!
 //! The estimate predicts each axis's [`RateModel`] from the physics (how fast a unit of moment
 //! turns the frame, and the motors' lag), then runs the autotune's own design on it
@@ -77,7 +77,7 @@ pub struct AirframeInputs {
     /// or CAD mass properties with the motors, props, and battery in. No size-based model
     /// stands in for it: a ring of half the mass through the motors reads `quad_x`'s at 0.39×
     /// and the Alia 250's yaw at 3.1×: `quad_x`'s rate P comes out at 0.12× its tune and the
-    /// Alia's yaw rate P at 3.4× (#406, #995).
+    /// Alia's yaw rate P at 3.4× (#995).
     pub inertia_kgm2: Vec3,
     /// Prop drag torque about the yaw axis per newton of thrust, in m, measured: a thrust
     /// stand's torque over its thrust near the hover, or the prop maker's torque and thrust
@@ -100,9 +100,9 @@ pub struct InitialConfig {
     /// The flight loop's tick, in s.
     pub dt_s: f32,
     /// Delay assumed past the one tick the loop always adds, in s, rounded up to whole ticks:
-    /// the conservative margin, at most 9 ticks (with the loop's tick, the longest delay the
-    /// autotune fits, [`MAX_DELAY_TICKS`]). Higher: lower P and D, a slower first hover. Lower: closer to
-    /// what the autotune finds, and less room for a build that answers later than assumed.
+    /// the conservative margin, at most [`InitialConfig::max_assumed_latency_s`]. Higher: lower
+    /// P and D, a slower first hover. Lower: closer to what the autotune finds, and less room
+    /// for a build that answers later than assumed.
     pub assumed_latency_s: f32,
     /// Share of the designed rate P and D kept, in `(0, 1]`: a second margin, multiplying.
     /// Lower: a slower rate loop, around which the angle loop keeps less P; at 0.5 the Alia
@@ -123,10 +123,10 @@ pub struct InitialConfig {
 /// [`InitialConfig::dt_s`]'s default: the flight loop's 250 Hz.
 pub const DEFAULT_DT_S: f32 = 0.004;
 
-/// [`InitialConfig::assumed_latency_s`]'s default, in s: 15 ms, five ticks of delay at 250 Hz.
-/// Its designs meet the step spec on every sim copter, clean and with 10 ms of delay the design
-/// didn't model (the Alia 250's yaw aside, #980), the small copters' rate loops rising in
-/// 0.10–0.18 s clean at rate P 0.16–0.31× their autotuned. With no assumed latency, every one misses a
+/// [`InitialConfig::assumed_latency_s`]'s default, in s: 15 ms, five ticks of delay at 250 Hz. Its
+/// designs meet the step spec on every sim copter, clean and with 10 ms of delay the design didn't
+/// model (the Alia 250's yaw aside, #980), the small copters' rate loops rising in 0.10–0.18 s
+/// clean at rate P 0.16–0.31× their autotuned. With no assumed latency, every one misses a
 /// band with 10 ms of delay and four overshoot; at 10 ms, `quad_x`'s heading steps clip (#406).
 pub const DEFAULT_ASSUMED_LATENCY_S: f32 = 0.015;
 
@@ -216,6 +216,21 @@ pub enum InitialError {
         /// Why.
         error: DesignError,
     },
+    /// The assumed latency is past the most this loop rate takes
+    /// ([`InitialConfig::max_assumed_latency_s`]).
+    #[error(
+        "assumed_latency_s {latency_s:.4} s ({ticks:.1} ticks) is past this loop rate's most, {max_s:.4} s ({max_ticks:.1} ticks)"
+    )]
+    LatencyPastBound {
+        /// The assumed latency, in s.
+        latency_s: f32,
+        /// The assumed latency in ticks of the loop.
+        ticks: f32,
+        /// The most this loop rate takes, in s.
+        max_s: f32,
+        /// The most this loop rate takes, in ticks.
+        max_ticks: f32,
+    },
 }
 
 /// First gains for an X quad from `inputs`: see the [module docs](self).
@@ -235,7 +250,8 @@ pub enum InitialError {
 /// # Errors
 ///
 /// [`InitialError::Invalid`] for an input or config field out of range (non-positive, NaN, or
-/// infinite), [`InitialError::NoHoverHeadroom`] when the motors can't hover with headroom, and
+/// infinite), [`InitialError::LatencyPastBound`] for an assumed latency past the loop rate's
+/// most, [`InitialError::NoHoverHeadroom`] when the motors can't hover with headroom, and
 /// [`InitialError::Design`] when a loop has no design.
 pub fn estimate(
     inputs: &AirframeInputs,
@@ -243,6 +259,7 @@ pub fn estimate(
 ) -> Result<InitialEstimate, InitialError> {
     inputs.validate()?;
     config.validate()?;
+    check_latency(config)?;
     let weight_n = inputs.mass_kg * GRAVITY;
     let max_thrust_n = match inputs.thrust {
         MaxThrust::PerMotorN(thrust_n) => thrust_n,
@@ -439,13 +456,6 @@ impl InitialConfig {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_positive("dt_s", self.dt_s)?;
         check_limit("assumed_latency_s", self.assumed_latency_s)?;
-        // The delay past the loop's own tick, in ticks: at most what the autotune's fit tries,
-        // so the start is a model the autotune could have fitted (36 ms at 250 Hz).
-        check(
-            "assumed_latency_s",
-            self.assumed_latency_s / self.dt_s <= MAX_ASSUMED_LATENCY_TICKS + TICK_ROUNDING,
-            "at most (MAX_DELAY_TICKS - 1) ticks",
-        )?;
         check_unit_interval("gain_back_off", self.gain_back_off)?;
         check(
             "mixer.thrust_factor",
@@ -459,6 +469,43 @@ impl InitialConfig {
         }
         Ok(())
     }
+
+    /// The most [`InitialConfig::assumed_latency_s`] takes at this loop rate, in s: the longer
+    /// of 9 ticks and 36 ms. At the default 250 Hz both are the autotune fit's longest delay
+    /// with the loop's own tick ([`MAX_DELAY_TICKS`]), a model the autotune could have
+    /// fitted. Latency is a time, not a tick count, so a faster loop keeps the 36 ms: at
+    /// 1000 Hz, 36 ticks, and the default 15 ms designs at any loop rate.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::tuning::initial::InitialConfig;
+    ///
+    /// let at = |dt_s| InitialConfig { dt_s, ..InitialConfig::default() };
+    /// assert!((at(0.004).max_assumed_latency_s() - 0.036).abs() < 1e-6);
+    /// assert!((at(0.001).max_assumed_latency_s() - 0.036).abs() < 1e-6);
+    /// assert!((at(0.01).max_assumed_latency_s() - 0.09).abs() < 1e-6);
+    /// ```
+    pub fn max_assumed_latency_s(&self) -> f32 {
+        (MAX_ASSUMED_LATENCY_TICKS * self.dt_s).max(MAX_ASSUMED_LATENCY_S)
+    }
+}
+
+/// [`InitialError::LatencyPastBound`] when `config`'s assumed latency is past
+/// [`InitialConfig::max_assumed_latency_s`], within a tick's `f32` rounding.
+fn check_latency(config: &InitialConfig) -> Result<(), InitialError> {
+    let max_s = config.max_assumed_latency_s();
+    let ticks = config.assumed_latency_s / config.dt_s;
+    let max_ticks = max_s / config.dt_s;
+    if ticks <= max_ticks + TICK_ROUNDING {
+        return Ok(());
+    }
+    Err(InitialError::LatencyPastBound {
+        latency_s: config.assumed_latency_s,
+        ticks,
+        max_s,
+        max_ticks,
+    })
 }
 
 /// `result` with its error named for `target`.
@@ -475,9 +522,12 @@ fn delay_ticks(latency_s: f32, dt_s: f32) -> usize {
     1 + libm::ceilf(ticks.max(0.0)) as usize
 }
 
-/// Most ticks of [`InitialConfig::assumed_latency_s`]: with the loop's own tick, the autotune
+/// [`InitialConfig::max_assumed_latency_s`]'s ticks: with the loop's own tick, the autotune
 /// fit's longest delay ([`MAX_DELAY_TICKS`]).
 const MAX_ASSUMED_LATENCY_TICKS: f32 = (MAX_DELAY_TICKS - 1) as f32;
+
+/// [`InitialConfig::max_assumed_latency_s`]'s floor, in s: those ticks at the default 250 Hz.
+const MAX_ASSUMED_LATENCY_S: f32 = MAX_ASSUMED_LATENCY_TICKS * DEFAULT_DT_S;
 
 /// Share of a tick that [`delay_ticks`] reads as `f32` rounding, not latency.
 const TICK_ROUNDING: f32 = 1e-3;

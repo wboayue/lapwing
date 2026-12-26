@@ -264,17 +264,19 @@ the tune share one method and one set of large-copter rules.
   predicted acceleration and lag are within 3.5% of `IdentifyProbe`'s fit (`initial_gains` sim
   test).
 * **Measured inertia and yaw torque:** both are inputs, with no size-based stand-in. The ring
-  model (half the mass on the motor ring, ArduPilot SITL's frames) was the fallback and was
-  rejected: it reads `quad_x`'s inertia at 0.39× and the Alia 250's yaw at 3.1×. `quad_x`'s
+  model (half the mass on the motor ring, ArduPilot SITL's frames) is rejected as a fallback
+  because it reads `quad_x`'s inertia at 0.39× and the Alia 250's yaw at 3.1×. `quad_x`'s
   acceleration comes out over-predicted 2.6× and its rate P at 0.12× its tune, so its rate
   steps never rise. The Alia's yaw rate P lands 3.4× its tune, and it overshoots, bounces, and
-  clips. A prop-size yaw torque (0.016 m per 5 inches) was the other fallback; it was dropped
-  with it. It's a sim choice, not a measurement: the small sim copters carry it or within 2% of
-  it, and the Alia, whose yaw torque is fitted to X-Plane, reads 23% over. A better size-based model is
+  clips. A prop-size yaw torque (0.016 m per 5 inches) is rejected for the same reason: it's a
+  sim choice, not a measurement. The small sim copters carry it or within 2% of it, and the
+  Alia, whose yaw torque is fitted to X-Plane, reads 23% over. A better size-based model is
   [#995](https://github.com/wboayue/lapwing/issues/995).
 * **Margin:** the model leaves out what a real build adds (ESC and gyro latency, a slower
   loop), so the design assumes 15 ms more delay than the tick, rounded up to whole ticks (10 ms
-  at 250 Hz sits on an `f32` half-tick edge). More delay lowers the crossover: lower P and D,
+  at 250 Hz sits on an `f32` half-tick edge), at most 36 ms or 9 ticks, whichever is longer:
+  at 250 Hz both are the autotune fit's longest delay, and a faster loop keeps the 36 ms, since
+  latency is a time, so the default designs at any loop rate. More delay lowers the crossover: lower P and D,
   on the sluggish side. At 15 ms every sim copter meets the step spec clean and with 10 ms of
   delay the design didn't model, but the Alia 250's yaw, which clips
   ([#980](https://github.com/wboayue/lapwing/issues/980)); at 0 ms all five miss a band with that

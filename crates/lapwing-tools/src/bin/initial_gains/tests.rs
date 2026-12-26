@@ -267,9 +267,17 @@ fn no_estimate_exits_one_naming_why() {
         "--gain-back-off",
         "0.5",
     ];
+    let mut late = QUAD_FLAGS.to_vec();
+    late.extend(["--loop-hz", "1000", "--assumed-latency-s", "0.04"]);
     // (case, flags, part of the message)
     let cases = [
         ("NaN mass", nan, "mass_kg"),
+        (
+            "40 ms at 1000 Hz",
+            late,
+            "no estimate: assumed_latency_s 0.0400 s (40.0 ticks) is past this loop rate's most, \
+             0.0360 s (36.0 ticks)",
+        ),
         ("thrust-to-weight 1.1", weak, "no headroom"),
         (
             "a slow frame backed off",
@@ -285,6 +293,18 @@ fn no_estimate_exits_one_naming_why() {
             "{case}: {}",
             failure.message
         );
+    }
+}
+
+/// The default assumed latency gives an estimate at fast loop rates too: (loop Hz, delay ticks).
+#[test]
+fn estimates_at_fast_loop_rates() {
+    for (loop_hz, ticks) in [("500", 9), ("1000", 16)] {
+        let mut flags = QUAD_FLAGS.to_vec();
+        flags.extend(["--loop-hz", loop_hz, "--format", "json"]);
+        let printed = run(&args(&flags)).expect(loop_hz);
+        let json: Value = serde_json::from_str(&printed.output).expect("json");
+        check!(json["steps"]["delay_ticks"] == ticks, "{loop_hz} Hz");
     }
 }
 
