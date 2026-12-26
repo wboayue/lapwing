@@ -453,6 +453,50 @@ fn designs_a_large_copter_without_d_or_i() {
     check!(large.stabilizer.attitude.pitch_gains.d == 0.0);
 }
 
+/// Angle and heading P are the autotune's designs around the estimate's own rate loops, on the
+/// predicted model: Quail X4's heading lands off core's default.
+#[test]
+fn designs_angle_and_heading_p_around_the_rate_loops() {
+    let estimate = estimated(&quail_x4());
+    let steps = estimate.steps;
+    let stabilizer = estimate.stabilizer;
+    let filters = GyroFilters::low_pass(stabilizer.gyro_cutoff_hz);
+    let model = |axis: usize| {
+        RateModel::lagged_integrator(
+            steps.accel_radps2[axis],
+            quail_x4().motor_time_constant_s,
+            steps.delay_ticks,
+            DEFAULT_DT_S,
+        )
+    };
+    let roll_p = design_angle_p(
+        &model(0),
+        stabilizer.body_rate.roll_gains,
+        Gains {
+            p: 0.0,
+            ..stabilizer.attitude.roll_gains
+        },
+        filters,
+        &COPTER_LOOP_SHAPING,
+    )
+    .expect("a roll design");
+    assert_relative_eq!(stabilizer.attitude.roll_gains.p, roll_p);
+    let yaw_shaping = LoopShapingConfig {
+        cancel_lag: false,
+        ..COPTER_LOOP_SHAPING
+    };
+    let heading_p = design_angle_p(
+        &model(2),
+        stabilizer.body_rate.yaw_gains,
+        CopterStabilizerConfig::default().yaw.gains,
+        filters,
+        &yaw_shaping,
+    )
+    .expect("a heading design");
+    assert_relative_eq!(stabilizer.yaw.gains.p, heading_p);
+    check!(heading_p != CopterStabilizerConfig::default().yaw.gains.p);
+}
+
 /// Every estimate is a config the stabilizer takes, with a hover thrust guidance takes.
 #[test]
 fn estimates_are_valid_configs() {
