@@ -466,6 +466,10 @@ new work: a feature built on a known bug inherits it, and its flight checks read
 feature's. A bug found while building a feature is fixed in that PR or filed (**Commits, PRs,
 and releases**), not worked around.
 
+**Airframe order.** The first physical airframe flown is the Quail X4
+([maiden-hover](https://github.com/wboayue/lapwing/milestone/11)), then the eXplora. Among
+features, take work that brings the next airframe's flight closer first.
+
 1. Review every plan before implementing it, and include the review in the plan; a separate
    agent verifies the finished PR before it merges (**Builder and verifier**). Fixes go in the
    same PR as follow-up commits; deferred items get issues (**Commits, PRs, and releases**).
