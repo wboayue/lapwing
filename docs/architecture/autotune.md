@@ -45,8 +45,8 @@ feedback and a search from the start gains were rejected (see the [design search
 * **Fit and design cost on a board:** the identification and its design run in the tick, and
   a board's tick can't hold them whole (ARK FPV at 400 MHz:
   [findings](../findings/ark-fpv-autotune-timing.md)). The least squares is fed a tick at a time
-  as the window records it (about 15 µs a tick on the M7, against 31 ms for an 8 s window at
-  once) and solved when the excitation ends. A noisy window's integrated fit works through
+  as the window records it (about 15 µs a tick on the M7, derived from the 31 ms an 8 s window
+  takes at once) and solved when the excitation ends. A noisy window's integrated fit works through
   `IdentifyConfig::fit_rows_per_tick` rows of the window each `IdentifyProbe::step` once the
   excitation ends, the probe running and offsetting nothing meanwhile (about 5.5 million rows;
   1,400 a tick, about 0.5 ms with the M7's FPU, take 16 s). An angle design walks its 18
@@ -55,7 +55,8 @@ feedback and a search from the start gains were rejected (see the [design search
   Both budgets default to the whole at once (`None`), so a host or simulator, which fits in
   about 12 ms, flies as before; `StagePlan::spread` sets both on a plan's design stages. Every
   budget fits and designs the same model and gains, bit for bit. Rejected: a lower-priority
-  task fitting in the loop's idle time. About 1.7 ms of each 4 ms tick is idle, so it would
+  task fitting in the loop's idle time. About 1.7 ms of each 4 ms tick is idle at the armed
+  loop's peak (ark-fpv README bench check 12), so it would
   fit the FPU's 1.83 s in about 4.3 s against 16 s, but the window and its fit would leave the
   probe for a board-specific task, the 37 KB buffer shared across priorities under a lock, and
   no host or sim test would fly that handoff; in the tick, every host runs the code the board
@@ -87,7 +88,9 @@ feedback and a search from the start gains were rejected (see the [design search
   plane design's fits and verify steps share, #777);
   so does a frozen probe's abort, and for `Envelope::recovery_s` after a freeze breaches don't
   count: the vehicle moved while the host saw nothing (RealFlight returned one state for
-  0.47 s and the vehicle came back at −19° pitch, #524). The runner's resyncs
+  0.47 s and the vehicle came back at −19° pitch, #524). A freeze while an identification
+  fits its recorded window over ticks (`fit_rows_per_tick`) doesn't mark it: the window was
+  recorded before it, and a 16 s board fit would otherwise lose a timely window to any overrun. The runner's resyncs
   (`RunStats::skipped_ticks`) aren't freezes: at about 223 Hz it falls 100 ms behind every few
   seconds with no tick late by much. While the host runs slow for a stretch
   (`Autotune::set_host_slow`, e.g. sitl's `RunStats::host_slow`), the running probe stops at
