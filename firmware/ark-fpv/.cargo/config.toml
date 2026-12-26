@@ -6,4 +6,9 @@ target = "thumbv7em-none-eabihf"
 [target.thumbv7em-none-eabihf]
 rustflags = [
   "-C", "link-arg=-Tlink.x",
+  # The H743's Cortex-M7 and its double-precision FPU: `thumbv7em-none-eabihf` alone assumes
+  # a single-precision FPU, so `f64` runs in software. The autotune's integrated fit sums in
+  # `f64`: one gain fit runs 10.1 ms soft, 0.70 ms on the FPU, for about 13 KB more flash
+  # (docs/findings/ark-fpv-autotune-timing.md).
+  "-C", "target-cpu=cortex-m7",
 ]
