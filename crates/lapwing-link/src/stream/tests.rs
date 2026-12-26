@@ -328,6 +328,7 @@ fn publisher_counts_frames_a_full_queue_refuses() {
         wind: None,
         landed: None,
         estimator_health: None,
+        crashed: false,
     };
 
     publisher.publish(&record.telemetry());

@@ -91,6 +91,7 @@ fn worst_case_record() -> Record {
             vertical: true,
             horizontal: true,
         }),
+        crashed: true,
     }
 }
 
@@ -254,6 +255,7 @@ fn every_downlink_variant_round_trips() {
             },
             link_ok: false,
             landed: Some(true),
+            crashed: false,
             home: Home {
                 position_m: Some(Vec2::new(-3.5, 120.0)),
                 altitude_m: Some(42.0),
@@ -271,6 +273,7 @@ fn every_downlink_variant_round_trips() {
             flight_mode: FlightModeReport::copter_only(FlightRegime::Plane),
             link_ok: true,
             landed: None,
+            crashed: false,
             home: Home::default(),
         },
         Downlink::Record(worst_case_record()),
@@ -304,6 +307,7 @@ fn every_downlink_variant_round_trips() {
             flight_mode: FlightModeReport::plane_only(FlightRegime::Copter),
             link_ok: true,
             landed: Some(false),
+            crashed: false,
             home: Home {
                 position_m: None,
                 altitude_m: Some(-2.0),

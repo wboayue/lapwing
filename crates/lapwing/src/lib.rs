@@ -154,6 +154,14 @@ pub trait Commander {
         None
     }
 
+    /// Whether the commander disarmed the vehicle on a crash and it hasn't armed since, for a
+    /// commander with a crash check ([`CrashDisarm`](crate::commanders::CrashDisarm)).
+    /// [`FlightLoop`] puts it in the tick's [`TelemetryRecord::crashed`]. The default reports
+    /// none, so a commander that wraps another must forward this to report the inner one's.
+    fn crashed(&self) -> bool {
+        false
+    }
+
     /// The commander's tunable params, for one that has them
     /// ([`FailsafeCommander`](crate::commanders::FailsafeCommander)'s `FS_` params).
     /// [`FlightLoop`] serves them after its guidance's and stabilizer's. The default has none,
@@ -2064,6 +2072,7 @@ pub trait TelemetryPublisher {
 ///     wind: None,
 ///     landed: None,
 ///     estimator_health: None,
+///     crashed: false,
 /// });
 /// ```
 #[derive(Debug, Clone, Copy)]
@@ -2115,6 +2124,9 @@ pub struct TelemetryRecord<'a> {
     /// Which parts of [`state`](Self::state) the estimator trusts this tick
     /// ([`StateSource::estimator_health`]); `None` for a vehicle with no estimator.
     pub estimator_health: Option<estimation::EstimatorHealth>,
+    /// Whether the commander disarmed the vehicle on a crash and it hasn't armed since
+    /// ([`Commander::crashed`]).
+    pub crashed: bool,
 }
 
 /// One tick's actuator outputs: motors and servos, as generic slots.

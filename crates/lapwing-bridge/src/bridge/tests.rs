@@ -304,6 +304,7 @@ fn fc_tick(armed: bool, position_m: [f32; 3]) -> lapwing_link::Record {
         wind: None,
         landed: None,
         estimator_health: None,
+        crashed: false,
     }
 }
 
@@ -1015,6 +1016,7 @@ fn lands_at_the_latest_position_and_reports_landing_then_the_touchdown_the_heart
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: None,
+        crashed: false,
         home: home_at(10.0),
     };
     let nav_land = MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
@@ -1078,6 +1080,7 @@ fn lands_at_the_latest_position_and_reports_landing_then_the_touchdown_the_heart
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: Some(true),
+        crashed: false,
         home: home_at(10.0),
     };
     bridge.on_downlink(&touched_down, t0 + ms(400), &mut out);
@@ -1103,6 +1106,7 @@ fn a_vtol_reports_its_type_and_state_and_transitions_on_the_ground_stations_comm
         },
         link_ok: true,
         landed: None,
+        crashed: false,
         home: home_at(0.0),
     };
     let mut out = Outbox::default();

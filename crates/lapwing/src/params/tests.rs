@@ -5,8 +5,8 @@ use assert2::check;
 
 use super::*;
 use crate::commanders::{
-    AutotuneHold, AutotuneHoldConfig, EstimatorFailsafe, EstimatorFailsafeConfig,
-    FailsafeCommander, FailsafeConfig, HoldCommander, TouchdownConfig,
+    AutotuneHold, AutotuneHoldConfig, CrashCheckConfig, CrashDisarm, EstimatorFailsafe,
+    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander, TouchdownConfig,
 };
 use crate::controllers::{
     AltitudeControllerConfig, AttitudeControllerConfig, BodyRateControllerConfig, Gains,
@@ -263,10 +263,29 @@ fn failsafe_table_covers_every_config_field() {
     check!(names::<FailsafeConfig>().len() == 7);
 }
 
+/// Fails to compile when the crash check's config gains a field, so its param table gets
+/// updated with it.
+#[test]
+fn crash_check_table_covers_every_config_field() {
+    let CrashCheckConfig {
+        enabled: _,
+        max_tilt_error_rad: _,
+        min_lean_rad: _,
+        max_accel_mps2: _,
+        accel_filter_s: _,
+        max_speed_mps: _,
+        trigger_s: _,
+        // as the estimator failsafe's, no param
+        rearm_quiet_s: _,
+    } = CrashCheckConfig::default();
+    check!(names::<CrashCheckConfig>().len() == 7);
+}
+
 #[test]
 fn names_fit_mavlink_and_are_unique() {
     let mut all = all_names();
     all.extend(names::<FailsafeConfig>());
+    all.extend(names::<CrashCheckConfig>());
     for name in &all {
         check!(name.len() <= MAX_NAME_LEN, "{name}");
         check!(
@@ -280,7 +299,10 @@ fn names_fit_mavlink_and_are_unique() {
     for name in names::<CopterStabilizerConfig>() {
         check!(name.starts_with("STAB_"), "{name}");
     }
-    for name in names::<FailsafeConfig>() {
+    for name in names::<FailsafeConfig>()
+        .into_iter()
+        .chain(names::<CrashCheckConfig>())
+    {
         check!(name.starts_with("FS_"), "{name}");
     }
     for name in names::<CopterGuidanceConfig>() {
@@ -501,10 +523,11 @@ fn flight_loop_indexes_guidance_then_stabilizer() {
     check!(flight_loop.set_param_at(all_names().len(), 1.0) == Err(ParamError::Unknown));
 }
 
-/// The failsafe chain a companion build wires: an autotune hold over the estimator failsafe
-/// over the link failsafe.
-type FailsafeChain =
-    AutotuneHold<EstimatorFailsafe<FailsafeCommander<ConstantCommander, HoldCommander>>>;
+/// The failsafe chain a companion build wires: an autotune hold over the crash check over the
+/// estimator failsafe over the link failsafe.
+type FailsafeChain = AutotuneHold<
+    CrashDisarm<EstimatorFailsafe<FailsafeCommander<ConstantCommander, HoldCommander>>>,
+>;
 
 /// A flight loop flown by [`FailsafeChain`].
 fn failsafe_flight_loop()
@@ -517,7 +540,8 @@ fn failsafe_flight_loop()
     .expect("valid");
     let guarded =
         EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default()).expect("valid");
-    let commander = AutotuneHold::new(guarded, AutotuneHoldConfig::default()).expect("valid");
+    let checked = CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid");
+    let commander = AutotuneHold::new(checked, AutotuneHoldConfig::default()).expect("valid");
     FlightLoop::new(
         commander,
         NullVehicle::new(),
@@ -535,11 +559,16 @@ fn flight_loop_serves_the_commanders_params_last() {
     let mut flight_loop = failsafe_flight_loop();
     let own = all_names().len();
     let failsafe = names::<FailsafeConfig>();
-    check!(flight_loop.param_count() == own + failsafe.len());
+    let crash = names::<CrashCheckConfig>();
+    let end = own + failsafe.len() + crash.len();
+    check!(flight_loop.param_count() == end);
     check!(flight_loop.param_name(own) == Some("FS_TIMEOUT"));
-    check!(flight_loop.param_name(own + failsafe.len()) == None);
-    check!(flight_loop.param_at(own + failsafe.len()) == None);
-    check!(flight_loop.set_param_at(own + failsafe.len(), 1.0) == Err(ParamError::Unknown));
+    check!(flight_loop.param_name(own + failsafe.len()) == Some("FS_CRASH_CHECK"));
+    check!(flight_loop.param_name(end) == None);
+    check!(flight_loop.param_at(end) == None);
+    check!(flight_loop.set_param_at(end, 1.0) == Err(ParamError::Unknown));
+    flight_loop.set_param("FS_CRASH_TIME", 3.0).unwrap();
+    check!(flight_loop.commander().inner().config().trigger_s == 3.0);
 
     flight_loop.set_param("FS_RATE_TIMEOUT", 0.3).unwrap();
     check!(flight_loop.param("FS_RATE_TIMEOUT") == Some(0.3));
@@ -632,7 +661,8 @@ fn flight_loop_serves_the_vehicles_params_after_the_commanders() {
         mixer,
         telemetry,
     );
-    let before = all_names().len() + names::<FailsafeConfig>().len();
+    let before =
+        all_names().len() + names::<FailsafeConfig>().len() + names::<CrashCheckConfig>().len();
     check!(flight_loop.param_count() == before + 1);
     check!(flight_loop.param_name(all_names().len()) == Some("FS_TIMEOUT"));
     check!(flight_loop.param_name(before) == Some("TEST_TRIM"));
@@ -680,11 +710,13 @@ fn sensors_and_sources_without_params_serve_none() {
     check!(StateSource::params_mut(&mut source).is_none());
 }
 
-/// Each failsafe default sits inside its range: 90% of it writes and reads back.
+/// Each failsafe and crash check default sits inside its range: 90% of it writes and reads
+/// back. The crash check's switch takes only 0 or 1.
 #[test]
 fn failsafe_defaults_sit_inside_their_ranges() {
     let mut flight_loop = failsafe_flight_loop();
-    for name in names::<FailsafeConfig>() {
+    let crash = names::<CrashCheckConfig>().into_iter().skip(1);
+    for name in names::<FailsafeConfig>().into_iter().chain(crash) {
         let value = flight_loop.param(name).unwrap() * 0.9;
         flight_loop
             .set_param(name, value)

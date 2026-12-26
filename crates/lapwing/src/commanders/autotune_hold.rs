@@ -196,6 +196,10 @@ impl<C: Commander> Commander for AutotuneHold<C> {
         self.inner.failsafe()
     }
 
+    fn crashed(&self) -> bool {
+        self.inner.crashed()
+    }
+
     fn params(&self) -> Option<&dyn Params> {
         self.inner.params()
     }

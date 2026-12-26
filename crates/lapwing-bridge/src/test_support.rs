@@ -100,6 +100,7 @@ pub(crate) fn heartbeat_home(armed: bool, home: Home) -> Downlink {
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: None,
+        crashed: false,
         home,
     }
 }

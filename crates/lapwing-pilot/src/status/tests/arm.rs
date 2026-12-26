@@ -372,6 +372,7 @@ fn no_flight_controller_or_one_flying() {
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: Some(false),
+        crashed: false,
         home: Home::default(),
     };
     let cases = [

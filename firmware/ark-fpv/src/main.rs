@@ -10,7 +10,8 @@
 //! default) a companion flies it over the USB port ([`usb`]): a `FailsafeCommander` flies the
 //! link's commands while they're fresh and holds otherwise, inside an `EstimatorFailsafe` that
 //! refuses an arm the estimate can't support and lands or descends on a lost position or
-//! height; telemetry goes out over the link, params are served between ticks, and every frame
+//! height, inside a `CrashDisarm` that disarms a copter that stays far off its attitude
+//! setpoint, leaning and still, for 2 s (upside down after a crash); telemetry goes out over the link, params are served between ticks, and every frame
 //! of an armed tick goes to a flight log on the microSD card too (`sd_log`, not under `hil`).
 //! Without it, the stub `HoldCommander` flies alone with no telemetry. With `hil` the board flies a
 //! simulated vehicle instead: a host sends each tick's sensor readings over the link and the
@@ -98,7 +99,8 @@ use lapwing::{
 
 #[cfg(feature = "link-native")]
 use lapwing::commanders::{
-    EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
+    CrashCheckConfig, CrashDisarm, EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander,
+    FailsafeConfig, HoldCommander,
 };
 #[cfg(feature = "link-native")]
 use lapwing::estimation::Estimator;
@@ -213,9 +215,11 @@ static HEARTBEAT_STATS: sensors::TaskStats = sensors::TaskStats::new();
 const BENCH_CRASH_S: u32 = 15;
 
 /// The companion's commands while fresh, a position hold while not (and from boot until the
-/// first frame arrives), armed only on an estimate that supports it: the SITL examples' nesting.
+/// first frame arrives), armed only on an estimate that supports it, and disarmed on a crash:
+/// the SITL examples' nesting.
 #[cfg(feature = "link-native")]
-type Commander = EstimatorFailsafe<FailsafeCommander<LinkCommander<'static>, HoldCommander>>;
+type Commander =
+    CrashDisarm<EstimatorFailsafe<FailsafeCommander<LinkCommander<'static>, HoldCommander>>>;
 #[cfg(not(feature = "link-native"))]
 type Commander = stub::HoldCommander;
 
@@ -465,8 +469,10 @@ mod app {
                 FailsafeConfig::default(),
             )
             .unwrap_or_else(|_| unreachable!("the default failsafe config is valid"));
-            let commander = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
+            let guarded = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
                 .unwrap_or_else(|_| unreachable!("the default estimator failsafe config is valid"));
+            let commander = CrashDisarm::new(guarded, CrashCheckConfig::default())
+                .unwrap_or_else(|_| unreachable!("the default crash check config is valid"));
 
             let pins = usb::UsbPins {
                 otg: p.USB_OTG_FS,
@@ -969,14 +975,16 @@ fn poll_link(
 ) {
 }
 
-/// Hands the estimator failsafe what the estimate can be trusted for, as of the coming tick,
-/// dropping the link commander's latched arm request while it holds the vehicle disarmed
-/// ([`EstimatorFailsafe::update_health`](lapwing::commanders::EstimatorFailsafe::update_health)).
-/// Runs before the link is polled, as that method requires.
+/// Hands the estimator failsafe what the estimate can be trusted for, and the crash check the
+/// setpoint the last tick flew, as of the coming tick, dropping the link commander's latched arm
+/// request while either holds the vehicle disarmed
+/// ([`CrashDisarm::update`](lapwing::commanders::CrashDisarm::update)). Runs before the link is
+/// polled, as that method requires.
 #[cfg(feature = "link-native")]
 fn guard_estimate(flight: &mut Flight) {
     let health = flight.vehicle().source().estimator().health();
-    flight.commander_mut().update_health(health);
+    let setpoint = *flight.setpoint();
+    flight.commander_mut().update(setpoint, health);
 }
 
 #[cfg(not(feature = "link-native"))]

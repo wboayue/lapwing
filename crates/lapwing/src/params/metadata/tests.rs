@@ -2,7 +2,9 @@ use assert2::check;
 
 use super::*;
 use crate::Command;
-use crate::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
+use crate::commanders::{
+    CrashCheckConfig, CrashDisarm, FailsafeCommander, FailsafeConfig, HoldCommander,
+};
 use crate::estimation::mount::{MountConfig, Mounted};
 use crate::estimation::{SensorFrame, Sensors};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
@@ -28,7 +30,7 @@ fn names<T: ParamMetadata>() -> (Vec<&'static str>, Vec<&'static str>) {
 fn describes_every_param_in_table_order() {
     // (table, (metadata names, param names), metadata). Every `ParamMetadata` impl gets a row
     // here and in `ranges_match_what_validation_accepts`.
-    let cases: [(&str, _, &[ParamMeta]); 10] = [
+    let cases: [(&str, _, &[ParamMeta]); 11] = [
         (
             "stabilizer",
             names::<CopterStabilizerConfig>(),
@@ -75,6 +77,11 @@ fn describes_every_param_in_table_order() {
             FailsafeConfig::METADATA,
         ),
         ("mount", names::<MountConfig>(), MountConfig::METADATA),
+        (
+            "crash check",
+            names::<CrashCheckConfig>(),
+            CrashCheckConfig::METADATA,
+        ),
     ];
     for (table, (described, params), metadata) in cases {
         check!(described == params, "{table}");
@@ -190,6 +197,13 @@ fn ranges_match_what_validation_accepts() {
     });
     check_ranges(MountConfig::METADATA, || {
         Mounted::new(Quiet, MountConfig::default()).expect("default")
+    });
+    check_ranges(CrashCheckConfig::METADATA, || {
+        CrashDisarm::new(
+            ConstantCommander::new(Command::default()),
+            CrashCheckConfig::default(),
+        )
+        .expect("valid")
     });
     check_ranges(FailsafeConfig::METADATA, || {
         FailsafeCommander::new(

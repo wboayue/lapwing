@@ -6,6 +6,7 @@
 mod arm_hold;
 pub mod arming;
 pub mod autotune_hold;
+pub mod crash;
 pub mod estimator_failsafe;
 pub mod failsafe;
 pub mod maneuver;
@@ -20,6 +21,12 @@ pub use arm_hold::DEFAULT_REARM_QUIET_S;
 pub use arming::{ArmBlocker, ArmBlockers};
 #[doc(inline)]
 pub use autotune_hold::{AutotuneHold, AutotuneHoldConfig, DEFAULT_OVERRIDE_STICK};
+#[doc(inline)]
+pub use crash::{
+    CrashCheckConfig, CrashDetector, CrashDisarm, DEFAULT_CRASH_ACCEL_FILTER_S,
+    DEFAULT_CRASH_MAX_ACCEL_MPS2, DEFAULT_CRASH_MAX_SPEED_MPS, DEFAULT_CRASH_MIN_LEAN_RAD,
+    DEFAULT_CRASH_TILT_ERROR_RAD, DEFAULT_CRASH_TRIGGER_S,
+};
 #[doc(inline)]
 pub use estimator_failsafe::{DEFAULT_LOST_FOR_S, EstimatorFailsafe, EstimatorFailsafeConfig};
 #[doc(inline)]

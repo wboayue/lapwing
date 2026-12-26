@@ -79,6 +79,7 @@ fn records_truth_and_estimate_side_by_side_whichever_is_flown() {
             time: Duration::ZERO,
             landed: None,
             estimator_health,
+            crashed: false,
             dt: Duration::from_millis(4),
             elapsed: Duration::from_millis(4),
             armed: false,
@@ -169,6 +170,7 @@ fn a_feed_records_the_states_it_was_given_and_the_records_health() {
             time: Duration::ZERO,
             landed: None,
             estimator_health: *health,
+            crashed: false,
             dt: Duration::from_millis(4),
             elapsed: Duration::from_millis(4),
             armed: false,
@@ -232,6 +234,7 @@ fn a_feed_without_a_truth_records_nan_beside_the_estimate() {
         wind: None,
         landed: None,
         estimator_health: Some(EstimatorHealth::default()),
+        crashed: false,
     };
     recorder.publish(&tick.as_record());
 

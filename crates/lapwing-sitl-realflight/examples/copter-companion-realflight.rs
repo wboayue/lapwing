@@ -6,7 +6,10 @@
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
 //! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. An
 //! `EstimatorFailsafe` around it arms only once the state flown on is trusted, lands a
-//! waypoint that loses its position, and descends a flight that loses its height. Params
+//! waypoint that loses its position, and descends a flight that loses its height; a
+//! `CrashDisarm` around that disarms a copter that stays far off its attitude setpoint, leaning
+//! and still, for 2 s (upside down after a crash), and holds it disarmed until the link asks to
+//! arm again after 1 s without a request. Params
 //! and telemetry go over the same link. The link binds `--link-bind` and talks to the companion
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with
 //! `lapwing-tools`' `link_pilot`, which plays the companion: stop the pilot mid-flight
@@ -70,8 +73,8 @@ use env_logger::Builder;
 use log::{debug, info, warn};
 
 use lapwing::commanders::{
-    AutotuneHold, AutotuneHoldConfig, EstimatorFailsafe, EstimatorFailsafeConfig,
-    FailsafeCommander, FailsafeConfig, HoldCommander,
+    AutotuneHold, AutotuneHoldConfig, CrashCheckConfig, CrashDisarm, EstimatorFailsafe,
+    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
 };
 use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::synthetic::{
@@ -355,8 +358,11 @@ fn main() {
     // Arms only on a trusted estimate, and lands a waypoint that loses its position.
     let guarded = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
         .expect("valid estimator failsafe config");
+    // Disarms a crashed copter, whoever flies it.
+    let checked =
+        CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid crash check config");
     let commander =
-        AutotuneHold::new(guarded, AutotuneHoldConfig::default()).expect("valid hold config");
+        AutotuneHold::new(checked, AutotuneHoldConfig::default()).expect("valid hold config");
 
     // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
     let sim_time = vehicle.sensed().vehicle().sim_time();
@@ -390,6 +396,7 @@ fn main() {
     let mut estimator_ready = false;
     let mut estimate_lost = (false, false);
     let mut held_disarmed = false;
+    let mut crashed = false;
     let mut armed_s = 0.0_f32;
     let stats = runner.run_on_sim_clock(
         &mut flight_loop,
@@ -407,23 +414,28 @@ fn main() {
                 warn!("barometer dropped {after_s} s after arming: the estimate has no height");
             }
             let health = flight_loop.vehicle().sensed().health();
-            // Before the link is polled below, as `update_health` requires.
+            let setpoint = *flight_loop.setpoint();
+            // Before the link is polled below, as `update` requires.
             let holds_disarmed = flight_loop
                 .commander_mut()
                 .inner_mut()
-                .update_health(health);
+                .update(setpoint, health);
+            if flight_loop.commander().crashed() && !crashed {
+                warn!("crash check: disarmed");
+            }
+            crashed = flight_loop.commander().crashed();
             if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
                 estimator_ready = true;
                 info!("estimator ready: tilt trusted");
             }
             if holds_disarmed && !held_disarmed {
                 info!(
-                    "held disarmed (arm refused on an untrusted estimate, or landed): arm again \
-                     (after a land, once no request has come for 1 s)"
+                    "held disarmed (arm refused on an untrusted estimate, landed, or crashed): \
+                     arm again (after a land or a crash, once no request has come for 1 s)"
                 );
             }
             held_disarmed = holds_disarmed;
-            let guard = flight_loop.commander().inner();
+            let guard = flight_loop.commander().inner().inner();
             let reaction = (guard.is_landing(), guard.is_descending());
             if reaction != estimate_lost {
                 estimate_lost = reaction;
@@ -451,7 +463,7 @@ fn main() {
                     period: runner.period(),
                     sensors: sensed.sensor_stats().report(),
                     estimator: sensed.health(),
-                    arm_blockers: flight_loop.commander().inner().arm_blockers(),
+                    arm_blockers: flight_loop.commander().inner().inner().arm_blockers(),
                     link: LinkHealth::new(
                         received,
                         publisher.frames_sent(),
@@ -489,6 +501,7 @@ fn main() {
                     Some(FailsafeState::Fallback)
                         if flight_loop
                             .commander()
+                            .inner()
                             .inner()
                             .inner()
                             .fallback()
