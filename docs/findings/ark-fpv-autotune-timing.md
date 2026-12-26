@@ -33,15 +33,45 @@ before anything else ran.
 
 A desktop (release) runs the same integrated fit in about 12 ms.
 
+### Raw readings
+
+The throwaway build reported each piece as an estimate part's row of
+`just fc-diag stages --serial <port> --json`, the cycle count put in two fields:
+`mean_run_us` is cycles / 400 (µs at 400 MHz), and `in_worst_tick_us` is cycles / 1,000
+(thousands of cycles, kept for the wrap). The table above is `mean_run_us`.
+
+| Piece | Soft double `in_worst_tick_us` (k cycles) | Soft double `mean_run_us` | `target-cpu=cortex-m7` `mean_run_us` |
+|---|---|---|---|
+| `fit_recorded`, 750 ticks | 4,858 | 12,145.86 | 11,579.36 |
+| `fit_recorded`, 2,000 ticks | 13,019 | 32,549.87 | 31,017.32 |
+| `lag_through` | 37 | 92.69 | 92.65 |
+| one `fit_gain` | 4,056 | 10,140.37 | 696.97 |
+| `fit_integrated` | 2,003,312 | 5,008,282 (wrapped) | 1,829,353 |
+| `design_rate` | 2,485 | 6,214.12 | 1,595.52 |
+| `design_angle_p` | 34,753 | 86,882.61 | 24,638.68 |
+| disarmed worst tick (µs) | 1,117 | | 984 |
+
+The soft-double `fit_integrated` reading wrapped: its true time is about 2,604 gain fits ×
+10.14 ms ≈ 26.4 s, as the table above gives. The `target-cpu=cortex-m7` run's
+`in_worst_tick_us` column wasn't captured.
+
 ## What follows
+
+The per-tick and per-row costs below are derived from these timings of `main`'s batch fits
+(each whole fit's time over the rows it ran), not measured on the shipped stepper, which runs
+the same arithmetic a row at a time.
 
 - The least squares costs about 15.5 µs a tick, `f32` with or without the FPU flag: fed a tick
   at a time as the window records it, it fits in the tick; at once it overruns the 4 ms loop
   eight times over.
 - A gain fit row (one tick through one delay's `f64` sums) costs about 0.35 µs with the FPU,
-  5 µs without. A noisy 8 s window runs about 5.5 million rows (lags and gains): with the FPU
-  and about 0.5 ms of each tick spare (the loop's peak sits near 2.3 ms of 4), 1,400 rows a
-  tick fit it in about 16 s, at the 15 s a noisy axis can take. On soft doubles the same slice
+  5 µs without. A noisy 8 s window runs about 5.5 million rows (lags and gains). Armed, the
+  loop's longest tick read 2,051, 2,111, and 2,289 µs on the bench (the ark-fpv README's bench
+  check 12, #942), so about 1.7 ms of each 4 ms tick is idle at its peak. Giving the fit
+  about 0.5 ms of that, 1,400 rows a tick with the FPU, keeps over 1 ms of margin and fits the
+  window in about 16 s, near the 15 s a noisy axis can take. On soft doubles the same slice
   would take about 4 minutes.
-- `design_angle_p` walks the frequency grid 18 times, about 1.4 ms each with the FPU; one walk
-  per update keeps it inside the tick's headroom where the whole design (24.6 ms) can't.
+- `design_angle_p` walks the frequency grid 18 times, about 1.4 ms each with the FPU on this
+  synthetic model (24.6 ms over 18). A walk's cost varies with the model: it stops at the
+  first crossover it finds, and a model with no crossing walks the whole grid. One walk per
+  update keeps it inside the tick's headroom where the whole design (24.6 ms) can't.

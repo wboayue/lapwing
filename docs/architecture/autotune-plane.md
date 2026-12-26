@@ -90,7 +90,7 @@ Part of the [architecture overview](../../architecture.md).
     Alia's three recorded roll windows read FF 2.09–3.12, against 2.80–3.17 refined. Picking the lag
     by the simulated rate tightened them to 2.94–3.17 but took the sim eXplora's damping from 22 to
     52/s, a 20 ms lag on 4 ms servos. The copter fit's answer to a noisy rate, both sides integrated
-    (`fit_integrated`), read them 2.62–3.21, one window's damping and control a third of the others'
+    (`IntegratedFit`), read them 2.62–3.21, one window's damping and control a third of the others'
     (#694).
   * **Design** (`WingDesign`): the spec's attitude step flown on the fitted model, a candidate
     passing when it overshoots by no more than 5%, settles, rises within 2.2τ, and clips no
