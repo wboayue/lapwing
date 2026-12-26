@@ -4,15 +4,6 @@ use assert2::check;
 use super::*;
 use crate::tuning::DesignError;
 
-/// ArduPilot's ring model: 3 kg on a 0.35 m diagonal (its default frame).
-#[test]
-fn ring_inertia_puts_half_the_mass_on_the_motor_ring() {
-    let inertia_kgm2 = ring_inertia_kgm2(3.0, 0.35);
-    assert_relative_eq!(inertia_kgm2.x, 3.0 * 0.25 * 0.175 * 0.175);
-    check!(inertia_kgm2.x == inertia_kgm2.y);
-    assert_relative_eq!(inertia_kgm2.z, 2.0 * inertia_kgm2.x);
-}
-
 #[test]
 fn x_moment_arm_is_half_the_diagonal_at_45_degrees() {
     // A 250 mm diagonal: 125 mm arms, 88.4 mm from each axis.
@@ -48,12 +39,13 @@ fn quad_x() -> AirframeInputs {
         thrust_exponent: 2.0,
         motor_time_constant_s: 0.03,
         prop_diameter_m: 5.0 * METERS_PER_INCH,
-        inertia_kgm2: Some(Vec3::new(0.01, 0.01, 0.018)),
-        yaw_torque_per_thrust_m: Some(0.016),
+        inertia_kgm2: Vec3::new(0.01, 0.01, 0.018),
+        yaw_torque_per_thrust_m: 0.016,
     }
 }
 
-/// Quail X4's bench inputs: no inertia or yaw torque measured.
+/// Quail X4's bench inputs, with the sim model's inertia and yaw torque (`airframes::quail_x4`;
+/// the real Quail's await a measurement, #994).
 fn quail_x4() -> AirframeInputs {
     AirframeInputs {
         mass_kg: 1.473,
@@ -62,8 +54,8 @@ fn quail_x4() -> AirframeInputs {
         thrust_exponent: 1.5,
         motor_time_constant_s: 0.06,
         prop_diameter_m: 10.0 * METERS_PER_INCH,
-        inertia_kgm2: None,
-        yaw_torque_per_thrust_m: None,
+        inertia_kgm2: Vec3::new(0.028_320_717, 0.028_320_717, 0.056_641_433),
+        yaw_torque_per_thrust_m: 0.032,
     }
 }
 
@@ -78,8 +70,8 @@ fn alia250() -> (AirframeInputs, InitialConfig) {
         thrust_exponent: 2.0 / 3.0,
         motor_time_constant_s: 0.17,
         prop_diameter_m: 3.81,
-        inertia_kgm2: Some(Vec3::new(8_570.0, 14_300.0, 8_570.0 * 4.99 / 6.84)),
-        yaw_torque_per_thrust_m: Some(0.39),
+        inertia_kgm2: Vec3::new(8_570.0, 14_300.0, 8_570.0 * 4.99 / 6.84),
+        yaw_torque_per_thrust_m: 0.39,
     };
     let config = InitialConfig {
         mixer: MixerConfig {
@@ -110,10 +102,10 @@ fn refuses_each_input_out_of_range() {
         ("motor_time_constant_s", |i, v| i.motor_time_constant_s = v),
         ("prop_diameter_m", |i, v| i.prop_diameter_m = v),
         ("inertia_kgm2", |i, v| {
-            i.inertia_kgm2 = Some(Vec3::new(0.01, v, 0.02))
+            i.inertia_kgm2 = Vec3::new(0.01, v, 0.02)
         }),
         ("yaw_torque_per_thrust_m", |i, v| {
-            i.yaw_torque_per_thrust_m = Some(v)
+            i.yaw_torque_per_thrust_m = v
         }),
     ];
     for (field, set) in rows {
@@ -134,7 +126,7 @@ fn refuses_each_input_out_of_range() {
 fn refuses_each_config_field_out_of_range() {
     type Set = fn(&mut InitialConfig, f32);
     // (field, setter, values out of range)
-    let rows: [(&str, Set, &[f32]); 8] = [
+    let rows: [(&str, Set, &[f32]); 7] = [
         (
             "dt_s",
             |c, v| c.dt_s = v,
@@ -160,11 +152,6 @@ fn refuses_each_config_field_out_of_range() {
         (
             "mixer.yaw_ratio",
             |c, v| c.mixer.yaw_ratio = v,
-            &[0.0, f32::NAN, f32::INFINITY],
-        ),
-        (
-            "yaw_torque_per_prop_diameter",
-            |c, v| c.yaw_torque_per_prop_diameter = v,
             &[0.0, f32::NAN, f32::INFINITY],
         ),
         (
@@ -203,43 +190,32 @@ fn designs_at_the_longest_assumed_latency() {
     check!(longest.steps.delay_ticks == MAX_DELAY_TICKS);
 }
 
-/// Without a measured inertia the estimate takes the ring model's, and says so; a measured one
-/// is flown as given.
+/// The measured inertia and yaw torque are flown as given: twice the inertia, half the
+/// acceleration per unit moment; twice the yaw torque, twice the yaw's.
 #[test]
-fn falls_back_to_the_ring_model_without_inertia() {
-    let ring = estimated(&quail_x4());
-    check!(ring.steps.ring_inertia);
-    check!(ring.steps.inertia_kgm2 == ring_inertia_kgm2(1.473, 0.5));
-    let measured_kgm2 = 2.0 * ring_inertia_kgm2(1.473, 0.5);
-    let measured = estimated(&AirframeInputs {
-        inertia_kgm2: Some(measured_kgm2),
+fn flies_the_measured_inertia_and_yaw_torque() {
+    let measured = estimated(&quail_x4());
+    check!(measured.steps.inertia_kgm2 == quail_x4().inertia_kgm2);
+    check!(measured.steps.yaw_torque_per_thrust_m == 0.032);
+    let heavier = estimated(&AirframeInputs {
+        inertia_kgm2: 2.0 * quail_x4().inertia_kgm2,
         ..quail_x4()
     });
-    check!(!measured.steps.ring_inertia);
-    check!(measured.steps.inertia_kgm2 == measured_kgm2);
-    // Twice the inertia: half the acceleration per unit moment.
     assert_relative_eq!(
-        measured.steps.accel_radps2,
-        ring.steps.accel_radps2 / 2.0,
+        heavier.steps.accel_radps2,
+        measured.steps.accel_radps2 / 2.0,
         max_relative = 1e-6
     );
-}
-
-/// Without a measured yaw torque, the prop's diameter sets it: `quad_x`'s 0.016 m on 5-inch
-/// props.
-#[test]
-fn takes_the_yaw_torque_from_the_prop_without_one() {
-    let from_prop = estimated(&AirframeInputs {
-        yaw_torque_per_thrust_m: None,
-        ..quad_x()
+    let draggier = estimated(&AirframeInputs {
+        yaw_torque_per_thrust_m: 0.064,
+        ..quail_x4()
     });
-    check!(from_prop.steps.yaw_torque_from_prop);
     assert_relative_eq!(
-        from_prop.steps.yaw_torque_per_thrust_m,
-        0.016,
+        draggier.steps.accel_radps2.z,
+        2.0 * measured.steps.accel_radps2.z,
         max_relative = 1e-6
     );
-    check!(!estimated(&quad_x()).steps.yaw_torque_from_prop);
+    check!(draggier.steps.accel_radps2.x == measured.steps.accel_radps2.x);
 }
 
 /// The predicted acceleration per unit moment matches the sim's fits: `quad_x` 27.1 rad/s² of

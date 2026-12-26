@@ -338,8 +338,9 @@ fn param_routes_refuse_what_they_cant_take_before_asking() {
     }
 }
 
-/// `initial_gains --format params`'s golden output for Quail X4 (`airframes/quail-x4.params.json`,
-/// which the tool's test keeps current) is a call the route takes: every param named once, each
+/// `initial_gains --format params`'s golden output for the test-only sim Quail X4
+/// (`airframes/test/sim-quail-x4.params.json`, which the tool's test keeps current) is a call
+/// the route takes: every param named once, each
 /// a stabilizer param or the hover thrust, within [`MAX_SETS`](crate::param_calls).
 #[test]
 fn posts_the_initial_gains_params() {
@@ -349,7 +350,7 @@ fn posts_the_initial_gains_params() {
 
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../airframes/quail-x4.params.json"
+        "/../../airframes/test/sim-quail-x4.params.json"
     );
     let body = std::fs::read(path).expect("the golden params");
     let names: serde_json::Map<String, serde_json::Value> =

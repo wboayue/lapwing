@@ -9,9 +9,9 @@
 //!
 //! - required: `mass_kg`, `diagonal_m` (motor to motor across the frame), one of
 //!   `max_thrust_n` (per motor) or `thrust_to_weight`, `motor_time_constant_s`,
-//!   `prop_diameter_m`;
-//! - optional airframe: `thrust_exponent` (default 2: thrust as command²), `inertia_kgm2`
-//!   (roll, pitch, yaw; else the ring model's), `yaw_torque_per_thrust_m` (else from the prop);
+//!   `prop_diameter_m`, `inertia_kgm2` (roll, pitch, yaw, measured),
+//!   `yaw_torque_per_thrust_m` (measured);
+//! - optional airframe: `thrust_exponent` (default 2: thrust as command²);
 //! - optional design: `loop_hz` (250), `assumed_latency_s`, `gain_back_off`, `thrust_factor`,
 //!   `yaw_ratio`, `gyro_cutoff_hz` (else from the prop), each defaulting to core's.
 //!
@@ -31,13 +31,14 @@
 //! `--explain` prints each gain's steps on stderr.
 //!
 //! It exits 0 on an estimate, 1 when there is none (an input out of range, no hover headroom,
-//! or a loop with no design, named), and 2 on a usage error (an input missing, an unreadable
+//! or a loop with no design, named), and 2 on a usage error (an input missing, a missing inertia or yaw torque saying how to measure it, an unreadable
 //! or malformed file).
 //!
 //! ```text
-//! cargo run --bin initial_gains -- --airframe airframes/quail-x4.json
+//! cargo run --bin initial_gains -- --airframe airframes/test/sim-quail-x4.json
 //! cargo run --bin initial_gains -- --mass 1.0 --diagonal 0.25 --thrust-to-weight 2.4 \
-//!     --motor-time-constant-s 0.03 --prop-diameter-m 0.127 --format json --explain
+//!     --motor-time-constant-s 0.03 --prop-diameter-m 0.127 --inertia-kgm2 0.01,0.01,0.018 \
+//!     --yaw-torque-per-thrust-m 0.016 --format json --explain
 //! ```
 
 use std::fmt::Write as _;
@@ -90,10 +91,11 @@ struct Args {
     /// Prop diameter, in m.
     #[arg(long)]
     prop_diameter_m: Option<f32>,
-    /// Inertia roll,pitch,yaw in kg·m² (else the ring model's).
+    /// Inertia roll,pitch,yaw in kg·m², measured (a pendulum or CAD).
     #[arg(long, value_delimiter = ',')]
     inertia_kgm2: Option<Vec<f32>>,
-    /// Prop drag torque per newton of thrust, in m (else from the prop).
+    /// Prop drag torque per newton of thrust, in m, measured (a thrust stand's torque over
+    /// thrust, or the prop maker's tables).
     #[arg(long)]
     yaw_torque_per_thrust_m: Option<f32>,
     /// The flight loop's rate, in Hz.
@@ -163,9 +165,22 @@ enum UsageError {
     File(String, String),
     #[error("{0} is required (a flag or an --airframe key)")]
     Missing(&'static str),
+    #[error("{field} is required (a flag or an --airframe key): {how}")]
+    Unmeasured {
+        field: &'static str,
+        how: &'static str,
+    },
     #[error("--airframe {key}: {why}")]
     Key { key: String, why: &'static str },
 }
+
+/// How to get a missing inertia: the guide's section on measuring it.
+const INERTIA_HOW: &str = "measure it with a bifilar pendulum per axis or take CAD mass \
+     properties with the motors, props, and battery in (docs/tuning/copter-initial-gains.md#measuring-inertia)";
+
+/// How to get a missing yaw torque per thrust.
+const YAW_TORQUE_HOW: &str = "a thrust stand's torque over thrust near the hover, or the prop \
+     maker's torque and thrust tables (docs/tuning/copter-initial-gains.md#inputs)";
 
 fn main() {
     match run(&Args::parse()) {
@@ -260,7 +275,7 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
         },
     };
     let inertia_kgm2 = match &args.inertia_kgm2 {
-        Some(axes) if axes.len() == 3 => Some(Vec3::from_column_slice(axes)),
+        Some(axes) if axes.len() == 3 => Vec3::from_column_slice(axes),
         Some(_) => {
             return Err(UsageError::Key {
                 key: "inertia_kgm2".into(),
@@ -270,8 +285,17 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
         None => file
             .get("inertia_kgm2")
             .map(inertia_from_file)
-            .transpose()?,
+            .transpose()?
+            .ok_or(UsageError::Unmeasured {
+                field: "inertia_kgm2",
+                how: INERTIA_HOW,
+            })?,
     };
+    let yaw_torque_per_thrust_m = number("yaw_torque_per_thrust_m", args.yaw_torque_per_thrust_m)?
+        .ok_or(UsageError::Unmeasured {
+            field: "yaw_torque_per_thrust_m",
+            how: YAW_TORQUE_HOW,
+        })?;
     let inputs = AirframeInputs {
         mass_kg,
         diagonal_m,
@@ -280,7 +304,7 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
         motor_time_constant_s: required("motor_time_constant_s", args.motor_time_constant_s)?,
         prop_diameter_m: required("prop_diameter_m", args.prop_diameter_m)?,
         inertia_kgm2,
-        yaw_torque_per_thrust_m: number("yaw_torque_per_thrust_m", args.yaw_torque_per_thrust_m)?,
+        yaw_torque_per_thrust_m,
     };
     let defaults = InitialConfig::default();
     let config = InitialConfig {
@@ -485,8 +509,8 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
             "thrust_exponent": exact(inputs.thrust_exponent),
             "motor_time_constant_s": exact(inputs.motor_time_constant_s),
             "prop_diameter_m": exact(inputs.prop_diameter_m),
-            "inertia_kgm2": inputs.inertia_kgm2.map_or(Value::Null, vec_json),
-            "yaw_torque_per_thrust_m": inputs.yaw_torque_per_thrust_m.map_or(Value::Null, exact),
+            "inertia_kgm2": vec_json(inputs.inertia_kgm2),
+            "yaw_torque_per_thrust_m": exact(inputs.yaw_torque_per_thrust_m),
         },
         "config": {
             "dt_s": exact(config.dt_s),
@@ -494,7 +518,6 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
             "gain_back_off": exact(config.gain_back_off),
             "thrust_factor": exact(config.mixer.thrust_factor),
             "yaw_ratio": exact(config.mixer.yaw_ratio),
-            "yaw_torque_per_prop_diameter": exact(config.yaw_torque_per_prop_diameter),
             "large_lag_s": exact(config.large_lag_s),
             "gyro_cutoff_hz": config.gyro_cutoff_hz.map_or(Value::Null, exact),
         },
@@ -504,9 +527,7 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
             "hover_command": exact(steps.hover_command),
             "moment_arm_m": exact(steps.moment_arm_m),
             "inertia_kgm2": vec_json(steps.inertia_kgm2),
-            "inertia_source": if steps.ring_inertia { "ring model" } else { "given" },
             "yaw_torque_per_thrust_m": exact(steps.yaw_torque_per_thrust_m),
-            "yaw_torque_source": if steps.yaw_torque_from_prop { "prop diameter" } else { "given" },
             "thrust_per_moment_n": exact(steps.thrust_per_moment_n),
             "accel_radps2": vec_json(steps.accel_radps2),
             "delay_ticks": steps.delay_ticks,
@@ -560,16 +581,8 @@ fn explain(inputs: &AirframeInputs, config: &InitialConfig, estimate: &InitialEs
         steps.thrust_per_moment_n
     ));
     line(format!(
-        "inertia ({}): roll {:.5}, pitch {:.5}, yaw {:.5} kg*m^2; arm {:.4} m from roll and pitch",
-        if steps.ring_inertia {
-            "ring model: half the mass on the motor ring"
-        } else {
-            "given"
-        },
-        steps.inertia_kgm2.x,
-        steps.inertia_kgm2.y,
-        steps.inertia_kgm2.z,
-        steps.moment_arm_m
+        "inertia: roll {:.5}, pitch {:.5}, yaw {:.5} kg*m^2; arm {:.4} m from roll and pitch",
+        steps.inertia_kgm2.x, steps.inertia_kgm2.y, steps.inertia_kgm2.z, steps.moment_arm_m
     ));
     line(format!(
         "acceleration per unit moment: roll 4 x {:.4} m x {:.4} N / {:.5} = {:.2} rad/s^2, pitch {:.2}",
@@ -580,12 +593,7 @@ fn explain(inputs: &AirframeInputs, config: &InitialConfig, estimate: &InitialEs
         steps.accel_radps2.y
     ));
     line(format!(
-        "  yaw ({}): 4 x {:.4} m x {:.4} N x yaw ratio {} / {:.5} = {:.2} rad/s^2",
-        if steps.yaw_torque_from_prop {
-            "torque per thrust from the prop"
-        } else {
-            "torque per thrust given"
-        },
+        "  yaw: 4 x {:.4} m torque per thrust x {:.4} N x yaw ratio {} / {:.5} = {:.2} rad/s^2",
         steps.yaw_torque_per_thrust_m,
         steps.thrust_per_moment_n,
         config.mixer.yaw_ratio,

@@ -12,6 +12,15 @@ use crate::lockstep::Dynamics;
 use crate::motors::Motors;
 use crate::wing::{FixedWing, Rotors};
 
+/// ArduPilot's ring model: 3 kg on a 0.35 m diagonal (its default frame).
+#[test]
+fn ring_inertia_puts_half_the_mass_on_the_motor_ring() {
+    let inertia_kgm2 = ring_inertia_kgm2(3.0, 0.35);
+    assert_relative_eq!(inertia_kgm2.x, 3.0 * 0.25 * 0.175 * 0.175);
+    check!(inertia_kgm2.x == inertia_kgm2.y);
+    assert_relative_eq!(inertia_kgm2.z, 2.0 * inertia_kgm2.x);
+}
+
 #[test]
 fn every_airframe_is_valid() {
     for (name, airframe) in all() {
