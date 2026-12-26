@@ -135,9 +135,7 @@ fn refuses_each_config_field_out_of_range() {
         (
             "assumed_latency_s",
             |c, v| c.assumed_latency_s = v,
-            // 37 ms: past the 36 ms (9 ticks at 250 Hz) the autotune's fit reaches; 1e30 s
-            // would overflow the tick count.
-            &[-0.001, 0.037, 1e6, 1e30, f32::MAX, f32::NAN, f32::INFINITY],
+            &[-0.001, f32::NAN, f32::INFINITY],
         ),
         (
             "gain_back_off",
@@ -178,16 +176,82 @@ fn refuses_each_config_field_out_of_range() {
     }
 }
 
-/// The longest assumed latency the autotune's fit reaches, 9 ticks past the loop's own (36 ms
-/// at 250 Hz), is a design: the delay [`MAX_DELAY_TICKS`].
+/// The default latency designs at every loop rate the tool takes, a faster loop more ticks of
+/// it: (loop Hz, delay ticks with the loop's own).
 #[test]
-fn designs_at_the_longest_assumed_latency() {
-    let config = InitialConfig {
-        assumed_latency_s: 0.036,
+fn designs_the_default_latency_at_any_loop_rate() {
+    let rows = [
+        (100.0, 3),
+        (250.0, 5),
+        (500.0, 9),
+        (1000.0, 16),
+        (2000.0, 31),
+    ];
+    for (loop_hz, ticks) in rows {
+        let config = InitialConfig {
+            dt_s: 1.0 / loop_hz,
+            ..InitialConfig::default()
+        };
+        for inputs in [quad_x(), quail_x4()] {
+            let designed = estimate(&inputs, &config);
+            check!(
+                designed.map(|e| e.steps.delay_ticks) == Ok(ticks),
+                "{loop_hz} Hz: {designed:?}"
+            );
+        }
+    }
+}
+
+/// The longest assumed latency is a design, and past it a refusal giving seconds and ticks:
+/// (loop Hz, longest s, its delay ticks with the loop's own). At 250 Hz and slower, 9 ticks
+/// past the loop's own, the autotune fit's longest delay ([`MAX_DELAY_TICKS`]); faster, 36 ms.
+#[test]
+fn refuses_a_latency_past_the_loop_rates_most() {
+    let rows = [
+        (100.0, 0.09, MAX_DELAY_TICKS),
+        (250.0, 0.036, MAX_DELAY_TICKS),
+        (1000.0, 0.036, 37),
+    ];
+    for (loop_hz, longest_s, ticks) in rows {
+        let at = |assumed_latency_s| InitialConfig {
+            dt_s: 1.0 / loop_hz,
+            assumed_latency_s,
+            ..InitialConfig::default()
+        };
+        let longest = estimate(&quad_x(), &at(longest_s));
+        check!(
+            longest.map(|e| e.steps.delay_ticks) == Ok(ticks),
+            "{loop_hz} Hz: {longest:?}"
+        );
+        // 1e30 s and f32::MAX would overflow the tick count.
+        for past_s in [longest_s + 0.001, 1e6, 1e30, f32::MAX] {
+            let refused = estimate(&quad_x(), &at(past_s));
+            let named = matches!(
+                refused,
+                Err(InitialError::LatencyPastBound { latency_s, max_s, max_ticks, .. })
+                    if latency_s == past_s
+                        && (max_s - longest_s).abs() < 1e-6
+                        && (max_ticks - longest_s * loop_hz).abs() < 1e-3
+            );
+            check!(named, "{loop_hz} Hz, {past_s} s: {refused:?}");
+        }
+    }
+    let message = estimate(&quad_x(), &at_1000_hz(0.04))
+        .expect_err("past")
+        .to_string();
+    check!(
+        message
+            == "assumed_latency_s 0.0400 s (40.0 ticks) is past this loop rate's most, 0.0360 s (36.0 ticks)"
+    );
+}
+
+/// The default config at 1000 Hz, assuming `assumed_latency_s`.
+fn at_1000_hz(assumed_latency_s: f32) -> InitialConfig {
+    InitialConfig {
+        dt_s: 0.001,
+        assumed_latency_s,
         ..InitialConfig::default()
-    };
-    let longest = estimate(&quad_x(), &config).expect("a design");
-    check!(longest.steps.delay_ticks == MAX_DELAY_TICKS);
+    }
 }
 
 /// The measured inertia and yaw torque are flown as given: twice the inertia, half the

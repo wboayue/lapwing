@@ -30,9 +30,10 @@
 //!
 //! `--explain` prints each gain's steps on stderr.
 //!
-//! It exits 0 on an estimate, 1 when there is none (an input out of range, no hover headroom,
-//! or a loop with no design, named), and 2 on a usage error (an input missing, a missing inertia or yaw torque saying how to measure it, an unreadable
-//! or malformed file).
+//! It exits 0 on an estimate, 1 when there is none (an input out of range, an assumed latency past
+//! the loop rate's most in seconds and ticks, no hover headroom, or a loop with no design, named),
+//! and 2 on a usage error (an input missing, a missing inertia or yaw torque saying how to measure
+//! it, an unreadable or malformed file).
 //!
 //! ```text
 //! cargo run --bin initial_gains -- --airframe airframes/test/sim-quail-x4.json
@@ -176,7 +177,8 @@ enum UsageError {
 
 /// How to get a missing inertia: the guide's section on measuring it.
 const INERTIA_HOW: &str = "measure it with a bifilar pendulum per axis or take CAD mass \
-     properties with the motors, props, and battery in (docs/tuning/copter-initial-gains.md#measuring-inertia)";
+     properties with the motors, props, and battery in \
+     (docs/tuning/copter-initial-gains.md#measuring-inertia)";
 
 /// How to get a missing yaw torque per thrust.
 const YAW_TORQUE_HOW: &str = "a thrust stand's torque over thrust near the hover, or the prop \

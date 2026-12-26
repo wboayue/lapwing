@@ -1,6 +1,7 @@
 //! Core's initial gains ([`lapwing::tuning::initial::estimate`]) on each sim copter, from the
-//! inputs a builder would measure on it, its inertia and yaw torque included: the physics they predict against the identify probe's
-//! fit, the gains against the autotuned ones, and the steps and hover they fly.
+//! inputs a builder would measure on it, its inertia and yaw torque included: the physics they
+//! predict against the identify probe's fit, the gains against the autotuned ones, and the steps
+//! and hover they fly.
 //!
 //! The estimates run on the default margin (15 ms of assumed latency, no back-off) and the
 //! prop-size gyro low-pass. Each band is a measurement with its margin beside it (#406).
