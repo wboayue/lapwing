@@ -848,12 +848,14 @@ fn a_stalled_step_runs_again() {
     check!(stalled[0].amplitude > 0.0 && metrics[0].amplitude > 0.0);
 }
 
-/// A roll rate design flown with its fit spread over ticks ([`StagePlan::spread`]) under
-/// gyro noise that reads its window as noisy, the host freezing once on the first update where
-/// `stall_when` holds for the probe's progress: the events, the run's status, the stabilizer's
-/// config at its end, and whether the probe ever fitted over ticks and the host froze.
+/// Design stages on `targets` flown with their fits spread over ticks ([`StagePlan::spread`])
+/// under roll gyro noise that reads the roll window as noisy, the host freezing once on the
+/// first tick where `stall_when` holds for the running probe's loop and progress: the events,
+/// the run's status, the stabilizer's config at its end, and whether a probe ever fitted over
+/// ticks and the host froze.
 fn spread_design_with_stall(
-    mut stall_when: impl FnMut(Progress) -> bool,
+    targets: &[TunedLoop],
+    mut stall_when: impl FnMut(TunedLoop, Progress) -> bool,
 ) -> (
     Vec<AutotuneEvent>,
     AutotuneStatus,
@@ -862,18 +864,21 @@ fn spread_design_with_stall(
     bool,
 ) {
     let (mut flight_loop, controls) = hovering(1.0);
-    let plan = [design_stage(TunedLoop::RollRate).spread(NonZeroUsize::new(20_000), None)];
+    let plan: Vec<_> = targets
+        .iter()
+        .map(|&target| design_stage(target).spread(NonZeroUsize::new(20_000), None))
+        .collect();
     let mut autotune = started(&flight_loop, &plan);
     let (mut fitted, mut stalled) = (false, false);
     let mut events = Vec::new();
-    for tick in 1..=(60.0 / DT) as usize {
+    for tick in 1..=(120.0 / DT) as usize {
         controls
             .rate_spike_radps
             .set(gyro_noise(tick, FIT_NOISE_RADPS));
         flight_loop.step(Duration::from_secs_f32(DT));
-        if let Some((_, ProbeStatus::Running(progress))) = flight_loop.probe::<TunedLoop>() {
+        if let Some((target, ProbeStatus::Running(progress))) = flight_loop.probe::<TunedLoop>() {
             fitted |= matches!(progress, Progress::Identify { fitting: true, .. });
-            if !stalled && stall_when(progress) {
+            if !stalled && stall_when(target, progress) {
                 autotune.note_stall();
                 stalled = true;
             }
@@ -900,14 +905,20 @@ fn stalls(events: &[AutotuneEvent]) -> usize {
         .count()
 }
 
+/// Whether `progress` is an identification fitting its recorded window over ticks.
+fn is_fitting(progress: Progress) -> bool {
+    matches!(progress, Progress::Identify { fitting: true, .. })
+}
+
 /// A freeze while a spread fit works through its recorded window, from the update that saw it
-/// start, leaves the window valid:
-/// the design keeps the fit, as with no freeze at all. A freeze while it records still marks
-/// it stalled.
+/// start, leaves the window valid: the design keeps the fit, as with no freeze at all. A
+/// freeze while a window records still marks it stalled: on its first tick, well into it, and
+/// on the first tick of the probe after a spread fit.
 #[test]
 fn a_stall_while_the_fit_runs_keeps_the_window() {
+    let roll = [TunedLoop::RollRate];
     let (unstalled, unstalled_status, unstalled_config, fitted, _) =
-        spread_design_with_stall(|_| false);
+        spread_design_with_stall(&roll, |_, _| false);
     assert!(
         fitted,
         "the window never took the spread fit: {unstalled:?}"
@@ -921,8 +932,8 @@ fn a_stall_while_the_fit_runs_keeps_the_window() {
     // On the fit's second tick: the supervisor has seen it start (a freeze before the first
     // falls on the window's last recorded tick).
     let mut fitting_ticks = 0;
-    let (events, status, config, _, stalled) = spread_design_with_stall(|progress| {
-        fitting_ticks += usize::from(matches!(progress, Progress::Identify { fitting: true, .. }));
+    let (events, status, config, _, stalled) = spread_design_with_stall(&roll, |_, progress| {
+        fitting_ticks += usize::from(is_fitting(progress));
         fitting_ticks == 2
     });
     assert!(stalled);
@@ -930,11 +941,28 @@ fn a_stall_while_the_fit_runs_keeps_the_window() {
     check!(status == unstalled_status);
     check!(config == unstalled_config);
 
-    let (events, _, _, _, stalled) = spread_design_with_stall(|progress| {
-        matches!(progress, Progress::Identify { fitting: false, .. })
-    });
-    assert!(stalled);
-    check!(stalls(&events) == 1, "{events:?}");
+    // (case, stages, recording ticks before the freeze, the loop it freezes on)
+    let rows = [
+        ("first tick", &roll[..], 1, TunedLoop::RollRate),
+        ("well into it", &roll[..], 50, TunedLoop::RollRate),
+        (
+            "after a spread fit",
+            &[TunedLoop::RollRate, TunedLoop::PitchRate][..],
+            1,
+            TunedLoop::PitchRate,
+        ),
+    ];
+    for (case, targets, at_tick, frozen) in rows {
+        let mut recording_ticks = 0;
+        let (events, _, _, fitted, stalled) =
+            spread_design_with_stall(targets, |target, progress| {
+                let recording = target == frozen && !is_fitting(progress);
+                recording_ticks += usize::from(recording);
+                recording && recording_ticks == at_tick
+            });
+        assert!(fitted && stalled, "{case}");
+        check!(stalls(&events) == 1, "{case}: {events:?}");
+    }
 }
 
 /// A copter angle design spread one crossing walk an update ([`DesignPlan::walks_per_update`])
