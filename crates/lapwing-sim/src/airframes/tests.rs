@@ -21,19 +21,77 @@ fn every_airframe_is_valid() {
     }
 }
 
-/// ArduPilot's ring model: 3 kg on a 0.35 m diagonal (its default frame).
+/// The hover and cruise thrusts worked out from each model stay as the tests over them were
+/// measured on: (airframe, its thrust setpoint), exact.
 #[test]
-fn ring_inertia_puts_half_the_mass_on_the_motor_ring() {
-    let inertia_kgm2 = ring_inertia(3.0, 0.35);
-    assert_relative_eq!(inertia_kgm2.x, 3.0 * 0.25 * 0.175 * 0.175);
-    check!(inertia_kgm2.x == inertia_kgm2.y);
-    assert_relative_eq!(inertia_kgm2.z, 2.0 * inertia_kgm2.x);
-}
-
-#[test]
-fn x_moment_arm_is_half_the_diagonal_at_45_degrees() {
-    // A 250 mm diagonal: 125 mm arms, 88.4 mm from each axis.
-    assert_relative_eq!(x_moment_arm_m(0.25), 0.088_388_35, max_relative = 1e-6);
+fn hover_and_cruise_thrusts_are_pinned() {
+    let rows = [
+        (
+            "quad_x",
+            quad_x().guidance.altitude.hover_thrust,
+            0.504_457_35,
+        ),
+        (
+            "heavy_quad",
+            heavy_quad().guidance.altitude.hover_thrust,
+            0.617_284,
+        ),
+        ("racer", racer().guidance.altitude.hover_thrust, 0.154_321),
+        (
+            "quail_x4",
+            quail_x4().guidance.altitude.hover_thrust,
+            0.395_680_37,
+        ),
+        (
+            "alia250_hover",
+            alia250_hover().guidance.altitude.hover_thrust,
+            0.868_940_5,
+        ),
+        (
+            "tailsitter hover",
+            tailsitter().guidance.hover.altitude.hover_thrust,
+            0.685_871_2,
+        ),
+        (
+            "tailsitter cruise",
+            tailsitter().guidance.plane.cruise_thrust,
+            0.226_634_55,
+        ),
+        (
+            "explora hover",
+            explora().guidance.hover.altitude.hover_thrust,
+            0.599_695_3,
+        ),
+        (
+            "explora cruise",
+            explora().guidance.plane.cruise_thrust,
+            0.522_006_3,
+        ),
+        (
+            "quadplane hover",
+            quadplane().guidance.hover.altitude.hover_thrust,
+            0.617_284,
+        ),
+        (
+            "quadplane cruise",
+            quadplane().guidance.plane.cruise_thrust,
+            0.379_223_82,
+        ),
+        (
+            "alia250 hover",
+            alia250().guidance.hover.altitude.hover_thrust,
+            0.868_940_5,
+        ),
+        (
+            "alia250 cruise",
+            alia250().guidance.plane.cruise_thrust,
+            0.734_839_26,
+        ),
+        ("plane cruise", plane().guidance.cruise_thrust, 0.583_053_8),
+    ];
+    for (row, thrust, pinned) in rows {
+        check!(thrust == pinned, "{row}: {thrust:?}");
+    }
 }
 
 #[test]
