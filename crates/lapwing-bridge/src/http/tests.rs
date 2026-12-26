@@ -1,7 +1,7 @@
 use assert2::check;
 
 use super::*;
-use crate::param_calls::Partial;
+use crate::param_calls::{ParamReply, Partial};
 
 /// A server on an ephemeral localhost port with one file at `/1/a.json`; returns its address.
 fn server() -> String {
@@ -336,6 +336,50 @@ fn param_routes_refuse_what_they_cant_take_before_asking() {
         let response = exchange_half_closed(&addr, &request);
         check!(response.starts_with(status), "{case}: {response}");
     }
+}
+
+/// `initial_gains --format params`'s golden output for Quail X4 (`airframes/quail-x4.params.json`,
+/// which the tool's test keeps current) is a call the route takes: every param named once, each
+/// a stabilizer param or the hover thrust, within [`MAX_SETS`](crate::param_calls).
+#[test]
+fn posts_the_initial_gains_params() {
+    use lapwing::guidance::copter::CopterGuidanceConfig;
+    use lapwing::params::ParamTable;
+    use lapwing::stabilizers::copter::CopterStabilizerConfig;
+
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../airframes/quail-x4.params.json"
+    );
+    let body = std::fs::read(path).expect("the golden params");
+    let names: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&body).expect("a JSON object");
+    check!(names.len() <= crate::param_calls::MAX_SETS);
+    for name in names.keys() {
+        let stabilizer = CopterStabilizerConfig::PARAMS
+            .iter()
+            .any(|p| p.name() == name);
+        let hover = name == "GUID_ALT_HOVER"
+            && CopterGuidanceConfig::PARAMS
+                .iter()
+                .any(|p| p.name() == name);
+        check!(stabilizer || hover, "{name}");
+    }
+
+    let (asked_tx, asked) = std::sync::mpsc::channel();
+    let addr = params_server(move |call| {
+        let _ = asked_tx.send(call);
+        Ok(ParamReply::Set(Outcomes::new()))
+    });
+    let request = format!(
+        "POST /params?require=disarmed HTTP/1.1\r\nContent-Length: {}\r\n\r\n{}",
+        body.len(),
+        String::from_utf8_lossy(&body)
+    );
+    let (status, _) = status_and_body(&addr, &request);
+    check!(status == "HTTP/1.1 200 OK");
+    let expected = SetCall::parse("require=disarmed", &body).expect("parses");
+    check!(asked.recv().ok() == Some(ParamCall::Set(expected)));
 }
 
 #[test]
