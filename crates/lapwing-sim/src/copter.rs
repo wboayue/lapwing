@@ -13,6 +13,7 @@ use crate::lockstep::{Dynamics, Lockstep};
 use crate::model::{ModelError, MultirotorModel};
 use crate::motors::Motors;
 use crate::perturbations::Perturbations;
+use crate::start::Start;
 use crate::wind::Wind;
 
 #[cfg(test)]
@@ -24,7 +25,8 @@ mod tests;
 /// The physics: a rigid body with [`MultirotorModel`]'s mass and diagonal inertia, under gravity,
 /// motor thrust and torque, linear drag through the [`Wind`] (with its torque about the center
 /// of mass, [`MultirotorModel::drag_center_height_m`]), and rotational damping, on a
-/// ground plane at altitude 0. It starts at rest there, at the origin, level, nose north.
+/// ground plane at altitude 0. It starts at rest there, at the origin, level, nose north, or
+/// where [`with_start`](Self::with_start) puts it.
 /// [`Perturbations`] add delay, gyro noise, a disturbance moment, and motor mismatch.
 ///
 /// # Timing contract
@@ -101,6 +103,13 @@ impl SimCopter {
                 thrust_n: 0.0,
             },
         })
+    }
+
+    /// This vehicle starting at `start`: in flight, or on the ground at another attitude
+    /// (upside down, as a crash leaves it).
+    pub fn with_start(mut self, start: Start) -> Self {
+        self.lockstep.place(&start);
+        self
     }
 
     /// This vehicle flying through `wind`.

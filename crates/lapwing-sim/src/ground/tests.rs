@@ -77,3 +77,62 @@ fn friction_slows_and_stops_a_slide() {
         assert_relative_eq!(body.velocity_ned_mps.norm(), expected_mps, epsilon = 1e-6);
     }
 }
+
+/// A body resting within 90° of its rest attitude is leveled; past 90° it lies on its back,
+/// rolled 180° from the rest attitude; either way its heading is kept (#986).
+#[test]
+fn a_body_past_90_degrees_rests_on_its_back() {
+    let nose_up = UnitQuaternion::from_euler_angles(0.0, core::f32::consts::FRAC_PI_2, 0.0);
+    let tailsitter = Ground {
+        rest: nose_up,
+        ..GROUND
+    };
+    // (ground, attitude as roll, pitch, heading in degrees from the rest, on its back)
+    let cases = [
+        (GROUND, (178.0, 0.0, 30.0), true),
+        (GROUND, (-178.0, 3.0, -60.0), true),
+        (GROUND, (89.0, 0.0, 30.0), false),
+        (GROUND, (91.0, 0.0, 30.0), true),
+        (GROUND, (0.0, 89.0, 30.0), false),
+        (GROUND, (0.0, -91.0, 30.0), true),
+        (GROUND, (20.0, -10.0, 30.0), false),
+        (tailsitter, (5.0, 0.0, 30.0), false),
+        (tailsitter, (95.0, 0.0, 30.0), true),
+    ];
+    for (ground, (roll_deg, pitch_deg, heading_deg), on_its_back) in cases {
+        let from_rest = UnitQuaternion::from_euler_angles(
+            f32::to_radians(roll_deg),
+            f32::to_radians(pitch_deg),
+            f32::to_radians(heading_deg),
+        );
+        let mut body = Body {
+            attitude: from_rest * ground.rest,
+            angular_velocity_radps: Vec3::new(1.0, -2.0, 0.5),
+            ..Body::default()
+        };
+        check!(contact(&mut body, &ground, 0.0, H));
+        let rested = body.attitude * ground.rest.inverse();
+        let (roll_rad, pitch_rad, heading_rad) = euler_angles(&rested);
+        let expected_roll_rad = if on_its_back {
+            core::f32::consts::PI
+        } else {
+            0.0
+        };
+        let case = (roll_deg, pitch_deg, heading_deg);
+        check!(
+            (roll_rad.abs() - expected_roll_rad).abs() < 1e-4,
+            "{case:?}: roll {roll_rad}"
+        );
+        check!(pitch_rad.abs() < 1e-4, "{case:?}: pitch {pitch_rad}");
+        check!((tilt_cosine(&rested) < 0.0) == on_its_back, "{case:?}");
+        check!(body.angular_velocity_radps == Vec3::zeros(), "{case:?}");
+        if !on_its_back || pitch_deg.abs() < 90.0 {
+            // Rolled over (not pitched past vertical), the heading is the one it came down on.
+            let heading_error_rad = lapwing::wrap_angle(heading_rad - heading_deg.to_radians());
+            check!(
+                heading_error_rad.abs() < 1e-4,
+                "{case:?}: heading {heading_rad}"
+            );
+        }
+    }
+}
