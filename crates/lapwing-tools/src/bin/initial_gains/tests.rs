@@ -155,7 +155,18 @@ fn usage_errors_name_what_is_wrong() {
         .expect("UTF-8")
         .to_owned();
     let no_yaw_torque = &QUAD_FLAGS[..12];
-    let cases: [(&str, Vec<&str>, &str); 12] = [
+    let at_loop_hz = |hz| [&QUAD_FLAGS[..], &["--loop-hz", hz]].concat();
+    let cases: [(&str, Vec<&str>, &str); 14] = [
+        (
+            "a loop past 1 kHz",
+            at_loop_hz("1001"),
+            "loop_hz 1001 Hz is past the fastest loop the estimate designs for, 1000 Hz",
+        ),
+        (
+            "a 1e30 Hz loop",
+            at_loop_hz("1e30"),
+            "1000 Hz (the board's configured gyro rate)",
+        ),
         (
             "the real Quail, its inertia unmeasured (#994)",
             vec!["--airframe", &real_quail],

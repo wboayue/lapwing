@@ -299,7 +299,8 @@ the tune share one method and one set of large-copter rules.
   loop), so the design assumes 15 ms more delay than the tick, rounded up to whole ticks (10 ms
   at 250 Hz sits on an `f32` half-tick edge), at most 36 ms or 9 ticks, whichever is longer:
   at 250 Hz both are the autotune fit's longest delay, and a faster loop keeps the 36 ms, since
-  latency is a time, so the default designs at any loop rate. More delay lowers the crossover: lower P and D,
+  latency is a time, so the default designs at every loop rate up to 1000 Hz, the board's configured
+  gyro rate and the fastest the estimate takes (a faster board raises it). More delay lowers the crossover: lower P and D,
   on the sluggish side. At 15 ms every sim copter meets the step spec clean and with 10 ms of
   delay the design didn't model, but the Alia 250's yaw, which clips
   ([#980](https://github.com/wboayue/lapwing/issues/980)); at 0 ms all five miss a band with that

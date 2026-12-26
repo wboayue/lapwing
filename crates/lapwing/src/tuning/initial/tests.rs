@@ -130,7 +130,20 @@ fn refuses_each_config_field_out_of_range() {
         (
             "dt_s",
             |c, v| c.dt_s = v,
-            &[0.0, -0.004, f32::NAN, f32::INFINITY],
+            // 1e-44 to 1e-30 s would overflow the delay ticks; 100 kHz would design on 1,501;
+            // 1/1001 s is just past MAX_LOOP_HZ.
+            &[
+                0.0,
+                -0.004,
+                f32::NAN,
+                f32::INFINITY,
+                1e-44,
+                1e-40,
+                1e-38,
+                1e-30,
+                1e-5,
+                1.0 / 1001.0,
+            ],
         ),
         (
             "assumed_latency_s",
@@ -176,17 +189,11 @@ fn refuses_each_config_field_out_of_range() {
     }
 }
 
-/// The default latency designs at every loop rate the tool takes, a faster loop more ticks of
+/// The default latency designs at every loop rate up to [`MAX_LOOP_HZ`], a faster loop more ticks of
 /// it: (loop Hz, delay ticks with the loop's own).
 #[test]
 fn designs_the_default_latency_at_any_loop_rate() {
-    let rows = [
-        (100.0, 3),
-        (250.0, 5),
-        (500.0, 9),
-        (1000.0, 16),
-        (2000.0, 31),
-    ];
+    let rows = [(100.0, 3), (250.0, 5), (500.0, 9), (MAX_LOOP_HZ, 16)];
     for (loop_hz, ticks) in rows {
         let config = InitialConfig {
             dt_s: 1.0 / loop_hz,

@@ -97,7 +97,7 @@ pub enum MaxThrust {
 /// What [`estimate`] assumes beyond the airframe: the loop, the margin, and the mixer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InitialConfig {
-    /// The flight loop's tick, in s.
+    /// The flight loop's tick, in s: at least `1 / MAX_LOOP_HZ` ([`MAX_LOOP_HZ`]).
     pub dt_s: f32,
     /// Delay assumed past the one tick the loop always adds, in s, rounded up to whole ticks:
     /// the conservative margin, at most [`InitialConfig::max_assumed_latency_s`]. Higher: lower
@@ -122,6 +122,13 @@ pub struct InitialConfig {
 
 /// [`InitialConfig::dt_s`]'s default: the flight loop's 250 Hz.
 pub const DEFAULT_DT_S: f32 = 0.004;
+
+/// The fastest loop [`estimate`] designs for, in Hz: the ARK FPV's configured gyro rate, its
+/// IIM-42653 at ODR 0x06, 1 kHz (`docs/hardware/iim-42653.md`). That is the board's setting, not
+/// a sensor limit: a board that reads its gyro faster raises it. A faster loop reruns on the
+/// same reading. It bounds the delay at 37 ticks (36 ms of assumed latency plus the loop's own
+/// tick).
+pub const MAX_LOOP_HZ: f32 = 1000.0;
 
 /// [`InitialConfig::assumed_latency_s`]'s default, in s: 15 ms, five ticks of delay at 250 Hz. Its
 /// designs meet the step spec on every sim copter, clean and with 10 ms of delay the design didn't
@@ -455,6 +462,11 @@ impl InitialConfig {
     /// The first field out of range, by name.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_positive("dt_s", self.dt_s)?;
+        check(
+            "dt_s",
+            self.dt_s >= 1.0 / MAX_LOOP_HZ,
+            "at least 1 / MAX_LOOP_HZ: a loop at most 1000 Hz",
+        )?;
         check_limit("assumed_latency_s", self.assumed_latency_s)?;
         check_unit_interval("gain_back_off", self.gain_back_off)?;
         check(
@@ -474,7 +486,8 @@ impl InitialConfig {
     /// of 9 ticks and 36 ms. At the default 250 Hz both are the autotune fit's longest delay
     /// with the loop's own tick ([`MAX_DELAY_TICKS`]), a model the autotune could have
     /// fitted. Latency is a time, not a tick count, so a faster loop keeps the 36 ms: at
-    /// 1000 Hz, 36 ticks, and the default 15 ms designs at any loop rate.
+    /// 1000 Hz ([`MAX_LOOP_HZ`]), 36 ticks, and the default 15 ms designs at every loop rate up to
+    /// it.
     ///
     /// # Examples
     ///

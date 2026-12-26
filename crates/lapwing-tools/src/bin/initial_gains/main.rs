@@ -12,8 +12,9 @@
 //!   `prop_diameter_m`, `inertia_kgm2` (roll, pitch, yaw, measured),
 //!   `yaw_torque_per_thrust_m` (measured);
 //! - optional airframe: `thrust_exponent` (default 2: thrust as command²);
-//! - optional design: `loop_hz` (250), `assumed_latency_s`, `gain_back_off`, `thrust_factor`,
-//!   `yaw_ratio`, `gyro_cutoff_hz` (else from the prop), each defaulting to core's.
+//! - optional design: `loop_hz` (250, at most 1000), `assumed_latency_s`, `gain_back_off`,
+//!   `thrust_factor`, `yaw_ratio`, `gyro_cutoff_hz` (else from the prop), each defaulting to
+//!   core's.
 //!
 //! A file may also hold a `description` string. A thrust given one way in the file and the
 //! other by flag takes the flag's.
@@ -33,7 +34,7 @@
 //! It exits 0 on an estimate, 1 when there is none (an input out of range, an assumed latency past
 //! the loop rate's most in seconds and ticks, no hover headroom, or a loop with no design, named),
 //! and 2 on a usage error (an input missing, a missing inertia or yaw torque saying how to measure
-//! it, an unreadable or malformed file).
+//! it, a loop rate past 1000 Hz, an unreadable or malformed file).
 //!
 //! ```text
 //! cargo run --bin initial_gains -- --airframe airframes/test/sim-quail-x4.json
@@ -59,7 +60,7 @@ use lapwing::params::ParamTable;
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
 use lapwing::tuning::autotune::COPTER_LOOP_SHAPING;
 use lapwing::tuning::initial::{
-    AirframeInputs, InitialConfig, InitialEstimate, MaxThrust, estimate,
+    AirframeInputs, InitialConfig, InitialEstimate, MAX_LOOP_HZ, MaxThrust, estimate,
 };
 
 #[cfg(test)]
@@ -99,7 +100,7 @@ struct Args {
     /// thrust, or the prop maker's tables).
     #[arg(long)]
     yaw_torque_per_thrust_m: Option<f32>,
-    /// The flight loop's rate, in Hz.
+    /// The flight loop's rate, in Hz: at most 1000, the board's configured gyro rate.
     #[arg(long)]
     loop_hz: Option<f32>,
     /// Delay assumed past the loop's one tick, in s: the margin.
@@ -173,6 +174,10 @@ enum UsageError {
     },
     #[error("--airframe {key}: {why}")]
     Key { key: String, why: &'static str },
+    #[error(
+        "loop_hz {0} Hz is past the fastest loop the estimate designs for, {MAX_LOOP_HZ} Hz (the board's configured gyro rate)"
+    )]
+    LoopRate(f32),
 }
 
 /// How to get a missing inertia: the guide's section on measuring it.
@@ -309,8 +314,14 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
         yaw_torque_per_thrust_m,
     };
     let defaults = InitialConfig::default();
+    let loop_hz = number("loop_hz", args.loop_hz)?;
+    if let Some(hz) = loop_hz
+        && hz > MAX_LOOP_HZ
+    {
+        return Err(UsageError::LoopRate(hz));
+    }
     let config = InitialConfig {
-        dt_s: number("loop_hz", args.loop_hz)?.map_or(defaults.dt_s, |hz| 1.0 / hz),
+        dt_s: loop_hz.map_or(defaults.dt_s, |hz| 1.0 / hz),
         assumed_latency_s: number("assumed_latency_s", args.assumed_latency_s)?
             .unwrap_or(defaults.assumed_latency_s),
         gain_back_off: number("gain_back_off", args.gain_back_off)?
