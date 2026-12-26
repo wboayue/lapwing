@@ -239,6 +239,61 @@ fn carries_a_diagnostics_request_and_its_reply() {
     check!(answered.try_recv() == Ok(Ok(reply)));
 }
 
+/// An autotune start goes to the flight controller and its report comes back to the asker;
+/// with no flight controller, or another start in flight, the asker hears so at once; with no
+/// report within the bridge's timeout, it hears that.
+#[test]
+fn carries_an_autotune_request_and_its_answer() {
+    use std::sync::mpsc;
+
+    use lapwing_link::autotune::{AutotuneProgress, AutotuneReport, AutotuneRequest};
+    use lapwing_link::lapwing::tuning::autotune::AutotuneStatus;
+
+    use crate::autotune_calls::{AutotuneCall, AutotuneCallError};
+
+    let (calls_tx, calls) = mpsc::channel();
+    let mut pump = pump(&MockConnection::default()).with_autotune(calls);
+    let call = |request| {
+        let (answer, answered) = mpsc::sync_channel(1);
+        calls_tx
+            .send(AutotuneCall { request, answer })
+            .expect("pump listens");
+        answered
+    };
+    let start = Instant::now();
+    let mut to_fc = Vec::new();
+
+    let answered = call(AutotuneRequest::Start);
+    pump.step(start, &mut to_fc);
+    check!(answered.try_recv() == Ok(Err(AutotuneCallError::NoFlightController)));
+
+    pump.on_downlink(&heartbeat(true), start);
+    let answered = call(AutotuneRequest::Start);
+    pump.step(start, &mut to_fc);
+    check!(to_fc.contains(&Uplink::Autotune(AutotuneRequest::Start)));
+    check!(answered.try_recv().is_err(), "waiting for the report");
+
+    let busy = call(AutotuneRequest::Stop);
+    pump.step(start, &mut to_fc);
+    check!(busy.try_recv() == Ok(Err(AutotuneCallError::Busy)));
+
+    let report = AutotuneReport::new(
+        AutotuneProgress::Started,
+        AutotuneStatus::Settling { stage: 0 },
+        9,
+    );
+    pump.on_downlink(&Downlink::Autotune(report), start);
+    pump.step(start, &mut to_fc);
+    check!(answered.try_recv() == Ok(Ok(AutotuneProgress::Started)));
+
+    // No report: the bridge's 2 s timeout, while the flight controller is still alive (3 s).
+    let timeout = BridgeConfig::default().diagnostics_timeout;
+    let unanswered = call(AutotuneRequest::Stop);
+    pump.step(start, &mut to_fc);
+    pump.step(start + timeout, &mut to_fc);
+    check!(unanswered.try_recv() == Ok(Err(AutotuneCallError::Timeout(timeout))));
+}
+
 /// An answer with no asker (a pump without the HTTP side) is dropped.
 #[test]
 fn drops_a_diagnostics_answer_nobody_waits_for() {
