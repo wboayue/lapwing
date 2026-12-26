@@ -41,3 +41,16 @@ opt-level = 3
 
 [profile.dev.package.nalgebra]
 opt-level = 3
+
+# The sim tests fly minutes of simulated time through core's control math and the sim's
+# physics: unoptimized, they take 620 of CI's 669 s of tests, and opt-level 2 runs them about
+# 25 times faster (opt-level 1, half that gain). Debug assertions and overflow checks stay on,
+# and every flight's states match the unoptimized build's bit for bit (#996).
+[profile.dev.package.lapwing]
+opt-level = 2
+
+[profile.dev.package.lapwing-sim]
+opt-level = 2
+
+[profile.dev.package.libm]
+opt-level = 2

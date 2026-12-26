@@ -44,9 +44,11 @@ only.
    the intended reason (AGENTS.md, **Testing**).
 3. **Mutants and branches:** for a PR touching a High or Medium file (AGENTS.md, **Criticality
    levels**), run `git diff <base> <sha> > pr.diff`, then `cargo mutants -p <crate>
-   --all-features --in-diff pr.diff` (one run per crate touched; `.cargo/mutants.toml` adds the
-   sim's closed-loop tests; any crate but core and sim also needs `--test-package <crate>`; run
-   it with `CARGO_TARGET_DIR` unset), and `just cover --lcov
+   --all-features --in-diff pr.diff -j 2` (one run per crate touched; `.cargo/mutants.toml` adds
+   the sim's closed-loop tests; any crate but core and sim also needs `--test-package <crate>`;
+   run it with `CARGO_TARGET_DIR` unset; `-j 2` tests two mutants at once, each in its own copy
+   of the tree, the most a machine shared with other agents takes:
+   [build-issue](../build-issue/SKILL.md#sharing-the-machine)), and `just cover --lcov
    --output-path cov.lcov` for the changed lines' uncovered branches (`BRDA` entries with `-` or
    `0`). Each survivor or uncovered branch in a High file is a finding unless the PR names it with
    why; in a Medium file, list them for the builder. A mutant counts as caught only when a test
