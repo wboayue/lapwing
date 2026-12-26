@@ -206,6 +206,7 @@
 //! | `FS_CRASH_FILT` | `accel_filter_s` (s) |
 //! | `FS_CRASH_SPD` | `max_speed_mps` (m/s) |
 //! | `FS_CRASH_TIME` | `trigger_s` (s) |
+//! | `FS_CRASH_QUIET` | `rearm_quiet_s` (s) |
 //!
 //! # Board rotation and magnetometer calibration ([`MountConfig`](crate::estimation::mount::MountConfig))
 //!

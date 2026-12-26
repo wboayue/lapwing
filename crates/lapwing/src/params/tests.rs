@@ -275,10 +275,9 @@ fn crash_check_table_covers_every_config_field() {
         accel_filter_s: _,
         max_speed_mps: _,
         trigger_s: _,
-        // as the estimator failsafe's, no param
         rearm_quiet_s: _,
     } = CrashCheckConfig::default();
-    check!(names::<CrashCheckConfig>().len() == 7);
+    check!(names::<CrashCheckConfig>().len() == 8);
 }
 
 #[test]

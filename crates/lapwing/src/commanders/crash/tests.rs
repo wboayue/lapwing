@@ -645,7 +645,8 @@ fn serves_its_params_after_none_from_an_inner_without_any() {
                 "FS_CRASH_ACCEL",
                 "FS_CRASH_FILT",
                 "FS_CRASH_SPD",
-                "FS_CRASH_TIME"
+                "FS_CRASH_TIME",
+                "FS_CRASH_QUIET"
             ]
     );
     let end = commander.param_count();
@@ -658,7 +659,7 @@ fn serves_its_params_after_none_from_an_inner_without_any() {
 fn each_param_reads_and_writes_its_field() {
     // (name, value written, field read back from the config)
     type Read = fn(&CrashCheckConfig) -> f32;
-    let cases: [(&str, f32, Read); 8] = [
+    let cases: [(&str, f32, Read); 10] = [
         ("FS_CRASH_CHECK", 0.0, |c| f32::from(u8::from(c.enabled))),
         ("FS_CRASH_CHECK", 1.0, |c| f32::from(u8::from(c.enabled))),
         ("FS_CRASH_ANGLE", 45.0, |c| {
@@ -669,6 +670,8 @@ fn each_param_reads_and_writes_its_field() {
         ("FS_CRASH_FILT", 0.25, |c| c.accel_filter_s),
         ("FS_CRASH_SPD", 8.0, |c| c.max_speed_mps),
         ("FS_CRASH_TIME", 3.0, |c| c.trigger_s),
+        ("FS_CRASH_QUIET", 2.5, |c| c.rearm_quiet_s),
+        ("FS_CRASH_QUIET", 0.0, |c| c.rearm_quiet_s),
     ];
     for (name, value, read) in cases {
         let (mut commander, _) = scripted();
@@ -709,6 +712,15 @@ fn rejects_bad_writes_and_keeps_the_config() {
         ("FS_CRASH_CHECK", f32::NAN, ParamError::NotFinite),
         ("FS_CRASH_TIME", 0.0, bad_time),
         ("FS_CRASH_TIME", f32::INFINITY, ParamError::NotFinite),
+        (
+            "FS_CRASH_QUIET",
+            -1.0,
+            ParamError::Invalid(InvalidConfig {
+                section: None,
+                field: "rearm_quiet_s",
+                requirement: "non-negative and finite",
+            }),
+        ),
         ("FS_NO_SUCH", 1.0, ParamError::Unknown),
     ];
     for (name, value, error) in cases {

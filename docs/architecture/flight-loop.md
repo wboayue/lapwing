@@ -177,7 +177,7 @@ supplies pacing.
   4.7 m/s² while it does; at rest the 1 Hz filter carries the count through the ground's
   one-tick jolts (25 m/s² in RealFlight). It latches `crashed` (the recorder's column, the
   heartbeat's flag, one "Crash: disarmed" status text) and holds disarmed until the arm
-  request has stayed dropped for `rearm_quiet_s`, as the estimator failsafe's land does; a
+  request has stayed dropped for `rearm_quiet_s` (1 s, `FS_CRASH_QUIET`), as the estimator failsafe's land does; a
   fresh request arms again and clears `crashed`. A NaN acceleration counts no tick, so an
   estimate without one never disarms. Off for a copter flown in `View::tailsitter`: its
   setpoint is in the viewed frame and the state isn't. Rejected
