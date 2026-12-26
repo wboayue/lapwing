@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every X-Plane example on the link reports its airframe's values as the params' defaults
   (#229), which QGC offers to reset to.
 
+### Changed
+
+- **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` disarm a
+  crashed copter after 2 s upside down, `crash check: disarmed` in the log (#986).
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed

@@ -61,6 +61,7 @@ step-response specs are in `tests/common`:
 | `step_response` | Every loop (roll/pitch/yaw rate, roll/pitch angle, heading), both ways, against ArduPilot's and PX4's autotune targets: overshoot ≤ 5%, rate bounce-back ≤ 10%, rate rise ≤ 0.14 s (yaw 0.2 s), settled, clipping within the step plan's allowance. `heavy_quad` and `racer` meet the same targets on their tuned loops (roll/pitch rate and angle) |
 | `waypoint` | A square route: each leg near its line and altitude at cruise speed; holds the last corner |
 | `land` | Climb, land on a waypoint (one leg out, or over the start), disarm, rest on the ground |
+| `crash` | `CrashDisarm` on `quad_x` and `quail_x4`, against ArduCopter's `crash_check` ([#986](https://github.com/wboayue/lapwing/issues/986)): armed upside down on the ground (`SimCopter::with_start`), flying a waypoint, a land, or the sticks, disarms 2 s ± 0.1 s after arming (`CRASH_CHECK_TRIGGER_SEC`; measured 2.008 s), and dropped upside down from 3 m, 2–3 s after it lands (measured 2.40 s); held disarmed while the request stays up, armed again by a fresh one; righting rolls from upside down, full stick reversals, a 150 m dash reversed, and lands (calm, after a 60 m square, in an 8 m/s crosswind with a 6 m/s gust) never read as a crash; over the link, the heartbeat's `crashed` and one "Crash: disarmed" |
 | `failsafe` | Over the link (`FcLink` + loopback): silence hands over to `HoldCommander` within the timeout, which holds in place armed; the link takes back over after recovery |
 | `hil` | Hardware in the loop over the link (`lapwing_link::hil`, loopback, [#243](https://github.com/wboayue/lapwing/issues/243)): a board's loop on `Fused<LinkSensors, FusionNav>`, stepping once per frame, and the host's `HilPlant` fly a climb and half-stick pushes bit for bit as the same loop on `Sensed` |
 | `saturation` | Each limit (tilt caps, altitude thrust, moments, mixer collective, mixer near idle) sets its `Saturation` flags, and a hover sets none |
@@ -104,7 +105,7 @@ Shared by every vehicle:
 |---|---|
 | Rigid body | NED world, FRD body; mass, diagonal inertia, gravity; Euler's equations with the gyroscopic term; semi-implicit Euler, steps of at most `max_step_s` (1 ms for every airframe) |
 | Wind | Steady wind plus an optional "1 − cos" `Gust`, a function of simulated time only |
-| Ground | Plane at altitude 0. Contact stops sinking; resting (thrust and lift below weight) holds the body level (a tailsitter nose up on its tail), heading kept, stops rotation, and applies Coulomb friction |
+| Ground | Plane at altitude 0. Contact stops sinking; resting (thrust and lift below weight) holds the body level (a tailsitter nose up on its tail), or on its back when it comes down more than 90° from that, as RealFlight's Quail X4 lay at roll 178° after a crash ([#986](https://github.com/wboayue/lapwing/issues/986)); heading kept; stops rotation, and applies Coulomb friction |
 
 `SimCopter` (`MultirotorModel`):
 
@@ -299,7 +300,10 @@ RealFlight's for the same moments, so a motor band passing here doesn't show one
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
 (the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from
 core's `estimation::synthetic`), terrain, visuals, real-time pacing, and multiple vehicles.
-Landing levels the body instantly rather than modeling a tip-over, and a vehicle on the ground
+Landing levels the body (or turns it onto its back, past 90°) instantly rather than modeling a
+tip-over, so the sim doesn't reproduce a liftoff upset: a copter with a motor at 10% or 30% of
+its thrust sits level at liftoff, where RealFlight's Quail X4 flipped
+([#985](https://github.com/wboayue/lapwing/issues/985)). A vehicle on the ground
 reads no contact vibration, where RealFlight's is dense
 ([realflight-ground-acceleration](../../docs/findings/realflight-ground-acceleration.md)): unit
 rows of the complementary filter's alignment and of the descend touchdown detector feed it

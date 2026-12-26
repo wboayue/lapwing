@@ -71,6 +71,10 @@ Code comments and docs link here instead of redefining a term.
 - **Offboard:** setpoints sent by a companion computer or ground station rather than sticks.
 - **Failsafe:** what the vehicle flies on its own when the link goes quiet: a fallback
   commander takes over ([architecture](architecture/link.md#link-failsafe)).
+- **Crash check:** disarming a copter that has crashed: its attitude stays more than 30° off
+  the attitude setpoint, leaning past 15°, with its filtered acceleration under 3 m/s² and its
+  speed under 10 m/s, for 2 s (upside down on the ground, as ArduCopter's `crash_check` does;
+  `FS_CRASH_*`). Rate setpoints count nothing ([architecture](architecture/flight-loop.md#crash-check)).
 - **Descend:** coming down without a height estimate: level, sinking at a steady rate on the
   climb rate alone, until the ground stops the vehicle. Its touchdown is read by a **thrust
   cut**: a vehicle still for a second gets a brief drop in thrust, which only one in the air
@@ -146,6 +150,10 @@ Code comments and docs link here instead of redefining a term.
   the setpoint raised to `thrust_curve_exponent`. It undoes the motors' own curve: 0.5 for
   props, whose thrust goes as the command squared, so thrust is linear in the setpoint and the
   altitude loop answers as hard at any throttle.
+- **Tilt / lean angle:** how far the body's up axis is from vertical, whichever way, 0° level
+  to 180° upside down.
+- **Tilt error:** how far the attitude's tilt is from the setpoint's, heading aside (the roll
+  and pitch part of the attitude error).
 - **Tilt cap:** the most a copter may lean to chase a position, leaving thrust to hold altitude.
 - **Righting:** turning an overturned copter back upright. While both its tilt error and its
   tilt are past `righting_error_rad`, the attitude loop turns at the righting rate

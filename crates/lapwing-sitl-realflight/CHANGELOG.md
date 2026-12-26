@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** the copter examples (`copter-manual-realflight`,
+  `copter-auto-realflight`, `copter-companion-realflight`, `copter-autotune-realflight` but the
+  eXplora) disarm a crashed copter after 2 s upside down, `crash check: disarmed` in the log
+  (#986).
 - **Breaking (behavior):** `airframes::explora_vtol` and `airframes::titan_cobra` fly core's
   square-root thrust curve (`thrust_curve_exponent` 0.5), not 2 (#759): their RealFlight props
   go as motor command^1.77 and ^1.83, near quadratic (`docs/findings/vtol-thrust-curves.md`),

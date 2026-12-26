@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `commanders::CrashDisarm` and `CrashDetector` (#986): disarm a copter that has crashed, as
+  ArduCopter's `crash_check` does: tilt more than 30° off the attitude setpoint, leaning past
+  15°, filtered acceleration under 3 m/s², and speed under 10 m/s, for 2 s. `CrashCheckConfig`
+  with params `FS_CRASH_CHECK`, `FS_CRASH_ANGLE`, `FS_CRASH_LEAN`, `FS_CRASH_ACCEL`,
+  `FS_CRASH_FILT`, `FS_CRASH_SPD`, `FS_CRASH_TIME`; `CrashDisarm::update` feeds it and the
+  estimator failsafe for a link-fed stack.
 - Shaping for the start of a copter waypoint leg (#970):
   - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,
     5 m/s³, ArduPilot's `PSC_NE_JERK`): most the lateral acceleration request grows per second;
@@ -91,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `TelemetryRecord::crashed` and `testing::RecordedTick::crashed` (#986): the
+  commander's crash disarm, from `Commander::crashed` (a new defaulted method; `AutotuneHold` and
+  `EstimatorFailsafe` forward it).
 - **Breaking (behavior):** copter waypoint flight (and a tailsitter's or quadplane's hover)
   shapes a lateral leg's start (#970):
   - the acceleration it asks for grows at most 5 m/s³ while speeding up, braking and shrinking
