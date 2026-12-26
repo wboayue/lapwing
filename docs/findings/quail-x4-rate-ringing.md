@@ -5,7 +5,7 @@
 - Figure-eights: `copter-auto-realflight --airframe quail-x4 flights/figure_eight.csv --end land`, roll and pitch rate P set by `--param`, and twice more at P 0.756 built in.
 - Straight legs: `flights/copter_legs.csv` at P 1.08.
 - Tick rate: 248.9–250 Hz on average, at most 132 ticks skipped. The figure-eights had 5–9 slow stretches (1.5–3.6 s); at P 0.756 and 0.648, 1–3 of the 38 fast seconds (wall-clock seconds averaging above 3 m/s) fell under 245 Hz. Leaving those seconds out moves the fast-band figures by under 0.01.
-- Three runs at P 0.756, one at each other gain.
+- Three runs at P 0.756, one at each other gain. A fourth P 0.756 attempt upset at liftoff (71° tilt, inverted) and flew no figure-eight, so it isn't in the figures; the liftoff upset is #985.
 - Sim sweeps on `lapwing-sim`'s `airframes::quail_x4`.
 
 **Data:** #979.
