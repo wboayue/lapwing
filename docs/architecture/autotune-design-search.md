@@ -83,8 +83,10 @@ each loop from its design, so the search starts near its answer.
   | integrated, extended to 1.4 rad/s, 8 s | 3–4 | 4 | 3–4 | 0.88–1.08× |
 
   Noise-only rows (true 1 tick) read 1–2. The extension costs 5 s per noisy fit, and the
-  fit about 11 ms on a desktop in the window's last tick, against 0.1 ms for the least
-  squares; the window (26 KB) holds 8.2 s.
+  fit about 12 ms on a desktop, against 0.1 ms for the least squares; the window (26 KB) holds
+  8.2 s. A board takes the fit a budget of rows a tick after the window ends
+  (`IdentifyConfig::fit_rows_per_tick`): on the ARK FPV's M7 with its FPU, 1.83 s at once, 16 s
+  at 1,400 rows a tick ([autotune](autotune.md), fit and design cost; #306).
 
   The gate stays: on a quiet window the least squares is exact, and the integrated fit reads
   a delay-dominated axis short. On RealFlight's eXplora roll window it read 4½ ticks and

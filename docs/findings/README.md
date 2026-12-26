@@ -38,6 +38,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The QuadCopterX is righted by its own fall: drag acts 5.2 cm above its center of mass](quadcopterx-fall-rights.md) | 2026-12-19 | #892 |
 | [On macOS, closing a USB-CDC port's last descriptor after the device rebooted can block for minutes](macos-usb-cdc-close-after-reboot.md) | 2026-12-19 | #905 |
 | [The ARK FPV's microSD card falls behind single-block FAT writes for minutes, but takes 16 KB multi-block writes at 200 KB/s](ark-fpv-sd-card.md) | 2026-12-20 | #408 |
+| [The ARK FPV fits a noisy autotune window in 26 s on soft doubles, 1.8 s with the FPU](ark-fpv-autotune-timing.md) | 2026-12-25 | #306 |
 | [The eXplora's and the Titan Cobra's thrust go as motor command^1.8](vtol-thrust-curves.md) | 2026-12-22 | #759 |
 | [Quail X4's thrust goes as motor command^1.50](quail-x4-thrust.md) | 2026-12-24 | #956 |
 | [Quail X4's rate loop rings at 9 Hz in fast turns on rate P 1.08; P 0.756 calms it, less D makes it worse](quail-x4-rate-ringing.md) | 2026-12-25 | #979 |
