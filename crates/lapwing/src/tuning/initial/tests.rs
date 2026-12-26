@@ -143,7 +143,9 @@ fn refuses_each_config_field_out_of_range() {
         (
             "assumed_latency_s",
             |c, v| c.assumed_latency_s = v,
-            &[-0.001, f32::NAN, f32::INFINITY],
+            // 37 ms: past the 36 ms (9 ticks at 250 Hz) the autotune's fit reaches; 1e30 s
+            // would overflow the tick count.
+            &[-0.001, 0.037, 1e6, 1e30, f32::MAX, f32::NAN, f32::INFINITY],
         ),
         (
             "gain_back_off",
@@ -153,7 +155,7 @@ fn refuses_each_config_field_out_of_range() {
         (
             "mixer.thrust_factor",
             |c, v| c.mixer.thrust_factor = v,
-            &[0.0, 1.0, f32::NAN],
+            &[-0.5, 0.0, 1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY],
         ),
         (
             "mixer.yaw_ratio",
@@ -163,12 +165,12 @@ fn refuses_each_config_field_out_of_range() {
         (
             "yaw_torque_per_prop_diameter",
             |c, v| c.yaw_torque_per_prop_diameter = v,
-            &[0.0, f32::NAN],
+            &[0.0, f32::NAN, f32::INFINITY],
         ),
         (
             "large_lag_s",
             |c, v| c.large_lag_s = v,
-            &[0.0, f32::NEG_INFINITY],
+            &[0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY],
         ),
         (
             "gyro_cutoff_hz",
@@ -187,6 +189,18 @@ fn refuses_each_config_field_out_of_range() {
             );
         }
     }
+}
+
+/// The longest assumed latency the autotune's fit reaches, 9 ticks past the loop's own (36 ms
+/// at 250 Hz), is a design: the delay [`MAX_DELAY_TICKS`].
+#[test]
+fn designs_at_the_longest_assumed_latency() {
+    let config = InitialConfig {
+        assumed_latency_s: 0.036,
+        ..InitialConfig::default()
+    };
+    let longest = estimate(&quad_x(), &config).expect("a design");
+    check!(longest.steps.delay_ticks == MAX_DELAY_TICKS);
 }
 
 /// Without a measured inertia the estimate takes the ring model's, and says so; a measured one

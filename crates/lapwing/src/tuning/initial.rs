@@ -37,6 +37,7 @@
 use thiserror::Error;
 
 use super::autotune::{COPTER_LOOP_SHAPING, LARGE_COPTER_LOOP_SHAPING};
+use super::identify::MAX_DELAY_TICKS;
 use super::{DesignError, LoopShapingConfig, RateModel, design_angle_p, design_rate};
 use crate::controllers::{
     AttitudeControllerConfig, BodyRateControllerConfig, Gains, GyroFilters, InvalidConfig,
@@ -94,7 +95,8 @@ pub struct InitialConfig {
     /// The flight loop's tick, in s.
     pub dt_s: f32,
     /// Delay assumed past the one tick the loop always adds, in s, rounded up to whole ticks:
-    /// the conservative margin. Higher: lower P and D, a slower first hover. Lower: closer to
+    /// the conservative margin, at most 9 ticks (with the loop's tick, the longest delay the
+    /// autotune fits, [`MAX_DELAY_TICKS`]). Higher: lower P and D, a slower first hover. Lower: closer to
     /// what the autotune finds, and less room for a build that answers later than assumed.
     pub assumed_latency_s: f32,
     /// Share of the designed rate P and D kept, in `(0, 1]`: a second margin, multiplying.
@@ -453,6 +455,13 @@ impl InitialConfig {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_positive("dt_s", self.dt_s)?;
         check_limit("assumed_latency_s", self.assumed_latency_s)?;
+        // The delay past the loop's own tick, in ticks: at most what the autotune's fit tries,
+        // so the start is a model the autotune could have fitted (36 ms at 250 Hz).
+        check(
+            "assumed_latency_s",
+            self.assumed_latency_s / self.dt_s <= MAX_ASSUMED_LATENCY_TICKS + TICK_ROUNDING,
+            "at most (MAX_DELAY_TICKS - 1) ticks",
+        )?;
         check_unit_interval("gain_back_off", self.gain_back_off)?;
         check(
             "mixer.thrust_factor",
@@ -485,6 +494,10 @@ fn delay_ticks(latency_s: f32, dt_s: f32) -> usize {
     let ticks = latency_s / dt_s - TICK_ROUNDING;
     1 + libm::ceilf(ticks.max(0.0)) as usize
 }
+
+/// Most ticks of [`InitialConfig::assumed_latency_s`]: with the loop's own tick, the autotune
+/// fit's longest delay ([`MAX_DELAY_TICKS`]).
+const MAX_ASSUMED_LATENCY_TICKS: f32 = (MAX_DELAY_TICKS - 1) as f32;
 
 /// Share of a tick that [`delay_ticks`] reads as `f32` rounding, not latency.
 const TICK_ROUNDING: f32 = 1e-3;
