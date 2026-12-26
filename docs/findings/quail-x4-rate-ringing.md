@@ -2,10 +2,10 @@
 
 **Measured:** 2026-12-25, RealFlight, Quail X4 (`exports/rfx/quail_x4.RFX` from
 [quail-x4-model](https://github.com/wboayue/quail-x4-model)), Eli Field.
-- Figure-eights: `copter-auto-realflight --airframe quail-x4 flights/figure_eight.csv --end land`, roll and pitch rate P set by `--param`.
+- Figure-eights: `copter-auto-realflight --airframe quail-x4 flights/figure_eight.csv --end land`, roll and pitch rate P set by `--param`, and once at P 0.756 built in.
 - Straight legs: `flights/copter_legs.csv` at P 1.08.
-- Tick rate: 248.9–250 Hz on average, at most 132 ticks skipped. The figure-eights had 6–9 slow stretches (2.7–3.6 s); at P 0.756 and 0.648, 3–4 of the 38–39 fast seconds fell under 245 Hz. Leaving those seconds out moves the fast-band figures by under 0.01.
-- One run per gain.
+- Tick rate: 248.9–250 Hz on average, at most 132 ticks skipped. The figure-eights had 6–9 slow stretches (2.6–3.6 s); at P 0.756 and 0.648, 2–4 of the 37–39 fast seconds fell under 245 Hz. Leaving those seconds out moves the fast-band figures by under 0.01.
+- Two runs at P 0.756, one at each other gain.
 - Sim sweeps on `lapwing-sim`'s `airframes::quail_x4`.
 
 **Data:** #979.
@@ -27,14 +27,16 @@
 |---|---|---|---|---|
 | 1.08 | 0.37 / 0.38 | 0.07 / 0.16 | 0.073 / 0.061 | 26 (19), in 3 groups |
 | 0.756 | 0.26 / 0.28 | 0.03 / 0.03 | 0.064 / 0.048 | 19 (13), in 1 group |
+| 0.756, repeat | 0.29 / 0.30 | 0.03 / 0.03 | 0.064 / 0.047 | 4 (2), in 1 group |
 | 0.648 | 0.25 / 0.26 | 0.03 / 0.03 | 0.064 / 0.048 | 34 (28), in 1 group |
 
 - "Fast" means above 3 m/s; "hover" means under 0.3 m/s and more than 2 m up.
-- At P 0.756 the two groups the ringing drove (31.3 s and 32.5 s) are gone.
+- From P 1.08, P 0.756 cuts the fast-band moments 21–29% and the hover band 63–83%. The two P 0.756 runs differ by 0.02 in the fast band, as much as P 0.756 and 0.648 do.
+- On both P 0.756 runs the two groups the ringing drove (31.3 s and 32.5 s) are gone.
 - The group left, at 21.9 s, is a guidance event:
   - The roll setpoint ramps from −11° to −26° in 0.15 s.
   - Roll, then pitch, pin at ±1 for about 0.2 s, while yaw rises to +0.8 and thrust drops from 0.50 to 0.36.
-  - At P 1.08 it left one tick at or under 0.005 (least motor 0.0004). The ticks near motor 0 grow as P falls, though the ticks pinned at ±1 in 21.6–22.6 s don't: 63, 56, 55 (#973).
+  - At P 1.08 it left one tick at or under 0.005 (least motor 0.0004); at P 0.756, 19 and 4 on the two runs; at P 0.648, 34. The ticks pinned at ±1 in 21.6–22.6 s on the first three runs don't fall with P: 63, 56, 55 (#973).
 - P 0.648 cuts no more ringing than 0.756.
 
 **In the sim, delay is what makes this loop ring, and D is its damping.**
