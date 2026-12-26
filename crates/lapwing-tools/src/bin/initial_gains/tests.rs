@@ -347,6 +347,39 @@ fn json_carries_inputs_steps_and_gains() {
     check!(json["params"]["GUID_ALT_HOVER"] == json["hover_thrust"]);
 }
 
+/// `--format json` says which inputs were given: a per-motor thrust, the inertia, and the yaw
+/// torque.
+#[test]
+fn json_names_given_inputs() {
+    let json: Value = serde_json::from_str(
+        &run(&args(&[
+            "--mass-kg",
+            "1.0",
+            "--diagonal-m",
+            "0.25",
+            "--max-thrust-n",
+            "6",
+            "--motor-time-constant-s",
+            "0.03",
+            "--prop-diameter-m",
+            "0.127",
+            "--inertia-kgm2",
+            "0.01,0.01,0.018",
+            "--yaw-torque-per-thrust-m",
+            "0.016",
+            "--format",
+            "json",
+        ]))
+        .expect("an estimate")
+        .output,
+    )
+    .expect("JSON");
+    check!(json["inputs"]["max_thrust_n"] == 6.0);
+    check!(json["inputs"]["thrust_to_weight"].is_null());
+    check!(json["steps"]["inertia_source"] == "given");
+    check!(json["steps"]["yaw_torque_source"] == "given");
+}
+
 /// `--explain` gives each gain's steps, apart from the output.
 #[test]
 fn explain_gives_each_gains_steps() {
