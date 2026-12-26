@@ -439,24 +439,48 @@ impl Stabilizer for CopterStabilizer {
         self.saturation
     }
 
-    /// An attitude setpoint's roll and pitch saturated to
-    /// [`max_angles_rad`](AttitudeControllerConfig::max_angles_rad) (pitch lifted through a
-    /// transition ramp), NaN as level, as [`stabilize`](Stabilizer::stabilize) flies them; any
-    /// other setpoint as given.
+    /// An attitude setpoint as [`limit_attitude`](Self::limit_attitude) gives it, the one
+    /// [`stabilize`](Stabilizer::stabilize) flies; any other setpoint as given.
     fn limit_setpoint(&self, setpoint: &Setpoint) -> Setpoint {
-        let Setpoint::Attitude(attitude) = setpoint else {
-            return *setpoint;
-        };
-        let tilt_rad = self.limited_tilt_rad(attitude);
-        Setpoint::Attitude(AttitudeSetpoint {
-            roll_rad: tilt_rad.x,
-            pitch_rad: tilt_rad.y,
-            ..*attitude
-        })
+        match setpoint {
+            Setpoint::Attitude(attitude) => Setpoint::Attitude(self.limit_attitude(attitude)),
+            _ => *setpoint,
+        }
     }
 }
 
 impl CopterStabilizer {
+    /// `setpoint` with its roll and pitch saturated to
+    /// [`max_angles_rad`](AttitudeControllerConfig::max_angles_rad) (pitch lifted to ±π/2
+    /// through a transition ramp), NaN as level: the attitude the loops fly toward, and the one
+    /// [`Stabilizer::limit_setpoint`] reports.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::AttitudeSetpoint;
+    /// use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
+    ///
+    /// let stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
+    /// let asked = AttitudeSetpoint {
+    ///     roll_rad: 80f32.to_radians(),
+    ///     ..Default::default()
+    /// };
+    /// let flown = stabilizer.limit_attitude(&asked);
+    /// assert!((flown.roll_rad - 45f32.to_radians()).abs() < 1e-6); // the default limit
+    /// ```
+    pub fn limit_attitude(&self, setpoint: &AttitudeSetpoint) -> AttitudeSetpoint {
+        let tilt_rad = AttitudeController::saturate_setpoint(
+            self.max_angles_rad(setpoint),
+            Vec2::new(setpoint.roll_rad, setpoint.pitch_rad),
+        );
+        AttitudeSetpoint {
+            roll_rad: tilt_rad.x,
+            pitch_rad: tilt_rad.y,
+            ..*setpoint
+        }
+    }
+
     /// Zeroes the body-rate, attitude, and yaw integrals and returns what they were.
     fn take_integrals(&mut self) -> HeldIntegrals {
         HeldIntegrals {
@@ -500,18 +524,25 @@ impl CopterStabilizer {
         self.saturation.tilt = setpoint.roll_rad.abs() > max_angles_rad.x
             || setpoint.pitch_rad.abs() > max_angles_rad.y;
         let attitude = &estimated_state.attitude;
-        let saturate_tilt = |roll_rad: f32, pitch_rad: f32, heading_rad: f32| {
-            let tilt = AttitudeController::saturate_setpoint(
-                max_angles_rad,
-                Vec2::new(roll_rad, pitch_rad),
-            );
-            Vec3::new(tilt.x, tilt.y, heading_rad)
+        // The limits `limit_setpoint` reports, so a check reading it compares with what flies.
+        let limited = |stabilizer: &Self, roll_rad: f32, pitch_rad: f32, heading_rad: f32| {
+            let flown = stabilizer.limit_attitude(&AttitudeSetpoint {
+                roll_rad,
+                pitch_rad,
+                heading_rad,
+                ..*setpoint
+            });
+            Vec3::new(flown.roll_rad, flown.pitch_rad, flown.heading_rad)
         };
 
         // Roll, pitch, and heading setpoints; a probe on one of these loops may replace one.
         // A NaN heading gives a NaN yaw error, which the yaw loop holds on (no yaw rate).
-        let mut desired =
-            saturate_tilt(setpoint.roll_rad, setpoint.pitch_rad, setpoint.heading_rad);
+        let mut desired = limited(
+            self,
+            setpoint.roll_rad,
+            setpoint.pitch_rad,
+            setpoint.heading_rad,
+        );
         let error_for = |angles: &Vec3| attitude_error(attitude, angles.x, angles.y, angles.z);
         let mut error = error_for(&desired);
         let probed = desired;
@@ -524,7 +555,7 @@ impl CopterStabilizer {
         );
         // `!=` is true for a NaN heading too; recomputing is harmless.
         if desired != probed {
-            desired = saturate_tilt(desired.x, desired.y, desired.z);
+            desired = limited(self, desired.x, desired.y, desired.z);
             error = error_for(&desired);
         }
 
@@ -561,14 +592,6 @@ impl CopterStabilizer {
             moments,
             cruise: None,
         }
-    }
-
-    /// `setpoint`'s roll and pitch, in rad, saturated to [`max_angles_rad`](Self::max_angles_rad).
-    fn limited_tilt_rad(&self, setpoint: &AttitudeSetpoint) -> Vec2 {
-        AttitudeController::saturate_setpoint(
-            self.max_angles_rad(setpoint),
-            Vec2::new(setpoint.roll_rad, setpoint.pitch_rad),
-        )
     }
 
     /// The roll and pitch limits for `setpoint`: `max_angles_rad`, with pitch lifted to ±π/2
