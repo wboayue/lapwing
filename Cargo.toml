@@ -45,9 +45,9 @@ opt-level = 3
 # The sim tests fly minutes of simulated time through core's control math and the sim's
 # physics: unoptimized, they take 631 of CI's 671 s of tests, and opt-level 2 runs them about
 # 30 times faster (opt-level 1, half that gain). Debug assertions and overflow checks stay on,
-# and every flight loop tick in core's, the sim's, and the link's tests matches the unoptimized
-# build's bit for bit. A test input from a std float method can still differ in its last bit
-# between opt-levels, as `powi` did in a plane autotune test's trim (#996).
+# and every 25th flight loop tick in core's, the sim's, and the link's tests, sampled, matches
+# the unoptimized build's bit for bit. A test input from a std float method can still differ in
+# its last bit between opt-levels, as `powi` did in a plane autotune test's trim (#996).
 [profile.dev.package.lapwing]
 opt-level = 2
 
