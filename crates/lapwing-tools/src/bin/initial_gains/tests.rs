@@ -382,7 +382,9 @@ fn rust_literals_keep_four_figures() {
         (9.0, "9.000"),
         (42.0, "42.00"),
         (1234.5, "1234.5"),
-        (0.0, "0.0"),
+        (0.0, "0.000"),
+        (1.234_5e-12, "0.000000000"),
+        (f32::INFINITY, "inf"),
     ];
     for (value, literal) in rows {
         check!(sig(value) == literal, "{value}");
