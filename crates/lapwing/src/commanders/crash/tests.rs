@@ -145,6 +145,62 @@ fn at_attitude(attitude: UnitQuaternion<f32>) -> VehicleState {
     }
 }
 
+/// Each limit is exclusive: a tick exactly at one doesn't count, as ArduCopter's `crash_check`
+/// counts only past each.
+#[test]
+fn a_reading_exactly_at_a_limit_doesnt_count() {
+    let state = upside_down();
+    let error_rad = tilt_error_rad(&level(), &state).expect("an attitude setpoint");
+    let lean_rad = libm::acosf(tilt_cosine(&state.attitude).clamp(-1.0, 1.0));
+    // A filter faster than a tick reads each sample as it is.
+    let unfiltered = CrashCheckConfig {
+        accel_filter_s: DT / 2.0,
+        ..CrashCheckConfig::default()
+    };
+    let rows = [
+        (
+            "tilt error at the limit",
+            CrashCheckConfig {
+                max_tilt_error_rad: error_rad,
+                ..CrashCheckConfig::default()
+            },
+            state.clone(),
+        ),
+        (
+            "lean at the limit",
+            CrashCheckConfig {
+                min_lean_rad: lean_rad,
+                ..CrashCheckConfig::default()
+            },
+            state.clone(),
+        ),
+        (
+            "acceleration at the limit",
+            unfiltered,
+            accelerating(Vec3::new(DEFAULT_CRASH_MAX_ACCEL_MPS2, 0.0, 0.0)),
+        ),
+        (
+            "speed at the limit",
+            CrashCheckConfig::default(),
+            moving(Vec3::new(DEFAULT_CRASH_MAX_SPEED_MPS, 0.0, 0.0)),
+        ),
+    ];
+    for (case, config, state) in rows {
+        let mut detector = fresh(config);
+        check!(
+            !crashed_after(PAST_TICKS, &mut detector, true, Some(&level()), &state),
+            "{case}"
+        );
+    }
+}
+
+/// The default filter is ArduCopter's 1 Hz low-pass (`LAND_DETECTOR_ACCEL_LPF_CUTOFF`).
+#[test]
+fn the_default_acceleration_filter_cuts_off_at_1_hz() {
+    let cutoff_hz = 1.0 / (2.0 * PI * DEFAULT_CRASH_ACCEL_FILTER_S);
+    approx::assert_relative_eq!(cutoff_hz, 1.0, max_relative = 1e-6);
+}
+
 #[test]
 fn each_condition_alone_keeps_it_from_counting() {
     let disabled = CrashCheckConfig {

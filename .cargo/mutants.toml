@@ -23,6 +23,8 @@ exclude_re = [
     'attitude\.rs:.*replace < with <= in AttitudeControllerConfig::steepest_tilt_cosine',
     # A dt of exactly 0 adds nothing to the quiet, counted or not.
     'arm_hold\.rs:.*replace > with >= in ArmHold::update',
+    # A dt of exactly 0 moves neither the acceleration filter nor the crash count, valid or not.
+    'crash\.rs:.*replace > with >= in CrashDetector::update',
     # No param of the VTOL composites' parts is disarmed only, so forwarding the question and
     # answering `false` agree; `params::requires_disarmed_in`, which they forward through, is
     # tested with a part that has one.
