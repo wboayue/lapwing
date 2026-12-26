@@ -30,8 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   15°, filtered acceleration under 3 m/s², and speed under 10 m/s, for 2 s. `CrashCheckConfig`
   with params `FS_CRASH_CHECK`, `FS_CRASH_ANGLE`, `FS_CRASH_LEAN`, `FS_CRASH_ACCEL`,
   `FS_CRASH_FILT`, `FS_CRASH_SPD`, `FS_CRASH_TIME`, `FS_CRASH_QUIET`; `CrashDisarm::update`
-  feeds it and the estimator failsafe for a link-fed stack.
+  feeds it and the estimator failsafe for a link-fed stack. The application hands it
+  `FlightLoop::limited_setpoint`.
 - `tilt_cosine`: the cosine of an attitude's tilt from level, from the quaternion (#986).
+- `Stabilizer::limit_setpoint` (defaulted: no limits) and `FlightLoop::limited_setpoint` (#986):
+  the setpoint as the stabilizer flies it, a copter attitude's roll and pitch at its tilt
+  limits (`CopterStabilizer`; `QuadPlaneStabilizer`'s hover side; `View` forwards).
 - Shaping for the start of a copter waypoint leg (#970):
   - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,
     5 m/s³, ArduPilot's `PSC_NE_JERK`): most the lateral acceleration request grows per second;

@@ -1168,6 +1168,62 @@ fn transition_ramps_fly_pitch_past_the_tilt_limit() {
     }
 }
 
+/// `limit_setpoint` gives the attitude the stabilizer flies: roll and pitch at the 45° limits,
+/// pitch to ±90° through a transition ramp, NaN as level, the rest of the setpoint kept; other
+/// setpoints as given. Rows: (roll°, pitch°, transition, expected roll°, pitch°).
+#[test]
+fn limit_setpoint_gives_the_attitude_it_flies() {
+    let inf = f32::INFINITY;
+    let cases = [
+        (10.0, -20.0, false, 10.0, -20.0),
+        (80.0, 0.0, false, 45.0, 0.0),
+        (-80.0, -60.0, false, -45.0, -45.0),
+        (45.0, 45.0, false, 45.0, 45.0),
+        (0.0, -100.0, true, 0.0, -90.0),
+        (60.0, -70.0, true, 45.0, -70.0),
+        (f32::NAN, f32::NAN, false, 0.0, 0.0),
+        (inf, -inf, false, 45.0, -45.0),
+    ];
+    let stabilizer = setup_controller();
+    for (roll_deg, pitch_deg, transition, want_roll_deg, want_pitch_deg) in cases {
+        let asked = AttitudeSetpoint {
+            roll_rad: f32::to_radians(roll_deg),
+            pitch_rad: f32::to_radians(pitch_deg),
+            heading_rad: 0.7,
+            thrust: 0.6,
+            transition,
+            idle: true,
+        };
+        let Setpoint::Attitude(flown) = stabilizer.limit_setpoint(&Setpoint::Attitude(asked))
+        else {
+            panic!("an attitude setpoint");
+        };
+        let case = (roll_deg, pitch_deg, transition);
+        check!(
+            (flown.roll_rad.to_degrees() - want_roll_deg).abs() < 1e-4,
+            "{case:?}: {flown:?}"
+        );
+        check!(
+            (flown.pitch_rad.to_degrees() - want_pitch_deg).abs() < 1e-4,
+            "{case:?}: {flown:?}"
+        );
+        check!(
+            flown
+                == AttitudeSetpoint {
+                    roll_rad: flown.roll_rad,
+                    pitch_rad: flown.pitch_rad,
+                    ..asked
+                },
+            "{case:?}: the rest kept"
+        );
+    }
+    let rate = Setpoint::Rate(RateSetpoint {
+        roll_rate: 9.0,
+        ..Default::default()
+    });
+    check!(stabilizer.limit_setpoint(&rate) == rate);
+}
+
 /// The rate loop flies the body rates through the gyro filters: a 90 Hz vibration on the gyro
 /// (the sim's robustness tone) moves the moments by 0.08 of the unfiltered P·amplitude through
 /// the 40 Hz low-pass, on every axis, and a notch at the tone cuts roll and pitch by its 40 dB

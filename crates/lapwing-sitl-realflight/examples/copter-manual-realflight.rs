@@ -263,7 +263,7 @@ fn fly(commander: impl Commander, args: &Args) {
         |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
         |flight_loop, _| {
             // The crash check reads the setpoint the last tick flew against the state it saw.
-            let setpoint = *flight_loop.setpoint();
+            let setpoint = flight_loop.limited_setpoint();
             flight_loop.commander_mut().observe(setpoint);
             if flight_loop.commander().crashed() && !crashed {
                 warn!("crash check: disarmed");

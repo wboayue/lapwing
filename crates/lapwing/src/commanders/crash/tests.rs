@@ -145,6 +145,36 @@ fn at_attitude(attitude: UnitQuaternion<f32>) -> VehicleState {
     }
 }
 
+/// Against the setpoint the stabilizer flies, a copter held still at its 45° tilt limit while
+/// asked an absolute 80° roll isn't off its setpoint; against the 80° it would read a 35° error
+/// and disarm in the air (#986).
+#[test]
+fn a_copter_held_at_the_tilt_limit_is_on_its_setpoint() {
+    use crate::Stabilizer;
+    use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
+
+    let asked = attitude_target(80.0, 0.0).expect("a target");
+    let stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
+    let flown = stabilizer.limit_setpoint(&asked);
+    let at_the_limit = VehicleState {
+        attitude: rolled(45.0),
+        ..Default::default()
+    };
+    let mut detector = fresh(CrashCheckConfig::default());
+    check!(!crashed_after(
+        PAST_TICKS,
+        &mut detector,
+        true,
+        Some(&flown),
+        &at_the_limit
+    ));
+    let mut detector = fresh(CrashCheckConfig::default());
+    check!(
+        crashed_after(PAST_TICKS, &mut detector, true, Some(&asked), &at_the_limit),
+        "the unlimited target reads a crash"
+    );
+}
+
 /// Each limit is exclusive: a tick exactly at one doesn't count, as ArduCopter's `crash_check`
 /// counts only past each.
 #[test]

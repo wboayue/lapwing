@@ -161,8 +161,11 @@ fn check_angle(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
 /// the vehicle landed, as ArduCopter's does: a copter on its back reads as landed (its thrust
 /// pins it down), and the lean already leaves out one sitting level (#986).
 ///
-/// The tilt error is taken from the setpoint guidance gave, before the stabilizer saturates it
-/// to its tilt limit; copter guidance caps its own tilt below that limit, so the two agree.
+/// The tilt error is taken against the setpoint as the stabilizer flies it, saturated to its
+/// tilt limit ([`FlightLoop::limited_setpoint`](crate::FlightLoop::limited_setpoint)), as
+/// ArduCopter measures against its own limited attitude target: a companion asking an absolute
+/// roll of 80° gets a copter held at the 45° limit, and against the 80° that read as a 35° error
+/// while it flew level in the wind, disarming it in the air (#986).
 ///
 /// Input policy: a NaN or infinite attitude, tilt error, or acceleration makes the tick not
 /// count, so unreadable data never disarms; a non-finite acceleration also leaves the filter as
@@ -301,8 +304,9 @@ fn tilt_error_rad(setpoint: &Setpoint, state: &VehicleState) -> Option<f32> {
 /// Flies `inner`, disarming the vehicle once a [`CrashDetector`] reads it as crashed, and
 /// holding it disarmed until a fresh arm request.
 ///
-/// The application hands it the setpoint guidance gave on the last tick before each tick
-/// ([`observe`](Self::observe), from [`FlightLoop::setpoint`](crate::FlightLoop::setpoint)):
+/// The application hands it the setpoint the last tick flew, at the stabilizer's limits, before
+/// each tick ([`observe`](Self::observe), from
+/// [`FlightLoop::limited_setpoint`](crate::FlightLoop::limited_setpoint)):
 /// the commander sees the state that setpoint was given for, but never the setpoint itself.
 /// Without one, it never reads a crash. Wrap the whole commander stack, outermost, so it acts
 /// whoever flies.
@@ -378,7 +382,10 @@ impl<C: Commander> CrashDisarm<C> {
         })
     }
 
-    /// Takes the setpoint guidance gave on the last tick, for the coming tick's check.
+    /// Takes the setpoint the last tick flew, at the stabilizer's limits
+    /// ([`FlightLoop::limited_setpoint`](crate::FlightLoop::limited_setpoint)), for the coming
+    /// tick's check. Guidance's own ([`FlightLoop::setpoint`](crate::FlightLoop::setpoint)) can
+    /// ask more tilt than the stabilizer flies, which would read as an error.
     pub fn observe(&mut self, setpoint: Setpoint) {
         self.setpoint = Some(setpoint);
     }

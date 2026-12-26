@@ -189,6 +189,11 @@ impl<S: Stabilizer> Stabilizer for View<S> {
         self.inner.prime(&state);
     }
 
+    /// The inner stabilizer's limits: the setpoint is in the view on both sides.
+    fn limit_setpoint(&self, setpoint: &Setpoint) -> Setpoint {
+        self.inner.limit_setpoint(setpoint)
+    }
+
     /// The inner stabilizer's report, its per-axis `moments` flags carried into body axes: a
     /// body axis is flagged when a saturated view axis feeds it (for a 90° view, the flags are
     /// relabeled).

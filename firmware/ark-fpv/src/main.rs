@@ -983,7 +983,7 @@ fn poll_link(
 #[cfg(feature = "link-native")]
 fn guard_estimate(flight: &mut Flight) {
     let health = flight.vehicle().source().estimator().health();
-    let setpoint = *flight.setpoint();
+    let setpoint = flight.limited_setpoint();
     flight.commander_mut().update(setpoint, health);
 }
 
