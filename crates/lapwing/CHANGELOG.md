@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Stabilizer::limit_setpoint` (defaulted: no limits) and `FlightLoop::limited_setpoint` (#986):
   the setpoint as the stabilizer flies it, a copter attitude's roll and pitch at its tilt
   limits (`CopterStabilizer`; `QuadPlaneStabilizer`'s hover side; `View` forwards).
+- `CopterStabilizer::limit_attitude` (#986): an attitude setpoint's roll and pitch at the
+  stabilizer's tilt limits, the one target `stabilize` flies and `limit_setpoint` reports.
 - Shaping for the start of a copter waypoint leg (#970):
   - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,
     5 m/s³, ArduPilot's `PSC_NE_JERK`): most the lateral acceleration request grows per second;
