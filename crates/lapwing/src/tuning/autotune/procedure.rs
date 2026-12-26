@@ -69,6 +69,9 @@ pub(super) enum Input {
     /// The vehicle didn't hold the settle on the committed `gains` within
     /// [`Envelope::settle_timeout_s`](super::Envelope::settle_timeout_s), before a probe.
     Unsettled { gains: Gains },
+    /// An update after the procedure asked to compute ([`Action::Compute`]); `gains` are the
+    /// loop's committed gains.
+    Computing { gains: Gains },
 }
 
 impl Input {
@@ -92,6 +95,7 @@ impl Input {
             Self::Breached { reason, gains } => (Decide::Breached { reason }, gains),
             Self::Held { settled, gains } => (Decide::Held { settled }, gains),
             Self::Unsettled { gains } => (Decide::Unsettled, gains),
+            Self::Computing { gains } => (Decide::Computing, gains),
         }
     }
 }

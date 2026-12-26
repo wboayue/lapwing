@@ -165,7 +165,7 @@ pub enum WingStatus {
 /// ```
 /// use lapwing::tuning::{IdentifyConfig, ProbeBuffer, WingIdentifyProbe, WingStatus};
 ///
-/// let config = IdentifyConfig { amplitude: 0.3, duration_s: 6.0, washout_tc_s: 0.2, noisy: None };
+/// let config = IdentifyConfig { amplitude: 0.3, duration_s: 6.0, washout_tc_s: 0.2, noisy: None, fit_rows_per_tick: None };
 /// let buffer = Box::leak(Box::new(ProbeBuffer::new()));
 /// let mut probe = WingIdentifyProbe::new(config, buffer);
 /// let offset = probe.step(0.004, 0.0, 0.0, 0.0);

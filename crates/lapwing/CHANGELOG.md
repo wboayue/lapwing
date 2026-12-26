@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Autotune's fit and design spread over ticks, for a board whose tick can't hold them whole
+  (part of #306): `IdentifyConfig::fit_rows_per_tick` (rows of a noisy window's integrated fit
+  per `IdentifyProbe::step`, the probe running until it's fitted), `DesignPlan::walks_per_update`
+  (an angle design's frequency-grid walks per update), both `None` (whole at once) by
+  default, and `StagePlan::spread` to set both on a plan's design stages. Any budget fits and
+  designs the same model and gains.
 - Shaping for the start of a copter waypoint leg (#970):
   - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,
     5 m/s³, ArduPilot's `PSC_NE_JERK`): most the lateral acceleration request grows per second;
@@ -91,6 +97,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `IdentifyConfig` has a `fit_rows_per_tick` field and `DesignPlan` a
+  `walks_per_update` field; a struct literal that names every field adds them (`None` fits and
+  designs as before). `ProbeBuffer` holds the least squares' sums, fed a tick at a time as the
+  window records, and the integrated fit's progress: about 37 KB, from 34 (part of #306).
 - **Breaking (behavior):** copter waypoint flight (and a tailsitter's or quadplane's hover)
   shapes a lateral leg's start (#970):
   - the acceleration it asks for grows at most 5 m/s³ while speeding up, braking and shrinking

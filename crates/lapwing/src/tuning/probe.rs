@@ -1,5 +1,6 @@
 //! What an autotune stage runs inside the tick: see [`Probe`].
 
+use super::identify::FitScratch;
 use super::{
     IdentifyAbort, IdentifyConfig, IdentifyProbe, IdentifyStatus, RateModel, StepAbort, StepConfig,
     StepMetrics, StepProbe, StepStatus, WingModel, WingStatus,
@@ -272,11 +273,12 @@ impl Probe {
 pub(super) const PROBE_BUFFER_ROW: usize = super::identify::WINDOW_CAPACITY;
 
 /// Rows in a [`ProbeBuffer`]: an identification's rate, moment, and offset columns and its
-/// fit's scratch.
+/// integrated fit's scratch.
 const PROBE_BUFFER_ROWS: usize = 4;
 
-/// The memory a running probe records into and fits from: an identification's window and its
-/// fit's scratch, about 34 KB, lent to the probe for as long as it runs.
+/// The memory a running probe records into and fits from: an identification's window, its
+/// least squares' sums, and its integrated fit's scratch and progress, about 37 KB, lent to
+/// the probe for as long as it runs.
 ///
 /// The stabilizers autotune tunes hold none of it while no probe runs. Whoever wires autotune
 /// lends one buffer to the [`FlightLoop`](crate::FlightLoop)
@@ -300,6 +302,8 @@ pub struct ProbeBuffer {
     pub(super) rows: [[f32; PROBE_BUFFER_ROW]; PROBE_BUFFER_ROWS],
     /// One flag per sample.
     pub(super) flags: [bool; PROBE_BUFFER_ROW],
+    /// An identification's fits, fed and advanced as it runs.
+    pub(super) fit: FitScratch,
 }
 
 impl ProbeBuffer {
@@ -308,6 +312,7 @@ impl ProbeBuffer {
         Self {
             rows: [[0.0; PROBE_BUFFER_ROW]; PROBE_BUFFER_ROWS],
             flags: [false; PROBE_BUFFER_ROW],
+            fit: FitScratch::new(),
         }
     }
 
@@ -317,6 +322,7 @@ impl ProbeBuffer {
             row.fill(0.0);
         }
         self.flags.fill(false);
+        self.fit = FitScratch::new();
     }
 }
 
@@ -326,7 +332,7 @@ impl Default for ProbeBuffer {
     }
 }
 
-/// Without its 34 KB of samples.
+/// Without its 37 KB of samples and sums.
 impl core::fmt::Debug for ProbeBuffer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ProbeBuffer").finish_non_exhaustive()

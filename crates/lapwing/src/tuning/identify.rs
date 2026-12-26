@@ -9,7 +9,9 @@
 //! quiet window, and fits a noisy one, excited longer and harder, with both sides integrated
 //! instead (`docs/architecture/autotune-design-search.md#identify`, #551, #603).
 
-use nalgebra::{Complex, SMatrix, SVector};
+use core::num::NonZeroUsize;
+
+use nalgebra::{ArrayStorage, Complex, SMatrix, SVector};
 
 use super::ProbeBuffer;
 use crate::controllers::{InvalidConfig, check, check_positive};
@@ -23,10 +25,10 @@ mod tests;
 pub const MAX_DELAY_TICKS: usize = 10;
 
 /// Share of the window's moments at the rate loop's limit past which a noisy window aborts
-/// rather than taking [`fit_integrated`]: a moment clipped at ±1 isn't the moment the airframe
+/// rather than taking [`IntegratedFit`]: a moment clipped at ±1 isn't the moment the airframe
 /// felt, and the copter's ×3 starts ring there for 510–629 of 750 ticks; the low starts and
 /// RealFlight's QuadCopterX don't saturate at all (#551). A quiet window keeps
-/// [`fit_recorded`], which is exact on a clipped moment too.
+/// least squares ([`DelayFits`]), which is exact on a clipped moment too.
 const SATURATED_SHARE: f32 = 0.2;
 
 /// A moment at or past this magnitude counts as at the rate loop's ±1 limit.
@@ -35,7 +37,7 @@ const SATURATED_MOMENT: f32 = 0.999;
 /// The least-squares fit's residual, RMS per tick in rad/s, past which the window counts as
 /// noisy: the least squares then doesn't explain it, which is gyro noise read through the
 /// closed loop, and the probe extends the window ([`IdentifyConfig::noisy`]) and fits it with
-/// [`fit_integrated`]. Below it the least squares is exact and stays. RealFlight's windows
+/// [`IntegratedFit`]. Below it the least squares is exact and stays. RealFlight's windows
 /// leave 0.002–0.012 (eXplora and QuadCopterX, 8 windows), the sim eXplora with 0.01 rad/s of
 /// gyro noise 0.012, and the sim's noise rows 0.024–0.100. A clean sim window leaves under
 /// 0.001 whatever its gains, a loop that rings included (#551).
@@ -45,7 +47,7 @@ const NOISY_RESIDUAL_RADPS: f32 = 0.017;
 /// 8 s noisy window. A longer window fits its first `WINDOW_CAPACITY` ticks.
 pub(super) const WINDOW_CAPACITY: usize = 2048;
 
-/// Time constant, in s, of the leaky integrator [`fit_integrated`] runs both sides of its fit
+/// Time constant, in s, of the leaky integrator [`IntegratedFit`] runs both sides of its fit
 /// through. Integrated, the target's gyro noise is mostly the current tick's, which no moment
 /// commanded before it carries; per tick, the rate's change holds the last tick's noise too,
 /// which the moment one tick on answered, and that fit read `quad_x`'s 10 ms delay as 1 to 8
@@ -54,8 +56,8 @@ pub(super) const WINDOW_CAPACITY: usize = 2048;
 /// seeds, at 0.4 s some read 2, with rate P to 1.6× (#603).
 const INTEGRATION_TC_S: f32 = 0.1;
 
-/// The lag grid [`fit_integrated`] searches, in s: 0, then `MIN_LAG_S` up to `MAX_LAG_S` in
-/// steps of `LAG_RATIO`, then [`refine`]s between the best point's neighbors. The top is past
+/// The lag grid [`IntegratedFit`] searches, in s: 0, then `MIN_LAG_S` up to `MAX_LAG_S` in
+/// steps of `LAG_RATIO`, then [`Refine`]s between the best point's neighbors. The top is past
 /// the Alia 250's 0.17 s motors on the sim.
 const MIN_LAG_S: f32 = 0.001;
 const MAX_LAG_S: f32 = 0.5;
@@ -72,12 +74,13 @@ fn half_period_s(index: usize) -> f32 {
     }
 }
 
-/// Residuals within this share of the least count as tied in [`fit_recorded`], and the
+/// Residuals within this share of the least count as tied in the least squares
+/// ([`DelayFits`]), and the
 /// shortest such delay wins, so rounding doesn't pick between near-equal delays (a 25 ms delay
 /// fit at 6 or 7 ticks, #516). Wider favors delays too short, which design too hot a loop: on
 /// QuadCopterX in RealFlight, 5% took 1 tick in 6 of 67 fits against 1 at 1%, and in run 35 a
 /// 1-tick pick at 2.2% over the least designed roll rate P 1.79, which rang and failed its
-/// stage (#529). [`fit_integrated`] takes the least alone: gyro noise fills its residual, every
+/// stage (#529). [`IntegratedFit`] takes the least alone: gyro noise fills its residual, every
 /// delay sits within 0.05% of the least, and any tie share took the shortest (#603).
 const TIE_SHARE: f32 = 0.01;
 
@@ -100,6 +103,16 @@ pub struct IdentifyConfig {
     /// `None` fits it as it stands. A [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe)
     /// doesn't extend.
     pub noisy: Option<IdentifyExtension>,
+    /// Rows of the window the integrated fit works through per [`IdentifyProbe::step`] once
+    /// the excitation ends, the probe running meanwhile; `None` fits it on the tick the
+    /// excitation ends. A row is one tick of the window through one lag or one delay's sums:
+    /// a noisy 8 s window takes about 5.5 million, the M7 at 400 MHz about 0.35 µs each
+    /// (`docs/findings/ark-fpv-autotune-timing.md`), so a board that has 0.5 ms of its tick
+    /// to spare takes 1,400 and fits in about 16 s. A desktop or a simulator fits the whole
+    /// window in about 12 ms and takes `None`. A
+    /// [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe) fits in one tick whatever it
+    /// says.
+    pub fit_rows_per_tick: Option<NonZeroUsize>,
 }
 
 /// More excitation for a window gyro noise fills: an axis whose noise hides its delay shows it
@@ -313,12 +326,15 @@ pub enum IdentifyStatus {
 /// the rate loop's limit (a start that rings) aborts, as no fit reads a clipped moment
 /// through noise.
 ///
-/// The probe records the window into its lent [`ProbeBuffer`] and fits it on the tick the
-/// excitation ends. The
-/// least squares costs about 0.1 ms there on a desktop, the integrated fit about 11 ms (128
-/// lags × 20 delays over an 8 s window), so a noisy window's last tick runs long. A non-finite
-/// rate or moment is recorded as the last finite one for the integrated fit; the least squares
-/// skips that tick and the next `MAX_DELAY_TICKS + 2` while its history refills.
+/// The probe records the window into its lent [`ProbeBuffer`], feeding the least squares'
+/// sums a tick at a time as it records (about 15 µs a tick on the ARK FPV's M7), and solves
+/// them on the tick the excitation ends. A noisy window's integrated fit (128 lags × 20
+/// delays over an 8 s window, about 5.5 million rows) takes about 12 ms on a desktop and
+/// 1.8 s on the M7 with its FPU (`docs/findings/ark-fpv-autotune-timing.md`): it runs on the
+/// tick the excitation ends, or [`fit_rows_per_tick`](IdentifyConfig::fit_rows_per_tick) rows
+/// a tick from there, the probe running until it's fitted. A non-finite rate or moment is
+/// recorded as the last finite one for the integrated fit; the least squares skips that tick
+/// and the next `MAX_DELAY_TICKS + 2` while its history refills.
 ///
 /// # Examples
 ///
@@ -341,6 +357,10 @@ pub struct IdentifyProbe {
     status: IdentifyStatus,
     sweep: SquareSweep,
     window: Window,
+    /// [`IdentifyConfig::fit_rows_per_tick`], `usize::MAX` for the whole fit.
+    fit_rows_per_tick: usize,
+    /// Whether the excitation has ended and the integrated fit runs.
+    fitting: bool,
 }
 
 impl IdentifyProbe {
@@ -359,13 +379,19 @@ impl IdentifyProbe {
             status: IdentifyStatus::Running { elapsed_s: 0.0 },
             sweep: SquareSweep::new(config.amplitude, config.washout_tc_s),
             window: Window::new(buffer),
+            fit_rows_per_tick: config
+                .fit_rows_per_tick
+                .map_or(usize::MAX, NonZeroUsize::get),
+            fitting: false,
         }
     }
 
     /// Advances the probe by `dt` seconds with the axis's body rate this tick (rad/s) and its
     /// moment command on the last tick, and returns the offset to add to the loop's setpoint
-    /// (0 once it has finished). Fits the model on the tick the excitation ends, past the
-    /// config's `duration_s` when the window reads noisy there.
+    /// (0 once the excitation has ended). Fits the model when the excitation ends, past the
+    /// config's `duration_s` when the window reads noisy there: a quiet window on that tick,
+    /// a noisy one over the ticks its [`fit_rows_per_tick`](IdentifyConfig::fit_rows_per_tick)
+    /// take, the probe running until it's fitted.
     ///
     /// # Panics
     ///
@@ -376,14 +402,17 @@ impl IdentifyProbe {
             return 0.0;
         };
         let elapsed_s = elapsed_s + dt;
+        self.status = IdentifyStatus::Running { elapsed_s };
+        if self.fitting {
+            self.advance_fit();
+            return 0.0;
+        }
         let offset = self.sweep.next(dt, elapsed_s);
         self.window.record(dt, rate_radps, last_moment, offset);
-        self.status = IdentifyStatus::Running { elapsed_s };
         if elapsed_s < self.duration_s {
             return offset;
         }
-        let (samples, scratch) = self.window.split();
-        let fit = classify(&samples);
+        let fit = self.window.classify();
         // A noisy window takes the extension, once, before it's fitted.
         if let (Some(noisy), Ok(Fit::Integrated)) = (self.noisy.take(), fit) {
             self.duration_s = noisy.duration_s;
@@ -392,11 +421,28 @@ impl IdentifyProbe {
                 return offset;
             }
         }
-        self.status = match fit_classified(&samples, fit, scratch) {
-            Ok(model) => IdentifyStatus::Done(model),
-            Err(abort) => IdentifyStatus::Aborted(abort),
-        };
+        match fit {
+            Ok(Fit::Recorded(model)) => self.status = IdentifyStatus::Done(model),
+            Err(abort) => self.status = IdentifyStatus::Aborted(abort),
+            Ok(Fit::Integrated) => {
+                self.window.start_integrated();
+                self.fitting = true;
+                self.advance_fit();
+            }
+        }
         offset
+    }
+
+    /// Works [`fit_rows_per_tick`](IdentifyConfig::fit_rows_per_tick) rows further through
+    /// the integrated fit, and ends the probe with its model once it's done.
+    fn advance_fit(&mut self) {
+        let Some(model) = self.window.advance_integrated(self.fit_rows_per_tick) else {
+            return;
+        };
+        self.status = match model {
+            Some(model) => IdentifyStatus::Done(model),
+            None => IdentifyStatus::Aborted(IdentifyAbort::Unexcited),
+        };
     }
 
     /// Where the probe stands.
@@ -452,7 +498,7 @@ impl SquareSweep {
 
 /// The recorded window, in its [`ProbeBuffer`]: each tick's body rate, the moment commanded
 /// on the tick before, and the excitation offset returned for the tick; the buffer's last row
-/// is the fit's scratch.
+/// is the integrated fit's scratch, and its [`FitScratch`] the fits' sums and progress.
 #[derive(Debug, PartialEq)]
 struct Window {
     buffer: &'static mut ProbeBuffer,
@@ -469,9 +515,17 @@ struct Samples<'a> {
     #[cfg_attr(not(test), allow(dead_code))]
     offsets: &'a [f32; WINDOW_CAPACITY],
     /// Ticks whose rate or moment wasn't finite, recorded as the last finite one.
+    #[cfg_attr(not(test), allow(dead_code))]
     held: &'a [bool; WINDOW_CAPACITY],
     len: usize,
     duration_s: f32,
+}
+
+impl Samples<'_> {
+    /// The window's mean tick, in s.
+    fn dt_s(&self) -> f32 {
+        self.duration_s / self.len.max(1) as f32
+    }
 }
 
 impl Window {
@@ -484,8 +538,9 @@ impl Window {
         }
     }
 
-    /// Records a tick, a non-finite rate or moment as the last finite one (0 before any);
-    /// past [`WINDOW_CAPACITY`] ticks, records nothing.
+    /// Records a tick, a non-finite rate or moment as the last finite one (0 before any), and
+    /// adds it to the least squares' sums, which skip a held tick; past [`WINDOW_CAPACITY`]
+    /// ticks, records nothing.
     fn record(&mut self, dt: f32, rate_radps: f32, last_moment: f32, offset: f32) {
         let index = self.len;
         if index == WINDOW_CAPACITY {
@@ -502,61 +557,103 @@ impl Window {
         rates_radps[index] = held(rate_radps, rates_radps);
         moments[index] = held(last_moment, moments);
         offsets[index] = offset;
-        self.buffer.flags[index] = !(rate_radps.is_finite() && last_moment.is_finite());
+        let finite = rate_radps.is_finite() && last_moment.is_finite();
+        self.buffer.flags[index] = !finite;
+        // A held tick goes in as not finite, which restarts the history past it.
+        let fitted_rate_radps = if finite { rate_radps } else { f32::NAN };
+        self.buffer
+            .fit
+            .recorded
+            .record(fitted_rate_radps, moments[index]);
         self.len += 1;
         self.duration_s += dt;
     }
 
-    /// The samples, and the scratch a fit fills.
-    fn split(&mut self) -> (Samples<'_>, &mut [f32; WINDOW_CAPACITY]) {
-        let [rates_radps, moments, offsets, scratch] = &mut self.buffer.rows;
+    /// The fit the window takes as it stands ([`classify`]).
+    fn classify(&mut self) -> Result<Fit, IdentifyAbort> {
+        let (samples, _, fit) = self.split();
+        classify(&samples, fit.recorded.solve(samples.dt_s()))
+    }
+
+    /// Starts the integrated fit over the window as it stands.
+    fn start_integrated(&mut self) {
+        let (samples, _, fit) = self.split();
+        fit.integrated = IntegratedFit::start(&samples);
+    }
+
+    /// Works up to `rows` rows further through the integrated fit: its model once it's done
+    /// (`None` when no delay solved), else `None`.
+    fn advance_integrated(&mut self, rows: usize) -> Option<Option<RateModel>> {
+        let (samples, scratch, fit) = self.split();
+        fit.integrated.advance(&samples, scratch, rows)
+    }
+
+    /// The samples, the scratch the integrated fit fills, and the fits' sums and progress.
+    fn split(&mut self) -> (Samples<'_>, &mut [f32; WINDOW_CAPACITY], &mut FitScratch) {
+        let ProbeBuffer { rows, flags, fit } = &mut *self.buffer;
+        let [rates_radps, moments, offsets, scratch] = rows;
         let samples = Samples {
             rates_radps,
             moments,
             offsets,
-            held: &self.buffer.flags,
+            held: flags,
             len: self.len,
             duration_s: self.duration_s,
         };
-        (samples, scratch)
+        (samples, scratch, fit)
     }
 }
 
-/// The [`RateModel`] fitted to `window`, by the fit [`classify`] picks.
-#[cfg(test)]
-fn fit_window(window: &mut Window) -> Result<RateModel, IdentifyAbort> {
-    let (samples, scratch) = window.split();
-    fit_classified(&samples, classify(&samples), scratch)
+/// What an [`IdentifyProbe`] keeps in its [`ProbeBuffer`] beside the window, about 2.4 KB:
+/// the least squares' sums, fed as ticks arrive, and the integrated fit's progress. No
+/// stabilizer holds it (`docs/architecture/autotune.md`, the probe buffer).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct FitScratch {
+    recorded: DelayFits,
+    integrated: IntegratedFit,
 }
 
-/// The [`RateModel`] fitted to `window` by `fit`, the fit [`classify`] picked for it, with
-/// `accel` as scratch.
-fn fit_classified(
-    window: &Samples,
-    fit: Result<Fit, IdentifyAbort>,
-    accel: &mut [f32; WINDOW_CAPACITY],
-) -> Result<RateModel, IdentifyAbort> {
-    match fit? {
+impl FitScratch {
+    /// Empty sums, no fit under way; `const`, for [`ProbeBuffer::new`].
+    pub(super) const fn new() -> Self {
+        FitScratch {
+            recorded: DelayFits::new(),
+            integrated: IntegratedFit::idle(),
+        }
+    }
+}
+
+/// The [`RateModel`] fitted to `window`, by the fit [`classify`] picks, the integrated fit
+/// whole.
+#[cfg(test)]
+fn fit_window(window: &mut Window) -> Result<RateModel, IdentifyAbort> {
+    match window.classify()? {
         Fit::Recorded(model) => Ok(model),
-        Fit::Integrated => fit_integrated(window, accel).ok_or(IdentifyAbort::Unexcited),
+        Fit::Integrated => {
+            window.start_integrated();
+            window
+                .advance_integrated(usize::MAX)
+                .flatten()
+                .ok_or(IdentifyAbort::Unexcited)
+        }
     }
 }
 
 /// The fit a window takes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fit {
-    /// Quiet: [`fit_recorded`]'s model.
+    /// Quiet: the least squares' model.
     Recorded(RateModel),
-    /// Noisy: [`fit_integrated`].
+    /// Noisy: the integrated fit ([`IntegratedFit`]).
     Integrated,
 }
 
-/// By least squares on the recorded moments ([`fit_recorded`]), unless that fit leaves more
-/// than [`NOISY_RESIDUAL_RADPS`] unexplained, when [`fit_integrated`] fits it instead, or the
-/// window aborts as saturated if more than [`SATURATED_SHARE`] of its moments sit at the rate
-/// loop's limit. Unexcited when the least squares doesn't solve.
-fn classify(window: &Samples) -> Result<Fit, IdentifyAbort> {
-    let recorded = fit_recorded(window).ok_or(IdentifyAbort::Unexcited)?;
+/// By least squares on the recorded moments (`recorded`, from [`DelayFits`]), unless that fit
+/// leaves more than [`NOISY_RESIDUAL_RADPS`] unexplained, when the integrated fit fits it
+/// instead, or the window aborts as saturated if more than [`SATURATED_SHARE`] of its moments
+/// sit at the rate loop's limit. Unexcited when the least squares doesn't solve.
+fn classify(window: &Samples, recorded: Option<RecordedFit>) -> Result<Fit, IdentifyAbort> {
+    let recorded = recorded.ok_or(IdentifyAbort::Unexcited)?;
     if recorded.residual_radps <= NOISY_RESIDUAL_RADPS {
         return Ok(Fit::Recorded(recorded.model));
     }
@@ -573,61 +670,418 @@ fn classify(window: &Samples) -> Result<Fit, IdentifyAbort> {
 
 /// The [`RateModel`] fitted to the recorded moments through each lag and delay, both sides
 /// integrated ([`IdentifyProbe`] says how), at the delay with the least residual among those
-/// pushing the right way ([`delay_to_fit`]); `None` when the window is too short to fit any
-/// delay or no delay solves. `accel` is scratch for each lag's moment.
-fn fit_integrated(window: &Samples, accel: &mut [f32; WINDOW_CAPACITY]) -> Option<RateModel> {
-    let len = window.len;
-    let dt_s = window.duration_s / len.max(1) as f32;
-    // The first tick every delay's two moment terms and the rate's last tick reach.
-    let first = MAX_DELAY_TICKS + 1;
-    if len <= first + 1 {
-        return None;
-    }
-    let integrator = Integrator::new(dt_s);
-    let mut best: [Option<LagFit>; DELAY_STEPS] = [None; DELAY_STEPS];
-    let mut previous_pole = 0.0;
-    let mut poles = lag_poles(dt_s).peekable();
-    while let Some(pole) = poles.next() {
-        lag_through(window.moments, pole, len, accel);
-        let next_pole = poles.peek().copied().unwrap_or(pole);
-        for (step, best) in best.iter_mut().enumerate() {
-            let fit = fit_gain(window, accel, Delay::at(step), first, integrator);
-            if fit.is_some_and(|fit| best.is_none_or(|kept| fit.residual < kept.residual)) {
-                *best = fit.map(|fit| LagFit {
-                    pole,
-                    bracket: [previous_pole, next_pole],
-                    ..fit
-                });
-            }
-        }
-        previous_pole = pole;
-    }
-    let effects = best.map(|fit| fit.map(|fit| (fit.gain, fit.residual)));
-    let step = delay_to_fit(&effects, 0.0)? - 1;
-    let delay = Delay::at(step);
-    let grid_fit = best[step]?;
-    let LagFit { pole, gain, .. } = refine(window, delay, grid_fit, first, integrator, accel);
-    let [now, next] = delay.split().map(|share| share * gain * (1.0 - pole));
-    Some(RateModel {
-        rate_weights: [1.0 + pole, -pole],
-        moment_weights: [now, next, 0.0],
-        delay_ticks: delay.ticks,
-        dt_s,
-    })
+/// pushing the right way ([`delay_to_fit`]), worked through a budget of rows at a time.
+///
+/// Each lag on the grid ([`GridPoint`]) runs the window's moments through it into the scratch
+/// ([`LagPass`]), then fits the rate to that at each delay ([`GainPass`]), keeping each
+/// delay's best; the chosen delay's lag is then [`Refine`]d between its grid neighbors. Every
+/// pass takes a row per tick of the window, so a budget of rows bounds a call's work wherever
+/// it lands, and the sums carry across calls in the order one call adds them: any budget fits
+/// the same model, bit for bit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct IntegratedFit {
+    /// The window's mean tick, in s.
+    dt_s: f32,
+    integrator: Integrator,
+    /// Each delay's best grid fit so far, shortest first ([`Delay::at`]).
+    best: [Option<LagFit>; DELAY_STEPS],
+    stage: FitStage,
 }
 
-/// `moments` through a lag of pole `pole` into `accel`, over the first `len` ticks:
-/// `a[k] = p·a[k−1] + (1 − p)·u[k]`.
-fn lag_through(
-    moments: &[f32; WINDOW_CAPACITY],
+/// Where an [`IntegratedFit`] stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FitStage {
+    /// On the grid at `point`, its pass at the `step`-th delay; `previous_pole` is the grid's
+    /// pole before it (0 at the first), the lower end of its bracket.
+    Grid {
+        point: GridPoint,
+        previous_pole: f32,
+        step: usize,
+        pass: Pass,
+    },
+    /// Refining the chosen delay's lag.
+    Refine(Refine),
+    /// Fitted: the model, `None` when no delay solved; also before any fit starts.
+    Done(Option<RateModel>),
+}
+
+/// The first tick every delay's two moment terms and the rate's last tick reach: where a
+/// [`GainPass`] starts.
+const FIRST_ROW: usize = MAX_DELAY_TICKS + 1;
+
+impl IntegratedFit {
+    /// No fit under way; `const`, for [`ProbeBuffer::new`].
+    const fn idle() -> Self {
+        IntegratedFit {
+            dt_s: 0.0,
+            integrator: Integrator { carry: 0.0 },
+            best: [None; DELAY_STEPS],
+            stage: FitStage::Done(None),
+        }
+    }
+
+    /// A fit of `window` from its first row; done at once, with no model, when the window is
+    /// too short to fit any delay.
+    fn start(window: &Samples) -> Self {
+        let dt_s = window.dt_s();
+        let stage = if window.len <= FIRST_ROW + 1 {
+            FitStage::Done(None)
+        } else {
+            FitStage::Grid {
+                point: GridPoint::Zero,
+                previous_pole: 0.0,
+                step: 0,
+                pass: Pass::at(GridPoint::Zero.pole(dt_s)),
+            }
+        };
+        IntegratedFit {
+            dt_s,
+            integrator: Integrator::new(dt_s),
+            best: [None; DELAY_STEPS],
+            stage,
+        }
+    }
+
+    /// Works up to `rows` rows further, `accel` the lagged moment's scratch: the model once
+    /// the fit is done (`None` inside when no delay solved), else `None`. `window` is the one
+    /// the fit started on.
+    fn advance(
+        &mut self,
+        window: &Samples,
+        accel: &mut [f32; WINDOW_CAPACITY],
+        rows: usize,
+    ) -> Option<Option<RateModel>> {
+        let mut rows_left = rows;
+        loop {
+            if let FitStage::Done(model) = self.stage {
+                return Some(model);
+            }
+            if rows_left == 0 {
+                return None;
+            }
+            rows_left -= self.work(window, accel, rows_left);
+        }
+    }
+
+    /// Runs the current pass for up to `rows` rows, and moves on once its gain is fitted;
+    /// returns the rows run.
+    fn work(&mut self, window: &Samples, accel: &mut [f32; WINDOW_CAPACITY], rows: usize) -> usize {
+        match self.stage {
+            FitStage::Grid {
+                point,
+                previous_pole,
+                step,
+                mut pass,
+            } => {
+                let (used, fit) = pass.run(window, accel, self.integrator, Delay::at(step), rows);
+                self.stage = match fit {
+                    None => FitStage::Grid {
+                        point,
+                        previous_pole,
+                        step,
+                        pass,
+                    },
+                    Some(fit) => self.on_grid(point, previous_pole, step, pass.pole(), fit),
+                };
+                used
+            }
+            FitStage::Refine(mut refine) => {
+                let (used, fit) =
+                    refine
+                        .pass
+                        .run(window, accel, self.integrator, refine.delay, rows);
+                self.stage = match fit {
+                    None => FitStage::Refine(refine),
+                    Some(fit) => refine.next(fit, self.dt_s),
+                };
+                used
+            }
+            FitStage::Done(_) => 0,
+        }
+    }
+
+    /// Keeps the `step`-th delay's `fit` at `point` (pole `pole`) if it's that delay's best
+    /// so far, bracketed by its grid neighbors' poles, then goes on to the next delay, the
+    /// next point, or, past the grid's last, the refine.
+    fn on_grid(
+        &mut self,
+        point: GridPoint,
+        previous_pole: f32,
+        step: usize,
+        pole: f32,
+        fit: Option<LagFit>,
+    ) -> FitStage {
+        let next = point.next();
+        let next_pole = next.map_or(pole, |next| next.pole(self.dt_s));
+        let best = &mut self.best[step];
+        if let Some(fit) = fit
+            && best.is_none_or(|kept| fit.residual < kept.residual)
+        {
+            *best = Some(LagFit {
+                bracket: [previous_pole, next_pole],
+                ..fit
+            });
+        }
+        if step + 1 < DELAY_STEPS {
+            return FitStage::Grid {
+                point,
+                previous_pole,
+                step: step + 1,
+                pass: Pass::Gain {
+                    pole,
+                    gain: GainPass::new(Delay::at(step + 1)),
+                },
+            };
+        }
+        match next {
+            Some(next) => FitStage::Grid {
+                point: next,
+                previous_pole: pole,
+                step: 0,
+                pass: Pass::at(next_pole),
+            },
+            None => self.after_grid(),
+        }
+    }
+
+    /// The refine of the delay [`delay_to_fit`] picks from the grid's best fits, or done with
+    /// no model when no delay solved.
+    fn after_grid(&self) -> FitStage {
+        let effects = self.best.map(|fit| fit.map(|fit| (fit.gain, fit.residual)));
+        let Some(step) = delay_to_fit(&effects, 0.0).map(|delay| delay - 1) else {
+            return FitStage::Done(None);
+        };
+        match self.best[step] {
+            Some(grid_fit) => FitStage::Refine(Refine::new(Delay::at(step), grid_fit)),
+            None => FitStage::Done(None),
+        }
+    }
+}
+
+/// A point on the lag grid: a lag of 0 (pole 0), then each lag `τ` from [`MIN_LAG_S`] to
+/// [`MAX_LAG_S`] by [`LAG_RATIO`] (pole `e^(−dt/τ)`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GridPoint {
+    Zero,
+    Lag { lag_s: f32 },
+}
+
+impl GridPoint {
+    /// The point's pole at ticks of `dt_s`.
+    fn pole(self, dt_s: f32) -> f32 {
+        match self {
+            GridPoint::Zero => 0.0,
+            GridPoint::Lag { lag_s } => libm::expf(-dt_s / lag_s),
+        }
+    }
+
+    /// The next point up the grid; `None` past [`MAX_LAG_S`].
+    fn next(self) -> Option<Self> {
+        let lag_s = match self {
+            GridPoint::Zero => MIN_LAG_S,
+            GridPoint::Lag { lag_s } => lag_s * LAG_RATIO,
+        };
+        (lag_s <= MAX_LAG_S).then_some(GridPoint::Lag { lag_s })
+    }
+}
+
+/// One pole's work: the window's moment through its lag into the scratch, then a delay's gain
+/// on it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pass {
+    Lag(LagPass),
+    /// The gain on the lagged moment of pole `pole`, already in the scratch.
+    Gain {
+        pole: f32,
+        gain: GainPass,
+    },
+}
+
+impl Pass {
+    /// A pass at `pole` from its first row.
+    fn at(pole: f32) -> Self {
+        Pass::Lag(LagPass::new(pole))
+    }
+
+    fn pole(&self) -> f32 {
+        match self {
+            Pass::Lag(lag) => lag.pole,
+            Pass::Gain { pole, .. } => *pole,
+        }
+    }
+
+    /// Runs up to `rows` rows, the gain at `delay` once the lag is through: returns the rows
+    /// run and, once the gain is fitted, its fit at the pass's pole (`None` inside when it
+    /// doesn't solve).
+    fn run(
+        &mut self,
+        window: &Samples,
+        accel: &mut [f32; WINDOW_CAPACITY],
+        integrator: Integrator,
+        delay: Delay,
+        rows: usize,
+    ) -> (usize, Option<Option<LagFit>>) {
+        match self {
+            Pass::Lag(lag) => {
+                let used = lag.run(window.moments, window.len, accel, rows);
+                if lag.row == window.len {
+                    let pole = lag.pole;
+                    *self = Pass::Gain {
+                        pole,
+                        gain: GainPass::new(delay),
+                    };
+                }
+                (used, None)
+            }
+            Pass::Gain { pole, gain } => {
+                let used = gain.run(window, accel, integrator, rows);
+                let pole = *pole;
+                let fitted = gain.row == window.len;
+                (
+                    used,
+                    fitted.then(|| gain.fit().map(|fit| LagFit { pole, ..fit })),
+                )
+            }
+        }
+    }
+}
+
+/// `moments` through a lag of pole `pole` into the scratch, `a[k] = p·a[k−1] + (1 − p)·u[k]`,
+/// a row at a time from `row`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LagPass {
     pole: f32,
-    len: usize,
-    accel: &mut [f32; WINDOW_CAPACITY],
-) {
-    let mut lagged = 0.0;
-    for (accel, moment) in accel.iter_mut().zip(moments).take(len) {
-        lagged = pole * lagged + (1.0 - pole) * moment;
-        *accel = lagged;
+    row: usize,
+    /// `a[row − 1]`.
+    lagged: f32,
+}
+
+impl LagPass {
+    fn new(pole: f32) -> Self {
+        LagPass {
+            pole,
+            row: 0,
+            lagged: 0.0,
+        }
+    }
+
+    /// Runs up to `rows` more of the first `len` rows into `accel`; returns the rows run.
+    fn run(
+        &mut self,
+        moments: &[f32; WINDOW_CAPACITY],
+        len: usize,
+        accel: &mut [f32; WINDOW_CAPACITY],
+        rows: usize,
+    ) -> usize {
+        let (start, end) = (self.row, self.row.saturating_add(rows).min(len));
+        let (pole, mut lagged) = (self.pole, self.lagged);
+        for (accel, moment) in accel[start..end].iter_mut().zip(&moments[start..end]) {
+            lagged = pole * lagged + (1.0 - pole) * moment;
+            *accel = lagged;
+        }
+        self.lagged = lagged;
+        self.row = end;
+        end - start
+    }
+}
+
+/// Fits `y[k] − y[k−1] ≈ gain·x[k] + constant`, both sides through the [`Integrator`], over
+/// ticks [`FIRST_ROW`]`..` of the window by least squares, `x` the lagged moment in the
+/// scratch at `delay` (`a[k − d + 1]`, or its mean with `a[k − d]` at a half tick), a row at
+/// a time from `row`. Integrated, the constant is a ramp, so it's a regressor like the moment.
+/// Sums in `f64`: the residual cancels to a small share of the target's, and delays differ by
+/// a smaller one still.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GainPass {
+    delay: Delay,
+    row: usize,
+    sums: GainSums,
+}
+
+/// A [`GainPass`]'s running sums: the integrated moment, constant, and target, and the
+/// least squares' products of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct GainSums {
+    moment: f64,
+    constant: f64,
+    target: f64,
+    smm: f64,
+    smc: f64,
+    scc: f64,
+    smt: f64,
+    sct: f64,
+    stt: f64,
+}
+
+impl GainPass {
+    fn new(delay: Delay) -> Self {
+        GainPass {
+            delay,
+            row: FIRST_ROW,
+            sums: GainSums::default(),
+        }
+    }
+
+    /// Runs up to `rows` more rows of `window`, on the lagged moment in `accel`; returns the
+    /// rows run.
+    fn run(
+        &mut self,
+        window: &Samples,
+        accel: &[f32; WINDOW_CAPACITY],
+        integrator: Integrator,
+        rows: usize,
+    ) -> usize {
+        let [now, next] = self.delay.split().map(f64::from);
+        let carry = integrator.carry;
+        let (start, end) = (self.row, self.row.saturating_add(rows).min(window.len));
+        let mut sums = self.sums;
+        for tick in start..end {
+            let felt = tick + 1 - self.delay.ticks;
+            let x = now * f64::from(accel[felt]) + next * f64::from(accel[felt - 1]);
+            let change = f64::from(window.rates_radps[tick] - window.rates_radps[tick - 1]);
+            sums.moment = carry * sums.moment + x;
+            sums.constant = carry * sums.constant + 1.0;
+            sums.target = carry * sums.target + change;
+            sums.smm += sums.moment * sums.moment;
+            sums.smc += sums.moment * sums.constant;
+            sums.scc += sums.constant * sums.constant;
+            sums.smt += sums.moment * sums.target;
+            sums.sct += sums.constant * sums.target;
+            sums.stt += sums.target * sums.target;
+        }
+        self.sums = sums;
+        self.row = end;
+        end - start
+    }
+
+    /// The gain and residual of the rows summed (pole and bracket 0, the caller's); `None`
+    /// when the lagged moment doesn't vary.
+    fn fit(&self) -> Option<LagFit> {
+        let GainSums {
+            smm,
+            smc,
+            scc,
+            smt,
+            sct,
+            stt,
+            ..
+        } = self.sums;
+        let det = smm * scc - smc * smc;
+        // A lagged moment that doesn't vary apart from the constant (or a NaN) leaves the gain
+        // and the constant unsolved.
+        let varies = det > f64::EPSILON * smm * scc;
+        if !varies {
+            return None;
+        }
+        let gain = (smt * scc - smc * sct) / det;
+        let trim = (smm * sct - smc * smt) / det;
+        let residual = (stt - gain * smt - trim * sct).max(0.0);
+        Some(LagFit {
+            pole: 0.0,
+            bracket: [0.0; 2],
+            gain: gain as f32,
+            residual: residual as f32,
+        })
     }
 }
 
@@ -636,75 +1090,99 @@ fn lag_through(
 /// the lag a test can hold (a 31 ms lag read 31.9 between grid points 30.4 and 31.9, #551).
 const REFINE_STEPS: usize = 12;
 
-/// `grid_fit` at `delay`, its pole refined by golden section within its bracket on the
-/// residual; the grid's own fit if no refined pole beats it. `accel` is scratch for each
-/// pole's lagged moment.
-fn refine(
-    window: &Samples,
+/// The golden section's share: each refine step's two poles sit this far into the bracket
+/// from either end.
+const GOLDEN: f32 = 0.618_034;
+
+/// The grid's best fit at `delay`, its pole refined by golden section within its bracket on
+/// the residual: each step fits a pole at each golden point of the bracket and keeps the
+/// better one's side, for [`REFINE_STEPS`] or until a pole doesn't solve. The best of the
+/// grid's fit and every refined pole's wins.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Refine {
     delay: Delay,
-    grid_fit: LagFit,
-    first: usize,
-    integrator: Integrator,
-    accel: &mut [f32; WINDOW_CAPACITY],
-) -> LagFit {
-    const GOLDEN: f32 = 0.618_034;
-    let mut fit_at = |pole: f32| {
-        lag_through(window.moments, pole, window.len, accel);
-        fit_gain(window, accel, delay, first, integrator).map(|fit| LagFit { pole, ..fit })
-    };
-    let [mut low, mut high] = grid_fit.bracket;
-    let mut best = grid_fit;
-    for _ in 0..REFINE_STEPS {
-        let left = high - GOLDEN * (high - low);
-        let right = low + GOLDEN * (high - low);
-        let (Some(left_fit), Some(right_fit)) = (fit_at(left), fit_at(right)) else {
-            break;
+    /// The bracket's poles.
+    low: f32,
+    high: f32,
+    best: LagFit,
+    /// Steps done.
+    steps: usize,
+    /// The step's left pole's fit, once its pass is done.
+    left: Option<Option<LagFit>>,
+    pass: Pass,
+}
+
+impl Refine {
+    fn new(delay: Delay, grid_fit: LagFit) -> Self {
+        let [low, high] = grid_fit.bracket;
+        let mut refine = Refine {
+            delay,
+            low,
+            high,
+            best: grid_fit,
+            steps: 0,
+            left: None,
+            pass: Pass::at(0.0),
+        };
+        refine.pass = Pass::at(refine.left_pole());
+        refine
+    }
+
+    /// The bracket's golden point nearer `low`.
+    fn left_pole(&self) -> f32 {
+        self.high - GOLDEN * (self.high - self.low)
+    }
+
+    /// The bracket's golden point nearer `high`.
+    fn right_pole(&self) -> f32 {
+        self.low + GOLDEN * (self.high - self.low)
+    }
+
+    /// The next pass once the current one fitted `fit`: the step's right pole after its left,
+    /// the next step's left after its right, or the model at `dt_s` once the refine is over.
+    fn next(mut self, fit: Option<LagFit>, dt_s: f32) -> FitStage {
+        let Some(left) = self.left else {
+            self.left = Some(fit);
+            self.pass = Pass::at(self.right_pole());
+            return FitStage::Refine(self);
+        };
+        let (Some(left_fit), Some(right_fit)) = (left, fit) else {
+            return FitStage::Done(Some(self.model(dt_s)));
         };
         let kept = if left_fit.residual < right_fit.residual {
-            high = right;
+            self.high = self.right_pole();
             left_fit
         } else {
-            low = left;
+            self.low = self.left_pole();
             right_fit
         };
-        if kept.residual < best.residual {
-            best = kept;
+        if kept.residual < self.best.residual {
+            self.best = kept;
+        }
+        self.steps += 1;
+        if self.steps == REFINE_STEPS {
+            return FitStage::Done(Some(self.model(dt_s)));
+        }
+        self.left = None;
+        self.pass = Pass::at(self.left_pole());
+        FitStage::Refine(self)
+    }
+
+    /// The model of the best fit, at ticks of `dt_s`.
+    fn model(&self, dt_s: f32) -> RateModel {
+        let LagFit { pole, gain, .. } = self.best;
+        let [now, next] = self.delay.split().map(|share| share * gain * (1.0 - pole));
+        RateModel {
+            rate_weights: [1.0 + pole, -pole],
+            moment_weights: [now, next, 0.0],
+            delay_ticks: self.delay.ticks,
+            dt_s,
         }
     }
-    best
 }
 
-/// The lag grid's poles at ticks of `dt_s`: a lag of 0 (pole 0), then `e^(−dt/τ)` for each
-/// lag `τ` from [`MIN_LAG_S`] to [`MAX_LAG_S`] by [`LAG_RATIO`].
-fn lag_poles(dt_s: f32) -> impl Iterator<Item = f32> {
-    let lags_s = core::iter::successors(Some(MIN_LAG_S), |lag_s| Some(lag_s * LAG_RATIO))
-        .take_while(|lag_s| *lag_s <= MAX_LAG_S);
-    core::iter::once(0.0).chain(lags_s.map(move |lag_s| libm::expf(-dt_s / lag_s)))
-}
-
-/// Rate change per tick fitted to the last two rates and three recorded moments
-/// (`y[k] − y[k−1]` on `y[k−1]`, `y[k−1] − y[k−2]`, `u[k−d]`, `u[k−d−1]`, `u[k−d−2]`, and a
-/// constant) at each delay, by least squares, at the delay [`delay_to_fit`] picks; `None` when
-/// no delay's sums solve. Exact on a clean window, saturated or not; under gyro noise it reads
-/// every lag as 0, as the measured rate is among its terms (#551). Its rate terms are the
-/// change and the difference rather than the two rates: at 250 Hz the last two rates are
-/// nearly equal, and fitting them side by side loses the lag in `f32` (#516).
-fn fit_recorded(window: &Samples) -> Option<RecordedFit> {
-    let dt_s = window.duration_s / window.len.max(1) as f32;
-    let mut fits = DelayFits::new();
-    for tick in 0..window.len {
-        // A held tick goes in as not finite, which restarts the history past it.
-        let rate_radps = if window.held[tick] {
-            f32::NAN
-        } else {
-            window.rates_radps[tick]
-        };
-        fits.record(dt_s, rate_radps, window.moments[tick]);
-    }
-    fits.solve()
-}
-
-/// [`fit_recorded`]'s model, and how much of the rate's change per tick it leaves unexplained.
+/// The least squares' model ([`DelayFits`]), and how much of the rate's change per tick it
+/// leaves unexplained.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RecordedFit {
     model: RateModel,
@@ -712,14 +1190,21 @@ struct RecordedFit {
     residual_radps: f32,
 }
 
-/// Moments [`fit_recorded`] keeps: the longest delay's oldest term, `u[k − d − 2]`.
+/// Moments [`DelayFits`] keeps: the longest delay's oldest term, `u[k − d − 2]`.
 const HISTORY: usize = MAX_DELAY_TICKS + 2;
 
-/// Terms in [`fit_recorded`]: two rates, three moments, a constant.
+/// Terms in [`DelayFits`]: two rates, three moments, a constant.
 const TERMS: usize = 6;
 
-/// Each delay's least-squares sums for [`fit_recorded`], fed one tick at a time, and their
-/// solution.
+/// Rate change per tick fitted to the last two rates and three recorded moments
+/// (`y[k] − y[k−1]` on `y[k−1]`, `y[k−1] − y[k−2]`, `u[k−d]`, `u[k−d−1]`, `u[k−d−2]`, and a
+/// constant) at each delay, by least squares, at the delay [`delay_to_fit`] picks: each
+/// delay's sums, fed a tick at a time as the window records it, and their solution. Exact on a
+/// clean window, saturated or not; under gyro noise it reads every lag as 0, as the measured
+/// rate is among its terms (#551). Its rate terms are the change and the difference rather
+/// than the two rates: at 250 Hz the last two rates are nearly equal, and fitting them side by
+/// side loses the lag in `f32` (#516). A tick costs about 15 µs on the M7, against 31 ms for
+/// a whole 8 s window at once (`docs/findings/ark-fpv-autotune-timing.md`).
 #[derive(Clone, Debug, PartialEq)]
 struct DelayFits {
     /// The last two body rates, `y[k−1]` then `y[k−2]`, in rad/s.
@@ -730,26 +1215,24 @@ struct DelayFits {
     filled: usize,
     /// Each delay's sums, delay 1 first.
     sums: [Sums; MAX_DELAY_TICKS],
-    /// Ticks the sums hold, and their total `dt`, in s.
+    /// Ticks the sums hold.
     rows: usize,
-    rows_dt_s: f32,
 }
 
 impl DelayFits {
-    fn new() -> Self {
+    const fn new() -> Self {
         DelayFits {
             rates_radps: [0.0; 2],
             moments: [0.0; HISTORY],
             filled: 0,
-            sums: [Sums::default(); MAX_DELAY_TICKS],
+            sums: [Sums::ZERO; MAX_DELAY_TICKS],
             rows: 0,
-            rows_dt_s: 0.0,
         }
     }
 
     /// Adds this tick to every delay's sums once the history is full, then shifts the history;
     /// a non-finite tick empties it instead.
-    fn record(&mut self, dt: f32, rate_radps: f32, last_moment: f32) {
+    fn record(&mut self, rate_radps: f32, last_moment: f32) {
         if !(rate_radps.is_finite() && last_moment.is_finite()) {
             self.filled = 0;
             return;
@@ -773,14 +1256,16 @@ impl DelayFits {
                 sums.add(&regressors, target);
             }
             self.rows += 1;
-            self.rows_dt_s += dt;
         }
         self.rates_radps = [rate_radps, self.rates_radps[0]];
     }
 
-    /// The fit at the delay [`delay_to_fit`] picks; `None` when no delay's sums solve.
-    fn solve(&self) -> Option<RecordedFit> {
-        let dt_s = self.rows_dt_s / self.rows.max(1) as f32;
+    /// The fit at the delay [`delay_to_fit`] picks; `None` when no delay's sums solve. Each
+    /// row counts the window's mean tick, `window_dt_s`, and the model steps at the rows'
+    /// mean, summed a row at a time in `f32`.
+    fn solve(&self, window_dt_s: f32) -> Option<RecordedFit> {
+        let rows_dt_s = (0..self.rows).fold(0.0f32, |sum, _| sum + window_dt_s);
+        let dt_s = rows_dt_s / self.rows.max(1) as f32;
         let fits: [Option<(RateModel, f32)>; MAX_DELAY_TICKS] = core::array::from_fn(|index| {
             let (solution, residual) = self.sums[index].solve()?;
             Some((model_at(index + 1, &solution, dt_s), residual))
@@ -820,17 +1305,14 @@ struct Sums {
     target_squared: f32,
 }
 
-impl Default for Sums {
-    fn default() -> Self {
-        Sums {
-            normal: SMatrix::zeros(),
-            projected: SVector::zeros(),
-            target_squared: 0.0,
-        }
-    }
-}
-
 impl Sums {
+    /// No ticks summed; `const`, for [`ProbeBuffer::new`].
+    const ZERO: Self = Sums {
+        normal: SMatrix::from_array_storage(ArrayStorage([[0.0; TERMS]; TERMS])),
+        projected: SVector::from_array_storage(ArrayStorage([[0.0; TERMS]; 1])),
+        target_squared: 0.0,
+    };
+
     fn add(&mut self, regressors: &SVector<f32, TERMS>, target: f32) {
         self.normal += regressors * regressors.transpose();
         self.projected += regressors * target;
@@ -882,7 +1364,7 @@ impl Delay {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LagFit {
     pole: f32,
-    /// The neighboring grid poles, which [`refine`] searches between.
+    /// The neighboring grid poles, which [`Refine`] searches between.
     bracket: [f32; 2],
     gain: f32,
     residual: f32,
@@ -900,54 +1382,6 @@ impl Integrator {
             carry: f64::from(libm::expf(-dt_s / INTEGRATION_TC_S)),
         }
     }
-}
-
-/// Fits `y[k] − y[k−1] ≈ gain·x[k] + constant`, both sides through `integrator`, over ticks
-/// `first..` of the window by least squares, `x` the lagged moment at `delay` (`a[k − d + 1]`,
-/// or its mean with `a[k − d]` at a half tick); `None` when it doesn't vary. Integrated, the
-/// constant is a ramp, so it's a regressor like the moment. Sums in `f64`: the residual cancels
-/// to a small share of the target's, and delays differ by a smaller one still.
-fn fit_gain(
-    window: &Samples,
-    accel: &[f32; WINDOW_CAPACITY],
-    delay: Delay,
-    first: usize,
-    integrator: Integrator,
-) -> Option<LagFit> {
-    let [now, next] = delay.split().map(f64::from);
-    let carry = integrator.carry;
-    let (mut moment, mut constant, mut target) = (0.0f64, 0.0f64, 0.0f64);
-    let (mut smm, mut smc, mut scc, mut smt, mut sct, mut stt) = (0.0f64, 0.0, 0.0, 0.0, 0.0, 0.0);
-    for tick in first..window.len {
-        let felt = tick + 1 - delay.ticks;
-        let x = now * f64::from(accel[felt]) + next * f64::from(accel[felt - 1]);
-        let change = f64::from(window.rates_radps[tick] - window.rates_radps[tick - 1]);
-        moment = carry * moment + x;
-        constant = carry * constant + 1.0;
-        target = carry * target + change;
-        smm += moment * moment;
-        smc += moment * constant;
-        scc += constant * constant;
-        smt += moment * target;
-        sct += constant * target;
-        stt += target * target;
-    }
-    let det = smm * scc - smc * smc;
-    // A lagged moment that doesn't vary apart from the constant (or a NaN) leaves the gain
-    // and the constant unsolved.
-    let varies = det > f64::EPSILON * smm * scc;
-    if !varies {
-        return None;
-    }
-    let gain = (smt * scc - smc * sct) / det;
-    let trim = (smm * sct - smc * smt) / det;
-    let residual = (stt - gain * smt - trim * sct).max(0.0);
-    Some(LagFit {
-        pole: 0.0,
-        bracket: [0.0; 2],
-        gain: gain as f32,
-        residual: residual as f32,
-    })
 }
 
 /// The delay to fit, as its index in `fits` + 1 (shortest first, at most [`DELAY_STEPS`]), from

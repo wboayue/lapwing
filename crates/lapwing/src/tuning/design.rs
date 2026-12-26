@@ -201,6 +201,10 @@ pub fn design_rate(
 /// rate loop alone. Its margin is read where its gain falls to 1, and angle P is bisected on
 /// it. A fitted integrator past 1 is held at 1, as in [`design_rate`].
 ///
+/// It walks the frequency grid once for each angle P it tries, 18 times; an autotune design
+/// stage can spread the walks over its updates
+/// ([`DesignPlan::walks_per_update`](crate::tuning::autotune::DesignPlan::walks_per_update)).
+///
 /// # Errors
 ///
 /// [`DesignError::AngleUnstable`] when even `angle_p_min` misses the margin.
@@ -211,44 +215,144 @@ pub fn design_angle_p(
     gyro: GyroFilters,
     config: &LoopShapingConfig,
 ) -> Result<f32, DesignError> {
-    let model = &integrating(model);
-    let dt_s = model.dt_s;
-    let one = Complex::new(1.0, 0.0);
-    // The rate loop's I acts far below the angle crossover (its zero at I/P), so it costs
-    // the margin little, and its integrator around a fit with a pole just outside the unit
-    // circle swings the margin from one near-identical fit to the next (#374): the model
-    // leaves it out.
-    let rate = Gains { i: 0.0, ..rate };
-    let open_loop = |w_radps: f32, angle_p: f32| {
-        let z1 = unit_delay(w_radps, dt_s);
-        let rate_pid = pid_response(rate, z1, dt_s);
-        let plant = model.response(w_radps);
-        let filters = gyro.response(dt_s, z1);
-        let closed_rate = plant * rate.p / (one + rate_pid * plant * filters);
-        let angle_pid = pid_response(
-            Gains {
-                p: angle_p,
-                ..angle
-            },
-            z1,
-            dt_s,
-        );
-        let to_angle = Complex::new(dt_s, 0.0) / (one - z1);
-        angle_pid * closed_rate * to_angle
-    };
-    let floor_deg = config.angle_margin_deg - 180.0;
-    let keeps_margin = |angle_p: f32| {
-        let crossover = first_crossing(dt_s, |w| open_loop(w, angle_p), |point| point.gain > 1.0);
+    let mut design = AngleDesign::new(model, rate, angle, gyro, config);
+    loop {
+        if let Some(result) = design.advance() {
+            return result;
+        }
+    }
+}
+
+/// [`design_angle_p`] a frequency-grid walk at a time: one for its least angle P, one for its
+/// most, and one per bisection between them ([`BISECTIONS`]), 18 in all. A walk costs about
+/// 1.4 ms on the ARK FPV's M7 at 400 MHz, the whole design 24.6 ms
+/// (`docs/findings/ark-fpv-autotune-timing.md`), so a board spreads it over its updates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AngleDesign {
+    /// The model, its integrator held at 1.
+    model: RateModel,
+    /// The rate gains, I left out.
+    rate: Gains,
+    angle: Gains,
+    gyro: GyroFilters,
+    config: LoopShapingConfig,
+    step: AngleStep,
+}
+
+/// Where an [`AngleDesign`] stands: the angle P it tries next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AngleStep {
+    /// The range's least.
+    Least,
+    /// The range's most.
+    Most,
+    /// Bisecting between `keeps` and `misses` the margin, `done` bisections in.
+    Bisect {
+        keeps: f32,
+        misses: f32,
+        done: usize,
+    },
+}
+
+impl AngleDesign {
+    /// [`design_angle_p`]'s design, before any walk.
+    pub(crate) fn new(
+        model: &RateModel,
+        rate: Gains,
+        angle: Gains,
+        gyro: GyroFilters,
+        config: &LoopShapingConfig,
+    ) -> Self {
+        // The rate loop's I acts far below the angle crossover (its zero at I/P), so it costs
+        // the margin little, and its integrator around a fit with a pole just outside the unit
+        // circle swings the margin from one near-identical fit to the next (#374): the model
+        // leaves it out.
+        AngleDesign {
+            model: integrating(model),
+            rate: Gains { i: 0.0, ..rate },
+            angle,
+            gyro,
+            config: *config,
+            step: AngleStep::Least,
+        }
+    }
+
+    /// Walks the grid once, for the next angle P: the result once the design is done, else
+    /// `None`.
+    ///
+    /// # Errors
+    ///
+    /// Done with [`DesignError::AngleUnstable`] when even `angle_p_min` misses the margin.
+    pub(crate) fn advance(&mut self) -> Option<Result<f32, DesignError>> {
+        let (low, high) = (self.config.angle_p_min, self.config.angle_p_max);
+        let back_off = self.config.angle_back_off;
+        match self.step {
+            AngleStep::Least => {
+                if !self.keeps_margin(low) {
+                    return Some(Err(DesignError::AngleUnstable));
+                }
+                self.step = AngleStep::Most;
+                None
+            }
+            AngleStep::Most => {
+                if self.keeps_margin(high) {
+                    return Some(Ok(high * back_off));
+                }
+                self.step = AngleStep::Bisect {
+                    keeps: low,
+                    misses: high,
+                    done: 0,
+                };
+                None
+            }
+            AngleStep::Bisect {
+                mut keeps,
+                mut misses,
+                done,
+            } => {
+                let middle = libm::sqrtf(keeps * misses);
+                if self.keeps_margin(middle) {
+                    keeps = middle;
+                } else {
+                    misses = middle;
+                }
+                if done + 1 == BISECTIONS {
+                    return Some(Ok(keeps * back_off));
+                }
+                self.step = AngleStep::Bisect {
+                    keeps,
+                    misses,
+                    done: done + 1,
+                };
+                None
+            }
+        }
+    }
+
+    /// Whether the angle loop at `angle_p` keeps the angle margin: its phase where its gain
+    /// first falls to 1 is above `−180° + margin`. One walk of the grid.
+    fn keeps_margin(&self, angle_p: f32) -> bool {
+        let (model, rate, gyro) = (&self.model, self.rate, self.gyro);
+        let dt_s = model.dt_s;
+        let one = Complex::new(1.0, 0.0);
+        let angle_pid_gains = Gains {
+            p: angle_p,
+            ..self.angle
+        };
+        let open_loop = |w_radps: f32| {
+            let z1 = unit_delay(w_radps, dt_s);
+            let rate_pid = pid_response(rate, z1, dt_s);
+            let plant = model.response(w_radps);
+            let filters = gyro.response(dt_s, z1);
+            let closed_rate = plant * rate.p / (one + rate_pid * plant * filters);
+            let angle_pid = pid_response(angle_pid_gains, z1, dt_s);
+            let to_angle = Complex::new(dt_s, 0.0) / (one - z1);
+            angle_pid * closed_rate * to_angle
+        };
+        let floor_deg = self.config.angle_margin_deg - 180.0;
+        let crossover = first_crossing(dt_s, open_loop, |point| point.gain > 1.0);
         crossover.is_some_and(|point| point.phase_deg > floor_deg)
-    };
-    let (low, high) = (config.angle_p_min, config.angle_p_max);
-    if !keeps_margin(low) {
-        return Err(DesignError::AngleUnstable);
     }
-    if keeps_margin(high) {
-        return Ok(high * config.angle_back_off);
-    }
-    Ok(bisect_geometric(low, high, keeps_margin) * config.angle_back_off)
 }
 
 /// `model` with its integrator held at 1 (`r₁ + r₂ ≤ 1`, the lag's pole `−r₂` kept): a body
