@@ -44,6 +44,9 @@ bench-crash = []
 # before the header, the header programmed into an uncorrectable word, then none, and round
 # again. Each boot must load the record before. For the param store's bench check (#148) only.
 bench-param-fault = ["link-native"]
+# Holds one tick a second for 6 ms, so the next is dropped as an overrun, which the autotune
+# counts as a stall. For the bench check that overruns reach the autotune (#306) only.
+bench-overrun = ["link-native"]
 
 [dependencies]
 # `fusion-nav`: the board estimator (#133 feeds it the board's sensors).

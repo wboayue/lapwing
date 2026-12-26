@@ -298,7 +298,8 @@ measured evidence, with its gaps listed. Details:
 
 PID autotune tunes a fresh airframe from a bad or unflyable start without a pilot nursing it.
 Probes excite and measure one loop inside the tick; between ticks a supervisor runs each stage's
-procedure within a flight envelope.
+procedure within a flight envelope. The SITL examples and the ARK FPV firmware run it, started
+over the link; on the board a fit or a design too long for one tick runs a slice a tick.
 
 * [`autotune.md`](docs/architecture/autotune.md): probes, sides, the executor, the gain search,
   stage order, the envelope, robustness, and a copter's initial gains from the bench.
