@@ -678,6 +678,25 @@ fn passes_the_inner_failsafe_state_through() {
     check!(failsafe.failsafe() == Some(FailsafeState::Primary));
 }
 
+/// The inner commander's crash disarm passes through, so the link still reports it.
+#[test]
+fn passes_the_inner_crash_disarm_through() {
+    struct Crashed(bool);
+    impl Commander for Crashed {
+        fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+            Command::default()
+        }
+        fn crashed(&self) -> bool {
+            self.0
+        }
+    }
+    for crashed in [false, true] {
+        let failsafe = EstimatorFailsafe::new(Crashed(crashed), EstimatorFailsafeConfig::default())
+            .expect("valid");
+        check!(failsafe.crashed() == crashed);
+    }
+}
+
 #[test]
 fn a_land_that_loses_the_height_too_descends() {
     let (mut failsafe, _) = failsafe_over(waypoint());

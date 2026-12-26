@@ -217,3 +217,22 @@ fn reports_the_inner_failsafe_state() {
     hold.engage(&state_at(0.0, 5.0));
     check!(hold.failsafe() == Some(FailsafeState::Fallback));
 }
+
+/// The inner commander's crash disarm is the hold's, either way, so the link still reports it.
+#[test]
+fn reports_the_inner_crash_disarm() {
+    struct Crashed(bool);
+    impl Commander for Crashed {
+        fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+            Command::default()
+        }
+        fn crashed(&self) -> bool {
+            self.0
+        }
+    }
+    for crashed in [false, true] {
+        let hold =
+            AutotuneHold::new(Crashed(crashed), AutotuneHoldConfig::default()).expect("valid");
+        check!(hold.crashed() == crashed);
+    }
+}
