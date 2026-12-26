@@ -74,3 +74,6 @@ pub fn thrust_setpoint_for(
     };
     libm::powf(motor_command / thrust_factor, 1.0 / thrust_curve_exponent)
 }
+
+/// Meters in an inch: props are sold by the inch.
+pub const METERS_PER_INCH: f32 = 0.0254;
