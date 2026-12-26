@@ -261,6 +261,15 @@ Code comments and docs link here instead of redefining a term.
 - **Initial gains:** a copter's first stabilizer config, worked out from its bench
   measurements before it flies: the autotune's design run on a predicted model instead of a
   fitted one ([architecture](architecture/autotune.md#initial-gains)).
+- **Arm end:** one of an X quad's motors with its prop and the mount holding it, weighed
+  together: the initial gains' parts model puts four at the motors
+  ([guide](tuning/copter-initial-gains.md#weighing-the-parts)).
+- **Parts model:** an inertia worked out from weighed parts taken as points and boxes (arm
+  ends, battery), reading low by leaving out the parts' own extent
+  ([guide](tuning/copter-initial-gains.md#weighing-the-parts)).
+- **Yaw torque per thrust:** a prop's drag torque about its shaft over its thrust, in m: what
+  turns a quad in yaw. Grows with the prop's diameter
+  ([guide](tuning/copter-initial-gains.md#yaw-torque-from-prop-size)).
 - **Thrust-to-weight:** all the motors' thrust at full command over the vehicle's weight.
   Above 1 it can lift; the hover command and the moment headroom follow from it.
 - **Motor lag / motor time constant:** how long a motor takes from a command to 63% of the

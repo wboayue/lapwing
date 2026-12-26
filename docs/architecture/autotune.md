@@ -274,8 +274,8 @@ feedback and a search from the start gains were rejected (see the [design search
 ## Initial gains
 
 The autotune needs a start that hovers. `tuning::initial::estimate` gives an X quad one from
-the bench alone: mass, motor-to-motor diagonal, thrust, thrust exponent, motor lag, and prop
-size (inertia and yaw torque if measured). It works out the model the autotune's fit would
+the bench alone: mass, motor-to-motor diagonal, thrust, thrust exponent, motor lag, prop
+size, and weighed parts (or a measured inertia and yaw torque). It works out the model the autotune's fit would
 find, then runs the autotune's design on it (`design_rate`, `design_angle_p`), so the start and
 the tune share one method and one set of large-copter rules.
 
@@ -286,15 +286,36 @@ the tune share one method and one set of large-copter rules.
   the motor lag are a `RateModel`. Given each sim copter's inertia and yaw torque, the
   predicted acceleration and lag are within 3.5% of `IdentifyProbe`'s fit (`initial_gains` sim
   test).
-* **Measured inertia and yaw torque:** both are inputs, with no size-based stand-in. The ring
-  model (half the mass on the motor ring, ArduPilot SITL's frames) is rejected as a fallback
-  because it reads `quad_x`'s inertia at 0.39× and the Alia 250's yaw at 3.1×. `quad_x`'s
-  acceleration comes out over-predicted 2.6× and its rate P at 0.12× its tune, so its rate
-  steps never rise. The Alia's yaw rate P lands 3.4× its tune, and it overshoots, bounces, and
-  clips. A prop-size yaw torque (0.016 m per 5 inches) is rejected for the same reason: it's a
-  sim choice, not a measurement. The small sim copters carry it or within 2% of it, and the
-  Alia, whose yaw torque is fitted to X-Plane, reads 23% over. A better size-based model is
-  [#995](https://github.com/wboayue/lapwing/issues/995).
+* **Inertia from weighed parts:** four arm ends (motor, prop, mount) as points at the motors,
+  the battery as a solid box at its offset from the arms, the rest at the center
+  (`parts_inertia_kgm2`). It leaves out the parts' own extent, so it reads low, the sluggish
+  side: 0.899/0.891/0.983× roll/pitch/yaw on the Quail X4 against a 34-part sum of its parts'
+  shapes. A measured inertia (pendulum, CAD) replaces it. The sim test flies every copter at
+  those shares and at the truth. Rejected, on the sim's five copters: weighing only motor and
+  prop (0.52–0.65×), which overshoots `quad_x`'s, `racer`'s, `heavy_quad`'s, and `quail_x4`'s
+  heading and leaves the heavy quad's and Quail's rate steps unsettled; the arm end without the
+  battery's size and offset (0.80–0.95×), which misses the Quail's 0.20 s rate rise (0.208 s);
+  and a hub box on top (0.93–1.02×), which passes but asks for a size the design doesn't need.
+  The ring model (half the mass on the motor ring, ArduPilot SITL's frames) errs both ways: it
+  reads `quad_x`'s inertia at 0.39×, its rate P at 0.12× its tune, and the Alia 250's yaw at
+  3.1×, its yaw rate P 3.4× its tune. `quad_x`'s inertia is chosen, not buildable (more roll
+  inertia than its 1 kg at the motors gives), so it scores the design's tolerance, not a parts
+  model.
+* **Yaw torque from prop size:** `k · diameter`, `k` 0.0685, the 90th percentile of 35 UIUC
+  propDB static tests (median 0.0617, range 0.0459–0.0805,
+  [guide](../tuning/copter-initial-gains.md#yaw-torque-from-prop-size)). Reading high gives a
+  low yaw rate P. Against a real prop it reads 0.85–1.49×, and the design as it stands
+  tolerates about 1.0–1.2× (`quad_x`'s heading clips at 0.9×, and every small copter's
+  overshoots by 5.7–8.1% at 1.4×), because heading P, designed on the predicted yaw, overshoots
+  around a yaw rate loop slower than predicted. So from the prop, heading P is designed on the
+  weakest yaw the spread allows (the prediction × 0.0459 / 0.0685): it meets the spec across
+  the spread, the yaw rate rising in up to 0.504 s (the Quail at the parts' low end). Rejected:
+  the plain heading design (`quad_x`'s heading clips at 0.85×, all four small copters'
+  overshoot at 1.49×), and `k` 0.074 (above all but 2 of the 35), which passes too but reads the
+  yaw up to 1.61× high, a slower yaw (0.568 s on the Quail) and lower heading P for no step it
+  passes that 0.0685 misses. A measured yaw torque keeps the heading on the prediction: the
+  weak-yaw design lowers heading P by about 30% on the small copters (29.4–30.1%). The Alia 250 gets no heading
+  design from its rotors' size (its yaw is rotor drag and toe); it takes a measured one.
 * **Margin:** the model leaves out what a real build adds (ESC and gyro latency, a slower
   loop), so the design assumes 15 ms more delay than the tick, rounded up to whole ticks (10 ms
   at 250 Hz sits on an `f32` half-tick edge), at most 36 ms or 9 ticks, whichever is longer:
