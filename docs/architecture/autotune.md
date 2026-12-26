@@ -242,7 +242,49 @@ feedback and a search from the start gains were rejected (see the [design search
   high start, each result held to the published step targets on its own plant
   ([`robustness`](../../crates/lapwing-sim/README.md#closed-loop-tests)). Rows that fail stay
   ignored on the issue blocking them rather than loosening the targets.
+* **Initial gains** (`tuning::initial`, the `initial_gains` tool): see [below](#initial-gains).
 * **Design search** (`StagePlan::copter_design_search`, the copter default): fit, design,
   then search: [`autotune-design-search.md`](autotune-design-search.md).
 * **Plane side** (`PlaneAutotune`) and its design method:
   [`autotune-plane.md`](autotune-plane.md).
+
+## Initial gains
+
+The autotune needs a start that hovers. `tuning::initial::estimate` gives an X quad one from
+the bench alone: mass, motor-to-motor diagonal, thrust, thrust exponent, motor lag, and prop
+size (inertia and yaw torque if measured). It works out the model the autotune's fit would
+find, then runs the autotune's design on it (`design_rate`, `design_angle_p`), so the start and
+the tune share one method and one set of large-copter rules.
+
+* **Model:** around the hover command `(1/thrust_to_weight)^(1/n)`, a unit of moment command
+  moves each motor's thrust by the curve's slope times the mixer's headroom; four motors on
+  the X arm (`diagonal / (2√2)`) over the inertia give roll and pitch rad/s² per unit moment,
+  and the props' drag torque times the mixer's yaw ratio over the yaw inertia gives yaw's. The
+  inertia without a measurement is the ring model, half the mass on the motor ring, as
+  ArduPilot SITL's frames take it. That and the motor lag are a `RateModel`. On the five sim
+  copters the predicted acceleration and lag are within 3.5% of `IdentifyProbe`'s fit
+  (`initial_gains` sim test).
+* **Margin:** the model leaves out what a real build adds (ESC and gyro latency, a slower
+  loop), so the design assumes 15 ms more delay than the tick, rounded up to whole ticks (10 ms
+  at 250 Hz sits on an `f32` half-tick edge). More delay lowers the crossover: lower P and D,
+  on the sluggish side. At 15 ms every sim copter meets the step spec clean and with 10 ms of
+  delay the design didn't model, but the Alia 250's yaw, which clips
+  ([#980](https://github.com/wboayue/lapwing/issues/980)); at 0 ms three of five overshoot or
+  clip with that delay, and at 10 ms `quad_x`'s heading clips. Rate P comes out 0.16–0.31× the
+  small copters' autotuned, D at most theirs.
+* **Gyro low-pass:** from prop size, as Mission Planner's initial parameters set
+  `INS_GYRO_FILTER` (`ConfigInitialParams`, a power law in prop inches, floored at 20 Hz): 75 Hz
+  on 5-inch props. Designs at it pass where the sim airframes' own cutoffs did.
+* **Failure:** a loop with no design (no crossover, an unstable angle loop) is an error naming
+  the loop, not a config.
+
+Rejected, each rerun on the sim's five copters against the `step_response` spec (the sweep:
+#406):
+
+* Scaling a reference tune (`quad_x`'s) by the ratio of accelerations: it ignores lag, filter,
+  and tick, and fails clean steps on three of the four airframes it scales to (the heavy quad
+  overshoots, Quail X4 bounces, clips, and overshoots, the Alia's rate P lands at 28× its tune).
+* A closed-form PD for an integrating process with a lag (Skogestad's SIMC): the small quads
+  pass at 10 ms of assumed delay, but the Alia's P lands 9–47× its tune and every step clips.
+* The design without D: the heavy quad and Quail X4 miss the 0.14 s rate rise (or never
+  settle) at every latency and back-off swept, 0–15 ms and 0.6–1.

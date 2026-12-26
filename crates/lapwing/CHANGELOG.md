@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tuning::initial` (#406): a copter's first gains from its bench measurements.
+  `estimate(&AirframeInputs, &InitialConfig)` predicts each axis's model from mass, diagonal,
+  thrust, thrust exponent, motor lag, and prop size (inertia from the ring model and yaw torque
+  from the prop without a measurement) and runs the autotune's design on it, with 15 ms of
+  assumed latency (`DEFAULT_ASSUMED_LATENCY_S`) as its margin; it returns the stabilizer config,
+  the hover thrust, and its `Steps`, or an `InitialError` naming the loop with no design.
+  Also `gyro_cutoff_hz` (the gyro low-pass from prop size), `ring_inertia_kgm2`,
+  `x_moment_arm_m`, `thrust_setpoint_for`, and `METERS_PER_INCH`.
+- `RateModel::lagged_integrator`: a rate axis's model from its acceleration per unit moment,
+  motor lag, and delay (#406).
 - Shaping for the start of a copter waypoint leg (#970):
   - `LateralControllerConfig::max_jerk_mps3` (param `GUID_LAT_JERK`, `DEFAULT_MAX_JERK_MPS3`,
     5 m/s³, ArduPilot's `PSC_NE_JERK`): most the lateral acceleration request grows per second;

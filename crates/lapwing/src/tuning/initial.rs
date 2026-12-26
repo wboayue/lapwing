@@ -121,8 +121,9 @@ pub const DEFAULT_DT_S: f32 = 0.004;
 /// [`InitialConfig::assumed_latency_s`]'s default, in s: 15 ms, five ticks of delay at 250 Hz.
 /// Its designs meet the step spec on every sim copter, clean and with 10 ms of delay the design
 /// didn't model (the Alia 250's yaw aside, #980), the small copters' rate loops rising in
-/// 0.10–0.19 s at rate P 0.16–0.31× their autotuned. No assumed latency overshoots `quad_x`, `racer`,
-/// and the Alia 250 with 10 ms of delay, and 10 ms clips `quad_x`'s heading steps (#406).
+/// 0.10–0.18 s clean at rate P 0.16–0.31× their autotuned. No assumed latency overshoots
+/// `quad_x`, `racer`, and the Alia 250 with 10 ms of delay, and 10 ms clips `quad_x`'s heading
+/// steps (#406).
 pub const DEFAULT_ASSUMED_LATENCY_S: f32 = 0.015;
 
 /// [`InitialConfig::gain_back_off`]'s default: none past the assumed latency (#406).
