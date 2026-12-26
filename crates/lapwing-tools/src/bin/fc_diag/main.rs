@@ -51,6 +51,12 @@
 //!   and land flight only; in attitude or rate flight it goes through). One line: `armed: held 120 s, then disarmed`,
 //!   `refused: EstimatorTilt`, `disarmed`. Not with `--serial`: only the pilot keeps
 //!   heartbeating an armed vehicle (exit 2).
+//! - `autotune start`, `autotune stop`: start the flight controller's autotune where the vehicle
+//!   is, or stop it, putting back the gains it started from, through the pilot
+//!   (`POST /autotune/start`, `POST /autotune/stop`). One line: `started`, `refused: NotArmed`,
+//!   `stopped: start gains back`, `idle: no run to stop`. The run's progress goes to the ground
+//!   station's messages and the flight log, not here. Not with `--serial` (exit 2): a run needs
+//!   an armed vehicle, which only the pilot keeps armed.
 //!
 //! - `board-check`: the board suite ([`board_check`]): the board, each sensor, the link, and
 //!   the estimate against their bands, as a markdown table of check, result (`pass`, `FAIL`,
@@ -80,15 +86,16 @@
 //! whether `--reset` zeroed it), `arm` and `disarm` as the pilot's answer (`result` one of
 //! `armed`, `already_armed`, `disarmed`, `already_disarmed`, `refused`, `flying`, `busy`,
 //! `no_flight_controller`, `no_answer`; `armed`, `hold_s`, `blockers` by name, `error`) plus
-//! `http_status`, `board-check` as `{"checks", "passed"}` (each check `{"check", "verdict",
+//! `http_status`, `autotune` as `{"autotune"}` (the bridge's `AutotuneProgress`: `"Started"`,
+//! `{"Refused": "NotArmed"}`, `"Reverted"`, `"Idle"`), `board-check` as `{"checks", "passed"}` (each check `{"check", "verdict",
 //! "value", "band", "source"}`), and a failed request as
 //! `{"error", "http_status"}` (`http_status` `null` when the bridge didn't answer).
 //!
 //! | Status | Meaning |
 //! |---|---|
-//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing, armed or disarmed (or already), every board check passed or skipped |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm while `landed` reads false, or a mission commanding the vehicle or another arm or disarm pending, a board check failed |
-//! | 2 | usage error: also `arm` or `disarm` with `--serial`, or a `--hold-s` the pilot refuses |
+//! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing, armed or disarmed (or already), an autotune started or stopped (or none to stop), every board check passed or skipped |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm while `landed` reads false, or a mission commanding the vehicle or another arm or disarm pending, an autotune start refused (disarmed, running, no probe buffer), a board check failed |
+//! | 2 | usage error: also `arm`, `disarm`, or `autotune` with `--serial`, or a `--hold-s` the pilot refuses |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse; with `--apply`, a param with no echo (what is set is unknown) |
 //!
 //! ```text
@@ -105,6 +112,7 @@
 //! cargo run --bin fc_diag -- stages --reset
 //! cargo run --bin fc_diag -- arm --hold-s 300   # through the pilot, held 5 minutes
 //! cargo run --bin fc_diag -- --json disarm
+//! cargo run --bin fc_diag -- autotune start   # armed through the pilot first
 //! cargo run --bin fc_diag -- board-check --serial /dev/cu.usbmodem2101
 //! cargo run --bin fc_diag -- board-check --auto --json
 //! ```
@@ -116,6 +124,7 @@ use std::process;
 use std::time::{Duration, Instant};
 
 use clap::{CommandFactory, Parser, Subcommand};
+use lapwing_link::autotune::AutotuneProgress;
 use lapwing_link::diagnostics::{
     BusHealth, CrashReport, DiagnosticsReply, DiagnosticsRequest, FaultRecord, FlightLogStatus,
     HealthReport, LogState, ParamStoreStatus, RawSensors, RebootReply, StageId, StageTiming,
@@ -219,6 +228,13 @@ enum Request {
     /// Disarm the vehicle through the pilot; exits 1 when refused (guidance reads it in the air, a mission
     /// flying). Needs the pilot: not with `--serial`.
     Disarm,
+    /// Start or stop the flight controller's autotune through the pilot; exits 1 when a start
+    /// is refused (disarmed, already running). Needs the pilot: not with `--serial`.
+    Autotune {
+        /// `start` where the vehicle is, or `stop`, putting back the gains the run started from.
+        #[arg(value_enum)]
+        action: TuneAction,
+    },
     /// The board suite: checks the board and each sensor against its bands, guiding the
     /// operator through tilts and a turn; exits 1 when a check fails.
     BoardCheck {
@@ -237,6 +253,15 @@ enum Request {
         #[arg(long = "pose-timeout-s", value_name = "S", default_value = "20", value_parser = parse_pose_timeout)]
         pose_timeout: Duration,
     },
+}
+
+/// What `autotune` asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum TuneAction {
+    /// Start a run where the vehicle is.
+    Start,
+    /// Stop the run, putting back the gains it started from.
+    Stop,
 }
 
 impl Args {
@@ -284,7 +309,10 @@ impl Request {
             Request::Log => DiagnosticsRequest::FlightLog,
             Request::Stages { reset: false } => DiagnosticsRequest::StageTiming,
             Request::Stages { reset: true } => DiagnosticsRequest::StageTimingReset,
-            Request::Arm { .. } | Request::Disarm | Request::BoardCheck { .. } => return None,
+            Request::Arm { .. }
+            | Request::Disarm
+            | Request::Autotune { .. }
+            | Request::BoardCheck { .. } => return None,
         };
         Some(request)
     }
@@ -294,10 +322,18 @@ impl Request {
         match self {
             Request::Arm { .. } => ("POST", "/arm"),
             Request::Disarm => ("POST", "/disarm"),
+            Request::Autotune {
+                action: TuneAction::Start,
+            } => ("POST", "/autotune/start"),
+            Request::Autotune {
+                action: TuneAction::Stop,
+            } => ("POST", "/autotune/stop"),
             Request::BoardCheck { .. } => ("GET", "/status"),
             request => match request.link_request() {
                 Some(link_request) => diagnostics_route(link_request),
-                None => unreachable!("only arm, disarm, and board-check go over no link request"),
+                None => unreachable!(
+                    "only arm, disarm, autotune, and board-check go over no link request"
+                ),
             },
         }
     }
@@ -378,6 +414,7 @@ fn main() {
         ),
         Request::ParamsSave | Request::ParamsErase => store_action(&args),
         Request::Arm { .. } | Request::Disarm => arm_switch(&args),
+        Request::Autotune { .. } => autotune(&args),
         Request::BoardCheck {
             auto,
             gnss,
@@ -410,12 +447,16 @@ fn main() {
     process::exit(status);
 }
 
-/// Why `args` is a usage error: `arm` or `disarm` with `--serial`. An arm needs a source that
-/// heartbeats the flight controller for as long as it holds, which only the pilot is.
+/// Why `args` is a usage error: `arm`, `disarm`, or `autotune` with `--serial`. An arm needs a
+/// source that heartbeats the flight controller for as long as it holds, which only the pilot
+/// is, and an autotune flies only armed.
 fn needs_the_pilot(args: &Args) -> Option<&'static str> {
-    let switches = matches!(args.command, Request::Arm { .. } | Request::Disarm);
+    let switches = matches!(
+        args.command,
+        Request::Arm { .. } | Request::Disarm | Request::Autotune { .. }
+    );
     (switches && args.serial.is_some())
-        .then_some("arm and disarm go through the pilot, not --serial")
+        .then_some("arm, disarm, and autotune go through the pilot, not --serial")
 }
 
 /// How much longer than `--timeout-s` an arm or a disarm may take: the pilot's own wait for
@@ -488,6 +529,36 @@ fn arm_text(status: u16, body: Value, as_json: bool) -> (String, i32) {
         ("flying" | "busy", _) => format!("{result}: {error}"),
         _ => format!("fc_diag: HTTP {status}: {error}"),
     };
+    (text, exit)
+}
+
+/// Starts or stops the flight controller's autotune through the pilot
+/// (`POST /autotune/start`, `POST /autotune/stop`).
+fn autotune(args: &Args) -> (String, i32) {
+    let (method, path) = args.command.route();
+    let progress = http(&args.bridge, method, path, "", args.timeout).and_then(|response| {
+        serde_json::from_str(ok_body(&response)?).map_err(|e| AskError::BadResponse(e.to_string()))
+    });
+    match progress {
+        Ok(progress) => autotune_answer(progress, args.json),
+        Err(error) => failure(&error, args.json),
+    }
+}
+
+/// The text for the flight controller's answer to an autotune start or stop, and its exit
+/// status: [`ANSWERED`] for a start, a stop, or no run to stop, [`ANSWERED_NO`] for a refused
+/// start or anything else.
+fn autotune_answer(progress: AutotuneProgress, as_json: bool) -> (String, i32) {
+    let (text, exit) = match progress {
+        AutotuneProgress::Started => ("started".to_owned(), ANSWERED),
+        AutotuneProgress::Refused(why) => (format!("refused: {why:?}"), ANSWERED_NO),
+        AutotuneProgress::Reverted => ("stopped: start gains back".to_owned(), ANSWERED),
+        AutotuneProgress::Idle => ("idle: no run to stop".to_owned(), ANSWERED),
+        other => (format!("unexpected answer: {other:?}"), ANSWERED_NO),
+    };
+    if as_json {
+        return (json!({ "autotune": progress }).to_string(), exit);
+    }
     (text, exit)
 }
 
