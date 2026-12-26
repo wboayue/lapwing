@@ -215,7 +215,7 @@ pub enum InitialError {
         thrust_factor: f32,
     },
     /// The design found no gains for a loop: names it.
-    #[error("{target:?}: {error}")]
+    #[error("no design for the {target:?} loop: {error}")]
     Design {
         /// The loop with no design.
         target: TunedLoop,

@@ -215,14 +215,44 @@ fn usage_errors_name_what_is_wrong() {
 /// why.
 #[test]
 fn no_estimate_exits_one_naming_why() {
-    let mut nan = QUAD_FLAGS;
+    let mut nan = QUAD_FLAGS.to_vec();
     nan[1] = "NaN";
-    let mut weak = QUAD_FLAGS;
+    let mut weak = QUAD_FLAGS.to_vec();
     weak[5] = "1.1";
+    // The Alia 250's hover side at half its designed rate gains: no roll angle design.
+    let alia_backed_off = vec![
+        "--mass-kg",
+        "2857",
+        "--diagonal-m",
+        "7.3256",
+        "--thrust-to-weight",
+        "1.3354",
+        "--thrust-exponent",
+        "0.66667",
+        "--motor-time-constant-s",
+        "0.17",
+        "--prop-diameter-m",
+        "3.81",
+        "--inertia-kgm2",
+        "8570,14300,6252",
+        "--yaw-torque-per-thrust-m",
+        "0.39",
+        "--thrust-factor",
+        "0.8",
+        "--yaw-ratio",
+        "1",
+        "--gain-back-off",
+        "0.5",
+    ];
     // (case, flags, part of the message)
     let cases = [
         ("NaN mass", nan, "mass_kg"),
         ("thrust-to-weight 1.1", weak, "no headroom"),
+        (
+            "a slow frame backed off",
+            alia_backed_off,
+            "no estimate: no design for the Roll loop: ",
+        ),
     ];
     for (case, flags, part) in cases {
         let failure = run(&args(&flags)).expect_err(case);
@@ -332,7 +362,8 @@ fn explain_gives_each_gains_steps() {
         "torque per thrust from the prop",
         "5 ticks of delay",
         "gyro low-pass 75 Hz (from the prop size)",
-        "D cancels the motor lag",
+        "roll and pitch: D cancels the motor lag (D/P = lag), I = 0.2 x P",
+        "yaw: no D, I = 0.3 x P",
         "roll rate: P",
         "pitch rate: P",
         "yaw rate: P",

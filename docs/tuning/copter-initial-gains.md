@@ -55,8 +55,11 @@ each flag also reads as its file key, and a flag wins over the file.
 
 - The estimate refuses (exit 1) with `no headroom`: the thrust-to-weight is too low for the
   mixer's thrust factor to hover with moment left.
-- `no design for <loop>`: the motor lag or the assumed latency leaves that loop no crossover
-  at the phase margin; measure the lag again or lower the latency.
+- `no design for the <loop> loop: <why>` (exit 1, after `initial_gains: no estimate:`), the
+  loop by its autotune name (`RollRate`, `Roll`, `Heading`, ...): the motor lag, the assumed
+  latency, or the back-off leaves that loop no design at its phase margin (at a back-off of
+  0.5 the Alia 250's roll angle loop finds none). Measure the lag again, or lower the latency
+  or raise the back-off.
 - Sluggish but steady: expected. Autotune next.
 - A large copter (motor lag 0.1 s or more) gets no rate D or I and no angle D, as the
   autotune's large-copter plan tunes it; its yaw may clip
