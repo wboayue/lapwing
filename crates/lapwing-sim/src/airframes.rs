@@ -11,7 +11,9 @@ use lapwing::controllers::{
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::mixers::{MixerConfig, Slot, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
-use lapwing::tuning::initial::{ring_inertia_kgm2, thrust_setpoint_for, x_moment_arm_m};
+use lapwing::tuning::initial::{
+    METERS_PER_INCH, ring_inertia_kgm2, thrust_setpoint_for, x_moment_arm_m,
+};
 use lapwing::{Vec2, Vec3};
 
 use crate::model::MultirotorModel;
@@ -43,6 +45,9 @@ pub struct Airframe {
     pub guidance: CopterGuidanceConfig,
     /// Stabilizer configuration.
     pub stabilizer: CopterStabilizerConfig,
+    /// Prop diameter, in m: data for what is worked out from prop size (core's
+    /// `tuning::initial`), not physics the sim flies.
+    pub prop_diameter_m: f32,
 }
 
 /// A 1 kg X quad, 250 mm motor to motor, thrust-to-weight about 2.4: roughly a 5-inch
@@ -91,6 +96,7 @@ pub fn quad_x() -> Airframe {
     };
     build(
         model,
+        5.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune from core's defaults (#373); from rate P × 0.3 to × 3 alike.
             roll_rate: rate_gains(2.70, 0.0567),
@@ -135,6 +141,7 @@ pub fn heavy_quad() -> Airframe {
     };
     build(
         model,
+        7.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune from core's defaults (#373).
             roll_rate: rate_gains(2.47, 0.0559),
@@ -178,6 +185,7 @@ pub fn racer() -> Airframe {
     };
     let mut airframe = build(
         model,
+        5.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune from core's defaults at RACER_GYRO_CUTOFF_HZ (#552).
             roll_rate: rate_gains(1.162, 0.00998),
@@ -318,6 +326,7 @@ pub fn quadcopter_x() -> Airframe {
         mixer: TableMixer::quad_x(),
         guidance,
         stabilizer,
+        prop_diameter_m: 8.0 * METERS_PER_INCH,
     }
 }
 
@@ -404,6 +413,7 @@ pub fn quail_x4() -> Airframe {
     };
     build(
         model,
+        10.0 * METERS_PER_INCH,
         Tune {
             // Sim autotune's design search from core's defaults (#956).
             roll_rate: rate_gains(2.553, 0.1074),
@@ -447,6 +457,10 @@ const ALIA_MIXER: MixerConfig = MixerConfig {
     thrust_factor: 0.8,
     yaw_ratio: 1.0,
 };
+
+/// The Alia 250's lift rotor diameter, in m: twice the `.acf`'s 6.25 ft blades
+/// (`_blad/0/_semilen_SEG` to `_blad/3/`).
+const ALIA_ROTOR_DIAMETER_M: f32 = 2.0 * 6.25 * 0.3048;
 
 /// The BETA Technologies Alia 250 eVTOL in copter mode, as X-Plane 12 flies it (Laminar's
 /// stock model): four lift rotors on X-Plane's engines 0–3, the pusher idle, at X-Plane's
@@ -509,6 +523,7 @@ pub fn alia250_hover() -> Airframe {
         // throttle, #351).
         ALIA_MIXER,
         1.0 / THRUST_EXPONENT,
+        ALIA_ROTOR_DIAMETER_M,
         Tune {
             // Sim autotune on the large-aircraft plan (`tests/alia.rs`), from rate P 1 and 3
             // with angle P 1 (#351); that plan keeps rate I out (#374).
@@ -628,15 +643,16 @@ const fn rate_gains(p: f32, d: f32) -> Gains {
     }
 }
 
-/// `model` on the X-quad mixer, flown by core's configs with `tune`'s gains, the thrust curve
-/// that linearizes the model's motors (1 / `thrust_exponent`), [`ALTITUDE_GAINS`], and the
-/// hover thrust worked out from the model.
-fn build(model: MultirotorModel, tune: Tune) -> Airframe {
+/// `model` on `prop_diameter_m` props and the X-quad mixer, flown by core's configs with
+/// `tune`'s gains, the thrust curve that linearizes the model's motors (1 / `thrust_exponent`),
+/// [`ALTITUDE_GAINS`], and the hover thrust worked out from the model.
+fn build(model: MultirotorModel, prop_diameter_m: f32, tune: Tune) -> Airframe {
     let mut airframe = build_with(
         model,
         TableMixer::quad_x(),
         MixerConfig::default(),
         1.0 / model.thrust_exponent,
+        prop_diameter_m,
         tune,
     );
     airframe.guidance.altitude.gains = ALTITUDE_GAINS;
@@ -650,6 +666,7 @@ fn build_with(
     mixer: TableMixer<4>,
     mixer_config: MixerConfig,
     thrust_curve_exponent: f32,
+    prop_diameter_m: f32,
     tune: Tune,
 ) -> Airframe {
     let mixer = mixer
@@ -707,6 +724,7 @@ fn build_with(
         mixer,
         guidance,
         stabilizer,
+        prop_diameter_m,
     }
 }
 
