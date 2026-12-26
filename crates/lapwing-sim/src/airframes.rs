@@ -11,6 +11,7 @@ use lapwing::controllers::{
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::mixers::{MixerConfig, Slot, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
+use lapwing::tuning::initial::{ring_inertia_kgm2, thrust_setpoint_for, x_moment_arm_m};
 use lapwing::{Vec2, Vec3};
 
 use crate::model::MultirotorModel;
@@ -116,7 +117,7 @@ pub fn heavy_quad() -> Airframe {
     const DIAGONAL_M: f32 = 0.35;
     let model = MultirotorModel {
         mass_kg: MASS_KG,
-        inertia_kgm2: ring_inertia(MASS_KG, DIAGONAL_M),
+        inertia_kgm2: ring_inertia_kgm2(MASS_KG, DIAGONAL_M),
         moment_arm_m: x_moment_arm_m(DIAGONAL_M),
         max_thrust_n: max_thrust_n(MASS_KG, 2.0),
         thrust_exponent: QUADRATIC,
@@ -162,7 +163,7 @@ pub fn racer() -> Airframe {
     const DIAGONAL_M: f32 = 0.25;
     let model = MultirotorModel {
         mass_kg: MASS_KG,
-        inertia_kgm2: ring_inertia(MASS_KG, DIAGONAL_M),
+        inertia_kgm2: ring_inertia_kgm2(MASS_KG, DIAGONAL_M),
         moment_arm_m: x_moment_arm_m(DIAGONAL_M),
         max_thrust_n: max_thrust_n(MASS_KG, 8.0),
         thrust_exponent: QUADRATIC,
@@ -386,7 +387,7 @@ const QUADCOPTER_X_ROLL_RADPS2_PER_MPS: f32 = 2.04;
 pub fn quail_x4() -> Airframe {
     const MASS_KG: f32 = 1.473;
     const DIAGONAL_M: f32 = 0.5;
-    let inertia_kgm2 = ring_inertia(MASS_KG, DIAGONAL_M) * quadcopter_x_inertia_over_ring();
+    let inertia_kgm2 = ring_inertia_kgm2(MASS_KG, DIAGONAL_M) * quadcopter_x_inertia_over_ring();
     let model = MultirotorModel {
         mass_kg: MASS_KG,
         inertia_kgm2,
@@ -423,7 +424,7 @@ fn quadcopter_x_inertia_over_ring() -> f32 {
         / QUADCOPTER_X_ROLL_RADPS2_PER_DIFFERENTIAL;
     // The arm is the hubs' distance from the roll axis, so the diagonal is 2√2 times it.
     let diagonal_m = 2.0 * core::f32::consts::SQRT_2 * QUADCOPTER_X_MOMENT_ARM_M;
-    let ring_kgm2 = ring_inertia(QUADCOPTER_X_MASS_KG, diagonal_m).x;
+    let ring_kgm2 = ring_inertia_kgm2(QUADCOPTER_X_MASS_KG, diagonal_m).x;
     fitted_kgm2 / ring_kgm2
 }
 
@@ -581,22 +582,6 @@ const fn square_root_curve_slope(squared_setpoint: f32) -> f32 {
     4.0 * squared_setpoint * squared_setpoint * squared_setpoint
 }
 
-/// Principal inertia (roll, pitch, yaw) of a quad with half its mass on a ring through the
-/// motors, in kg·m²: ArduPilot SITL's model when a frame gives none
-/// (`libraries/SITL/SIM_Frame.cpp`'s `Frame::update_parameters`).
-fn ring_inertia(mass_kg: f32, diagonal_m: f32) -> Vec3 {
-    let radius_m = diagonal_m / 2.0;
-    let roll_kgm2 = mass_kg * 0.25 * radius_m * radius_m;
-    Vec3::new(roll_kgm2, roll_kgm2, 2.0 * roll_kgm2)
-}
-
-/// Distance from the roll or pitch axis to each motor of an X quad whose motors are
-/// `diagonal_m` apart across the diagonal, in m: the arm (half the diagonal) at 45° to each
-/// axis.
-fn x_moment_arm_m(diagonal_m: f32) -> f32 {
-    diagonal_m / 2.0 * core::f32::consts::FRAC_1_SQRT_2
-}
-
 /// One motor's full thrust, in N, giving a quad of `mass_kg` a thrust-to-weight of
 /// `thrust_to_weight`.
 fn max_thrust_n(mass_kg: f32, thrust_to_weight: f32) -> f32 {
@@ -739,33 +724,13 @@ fn hover_thrust<const N: usize>(
     thrust_curve_exponent: f32,
 ) -> f32 {
     let motor_n = mass_kg * GRAVITY / motor_count(mixer);
-    thrust_for(
+    thrust_setpoint_for(
         motor_n,
         max_thrust_n,
         mixer_config.thrust_factor,
         thrust_exponent,
         thrust_curve_exponent,
     )
-}
-
-/// The linear thrust setpoint that runs each motor at `motor_n` of `max_thrust_n`, undoing
-/// `max_thrust_n · command^thrust_exponent`, the `thrust_factor` the mixer scales those
-/// motors by (1 for a pusher), and the stabilizer's `thrust_curve_exponent`.
-fn thrust_for(
-    motor_n: f32,
-    max_thrust_n: f32,
-    thrust_factor: f32,
-    thrust_exponent: f32,
-    thrust_curve_exponent: f32,
-) -> f32 {
-    let fraction = motor_n / max_thrust_n;
-    // A square root exactly when quadratic, so the quadratic airframes keep their values.
-    let motor_command = if thrust_exponent == QUADRATIC {
-        libm::sqrtf(fraction)
-    } else {
-        libm::powf(fraction, 1.0 / thrust_exponent)
-    };
-    libm::powf(motor_command / thrust_factor, 1.0 / thrust_curve_exponent)
 }
 
 /// How many motors `mixer` drives, not counting pushers.
