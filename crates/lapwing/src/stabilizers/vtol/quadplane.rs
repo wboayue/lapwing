@@ -220,10 +220,9 @@ impl Stabilizer for QuadPlaneStabilizer {
     }
 
     /// A copter setpoint, and a blend's hover half, at the hover side's limits; a plane
-    /// setpoint as given.
+    /// setpoint as given (the hover side limits only attitudes).
     fn limit_setpoint(&self, setpoint: &Setpoint) -> Setpoint {
         match setpoint {
-            Setpoint::Plane(_) | Setpoint::PlaneRate(_) => *setpoint,
             Setpoint::Blend(blend) => {
                 let Setpoint::Attitude(hover) =
                     self.hover.limit_setpoint(&Setpoint::Attitude(blend.hover))
