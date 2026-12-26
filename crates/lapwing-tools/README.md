@@ -94,13 +94,15 @@ How to fly, screen, and compare runs with these tools is in the
 | [`initial_gains`](src/bin/initial_gains/main.rs) | An X quad's first stabilizer gains and hover thrust from its bench measurements (core's `tuning::initial::estimate`), from flags or an airframe file (`airframes/*.json`, a flag over the file): an `airframes.rs` snippet, a `POST /params` body (`--format params`), or the estimate and its steps as JSON (`--format json`); `--explain` gives each gain's steps on stderr |
 
 `initial_gains` exits 1 when there's no estimate (an input out of range, no hover headroom, a
-loop with no design) and 2 on a usage error (a missing input, an unknown file key). The guide:
+loop with no design) and 2 on a usage error (a missing input, an unknown file key). It takes the inertia and yaw torque
+measured, with no stand-in. The guide:
 [`docs/tuning/copter-initial-gains.md`](../../docs/tuning/copter-initial-gains.md).
 
 ```bash
-cargo run --bin initial_gains -- --airframe airframes/quail-x4.json --explain
+cargo run --bin initial_gains -- --airframe airframes/test/sim-quail-x4.json --explain
 cargo run --bin initial_gains -- --mass-kg 1.0 --diagonal-m 0.25 --thrust-to-weight 2.4 \
-    --motor-time-constant-s 0.03 --prop-diameter-m 0.127 --format params
+    --motor-time-constant-s 0.03 --prop-diameter-m 0.127 --inertia-kgm2 0.01,0.01,0.018 \
+    --yaw-torque-per-thrust-m 0.016 --format params
 ```
 
 ## Library

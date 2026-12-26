@@ -21,8 +21,8 @@ README owns its usage.
   code and docs use. `docs/architecture/` holds each subsystem's design and rationale,
   summarized in `architecture.md`.
 - `airframes/` holds real airframes' bench measurements as JSON, the input of `initial_gains`
-  ([copter initial gains](docs/tuning/copter-initial-gains.md)), each beside the golden params
-  it prints.
+  ([copter initial gains](docs/tuning/copter-initial-gains.md)); `airframes/test/` holds
+  test-only inputs (sim models' values, not measurements) and the golden params they print.
 - Untracked: `target/`, `mutants.out*/`, `firmware/*/*.bin`, `sandbox/` and `tasks/` (local notes).
 - `Cargo.lock` is committed and CI builds `--locked`: commit lockfile changes with the manifest
   change that causes them. A dependency that needs a newer compiler raises `rust-version` and the
@@ -103,7 +103,7 @@ cargo run --release --bin lap_stats -- run.csv...  # plane lap metrics (the cloc
 cargo run --release --bin flip_stats -- run.csv...  # a copter's recovery from a rate stream cut mid-flip (stream to hold, tilt at hold, height lost, time to level, peak rates, slowest second) as a markdown table (--format csv|json: as data)
 cargo run --release --bin estimator_stats -- run.csv...  # estimator error (tilt, heading, height, climb, horizontal), health, and worst airborne second as a markdown table (--format csv|json: as data)
 cargo run --release --bin thrust_curve -- --motors 4,5 run-*.capture.csv  # a RealFlight model's thrust against motor command from liftoff captures (channel-sweep-realflight --script): each run's static thrust-to-weight, then the fit of thrust ∝ command^n and the thrust_curve_exponent 1/n, as a markdown table (--format csv|json: as data)
-cargo run --bin initial_gains -- --airframe airframes/quail-x4.json --explain  # an X quad's first gains from its bench measurements (airframes/*.json or flags: --mass-kg, --diagonal-m, --thrust-to-weight, ...) as an airframes.rs snippet (--format params: a POST /params body; json: the estimate and its steps); --explain: each gain's steps on stderr; exits 1 no estimate, 2 usage
+cargo run --bin initial_gains -- --airframe airframes/test/sim-quail-x4.json --explain  # an X quad's first gains from its bench measurements, measured inertia and yaw torque included (airframes/*.json or flags: --mass-kg, --diagonal-m, --thrust-to-weight, --inertia-kgm2, ...) as an airframes.rs snippet (--format params: a POST /params body; json: the estimate and its steps); --explain: each gain's steps on stderr; exits 1 no estimate, 2 usage
 cargo run --release --bin log_to_csv -- flight.log flight.csv  # a flight log (link_pilot or bridge --log) to a recorder CSV with the estimation columns (estimator_stats reads its health), with a summary and each message kind's rate (--json: as data)
 cargo run --example extreme_3d_commander      # joystick smoke test (spektrum_commander: Spektrum mapping)
 cargo run --example joystick_events           # every gilrs event as CSV, gamepad codes (--raw: without gilrs's filters)
