@@ -407,13 +407,18 @@ fn rust(estimate: &InitialEstimate) -> String {
     out
 }
 
+/// Most decimals [`sig`] prints: four figures of a gain as small as 1e-6.
+const MAX_DECIMALS: i32 = 9;
+
 /// `value` to 4 significant figures, as a Rust `f32` literal (a decimal point always).
 fn sig(value: f32) -> String {
-    if value == 0.0 || !value.is_finite() {
-        return format!("{value:?}");
-    }
-    let magnitude = value.abs().log10().floor() as i32;
-    let decimals = (3 - magnitude).max(1) as usize;
+    // Zero has no magnitude: it prints at the figures of a value near 1.
+    let magnitude = if value == 0.0 {
+        0
+    } else {
+        value.abs().log10().floor() as i32
+    };
+    let decimals = (3 - magnitude).clamp(1, MAX_DECIMALS) as usize;
     format!("{value:.decimals$}")
 }
 
