@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `PROTOCOL_VERSION` 32 (#986): `Downlink::Heartbeat::crashed` and
+  `Record::crashed` carry the crash check's disarm, and `LinkPublisher` sends "Crash: disarmed"
+  once as status text when it starts.
 - **Breaking (behavior):** a `LinkCommander` under a `FailsafeCommander` no longer re-arms a
   vehicle whose land touched down while its `Arm(true)` repeats: the request must stop for
   core's `FailsafeConfig::rearm_quiet_s` (1 s, `FS_REARM_QUIET`) and come again (#933). No

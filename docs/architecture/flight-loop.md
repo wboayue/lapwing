@@ -163,6 +163,32 @@ supplies pacing.
   ground the drifted climb rate reads 0.13–0.56 m/s, outside its 0.1 m/s band). Its limit: once the climb rate has drifted as far as the sink rate, the descend
   stalls (or doubles its speed, drifted the other way), about 75 s in at the sim's 0.013 m/s²
   drift.
+* <a id="crash-check"></a>**Crash check**: `commanders::CrashDisarm` wraps any commander and
+  disarms a copter that has crashed, as ArduCopter's `Copter::crash_check` does
+  (`FS_CRASH_CHECK`): its tilt more than 30° off the attitude setpoint's
+  (`CRASH_CHECK_ANGLE_DEVIATION_DEG`), leaning past 15° (`CRASH_CHECK_ANGLE_MIN_DEG`), its
+  acceleration through a 1 Hz low-pass under 3 m/s² (`CRASH_CHECK_ACCEL_MAX`,
+  `LAND_DETECTOR_ACCEL_LPF_CUTOFF`), and its speed under 10 m/s (`CRASH_CHECK_SPEED_MAX`), all
+  without a break for 2 s (`CRASH_CHECK_TRIGGER_SEC`). The application hands it the setpoint
+  the last tick flew between ticks (`FlightLoop::setpoint`), as it hands the estimator failsafe
+  its health; with none, or a rate setpoint (acro, a body-rate stream, as ArduCopter skips
+  ACRO), nothing counts. Each test alone fails in flight: a righting roll from upside down
+  holds the angles for 1.69 s of the 2 s on the sim, but its acceleration never falls below
+  4.7 m/s² while it does; at rest the 1 Hz filter carries the count through the ground's
+  one-tick jolts (25 m/s² in RealFlight). It latches `crashed` (the recorder's column, the
+  heartbeat's flag, one "Crash: disarmed" status text) and holds disarmed until the arm
+  request has stayed dropped for `rearm_quiet_s`, as the estimator failsafe's land does; a
+  fresh request arms again and clears `crashed`. A NaN acceleration counts no tick, so an
+  estimate without one never disarms. Off for a copter flown in `View::tailsitter`: its
+  setpoint is in the viewed frame and the state isn't. Rejected
+  ([#986](https://github.com/wboayue/lapwing/issues/986)): the angles alone, 30° for 2 s (on
+  RealFlight's Quail X4 crash it met them 2.56 s after arming, still in the air, and a sim
+  righting roll held them 1.69 s); 1 s at 30°, and PX4's 60° for 1 s with no other test
+  (righting rolls trip both; PX4 only flags it); a lean past 60° alone (1.55 s of 2 s in a
+  righting roll, and it ignores the setpoint); a latch in `FlightLoop` reading the stabilizer's
+  error (policy in the loop, #190); and skipping it while landed, as ArduCopter does
+  (`ap.land_complete`: guidance took the upside-down Quail X4 for landed, its thrust 0, and a
+  level vehicle on the ground leans under 15°).
 * **Guidance**: the outer loop. Turns a `ControlInput` into a `Setpoint` (attitude or rate) in
   the requested regime, and owns the flight mode ([flight regimes](flight-regimes.md#flight-regimes)):
   position and altitude loops for waypoints, and stick interpretation that needs memory (the

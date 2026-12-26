@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `crashed` event and `/status`'s `fc.crashed` (#986): the flight controller's crash check
+  disarmed it.
 - `GET /status` carries `attitude` (#820): the flight controller's roll, pitch, and compass
   heading in degrees, for the board suite's guided tilts.
 - `GET /params` and `POST /params` on the HTTP server (#844), the bridge's: read and set the flight
