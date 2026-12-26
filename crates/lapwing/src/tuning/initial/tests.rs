@@ -409,7 +409,11 @@ fn rounds_the_latency_up_to_whole_ticks() {
 /// The gyro low-pass falls with prop size and holds at 20 Hz: (inches, Hz).
 #[test]
 fn gyro_cutoff_falls_with_prop_size() {
+    // (prop inches, cutoff): under about 2.7 inches, 125 Hz or more, a 250 Hz loop's Nyquist.
     let rows = [
+        (2.0, 162.0),
+        (2.6, 130.0),
+        (2.8, 122.0),
         (3.0, 115.0),
         (5.0, 75.0),
         (7.0, 57.0),
