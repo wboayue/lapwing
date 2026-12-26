@@ -4,6 +4,9 @@ use assert2::{assert, check};
 
 use super::*;
 
+/// The test-only input: Quail X4's bench inputs with the sim model's inertia and yaw torque.
+const SIM_QUAIL: &str = "airframes/test/sim-quail-x4.json";
+
 /// Most params a `POST /params` takes: the bridge's `MAX_SETS`.
 const MAX_SETS: usize = 16;
 
@@ -26,8 +29,8 @@ fn file_with(name: &str, json: &str) -> PathBuf {
     path
 }
 
-/// A 1 kg, 250 mm quad on 5-inch props, by the issue's flags.
-const QUAD_FLAGS: [&str; 10] = [
+/// A 1 kg, 250 mm quad on 5-inch props, by the issue's flags: `quad_x`'s inputs on the sim.
+const QUAD_FLAGS: [&str; 14] = [
     "--mass",
     "1.0",
     "--diagonal",
@@ -38,6 +41,10 @@ const QUAD_FLAGS: [&str; 10] = [
     "0.03",
     "--prop-diameter-m",
     "0.127",
+    "--inertia-kgm2",
+    "0.01,0.01,0.018",
+    "--yaw-torque-per-thrust-m",
+    "0.016",
 ];
 
 /// Flags alone are an airframe: the issue's `--mass ... --diagonal ...` prints a config.
@@ -60,13 +67,13 @@ fn flags_alone_print_a_config() {
 /// The file's inputs, each flag over the file's value.
 #[test]
 fn a_flag_overrides_the_files_value() {
-    let path = repo("airframes/quail-x4.json");
+    let path = repo(SIM_QUAIL);
     let path_text = path.to_str().expect("a UTF-8 path");
     let (inputs, _) = resolve(&args(&["--airframe", path_text])).expect("resolves");
     check!(inputs.mass_kg == 1.473);
     check!(inputs.thrust == MaxThrust::ThrustToWeight(2.96));
     check!(inputs.thrust_exponent == 1.5);
-    check!(inputs.inertia_kgm2.is_none());
+    check!(inputs.inertia_kgm2 == Vec3::new(0.028_320_717, 0.028_320_717, 0.056_641_433));
     let (inputs, config) = resolve(&args(&[
         "--airframe",
         path_text,
@@ -83,7 +90,7 @@ fn a_flag_overrides_the_files_value() {
     check!(inputs.mass_kg == 1.6);
     check!(inputs.diagonal_m == 0.5);
     check!(inputs.thrust == MaxThrust::PerMotorN(11.0));
-    check!(inputs.inertia_kgm2 == Some(Vec3::new(0.02, 0.02, 0.04)));
+    check!(inputs.inertia_kgm2 == Vec3::new(0.02, 0.02, 0.04));
     check!(config.dt_s == 1.0 / 500.0);
 }
 
@@ -107,8 +114,8 @@ fn reads_every_key_of_a_file() {
         thrust_exponent: 1.8,
         motor_time_constant_s: 0.04,
         prop_diameter_m: 0.2,
-        inertia_kgm2: Some(Vec3::new(0.03, 0.04, 0.06)),
-        yaw_torque_per_thrust_m: Some(0.02),
+        inertia_kgm2: Vec3::new(0.03, 0.04, 0.06),
+        yaw_torque_per_thrust_m: 0.02,
     };
     let expected_config = InitialConfig {
         dt_s: 1.0 / 400.0,
@@ -143,7 +150,23 @@ fn usage_errors_name_what_is_wrong() {
     let not_object = path("not-object", "[1, 2]");
     let malformed = path("malformed", "{");
     // (case, flags, part of the message)
-    let cases: [(&str, Vec<&str>, &str); 10] = [
+    let real_quail = repo("airframes/quail-x4.json")
+        .to_str()
+        .expect("UTF-8")
+        .to_owned();
+    let no_yaw_torque = &QUAD_FLAGS[..12];
+    let cases: [(&str, Vec<&str>, &str); 12] = [
+        (
+            "the real Quail, its inertia unmeasured (#994)",
+            vec!["--airframe", &real_quail],
+            "inertia_kgm2 is required (a flag or an --airframe key): measure it with a bifilar \
+             pendulum",
+        ),
+        (
+            "no yaw torque",
+            no_yaw_torque.to_vec(),
+            "yaw_torque_per_thrust_m is required (a flag or an --airframe key): a thrust stand",
+        ),
         (
             "no diagonal",
             vec!["--mass", "1", "--thrust-to-weight", "2"],
@@ -295,13 +318,13 @@ fn params_are_stabilizer_params_and_the_hover_thrust() {
     check!(value("GUID_ALT_HOVER") == estimate.hover_thrust);
 }
 
-/// The golden params the bridge's route test posts (`airframes/quail-x4.params.json`) are what
-/// `--format params` prints for `airframes/quail-x4.json`. Regenerate with `cargo run --bin
-/// initial_gains -- --airframe airframes/quail-x4.json --format params >
-/// airframes/quail-x4.params.json`.
+/// The golden params the bridge's route test posts (`airframes/test/sim-quail-x4.params.json`)
+/// are what `--format params` prints for the test-only `airframes/test/sim-quail-x4.json`.
+/// Regenerate with `cargo run --bin initial_gains -- --airframe
+/// airframes/test/sim-quail-x4.json --format params > airframes/test/sim-quail-x4.params.json`.
 #[test]
 fn the_golden_params_are_quails_estimate() {
-    let path = repo("airframes/quail-x4.json");
+    let path = repo(SIM_QUAIL);
     let printed = run(&args(&[
         "--airframe",
         path.to_str().expect("UTF-8"),
@@ -309,7 +332,8 @@ fn the_golden_params_are_quails_estimate() {
         "params",
     ]))
     .expect("an estimate");
-    let golden = fs::read_to_string(repo("airframes/quail-x4.params.json")).expect("golden");
+    let golden =
+        fs::read_to_string(repo("airframes/test/sim-quail-x4.params.json")).expect("golden");
     let golden: Value = serde_json::from_str(&golden).expect("JSON");
     let printed: Value = serde_json::from_str(&printed.output).expect("JSON");
     assert!(printed == golden);
@@ -326,8 +350,8 @@ fn json_carries_inputs_steps_and_gains() {
     check!(json["inputs"]["thrust_to_weight"] == 2.4);
     check!(json["inputs"]["max_thrust_n"].is_null());
     check!(json["config"]["assumed_latency_s"] == 0.015);
-    check!(json["steps"]["inertia_source"] == "ring model");
-    check!(json["steps"]["yaw_torque_source"] == "prop diameter");
+    check!(json["inputs"]["inertia_kgm2"][2] == 0.018);
+    check!(json["inputs"]["yaw_torque_per_thrust_m"] == 0.016);
     check!(json["steps"]["delay_ticks"] == 5);
     check!(json["steps"]["large"] == false);
     check!(json["steps"]["accel_radps2"].as_array().map(Vec::len) == Some(3));
@@ -347,10 +371,9 @@ fn json_carries_inputs_steps_and_gains() {
     check!(json["params"]["GUID_ALT_HOVER"] == json["hover_thrust"]);
 }
 
-/// `--format json` says which inputs were given: a per-motor thrust, the inertia, and the yaw
-/// torque.
+/// `--format json` carries a per-motor thrust as given.
 #[test]
-fn json_names_given_inputs() {
+fn json_carries_a_per_motor_thrust() {
     let json: Value = serde_json::from_str(
         &run(&args(&[
             "--mass-kg",
@@ -376,8 +399,7 @@ fn json_names_given_inputs() {
     .expect("JSON");
     check!(json["inputs"]["max_thrust_n"] == 6.0);
     check!(json["inputs"]["thrust_to_weight"].is_null());
-    check!(json["steps"]["inertia_source"] == "given");
-    check!(json["steps"]["yaw_torque_source"] == "given");
+    check!(json["steps"]["thrust_to_weight"] == 2.447_318_8); // 4 × 6 N over 9.80665 N
 }
 
 /// `--explain` gives each gain's steps, apart from the output.
@@ -391,8 +413,8 @@ fn explain_gives_each_gains_steps() {
     for part in [
         "hover command",
         "hover thrust",
-        "ring model",
-        "torque per thrust from the prop",
+        "inertia: roll 0.01000, pitch 0.01000, yaw 0.01800",
+        "m torque per thrust",
         "5 ticks of delay",
         "gyro low-pass 75 Hz (from the prop size)",
         "roll and pitch: D cancels the motor lag (D/P = lag), I = 0.2 x P",
@@ -408,30 +430,17 @@ fn explain_gives_each_gains_steps() {
     }
 }
 
-/// A large copter's explanation says why it has no D or I, and names what was given.
+/// A large copter's explanation says why it has no D or I, and names a given gyro low-pass.
 #[test]
 fn explains_a_large_copters_design() {
     let mut flags = QUAD_FLAGS.to_vec();
     flags[7] = "0.17";
-    flags.extend([
-        "--explain",
-        "--inertia-kgm2",
-        "0.01,0.01,0.02",
-        "--yaw-torque-per-thrust-m",
-        "0.02",
-        "--gyro-cutoff-hz",
-        "30",
-    ]);
+    flags.extend(["--explain", "--gyro-cutoff-hz", "30"]);
     let explanation = run(&args(&flags))
         .expect("an estimate")
         .explanation
         .expect("an explanation");
-    for part in [
-        "large copter",
-        "inertia (given)",
-        "torque per thrust given",
-        "30 Hz (given)",
-    ] {
+    for part in ["large copter", "30 Hz (given)"] {
         check!(explanation.contains(part), "{part}: {explanation}");
     }
 }

@@ -48,8 +48,8 @@ fn inputs(airframe: &Airframe) -> (AirframeInputs, InitialConfig) {
         thrust_exponent: model.thrust_exponent,
         motor_time_constant_s: model.motor_time_constant_s,
         prop_diameter_m: airframe.prop_diameter_m,
-        inertia_kgm2: Some(model.inertia_kgm2),
-        yaw_torque_per_thrust_m: Some(model.yaw_torque_per_thrust_m),
+        inertia_kgm2: model.inertia_kgm2,
+        yaw_torque_per_thrust_m: model.yaw_torque_per_thrust_m,
     };
     let config = InitialConfig {
         mixer: airframe.mixer.config(),

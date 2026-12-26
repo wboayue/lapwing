@@ -1,5 +1,5 @@
 //! A copter's first gains from what can be measured on the bench, with no flight: its mass,
-//! size, thrust, motor lag, and prop size ([`AirframeInputs`]) go to a stabilizer config and a
+//! size, thrust, motor lag, prop size, inertia, and yaw torque ([`AirframeInputs`]) go to a stabilizer config and a
 //! hover thrust ([`estimate`]).
 //!
 //! The estimate predicts each axis's [`RateModel`] from the physics (how fast a unit of moment
@@ -15,6 +15,7 @@
 //! # Examples
 //!
 //! ```
+//! use lapwing::Vec3;
 //! use lapwing::tuning::initial::{AirframeInputs, InitialConfig, MaxThrust, estimate};
 //!
 //! // A 1.47 kg, 500 mm quad with 10-inch props: Quail X4.
@@ -25,8 +26,9 @@
 //!     thrust_exponent: 1.5,
 //!     motor_time_constant_s: 0.06,
 //!     prop_diameter_m: 0.254,
-//!     inertia_kgm2: None,
-//!     yaw_torque_per_thrust_m: None,
+//!     // The sim model's inertia and yaw torque: the real Quail's await a measurement (#994).
+//!     inertia_kgm2: Vec3::new(0.0283, 0.0283, 0.0566),
+//!     yaw_torque_per_thrust_m: 0.032,
 //! };
 //! let estimate = estimate(&inputs, &InitialConfig::default()).expect("a design");
 //! assert!((estimate.hover_thrust - 0.396).abs() < 0.001);
@@ -69,15 +71,18 @@ pub struct AirframeInputs {
     pub thrust_exponent: f32,
     /// A motor's first-order lag from command to thrust, in s: its time to 63% of a step.
     pub motor_time_constant_s: f32,
-    /// Prop diameter, in m. Sets the gyro low-pass ([`gyro_cutoff_hz`]) and, without
-    /// [`yaw_torque_per_thrust_m`](Self::yaw_torque_per_thrust_m), the yaw torque.
+    /// Prop diameter, in m: sets the gyro low-pass ([`gyro_cutoff_hz`]).
     pub prop_diameter_m: f32,
-    /// Principal inertia (roll, pitch, yaw), in kg·m², if measured; else the ring model's
-    /// ([`ring_inertia_kgm2`]).
-    pub inertia_kgm2: Option<Vec3>,
-    /// Prop drag torque about the yaw axis per newton of thrust, in m, if measured; else
-    /// [`InitialConfig::yaw_torque_per_prop_diameter`] times the prop diameter.
-    pub yaw_torque_per_thrust_m: Option<f32>,
+    /// Principal inertia (roll, pitch, yaw), in kg·m², measured: a bifilar pendulum per axis,
+    /// or CAD mass properties with the motors, props, and battery in. No size-based model
+    /// stands in for it: a ring of half the mass through the motors reads `quad_x`'s at 0.39×
+    /// and the Alia 250's yaw at 3.1×: `quad_x`'s rate P comes out at 0.12× its tune and the
+    /// Alia's yaw rate P at 3.4× (#406, #995).
+    pub inertia_kgm2: Vec3,
+    /// Prop drag torque about the yaw axis per newton of thrust, in m, measured: a thrust
+    /// stand's torque over its thrust near the hover, or the prop maker's torque and thrust
+    /// tables.
+    pub yaw_torque_per_thrust_m: f32,
 }
 
 /// A motor's thrust at full command, as measured.
@@ -106,9 +111,6 @@ pub struct InitialConfig {
     /// The mixer the gains fly through: its thrust factor sets the moments' headroom and the
     /// hover thrust, its yaw ratio the yaw moment's share.
     pub mixer: MixerConfig,
-    /// Yaw torque per newton of thrust per m of prop diameter (unitless), when the yaw torque
-    /// isn't measured: the sim's `quad_x` choice, 0.016 m on 5-inch props, not a measurement.
-    pub yaw_torque_per_prop_diameter: f32,
     /// Motor lag, in s, at or past which the frame is a large copter: designed without rate D
     /// or I and without angle D, as the autotune's large-copter plan tunes it
     /// ([`LARGE_COPTER_LOOP_SHAPING`]).
@@ -131,9 +133,6 @@ pub const DEFAULT_ASSUMED_LATENCY_S: f32 = 0.015;
 /// [`InitialConfig::gain_back_off`]'s default: none past the assumed latency (#406).
 pub const DEFAULT_GAIN_BACK_OFF: f32 = 1.0;
 
-/// [`InitialConfig::yaw_torque_per_prop_diameter`]'s default: 0.016 m on a 5-inch prop.
-pub const DEFAULT_YAW_TORQUE_PER_PROP_DIAMETER: f32 = 0.016 / (5.0 * METERS_PER_INCH);
-
 /// [`InitialConfig::large_lag_s`]'s default, in s: between the small quads' 15–60 ms lags and
 /// the Alia 250's 0.17 s.
 pub const DEFAULT_LARGE_LAG_S: f32 = 0.1;
@@ -145,7 +144,6 @@ impl Default for InitialConfig {
             assumed_latency_s: DEFAULT_ASSUMED_LATENCY_S,
             gain_back_off: DEFAULT_GAIN_BACK_OFF,
             mixer: MixerConfig::default(),
-            yaw_torque_per_prop_diameter: DEFAULT_YAW_TORQUE_PER_PROP_DIAMETER,
             large_lag_s: DEFAULT_LARGE_LAG_S,
             gyro_cutoff_hz: None,
         }
@@ -178,12 +176,8 @@ pub struct Steps {
     pub moment_arm_m: f32,
     /// Inertia (roll, pitch, yaw), in kg·m².
     pub inertia_kgm2: Vec3,
-    /// Whether the inertia is the ring model's rather than given.
-    pub ring_inertia: bool,
     /// Yaw torque per newton of thrust, in m.
     pub yaw_torque_per_thrust_m: f32,
-    /// Whether the yaw torque is from the prop diameter rather than given.
-    pub yaw_torque_from_prop: bool,
     /// Thrust one motor gains per unit of moment command around the hover, in N.
     pub thrust_per_moment_n: f32,
     /// Angular acceleration per unit of moment command (roll, pitch, yaw), in rad/s².
@@ -275,12 +269,8 @@ pub fn estimate(
 
     // Physics: acceleration per unit of moment command on each axis.
     let moment_arm_m = x_moment_arm_m(inputs.diagonal_m);
-    let inertia_kgm2 = inputs
-        .inertia_kgm2
-        .unwrap_or_else(|| ring_inertia_kgm2(inputs.mass_kg, inputs.diagonal_m));
-    let yaw_torque_per_thrust_m = inputs
-        .yaw_torque_per_thrust_m
-        .unwrap_or(config.yaw_torque_per_prop_diameter * inputs.prop_diameter_m);
+    let inertia_kgm2 = inputs.inertia_kgm2;
+    let yaw_torque_per_thrust_m = inputs.yaw_torque_per_thrust_m;
     let headroom = 1.0 - thrust_factor;
     let thrust_per_moment_n = n * max_thrust_n * libm::powf(hover_command, n - 1.0) * headroom;
     let roll_pitch_torque_nm = MOTORS * moment_arm_m * thrust_per_moment_n;
@@ -401,9 +391,7 @@ pub fn estimate(
             hover_command,
             moment_arm_m,
             inertia_kgm2,
-            ring_inertia: inputs.inertia_kgm2.is_none(),
             yaw_torque_per_thrust_m,
-            yaw_torque_from_prop: inputs.yaw_torque_per_thrust_m.is_none(),
             thrust_per_moment_n,
             accel_radps2,
             delay_ticks,
@@ -429,18 +417,14 @@ impl AirframeInputs {
         check_positive("thrust_exponent", self.thrust_exponent)?;
         check_positive("motor_time_constant_s", self.motor_time_constant_s)?;
         check_positive("prop_diameter_m", self.prop_diameter_m)?;
-        if let Some(inertia_kgm2) = self.inertia_kgm2 {
-            check(
-                "inertia_kgm2",
-                inertia_kgm2
-                    .iter()
-                    .all(|kgm2| *kgm2 > 0.0 && kgm2.is_finite()),
-                "positive and finite on each axis",
-            )?;
-        }
-        if let Some(torque_m) = self.yaw_torque_per_thrust_m {
-            check_positive("yaw_torque_per_thrust_m", torque_m)?;
-        }
+        check(
+            "inertia_kgm2",
+            self.inertia_kgm2
+                .iter()
+                .all(|kgm2| *kgm2 > 0.0 && kgm2.is_finite()),
+            "positive and finite on each axis",
+        )?;
+        check_positive("yaw_torque_per_thrust_m", self.yaw_torque_per_thrust_m)?;
         Ok(())
     }
 }
@@ -469,10 +453,6 @@ impl InitialConfig {
             "in (0, 1)",
         )?;
         check_positive("mixer.yaw_ratio", self.mixer.yaw_ratio)?;
-        check_positive(
-            "yaw_torque_per_prop_diameter",
-            self.yaw_torque_per_prop_diameter,
-        )?;
         check_positive("large_lag_s", self.large_lag_s)?;
         if let Some(cutoff_hz) = self.gyro_cutoff_hz {
             check_limit("gyro_cutoff_hz", cutoff_hz)?;
@@ -535,27 +515,6 @@ const GYRO_CUTOFF_FALLOFF: f32 = 0.838;
 
 /// The gyro fit's floor, in Hz.
 const MIN_GYRO_CUTOFF_HZ: f32 = 20.0;
-
-/// Principal inertia (roll, pitch, yaw) of a quad with half its mass on a ring through the
-/// motors, in kg·m²: ArduPilot SITL's model when a frame gives none
-/// (`libraries/SITL/SIM_Frame.cpp`'s `Frame::update_parameters`). `diagonal_m` is the motor to
-/// motor distance across the frame.
-///
-/// # Examples
-///
-/// ```
-/// use lapwing::tuning::initial::ring_inertia_kgm2;
-///
-/// // 3 kg on a 0.35 m diagonal: 0.75 kg at 0.175 m, half the mass on the ring's two axes.
-/// let inertia_kgm2 = ring_inertia_kgm2(3.0, 0.35);
-/// assert!((inertia_kgm2.x - 3.0 * 0.25 * 0.175 * 0.175).abs() < 1e-7);
-/// assert_eq!(inertia_kgm2.z, 2.0 * inertia_kgm2.x);
-/// ```
-pub fn ring_inertia_kgm2(mass_kg: f32, diagonal_m: f32) -> Vec3 {
-    let radius_m = diagonal_m / 2.0;
-    let roll_kgm2 = mass_kg * 0.25 * radius_m * radius_m;
-    Vec3::new(roll_kgm2, roll_kgm2, 2.0 * roll_kgm2)
-}
 
 /// Distance from the roll or pitch axis to each motor of an X quad whose motors are
 /// `diagonal_m` apart across the diagonal, in m: the arm (half the diagonal) at 45° to each

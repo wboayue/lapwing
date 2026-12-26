@@ -11,9 +11,7 @@ use lapwing::controllers::{
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::mixers::{MixerConfig, Slot, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
-use lapwing::tuning::initial::{
-    METERS_PER_INCH, ring_inertia_kgm2, thrust_setpoint_for, x_moment_arm_m,
-};
+use lapwing::tuning::initial::{METERS_PER_INCH, thrust_setpoint_for, x_moment_arm_m};
 use lapwing::{Vec2, Vec3};
 
 use crate::model::MultirotorModel;
@@ -595,6 +593,16 @@ const fn on_square_root_curve(squared_setpoint: f32) -> f32 {
 /// curve, times this, moves the motors as it did there.
 const fn square_root_curve_slope(squared_setpoint: f32) -> f32 {
     4.0 * squared_setpoint * squared_setpoint * squared_setpoint
+}
+
+/// Principal inertia (roll, pitch, yaw) of a quad with half its mass on a ring through the
+/// motors, in kg·m²: ArduPilot SITL's model when a frame gives none
+/// (`libraries/SITL/SIM_Frame.cpp`'s `Frame::update_parameters`). `diagonal_m` is the motor to
+/// motor distance across the frame.
+fn ring_inertia_kgm2(mass_kg: f32, diagonal_m: f32) -> Vec3 {
+    let radius_m = diagonal_m / 2.0;
+    let roll_kgm2 = mass_kg * 0.25 * radius_m * radius_m;
+    Vec3::new(roll_kgm2, roll_kgm2, 2.0 * roll_kgm2)
 }
 
 /// One motor's full thrust, in N, giving a quad of `mass_kg` a thrust-to-weight of
