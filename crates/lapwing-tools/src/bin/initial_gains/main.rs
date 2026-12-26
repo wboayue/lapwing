@@ -12,8 +12,9 @@
 //!   `prop_diameter_m`;
 //! - the inertia, one of: the weighed parts, `arm_end_mass_kg` (a motor, its prop, and its
 //!   mount), `battery_mass_kg`, `battery_size_m` (length, width, height), and
-//!   `battery_offset_m` (its center above or below the arms); or `inertia_kgm2` (roll, pitch,
-//!   yaw, measured), which wins over the parts;
+//!   `battery_offset_m` (how far its center sits above or below the arms, positive either
+//!   way); or `inertia_kgm2` (roll, pitch, yaw, measured), which wins over the parts, still
+//!   checked when given;
 //! - optional airframe: `thrust_exponent` (default 2: thrust as command²),
 //!   `yaw_torque_per_thrust_m` (measured; else from the prop diameter);
 //! - optional design: `loop_hz` (250, at most 1000), `assumed_latency_s`, `gain_back_off`,
@@ -102,7 +103,8 @@ struct Args {
     /// Prop diameter, in m.
     #[arg(long)]
     prop_diameter_m: Option<f32>,
-    /// Inertia roll,pitch,yaw in kg·m², measured (a pendulum or CAD); wins over the parts.
+    /// Inertia roll,pitch,yaw in kg·m², measured (a pendulum or CAD); wins over the parts, which
+    /// are still checked when given.
     #[arg(long, value_delimiter = ',')]
     inertia_kgm2: Option<Vec<f32>>,
     /// One arm end weighed, in kg: a motor, its prop, and its mount.
@@ -114,8 +116,9 @@ struct Args {
     /// The battery's length,width,height as mounted, in m.
     #[arg(long, value_delimiter = ',')]
     battery_size_m: Option<Vec<f32>>,
-    /// How far the battery's center sits above or below the arms, in m.
-    #[arg(long)]
+    /// How far the battery's center sits above or below the arms, in m, positive either way.
+    /// A negative one is refused.
+    #[arg(long, allow_negative_numbers = true)]
     battery_offset_m: Option<f32>,
     /// Prop drag torque per newton of thrust, in m, measured (a thrust stand's torque over
     /// thrust, or the prop maker's tables); else from the prop diameter.
@@ -201,6 +204,8 @@ enum UsageError {
     },
     #[error("--airframe {key}: {why}")]
     Key { key: String, why: &'static str },
+    #[error("the weighed parts, unused beside the measured inertia_kgm2: {0}")]
+    UnusedParts(String),
     #[error(
         "loop_hz {0} Hz is past the fastest loop the estimate designs for, {MAX_LOOP_HZ} Hz (the board's configured gyro rate)"
     )]
@@ -319,9 +324,25 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
             .map(|value| three_from_file("inertia_kgm2", value, INERTIA_AXES))
             .transpose()?,
     };
-    let inertia = match measured_inertia {
-        Some(kgm2) => Inertia::Measured(kgm2),
-        None => Inertia::Parts(parts(args, &file, number)?),
+    let given_parts = parts(args, &file, number)?;
+    let inertia = match (measured_inertia, given_parts) {
+        (Some(kgm2), parts) => {
+            // Parts beside a measured inertia go unused, but are checked so a slip in them
+            // doesn't pass unseen.
+            if let Some(parts) = parts {
+                parts
+                    .validate(mass_kg)
+                    .map_err(|error| UsageError::UnusedParts(error.to_string()))?;
+            }
+            Inertia::Measured(kgm2)
+        }
+        (None, Some(parts)) => Inertia::Parts(parts),
+        (None, None) => {
+            return Err(UsageError::Unmeasured {
+                field: "the inertia",
+                how: INERTIA_HOW,
+            });
+        }
     };
     let yaw_torque = match number("yaw_torque_per_thrust_m", args.yaw_torque_per_thrust_m)? {
         Some(m) => YawTorque::PerThrustM(m),
@@ -368,13 +389,13 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
     Ok((inputs, config))
 }
 
-/// The weighed parts from `args`'s flags and `file`, a flag over the file's value: none of them
-/// asks for the inertia, some of them names the first missing.
+/// The weighed parts from `args`'s flags and `file`, a flag over the file's value: `None` when
+/// none is given, the first missing named when only some are.
 fn parts(
     args: &Args,
     file: &Map<String, Value>,
     number: impl Fn(&'static str, Option<f32>) -> Result<Option<f32>, UsageError>,
-) -> Result<WeighedParts, UsageError> {
+) -> Result<Option<WeighedParts>, UsageError> {
     let battery_size_m = match &args.battery_size_m {
         Some(sides) => Some(three("battery_size_m", sides, BATTERY_SIDES)?),
         None => file
@@ -402,12 +423,12 @@ fn parts(
             Some(battery_mass_kg),
             Some(battery_size_m),
             Some(battery_offset_m),
-        ) => Ok(WeighedParts {
+        ) => Ok(Some(WeighedParts {
             arm_end_mass_kg,
             battery_mass_kg,
             battery_size_m,
             battery_offset_m,
-        }),
+        })),
         _ if given.iter().any(|g| *g) => {
             let missing = PARTS_KEYS
                 .iter()
@@ -417,10 +438,7 @@ fn parts(
                 .unwrap_or_else(|| unreachable!("a part is missing when not all are given"));
             Err(UsageError::Missing(missing))
         }
-        _ => Err(UsageError::Unmeasured {
-            field: "the inertia",
-            how: INERTIA_HOW,
-        }),
+        _ => Ok(None),
     }
 }
 

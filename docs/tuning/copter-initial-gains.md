@@ -35,7 +35,7 @@ evidence: [architecture](../architecture/autotune.md#initial-gains).
 | Prop diameter | `--prop-diameter-m` | The prop | required |
 | One arm end | `--arm-end-mass-kg`, `arm_end_mass_kg` | A motor, its prop, and its mount on the scale together ([Weighing the parts](#weighing-the-parts)) | required, unless the inertia is measured |
 | Battery | `--battery-mass-kg`; `--battery-size-m length,width,height`; `--battery-offset-m` | The pack on the scale; its sides with a ruler, as mounted (length nose to tail); its center's distance above or below the arms, positive either way | required, unless the inertia is measured |
-| Inertia | `--inertia-kgm2 roll,pitch,yaw` | A pendulum or CAD ([Measuring inertia](#measuring-inertia)); wins over the parts | from the parts |
+| Inertia | `--inertia-kgm2 roll,pitch,yaw` | A pendulum or CAD ([Measuring inertia](#measuring-inertia)); wins over the parts, which are still checked when given | from the parts |
 | Yaw torque per thrust | `--yaw-torque-per-thrust-m` | A thrust stand's torque over its thrust near the hover, or the prop maker's torque and thrust tables at hover speed | from the prop diameter ([below](#yaw-torque-from-prop-size)) |
 
 `--explain` and `--format json` (`sources`) say whether the inertia came from the parts or a

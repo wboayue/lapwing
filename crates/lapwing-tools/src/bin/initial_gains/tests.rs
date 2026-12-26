@@ -251,6 +251,31 @@ fn json_and_explain_name_each_values_source() {
     check!(!explanation.contains("weakest yaw"), "{explanation}");
 }
 
+/// A negative battery offset by flag reaches the estimate, which refuses it (exit 1): the flag
+/// takes a value starting with `-`.
+#[test]
+fn a_negative_battery_offset_is_refused_by_the_estimate() {
+    let mut flags = PARTS_FLAGS.to_vec();
+    flags[17] = "-0.02";
+    let failure = run(&args(&flags)).expect_err("a refusal");
+    check!(failure.status == 1);
+    check!(
+        failure.message == "no estimate: battery_offset_m must be non-negative and finite",
+        "{}",
+        failure.message
+    );
+}
+
+/// Weighed parts beside a measured inertia are checked but unused: the measured one wins.
+#[test]
+fn a_measured_inertia_wins_over_valid_parts() {
+    let flags = [&QUAD_FLAGS[..], &PARTS_FLAGS[10..]].concat();
+    let printed = run(&args(&[&flags[..], &["--format", "json"]].concat())).expect("an estimate");
+    let json: Value = serde_json::from_str(&printed.output).expect("JSON");
+    check!(json["sources"]["inertia"] == "measured");
+    check!(json["inputs"]["parts"] == Value::Null);
+}
+
 /// What leaves nothing to estimate from is a usage error (exit 2), naming why.
 #[test]
 fn usage_errors_name_what_is_wrong() {
@@ -282,7 +307,37 @@ fn usage_errors_name_what_is_wrong() {
     let mut two_battery_sides = PARTS_FLAGS.to_vec();
     two_battery_sides[15] = "0.075,0.035";
     let at_loop_hz = |hz| [&QUAD_FLAGS[..], &["--loop-hz", hz]].concat();
-    let cases: [(&str, Vec<&str>, &str); 17] = [
+    let beside_measured = |parts: &[&'static str]| [&QUAD_FLAGS[..], parts].concat();
+    let cases: [(&str, Vec<&str>, &str); 20] = [
+        (
+            "a refused part beside a measured inertia",
+            beside_measured(&[
+                "--arm-end-mass-kg=-5",
+                "--battery-mass-kg",
+                "0.2",
+                "--battery-size-m",
+                "0.075,0.035,0.035",
+                "--battery-offset-m",
+                "0.02",
+            ]),
+            "the weighed parts, unused beside the measured inertia_kgm2: arm_end_mass_kg must be \
+             positive",
+        ),
+        (
+            "a part missing beside a measured inertia",
+            beside_measured(&["--arm-end-mass-kg", "0.045"]),
+            "battery_mass_kg is required",
+        ),
+        (
+            "a negative battery offset beside a measured inertia",
+            [
+                &QUAD_FLAGS[..],
+                &PARTS_FLAGS[10..16],
+                &["--battery-offset-m", "-0.02"],
+            ]
+            .concat(),
+            "battery_offset_m must be non-negative",
+        ),
         (
             "a loop past 1 kHz",
             at_loop_hz("1001"),
