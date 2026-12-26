@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use lapwing_link::autotune::AutotuneRequest;
 use lapwing_link::diagnostics::DiagnosticsRequest;
 use lapwing_link::lapwing::home::Home;
 use lapwing_link::lapwing::{ControlMode, FlightModeReport};
@@ -13,6 +14,7 @@ use mavlink::MavHeader;
 use mavlink::common::*;
 
 use crate::autotune;
+use crate::autotune_calls::{AutotuneCallError, AutotuneCalls};
 use crate::commands::{CommandService, FcView};
 use crate::connect::ConnectService;
 use crate::diagnostics::{DiagnosticsError, DiagnosticsService, Origin};
@@ -78,7 +80,8 @@ pub struct BridgeConfig {
     pub offboard_speed_mps: f32,
     /// What the joystick's throttle means.
     pub throttle: ThrottleMode,
-    /// How long a diagnostics request may wait for the flight controller's reply.
+    /// How long a diagnostics request, or an autotune start or stop from the HTTP server, may
+    /// wait for the flight controller's reply.
     pub diagnostics_timeout: Duration,
     /// How long QGC's "Reset all to firmware's defaults" waits for a set's echo before sending
     /// its unanswered sets again. Shorter: a slow flight controller gets duplicate sets
@@ -153,7 +156,8 @@ struct FcStatus {
 /// `UNSUPPORTED`, so the ground station moves on without retrying. Diagnostics requests come
 /// from the HTTP server instead ([`request_diagnostics`](Self::request_diagnostics)), through
 /// the [`DiagnosticsService`], as do param calls ([`request_params`](Self::request_params)),
-/// through [`ParamCalls`].
+/// through [`ParamCalls`], and autotune starts and stops
+/// ([`request_autotune`](Self::request_autotune)), through [`AutotuneCalls`].
 ///
 /// When the flight controller appears or comes back after a timeout, every service is told;
 /// state is taken, and the heartbeat and state are sent, only while it is alive, so the ground
@@ -178,6 +182,7 @@ pub(crate) struct Bridge {
     setpoints: SetpointService,
     state: StateService,
     diagnostics: DiagnosticsService,
+    autotune_calls: AutotuneCalls,
     param_calls: ParamCalls,
     param_save: ParamSaver,
     missions: MissionService,
@@ -206,6 +211,7 @@ impl Bridge {
                 config.slow_interval,
             ),
             diagnostics: DiagnosticsService::new(config.diagnostics_timeout),
+            autotune_calls: AutotuneCalls::new(config.diagnostics_timeout),
             param_calls: ParamCalls::new(config.param_set_timeout),
             param_save: ParamSaver::default(),
             missions: MissionService::new(Box::new(MissionList::default())),
@@ -307,6 +313,7 @@ impl Bridge {
             }
             Downlink::Autotune(report) => {
                 self.commands.on_autotune(report.progress, out);
+                self.autotune_calls.on_report(report.progress, out);
                 out.to_gcs
                     .extend(autotune::statustext(report).map(MavMessage::STATUSTEXT));
             }
@@ -394,6 +401,7 @@ impl Bridge {
     /// writes, and saves the params a ground station changed ([`ParamSaver`]).
     pub(crate) fn poll(&mut self, now: Instant, out: &mut Outbox) {
         self.commands.poll(now, out);
+        self.autotune_calls.poll(now, out);
         if let Some(answer) = self.diagnostics.poll(now, out) {
             self.param_save.on_answer(answer, now, out);
         }
@@ -462,6 +470,19 @@ impl Bridge {
         let fc_alive = self.alive_fc(now).is_some();
         self.diagnostics
             .request(request, Origin::Http, fc_alive, now, out)
+    }
+
+    /// Sends an autotune start or stop from an HTTP client at `now`; its answer comes in
+    /// [`Outbox::autotune`] on a later call. Refused with no flight controller alive or a
+    /// request already in flight.
+    pub(crate) fn request_autotune(
+        &mut self,
+        request: AutotuneRequest,
+        now: Instant,
+        out: &mut Outbox,
+    ) -> Result<(), AutotuneCallError> {
+        let fc_alive = self.alive_fc(now).is_some();
+        self.autotune_calls.request(request, fc_alive, now, out)
     }
 
     /// Whether the ground station was heard from within `gcs_timeout` of `now`.

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `POST /autotune/start` and `POST /autotune/stop` on the HTTP server (#306), the bridge's: an
+  agent starts or stops the flight controller's autotune with no ground station.
 - A `crashed` event and `/status`'s `fc.crashed` (#986): the flight controller's crash check
   disarmed it.
 - `GET /status` carries `attitude` (#820): the flight controller's roll, pitch, and compass

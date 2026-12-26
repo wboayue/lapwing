@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+use lapwing_link::autotune::AutotuneRequest;
 use lapwing_link::diagnostics::DiagnosticsRequest;
 use lapwing_link::{Downlink, Uplink};
 use log::{debug, warn};
@@ -12,6 +13,7 @@ use mavlink::common::MavMessage;
 use mavlink::error::MessageReadError;
 use mavlink::{MavConnection, MavHeader};
 
+use crate::autotune_calls::{AutotuneAnswer, AutotuneCall};
 use crate::bridge::{Bridge, BridgeConfig};
 use crate::call::CallPort;
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsCall};
@@ -51,8 +53,8 @@ pub struct Activity {
 ///
 /// 1. reads up to 64 MAVLink messages: `WouldBlock` ends them, a message
 ///    that doesn't parse is skipped, another error ends them;
-/// 2. takes the diagnostics requests and param calls waiting from the HTTP server: each goes to
-///    the bridge, or is answered at once, with why when it can't;
+/// 2. takes the diagnostics requests, param calls, and autotune requests waiting from the HTTP
+///    server: each goes to the bridge, or is answered at once, with why when it can't;
 /// 3. polls the bridge for what is due;
 /// 4. sends the MAVLink queued, as the flight controller (its MAVLink system and component), a
 ///    failed send dropped; answers the HTTP calls waiting; and hands the host the
@@ -82,6 +84,7 @@ pub struct Pump {
     gcs_errors: ErrorReport,
     diagnostics: Option<CallPort<DiagnosticsRequest, DiagnosticsAnswer>>,
     params: Option<CallPort<ParamCall, ParamAnswer>>,
+    autotune: Option<CallPort<AutotuneRequest, AutotuneAnswer>>,
     /// Where the param metadata is served from, when the bridge serves it.
     metadata: Option<ServedFiles>,
 }
@@ -98,6 +101,7 @@ impl Pump {
             gcs_errors: ErrorReport::default(),
             diagnostics: None,
             params: None,
+            autotune: None,
             metadata: None,
         }
     }
@@ -116,6 +120,15 @@ impl Pump {
     pub(crate) fn with_params(self, calls: Receiver<QueuedParamCall>) -> Self {
         Self {
             params: Some(CallPort::new(calls)),
+            ..self
+        }
+    }
+
+    /// The same pump, also taking autotune starts and stops from `calls` (the HTTP server's
+    /// [`AutotuneClient`](crate::autotune_calls::AutotuneClient)).
+    pub(crate) fn with_autotune(self, calls: Receiver<AutotuneCall>) -> Self {
+        Self {
+            autotune: Some(CallPort::new(calls)),
             ..self
         }
     }
@@ -193,6 +206,12 @@ impl Pump {
         if let Some(port) = &mut self.params {
             port.take(|call| self.bridge.request_params(call, now));
         }
+        if let Some(port) = &mut self.autotune {
+            port.take(|request| {
+                let started = self.bridge.request_autotune(request, now, &mut self.out);
+                started.err().map(Err)
+            });
+        }
     }
 
     /// Sends the HTTP server the answers that came.
@@ -204,6 +223,11 @@ impl Pump {
         }
         for answer in self.out.params.drain(..) {
             if let Some(port) = &mut self.params {
+                port.answer(answer);
+            }
+        }
+        for answer in self.out.autotune.drain(..) {
+            if let Some(port) = &mut self.autotune {
                 port.answer(answer);
             }
         }
