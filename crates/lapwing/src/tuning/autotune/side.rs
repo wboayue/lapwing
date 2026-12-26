@@ -217,8 +217,6 @@ impl Side for CopterSide {
         } = stage;
         let gains = target.gains(config);
         let input = match on {
-            // No copter method computes over updates.
-            Decide::Computing => return Action::Fail(AutotuneAbort::Interrupted),
             Decide::Start => Input::Start {
                 gains,
                 inner: target.inner().map(|inner| inner.gains(config)),
@@ -239,6 +237,7 @@ impl Side for CopterSide {
             Decide::Breached { reason } => Input::Breached { reason, gains },
             Decide::Held { settled } => Input::Held { settled, gains },
             Decide::Unsettled => Input::Unsettled { gains },
+            Decide::Computing => Input::Computing { gains },
         };
         procedure.0.next(input)
     }

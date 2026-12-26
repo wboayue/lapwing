@@ -6,6 +6,8 @@
 
 mod common;
 
+use core::num::NonZeroUsize;
+
 use assert2::check;
 use lapwing::stabilizers::copter::TunedLoop;
 use lapwing::tuning::autotune::StagePlan;
@@ -29,7 +31,11 @@ fn check_row(name: &str, airframe: Airframe, set: Set, start: Start) {
         airframe,
         perturbations(set, &airframe),
         start,
-        Searches::Tuned,
+        (
+            &StagePlan::copter_design_search(),
+            Searches::Tuned,
+            BUDGET_S,
+        ),
     );
 }
 
@@ -42,13 +48,14 @@ enum Searches {
     TunedOrKept,
 }
 
-/// Autotunes `airframe` under `perturbations` from `start` and checks the row's criteria.
+/// Autotunes `airframe` under `perturbations` from `start` on `plan` and checks the row's
+/// criteria, its searches ending as `searches` says, within `budget_s` of simulated time.
 fn check_plant(
     row: &str,
     mut airframe: Airframe,
     perturbations: Perturbations,
     start: Start,
-    searches: Searches,
+    (plan, searches, budget_s): (&[StagePlan], Searches, f32),
 ) {
     airframe.stabilizer.gyro_notch = notch_for(&perturbations);
     let plant = Plant {
@@ -56,11 +63,7 @@ fn check_plant(
         wind: Wind::default(),
         perturbations,
     };
-    let run = common::autotune(
-        &plant,
-        &StagePlan::copter_design_search(),
-        AUTOTUNE_TIMEOUT_S,
-    );
+    let run = common::autotune(&plant, plan, AUTOTUNE_TIMEOUT_S);
     let tuned = Plant {
         airframe: Airframe {
             stabilizer: run.config,
@@ -75,7 +78,7 @@ fn check_plant(
         Searches::TunedOrKept => run.all_designed_and_searched_or_kept(),
     };
     check!(
-        searched && misses.is_empty() && run.duration_s <= BUDGET_S,
+        searched && misses.is_empty() && run.duration_s <= budget_s,
         "{row} from {start:?}: {:.0} s\noutcomes {:?}\ngains {gains:?}\nmisses {misses:#?}",
         run.duration_s,
         run.outcomes(),
@@ -207,6 +210,45 @@ fn check_seed(
         airframe,
         perturbations,
         start,
-        searches,
+        (&StagePlan::copter_design_search(), searches, BUDGET_S),
     );
+}
+
+/// Rows of a noisy window's integrated fit a board works through per tick: the ARK FPV's
+/// 0.5 ms of spare tick at about 0.35 µs a row with its FPU
+/// (`docs/findings/ark-fpv-autotune-timing.md`).
+const BOARD_FIT_ROWS_PER_TICK: usize = 1_400;
+
+/// Seconds a noisy 8 s window's integrated fit takes at [`BOARD_FIT_ROWS_PER_TICK`]: its
+/// 5.49 million rows (129 lags and 24 refine passes over 2,000 ticks, each lag's gain at 20
+/// delays and each refine pass's at one, over 1,989) at 250 Hz.
+const BOARD_FIT_S: f32 = 15.7;
+
+/// Simulated seconds a noise row may take with the fit spread: [`BUDGET_S`] plus one spread
+/// fit for each of the four design stages, whose windows all read noisy.
+const BOARD_BUDGET_S: f32 = BUDGET_S + 4.0 * BOARD_FIT_S;
+
+/// The noise rows hold with the fit and design spread over ticks as a board spreads them
+/// ([`BOARD_FIT_ROWS_PER_TICK`] rows a tick, one grid walk an update): each noisy fit runs
+/// [`BOARD_FIT_S`] longer on the committed gains and the angle designs take 18 updates, and
+/// every loop still tunes to the spec, from both starts. Measured: 355 s from the low start
+/// and 370 s from the high, against 284 and 313 s with the fit whole.
+#[test]
+fn noise_rows_pass_with_the_fit_spread_as_on_a_board() {
+    let plan = StagePlan::copter_design_search().map(|stage| {
+        stage.spread(
+            NonZeroUsize::new(BOARD_FIT_ROWS_PER_TICK),
+            NonZeroUsize::new(1),
+        )
+    });
+    for start in [Start::High, Start::Low] {
+        let airframe = airframes::quad_x();
+        check_plant(
+            "quad_x Noise, spread",
+            airframe,
+            perturbations(Set::Noise, &airframe),
+            start,
+            (&plan, Searches::Tuned, BOARD_BUDGET_S),
+        );
+    }
 }

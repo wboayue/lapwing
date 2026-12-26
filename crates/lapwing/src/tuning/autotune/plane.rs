@@ -163,6 +163,7 @@ impl PlaneDesignPlan {
                 duration_s: PLANE_IDENTIFY_S,
                 washout_tc_s: 0.2,
                 noisy: None,
+                fit_rows_per_tick: None,
             },
             design: WingDesignConfig {
                 amplitude_rad: verify.amplitude,

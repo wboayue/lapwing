@@ -1,9 +1,12 @@
+use core::num::NonZeroUsize;
+
 use assert2::check;
 
 use super::*;
 use crate::controllers::RATE_I_PER_P;
 use crate::stabilizers::copter::TunedLoop;
 use crate::tuning::autotune::DesignPlan;
+use crate::tuning::design::AngleDesign;
 use crate::tuning::{
     DesignError, IdentifyAbort, RateModel, StepMetrics, design_angle_p, design_rate,
 };
@@ -290,6 +293,66 @@ fn design_fits_holds_then_finishes_with_the_designed_gains() {
             "{case}"
         );
     }
+}
+
+/// An angle design spread over updates, a few walks of the frequency grid at a time, asks to
+/// compute until its walks are done, then holds the gains the one-shot design does
+/// (`DesignPlan::gains`); a rate design is one walk and holds on the fit's update whatever
+/// the spread: (case, inner gains, walks per update).
+#[test]
+fn a_spread_design_holds_the_one_shot_designs_gains() {
+    let gyro = GyroFilters::low_pass(DEFAULT_GYRO_CUTOFF_HZ);
+    let rate = designed_rate(&DesignPlan::copter());
+    let rows = [
+        ("angle, 1 walk", Some(rate), 1),
+        ("angle, 5 walks", Some(rate), 5),
+        ("angle, 18 walks", Some(rate), 18),
+        ("rate, 1 walk", None, 1),
+    ];
+    for (case, inner, walks) in rows {
+        let plan = DesignPlan {
+            walks_per_update: NonZeroUsize::new(walks),
+            ..DesignPlan::copter()
+        };
+        let one_shot = plan
+            .gains(&QUAD_X_FIT, CURRENT, inner, gyro)
+            .expect("one-shot gains");
+        let mut procedure = Procedure::new(Method::Design(plan));
+        procedure.next(Input::Start {
+            gains: CURRENT,
+            inner,
+            run_start: CURRENT,
+            gyro,
+        });
+        let mut updates = 1;
+        let mut action = procedure.next(fitted(QUAD_X_FIT, false));
+        while action == Action::Compute {
+            action = procedure.next(Input::Computing { gains: CURRENT });
+            updates += 1;
+        }
+        check!(action == Action::Hold { gains: one_shot }, "{case}");
+        let expected = inner.map_or(1, |rate| angle_walks(rate, &plan).div_ceil(walks));
+        check!(updates == expected, "{case}: {updates} updates");
+    }
+}
+
+/// The frequency-grid walks `plan`'s angle design of [`QUAD_X_FIT`] on the `rate` gains
+/// takes from [`CURRENT`].
+fn angle_walks(rate: Gains, plan: &DesignPlan) -> usize {
+    let gyro = GyroFilters::low_pass(DEFAULT_GYRO_CUTOFF_HZ);
+    let mut design = AngleDesign::new(&QUAD_X_FIT, rate, CURRENT, gyro, &plan.design);
+    (1..).find(|_| design.advance().is_some()).unwrap_or(0)
+}
+
+/// An update to compute with no design under way is out of order: the stage fails.
+#[test]
+fn computing_with_no_design_under_way_fails() {
+    let mut procedure = Procedure::new(Method::Design(DesignPlan::copter()));
+    procedure.next(Input::start(CURRENT));
+    check!(
+        procedure.next(Input::Computing { gains: CURRENT })
+            == Action::Fail(AutotuneAbort::Interrupted)
+    );
 }
 
 fn held(settled: bool) -> Input {

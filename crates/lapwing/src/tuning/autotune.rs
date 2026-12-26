@@ -2,6 +2,7 @@
 //! copter's is [`Autotune`].
 
 use core::fmt;
+use core::num::NonZeroUsize;
 
 use crate::controllers::GyroFilters;
 use crate::controllers::{
@@ -140,6 +141,40 @@ impl StagePlan<CopterSide> {
             search_roll,
             search_pitch,
         ]
+    }
+
+    /// This stage with a design's work spread over ticks: its fit
+    /// [`fit_rows_per_tick`](IdentifyConfig::fit_rows_per_tick) rows at a time, its angle design
+    /// [`walks_per_update`](DesignPlan::walks_per_update) walks at a time. Any other method
+    /// stays as it is. A board whose tick can't hold a whole fit or design sets both
+    /// (`docs/findings/ark-fpv-autotune-timing.md`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use core::num::NonZeroUsize;
+    /// use lapwing::tuning::autotune::{Method, StagePlan};
+    ///
+    /// let plan = StagePlan::copter_design_search()
+    ///     .map(|stage| stage.spread(NonZeroUsize::new(1_400), NonZeroUsize::new(1)));
+    /// let Method::Design(design) = plan[0].method else { unreachable!() };
+    /// assert_eq!(design.identify.fit_rows_per_tick, NonZeroUsize::new(1_400));
+    /// assert_eq!(design.walks_per_update, NonZeroUsize::new(1));
+    /// ```
+    pub fn spread(
+        self,
+        fit_rows_per_tick: Option<NonZeroUsize>,
+        walks_per_update: Option<NonZeroUsize>,
+    ) -> Self {
+        let Method::Design(mut design) = self.method else {
+            return self;
+        };
+        design.identify.fit_rows_per_tick = fit_rows_per_tick;
+        design.walks_per_update = walks_per_update;
+        Self {
+            method: Method::Design(design),
+            ..self
+        }
     }
 
     /// The step search for a full-size multirotor: [`SearchPlan::copter`] for roll and pitch
@@ -292,6 +327,7 @@ pub const COPTER_IDENTIFY: IdentifyConfig = IdentifyConfig {
         amplitude: 1.4,
         duration_s: 8.0,
     }),
+    fit_rows_per_tick: None,
 };
 
 /// Share of a search's largest pass it keeps, and of loop shaping's largest angle P: 10% off,
@@ -1012,6 +1048,12 @@ pub struct DesignPlan {
     /// A rate design's I at this share of its P, in 1/s ([`SearchPlan::i_per_p`]); `None`
     /// keeps the start's I. Non-negative and finite.
     pub rate_i_per_p: Option<f32>,
+    /// Frequency-grid walks an angle design takes per update, deciding again on the next
+    /// ([`design_angle_p`] takes 18, about 1.4 ms each on the ARK FPV's M7 at 400 MHz,
+    /// `docs/findings/ark-fpv-autotune-timing.md`); `None` designs on the update the fit ends.
+    /// A rate design is one walk, on that update. A desktop or a simulator designs in well
+    /// under a millisecond and takes `None`.
+    pub walks_per_update: Option<NonZeroUsize>,
 }
 
 impl DesignPlan {
@@ -1030,6 +1072,7 @@ impl DesignPlan {
             identify: COPTER_IDENTIFY,
             design: COPTER_LOOP_SHAPING,
             rate_i_per_p: Some(RATE_I_PER_P),
+            walks_per_update: None,
         }
     }
 

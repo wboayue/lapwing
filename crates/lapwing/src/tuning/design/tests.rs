@@ -513,6 +513,61 @@ fn angle_design_fails_when_the_least_p_misses_the_margin() {
     );
 }
 
+/// The angle design a walk at a time equals the one-shot search it spreads (the least P,
+/// the most, then a geometric bisection between them), on a rate loop that keeps the margin
+/// at the most P, one that bisects, and a range whose least P misses it: (case, share of the
+/// designed rate gains, least and most angle P, walks).
+#[test]
+fn the_angle_design_walk_by_walk_equals_the_one_shot_search() {
+    let rows = [
+        ("keeps the most", 1.0, (0.5, 12.0), 2),
+        ("bisects", 0.0625, (0.5, 12.0), 2 + BISECTIONS),
+        ("misses the least", 1.0, (200.0, 300.0), 1),
+    ];
+    let model = model(27.0, 0.03, 1);
+    let gyro = GyroFilters::low_pass(GYRO_HZ);
+    let angle = Gains {
+        p: 3.0,
+        i: 0.0,
+        d: 0.0,
+    };
+    let designed = design_rate(&model, START, gyro, &COPTER_LOOP_SHAPING).expect("a rate design");
+    for (case, share, (angle_p_min, angle_p_max), walks) in rows {
+        let config = LoopShapingConfig {
+            angle_p_min,
+            angle_p_max,
+            ..COPTER_LOOP_SHAPING
+        };
+        let rate = Gains {
+            p: designed.p * share,
+            d: designed.d * share,
+            ..designed
+        };
+        let mut design = AngleDesign::new(&model, rate, angle, gyro, &config);
+        let keeps = |angle_p: f32| design.keeps_margin(angle_p);
+        let one_shot = if !keeps(angle_p_min) {
+            Err(DesignError::AngleUnstable)
+        } else if keeps(angle_p_max) {
+            Ok(angle_p_max * config.angle_back_off)
+        } else {
+            Ok(bisect_geometric(angle_p_min, angle_p_max, keeps) * config.angle_back_off)
+        };
+        let mut taken = 0;
+        let spread = loop {
+            taken += 1;
+            if let Some(result) = design.advance() {
+                break result;
+            }
+        };
+        check!(spread == one_shot, "{case}");
+        check!(taken == walks, "{case}: {taken} walks");
+        check!(
+            design_angle_p(&model, rate, angle, gyro, &config) == one_shot,
+            "{case}"
+        );
+    }
+}
+
 /// Each field's requirement: (config, valid).
 #[test]
 fn validate_checks_each_field() {

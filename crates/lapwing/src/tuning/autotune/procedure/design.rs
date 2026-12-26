@@ -1,9 +1,12 @@
 //! A design stage: see [`Design`].
 
 use super::{Action, Input, MAX_START_LOWERINGS, measure_again};
+use core::num::NonZeroUsize;
+
 use crate::controllers::{Gains, GyroFilters};
 use crate::tuning::autotune::{AutotuneAbort, DesignPlan, Outcome};
-use crate::tuning::{IdentifyAbort, Measurement, ProbeAbort, ProbeConfig};
+use crate::tuning::design::AngleDesign;
+use crate::tuning::{DesignError, IdentifyAbort, Measurement, ProbeAbort, ProbeConfig, RateModel};
 
 /// Fits the design can't use a design stage may take before it fails: on QuadCopterX in
 /// RealFlight a fit with a negative acceleration came up in 4 of 10 runs, never twice in a
@@ -17,8 +20,9 @@ const MAX_UNUSABLE_FITS: usize = 3;
 /// noise over seeds 1–5, 1.3 and 2.0 left 4 and 3 missing the step spec, 1.6 none (#673).
 pub(in crate::tuning::autotune) const SATURATED_FACTOR: f32 = 1.6;
 
-/// A [`DesignPlan`] as a pure state machine: a fit, the gains designed from it, then a hold
-/// on them. A fit the design can't use, or whose design doesn't hold, runs again, up to
+/// A [`DesignPlan`] as a pure state machine: a fit, the gains designed from it (an angle
+/// loop's over updates, [`DesignPlan::walks_per_update`] at a time), then a hold on them. A
+/// fit the design can't use, or whose design doesn't hold, runs again, up to
 /// [`MAX_UNUSABLE_FITS`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::tuning::autotune) struct Design {
@@ -27,6 +31,8 @@ pub(in crate::tuning::autotune) struct Design {
     inner: Option<Gains>,
     /// The stabilizer's gyro filters, which the design models.
     gyro: GyroFilters,
+    /// An angle design under way, and the loop's gains it started from.
+    designing: Option<(AngleDesign, Gains)>,
     /// The design on hold.
     designed: Gains,
     /// Fits a slow host stopped in a row.
@@ -43,6 +49,7 @@ impl Design {
             plan,
             inner: None,
             gyro: GyroFilters::low_pass(0.0),
+            designing: None,
             designed: Gains::default(),
             stops: 0,
             unusable: 0,
@@ -66,14 +73,9 @@ impl Design {
             } => {
                 // A fit that ran clears the slow host's count: only stalls in a row fail.
                 self.stops = 0;
-                match self.plan.gains(&model, gains, self.inner, self.gyro) {
-                    Ok(designed) => {
-                        self.designed = designed;
-                        Action::Hold { gains: designed }
-                    }
-                    Err(error) => self.refit(AutotuneAbort::Design(error)),
-                }
+                self.design(&model, gains)
             }
+            Input::Computing { .. } => self.compute(),
             // The fit's timing can't be trusted, or nothing was fitted.
             Input::Measured {
                 measurement: Measurement::Identify(_),
@@ -100,6 +102,48 @@ impl Design {
             Input::Aborted { abort, .. } => Action::Fail(AutotuneAbort::Probe(abort)),
             Input::Unsettled { .. } => Action::Fail(AutotuneAbort::NotSettled),
             Input::Measured { .. } => Action::Fail(AutotuneAbort::Interrupted),
+        }
+    }
+
+    /// The gains `model` designs from the loop's `start`: a rate loop's at once, an angle
+    /// loop's over as many updates as its walks take.
+    fn design(&mut self, model: &RateModel, start: Gains) -> Action {
+        let Some(rate) = self.inner else {
+            let designed = self.plan.gains(model, start, None, self.gyro);
+            return self.designed(designed);
+        };
+        let design = AngleDesign::new(model, rate, start, self.gyro, &self.plan.design);
+        self.designing = Some((design, start));
+        self.compute()
+    }
+
+    /// Walks the angle design on: holds its gains once it's done, else computes on.
+    fn compute(&mut self) -> Action {
+        let Some((mut design, start)) = self.designing else {
+            return Action::Fail(AutotuneAbort::Interrupted);
+        };
+        let walks = self
+            .plan
+            .walks_per_update
+            .map_or(usize::MAX, NonZeroUsize::get);
+        for _ in 0..walks {
+            if let Some(angle_p) = design.advance() {
+                self.designing = None;
+                return self.designed(angle_p.map(|p| Gains { p, ..start }));
+            }
+        }
+        self.designing = Some((design, start));
+        Action::Compute
+    }
+
+    /// Holds a design's gains, or fits again on its error.
+    fn designed(&mut self, designed: Result<Gains, DesignError>) -> Action {
+        match designed {
+            Ok(designed) => {
+                self.designed = designed;
+                Action::Hold { gains: designed }
+            }
+            Err(error) => self.refit(AutotuneAbort::Design(error)),
         }
     }
 
