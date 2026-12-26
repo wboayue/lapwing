@@ -29,8 +29,10 @@ feedback and a search from the start gains were rejected (see the [design search
   that priming ends keeps it until stopped, so a re-arm can't lose it. One buffer serves a
   VTOL's two sides, which never probe at once; a probe on one side holding it refuses the
   other's (`NoProbeBuffer`), and `Supervisor::start` refuses a run with none free
-  (`StartError::NoProbeBuffer`). A board places it in a `static` only once it wires autotune; a
-  host leaks a boxed one. `'static` because a probe holds it across ticks inside a stabilizer,
+  (`StartError::NoProbeBuffer`). A board builds it in a slot of its own only once it wires
+  autotune: the ARK FPV writes it into uninitialized `init` storage at boot, since
+  `ProbeBuffer::new` isn't all zeros and a `static` built from it would keep its 37 KB in flash
+  as initialized data; a host leaks a boxed one. `'static` because a probe holds it across ticks inside a stabilizer,
   which has no lifetime to borrow it for. Rejected:
   * the window inline in each stabilizer: 27 KB in every `CopterStabilizer` and
     `PlaneStabilizer` whether or not autotune ever runs, twice in a VTOL, and copied through the
@@ -61,7 +63,9 @@ feedback and a search from the start gains were rejected (see the [design search
   probe for a board-specific task, the 37 KB buffer shared across priorities under a lock, and
   no host or sim test would fly that handoff; in the tick, every host runs the code the board
   runs. On soft doubles (no `target-cpu`) the fit takes about 26 s even at once, so the FPU,
-  not the spread, makes it fit (#306).
+  not the spread, makes it fit (#306): the ARK FPV builds with `-C target-cpu=cortex-m7` and
+  flies the copter design search spread to 1,400 rows a tick and one walk an update (ark-fpv
+  README, **Autotune**).
 * **Step response** (`tuning::StepProbe`): holds the setpoint at the starting measurement plus
   the step for a fixed window, so steps compare on equal terms, and reports `StepMetrics`
   normalized to the step (overshoot, 10–90% rise, settling, bounce-back after the peak, final
@@ -90,7 +94,10 @@ feedback and a search from the start gains were rejected (see the [design search
   count: the vehicle moved while the host saw nothing (RealFlight returned one state for
   0.47 s and the vehicle came back at −19° pitch, #524). A freeze while an identification
   fits its recorded window over ticks (`fit_rows_per_tick`) doesn't mark it: the window was
-  recorded before it, and a 16 s board fit would otherwise lose a timely window to any overrun. The runner's resyncs
+  recorded before it, and a 16 s board fit would otherwise lose a timely window to any overrun.
+  The ARK FPV calls `note_stall` on every tick it drops to an overrun (decided for #306: a
+  dropped tick is one the probe never saw, the plain reading of a freeze; the cost is that one
+  slip excuses breaches for `recovery_s`). The runner's resyncs
   (`RunStats::skipped_ticks`) aren't freezes: at about 223 Hz it falls 100 ms behind every few
   seconds with no tick late by much. While the host runs slow for a stretch
   (`Autotune::set_host_slow`, e.g. sitl's `RunStats::host_slow`), the running probe stops at

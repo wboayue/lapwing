@@ -494,6 +494,11 @@ On a board, scheduling and hardware access are split between two frameworks, eac
   ([#135](https://github.com/wboayue/lapwing/issues/135)).
 * **`FlightLoop` stays sync:** the flight task reads the latest sample and hands commands to the
   output driver; async I/O happens in other tasks, outside `step`.
+* **Autotune in the flight task:** the supervisor runs between ticks in the flight task, after
+  the link's poll (`lapwing_link::autotune::serve`), and work a tick can't hold whole (a noisy
+  window's fit, an angle design) runs a slice a tick there too, not in a lower-priority task
+  (rationale: [autotune](autotune.md#autotune)). Each tick dropped to an overrun is a stall
+  the supervisor is told of (`Autotune::note_stall`).
 * **One blocking task, at priority 0:** the on-board flight log (#408) writes FAT32 files,
   `embedded-sdmmc` keeping the directory and `lapwing_drivers::fat_log` the data, both
   synchronous, over embassy's SDMMC driver, whose commands and card-busy waits spin anyway. Its

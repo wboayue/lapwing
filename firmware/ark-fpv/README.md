@@ -22,7 +22,7 @@ wait for the tick); the motors are placeholders
 
 | Component | Now | Replaced by ([`maiden-hover` milestone](https://github.com/wboayue/lapwing/milestone/11)) |
 |---|---|---|
-| Commander | `CrashDisarm` around an `EstimatorFailsafe` around a `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise, armed only on an estimate that supports it, landing on a lost position and descending on a lost height, and disarmed after 2 s upside down on the ground (the [crash check](../../docs/architecture/flight-loop.md#crash-check)). Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
+| Commander | `AutotuneHold` around a `CrashDisarm` around an `EstimatorFailsafe` around a `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise, armed only on an estimate that supports it, landing on a lost position and descending on a lost height, and disarmed after 2 s upside down on the ground (the [crash check](../../docs/architecture/flight-loop.md#crash-check)); an [autotune](#autotune) flies from the hold. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
 | State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/lapwing/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz; armed, every frame also to the [microSD card's flight log](#flight-log-on-the-microsd-card), a record every tick. Without `link-native`, `()` | |
@@ -59,6 +59,7 @@ fail to build.
 | `bench-armed` | off | Arms the stub commander, without the link, for timing checks |
 | `bench-bus-stall` | off | Stalls the baro and mag buses once, 10 s after they start, for the bus recovery check (bench check 6) |
 | `bench-crash` | off | Crashes once a boot, 15 s after it: a panic, then a fault (an unmapped read), then a stack overflow, then none, for the crash record check (bench check 9) |
+| `bench-overrun` | off | Holds one tick a second for 6 ms, so the next is dropped as an overrun, for the autotune's stall check (bench check 15). Turns on `link-native`; not with `hil` |
 | `bench-param-fault` | off | Cuts each param save with a reset, one point a save: mid-erase, after the erase, mid-payload, before the header, the header programmed into an uncorrectable word, then none, and round again, for the param store check (bench check 10). Turns on `link-native` |
 | `hil` | off | Hardware in the loop (below): flies on a host's sensor frames, never its own sensors. Keeps no params. Turns on `link-native`. Never fly it |
 
@@ -73,7 +74,10 @@ the airframe's values) add 968 B of flash and 1,156 B of RAM (293,032 B to 294,0
 data, both built in one checkout). The microSD card's flight log adds 32,584 B of flash (294,056 B
 to 326,640 B, local builds: the FAT32 library, the SDMMC driver, and the log's own writes) and
 170,324 B of RAM (its 128 KB ring, a 4 KB chunk, a 16 KB stage, and the card's 16 KB of
-transfer buffers).
+transfer buffers). `-C target-cpu=cortex-m7` (`.cargo/config.toml`), which runs `f64` on the
+M7's double-precision FPU instead of in software, adds 12,868 B (342,892 B to 355,760 B), and the
+autotune 27,032 B more (to 382,792 B) and 40,644 B of RAM (the probes' 37 KB buffer and the
+supervisor), local builds.
 
 The release profile is size-tuned (`opt-level = "s"`, LTO). CI builds the firmware and prints
 its size, so a core change that breaks the link fails the PR and flash growth shows in the log.
@@ -110,14 +114,15 @@ loop's and the IMU's rates, their longest runs (the loop's from the IMU read tha
 sample to the step's end, in µs), overruns, each sensor task's and bus's counters, the USB task's
 polls and longest poll, and the heartbeat's runs and late wakes (slips). `just fc-diag stages`
 splits the loop's tick into its stages: `Wait` (from the IMU read to the tick's start: the read,
-the spawn, and any higher-priority work), `Link` (the estimator's health to the failsafe, and the
-link's poll: routing, params, diagnostics answers), `Estimate` (the sensors' reads and the
-estimator's update), `Control` (commander, guidance, stabilizer, mixer, actuate), and `Telemetry` (the
+the spawn, and any higher-priority work), `Link` (the estimator's health to the failsafe, the
+link's poll: routing, params, diagnostics answers, then the tick's `dt` and the autotune's step,
+an angle design's slice included), `Estimate` (the sensors' reads and the
+estimator's update), `Control` (commander, guidance, stabilizer, mixer, actuate, and a probe's fit of its window), and `Telemetry` (the
 publisher, the flight log's copy included), each with its mean and longest run since boot or the
 last reset and its time in the longest tick (`src/stages.rs`). Until the first reset the longest
 tick is the one the health report's FlightLoop longest run times (the health report isn't reset);
-its stages add up to it less the `untimed` row: `dt`'s
-computation before the step, and the log's armed flag and the tick count after it. A stage's
+its stages add up to it less the `untimed` row: the time since the last tick, taken before the
+step, and the log's armed flag and the tick count after it. A stage's
 longest run and the longest tick may come from different ticks. The IMU's task, above the flight
 task, preempts it about three times a tick: each read's time lands in whichever of `Link`,
 `Estimate`, `Control`, or `Telemetry` it interrupts. Under `hil`, `Wait` is 0 and the
@@ -256,8 +261,37 @@ so its CPU and bus load stay as in flight, but their readings go unused; its `Fu
 the simulated barometer's noise. It sends a full record every tick, beside each tick's answer.
 Between hosts it doesn't step, so it sends nothing (no heartbeat, no diagnostics replies) and
 keeps its estimate: the host restarts the board at start and disarms it when it stops. It
-keeps no flight log (`fc-diag log` reads `unsupported`). The build is 279.5 KB of flash (text + data) and 34.3 KB of RAM: `cargo size --release
---no-default-features --features hil` here.
+keeps no flight log (`fc-diag log` reads `unsupported`). The build is 345.4 KB of flash (text +
+data) and 82.3 KB of RAM: `cargo size --release --no-default-features --features hil` here.
+
+An autotune under `hil` flies RealFlight's QuadCopterX from the board: `just link-pilot
+--autotune` (UDP, to the host) arms it, climbs, starts the run, prints each report, and lands
+once it ends. HIL paces ticks by the host's frames, so it counts no overruns: a slow tick shows as
+a long round trip in the `--record` summary, not as a stall.
+
+
+## Autotune
+
+With `link-native` the board runs core's autotune supervisor between ticks: the copter design
+search (`StagePlan::copter_design_search`, nine stages: roll and pitch rate and angle designed
+from a fit of each axis, yaw rate searched, then the four searched from the designs), flown from
+an `AutotuneHold` where the vehicle is, within `Envelope::default`
+([design](../../docs/architecture/autotune.md#autotune)). The link starts and stops it
+(`Uplink::Autotune`): QGC's `MAV_CMD_DO_AUTOTUNE_ENABLE` through the pilot, `just fc-diag autotune
+start` or `stop` through the pilot, or `link_pilot --autotune` under HIL. A start is refused
+disarmed; a stop, a disarm, or the sticks taking over put back the gains the run started from.
+Each step goes down the link as an `AutotuneReport`, which the pilot shows in QGC's messages,
+and, armed, into the [flight log](#flight-log-on-the-microsd-card); a probe's measurements stay
+on the board. Tuned gains fly until reboot: `just fc-diag params-save` keeps them.
+
+The board's tick can't hold a noisy window's fit or an angle design whole (whole, they take
+1.83 s and 24.6 ms on the M7: [timings](../../docs/findings/ark-fpv-autotune-timing.md)), so both
+are spread over ticks (`StagePlan::spread`): the fit runs 1,400 rows a tick, about 0.5 ms, in
+the stabilizer's probe (`Control`), and the design one frequency-grid walk an update, about
+1.4 ms, in the supervisor's step (`Link`). Each overrun the board counts (`OVERRUNS`, a tick
+dropped) tells the supervisor its probe's timing can't be trusted (`Autotune::note_stall`):
+the measurement runs again, and three stalled in a row fail the stage `Stalled`. A stall while
+a probe only fits its recorded window doesn't count.
 
 ## Flash
 
@@ -396,13 +430,20 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     negative roll, and its nose positive pitch; the box's nose to north, east, south, and west
     reads within 15° of a phone compass each (as check 5). Repeat with the board upside down,
     arrow forward, and `SENS_BOARD_ROT` 8. Set it back to 0, save, and reboot after.
-13. Magnetometer calibration, with the board fixed where it flies (a box, the vehicle):
+14. Magnetometer calibration, with the board fixed where it flies (a box, the vehicle):
     `fc_diag mag-cal --apply` (below) exits 0 with `saved`. Armed (`just fc-diag arm`, or from QGC), `mag-cal --apply`
     exits 1, `refused`, and `curl http://127.0.0.1:14580/params` shows the nine unchanged; a
     `MAG_HARD_X` edit in QGC while armed is refused, its old value kept;
     `fc_diag health` meanwhile shows no overruns. Power the board off and on: `fc_diag raw` reads
     the field, `fc_diag health` shows Mag near 50 Hz, and the heading reads within 15° of a phone
     compass at north, east, south, and west (check 5).
+15. Autotune stalls, on a `just fw-flash bench-overrun` build: `just fc-diag health` counts
+    about one overrun a second (red lit). Arm (`just fc-diag arm --hold-s 300`), then `just
+    fc-diag autotune start` exits 0 (`started`); QGC's messages, or the pilot's log, show
+    "AutoTune: 1/9 roll rate", then after three stalled measurements in a row "AutoTune: roll
+    rate failed: stalled" (`StageFailed { reason: Stalled }`), and `just fc-diag autotune stop`
+    exits 0 (`stopped: start gains back`). Disarmed, `autotune start` exits 1 (`refused:
+    NotArmed`). Reflash the default build after.
 
 ### Magnetometer calibration
 

@@ -6,16 +6,19 @@
 //! | Stage | From | To |
 //! |---|---|---|
 //! | `Wait` | the IMU read that completed the tick's sample | `flight_step`'s start |
-//! | `Link` | `flight_step`'s start | the end of `guard_estimate` and `poll_link` |
+//! | `Link` | `flight_step`'s start | the end of `guard_estimate`, `poll_link`, the tick's `dt`, and the autotune's `serve` |
 //! | `Estimate` | inside the step: the state source's `state` ([`Timed`]) | |
 //! | ↳ parts | inside `Estimate`: each part of the estimator's update ([`PartTimed`]) | |
 //! | `Control` | the step's start | its end, less `Estimate` and `Telemetry` |
 //! | `Telemetry` | inside the step: the publisher's `publish` ([`Timed`]) | |
 //!
 //! The tick is timed from the same read to after the step, as `MAX_TICK_CYCLES` is, so the
-//! longest tick's stages add up to it less two untimed gaps: from the poll's end to the step's
-//! start (`dt` from the IMU's period), and from the step's end to the tick's (`sd_log::set_armed`
-//! and the tick count). Under `hil` the host's frames start the ticks, not an IMU read: `Wait` is
+//! longest tick's stages add up to it less two untimed gaps: from the autotune's end to the
+//! step's start (`elapsed` since the last tick), and from the step's end to the tick's
+//! (`sd_log::set_armed` and the tick count). An autotune's slices of work land in two stages: a
+//! probe fitting its window runs in the stabilizer, so in `Control`
+//! (`AUTOTUNE_FIT_ROWS_PER_TICK`), and the supervisor's design of an angle loop in `Link`
+//! (`AUTOTUNE_WALKS_PER_UPDATE`). Under `hil` the host's frames start the ticks, not an IMU read: `Wait` is
 //! 0 and the tick runs from `flight_step`'s start; a poll with no frame waiting steps nothing and
 //! isn't timed.
 //!

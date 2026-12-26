@@ -13,6 +13,9 @@
 //! height, inside a `CrashDisarm` that disarms a copter that stays far off its attitude
 //! setpoint, leaning and still, for 2 s (upside down after a crash); telemetry goes out over the link, params are served between ticks, and every frame
 //! of an armed tick goes to a flight log on the microSD card too (`sd_log`, not under `hil`).
+//! Around them an `AutotuneHold` holds where the vehicle is while the copter autotune, which
+//! the link starts and stops, runs between ticks ([`serve_autotune`]), each overrun telling it
+//! of a stall.
 //! Without it, the stub `HoldCommander` flies alone with no telemetry. With `hil` the board flies a
 //! simulated vehicle instead: a host sends each tick's sensor readings over the link and the
 //! board answers with its motor commands, stepping once per frame on the frame's `dt` (each IMU
@@ -26,7 +29,7 @@
 //! | Task            | Trigger                       | Prio | Role                                            |
 //! |-----------------|-------------------------------|------|-------------------------------------------------|
 //! | `imu_ready`     | IMU data ready (EXTI2), 1 kHz | 3    | read the IMU; spawn a tick every 4th sample (`hil`: every sample) |
-//! | `flight_step`   | spawned by `imu_ready`        | 2    | one `FlightLoop` tick                           |
+//! | `flight_step`   | spawned by `imu_ready`        | 2    | one `FlightLoop` tick; the autotune between ticks |
 //! | `baro_task`     | every 20 ms                   | 1    | baro over I2C2, DMA1; restart a stuck bus       |
 //! | `mag_task`      | every 20 ms                   | 1    | mag over I2C4, BDMA; restart a stuck bus        |
 //! | `gnss_task`     | each solution, 200 ms         | 1    | GNSS over USART1, DMA1; set up at each boot     |
@@ -99,8 +102,8 @@ use lapwing::{
 
 #[cfg(feature = "link-native")]
 use lapwing::commanders::{
-    CrashCheckConfig, CrashDisarm, EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander,
-    FailsafeConfig, HoldCommander,
+    AutotuneHold, AutotuneHoldConfig, CrashCheckConfig, CrashDisarm, EstimatorFailsafe,
+    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
 };
 #[cfg(feature = "link-native")]
 use lapwing::estimation::Estimator;
@@ -110,8 +113,14 @@ use lapwing::estimation::fusion_nav::FusionNavConfig;
 use lapwing::estimation::mount::Mounted;
 #[cfg(feature = "hil")]
 use lapwing::estimation::synthetic::DEFAULT_BARO_NOISE_M;
+#[cfg(feature = "link-native")]
+use lapwing::tuning::ProbeBuffer;
+#[cfg(feature = "link-native")]
+use lapwing::tuning::autotune::{Autotune, Envelope, StagePlan};
 #[cfg(not(feature = "hil"))]
 use lapwing_drivers::boards::ark_fpv;
+#[cfg(feature = "link-native")]
+use lapwing_link::autotune;
 #[cfg(feature = "link-native")]
 use lapwing_link::commander::LinkCommander;
 #[cfg(feature = "link-native")]
@@ -137,6 +146,11 @@ use stub::NullActuator;
 compile_error!(
     "bench-armed arms the stub commander, which link-native replaces; build without the link \
      (`just fw-build bench-armed`), or arm from the ground station"
+);
+#[cfg(all(feature = "bench-overrun", feature = "hil"))]
+compile_error!(
+    "bench-overrun forces overruns, which hil doesn't count (the host's frames pace its ticks); \
+     build it on link-native (`just fw-build bench-overrun`)"
 );
 
 systick_monotonic!(Mono, 1_000);
@@ -215,11 +229,12 @@ static HEARTBEAT_STATS: sensors::TaskStats = sensors::TaskStats::new();
 const BENCH_CRASH_S: u32 = 15;
 
 /// The companion's commands while fresh, a position hold while not (and from boot until the
-/// first frame arrives), armed only on an estimate that supports it, and disarmed on a crash:
-/// the SITL examples' nesting.
+/// first frame arrives), armed only on an estimate that supports it, disarmed on a crash, and
+/// around them the hold an autotune flies from: the SITL examples' nesting.
 #[cfg(feature = "link-native")]
-type Commander =
-    CrashDisarm<EstimatorFailsafe<FailsafeCommander<LinkCommander<'static>, HoldCommander>>>;
+type Commander = AutotuneHold<
+    CrashDisarm<EstimatorFailsafe<FailsafeCommander<LinkCommander<'static>, HoldCommander>>>,
+>;
 #[cfg(not(feature = "link-native"))]
 type Commander = stub::HoldCommander;
 
@@ -236,6 +251,24 @@ type Telemetry = ();
 type Poller = FcPoller<'static, QueueRx<'static>>;
 #[cfg(not(feature = "link-native"))]
 type Poller = ();
+
+/// The autotune's supervisor, which the link starts and stops ([`serve_autotune`]); nothing
+/// without the link.
+#[cfg(feature = "link-native")]
+type Tuner = &'static mut Autotune;
+#[cfg(not(feature = "link-native"))]
+type Tuner = ();
+
+/// How many of the integrated fit's rows a tick runs while an autotune fits a noisy window:
+/// about 0.5 ms of the M7 at 0.35 µs a row, inside the 1.7 ms the armed loop leaves idle at its
+/// peak, so a noisy axis fits in about 16 s (docs/findings/ark-fpv-autotune-timing.md).
+#[cfg(feature = "link-native")]
+const AUTOTUNE_FIT_ROWS_PER_TICK: usize = 1_400;
+/// Frequency-grid walks the angle design runs an update: one walks in about 1.4 ms on the M7,
+/// where the whole design (18 walks, 24.6 ms) overruns six ticks
+/// (docs/findings/ark-fpv-autotune-timing.md).
+#[cfg(feature = "link-native")]
+const AUTOTUNE_WALKS_PER_UPDATE: usize = 1;
 
 /// Where the estimator's readings come from: the board's sensors, turned by the board's
 /// rotation in the airframe (`SENS_BOARD_ROT`), or under `hil` the host's frames over the link,
@@ -278,6 +311,12 @@ struct LinkStorage {
     /// The flight log's ring and buffers: no log under `hil`.
     #[cfg(not(feature = "hil"))]
     log: sd_log::Storage,
+    /// What the autotune's probes record into, lent to the flight loop; written in place
+    /// ([`wire_autotune`]): `ProbeBuffer::new` isn't all zeros, so a `static` built from it would
+    /// keep its 37 KB in flash as initialized data.
+    probes: MaybeUninit<ProbeBuffer>,
+    /// The autotune's supervisor, written in place ([`wire_autotune`]).
+    autotune: MaybeUninit<Autotune>,
 }
 #[cfg(not(feature = "link-native"))]
 struct LinkStorage;
@@ -292,6 +331,8 @@ impl LinkStorage {
             hil: HilLink::new(),
             #[cfg(not(feature = "hil"))]
             log: sd_log::Storage::new(),
+            probes: MaybeUninit::uninit(),
+            autotune: MaybeUninit::uninit(),
         };
         #[cfg(not(feature = "link-native"))]
         return Self;
@@ -351,6 +392,7 @@ mod app {
         /// would be copied through `init`'s stack frame.
         flight: &'static mut Flight,
         poller: Poller,
+        autotune: Tuner,
         usb_link: UsbLink,
         leds: [Output<'static>; 3],
         imu: Imu,
@@ -424,7 +466,7 @@ mod app {
         ];
 
         #[cfg(feature = "link-native")]
-        let (commander, telemetry, mut poller, usb_link, hil_source, log_writer) = {
+        let (commander, telemetry, mut poller, usb_link, hil_source, log_writer, tune_storage) = {
             let LinkStorage {
                 fc_link,
                 queues,
@@ -432,6 +474,8 @@ mod app {
                 hil,
                 #[cfg(not(feature = "hil"))]
                 log,
+                probes,
+                autotune,
             } = cx.local.link_storage;
             pac::Interrupt::OTG_FS.set_priority(DRIVER_IRQ_PRIORITY);
             let (rx, tx, stream_in, stream_out) = queues.split();
@@ -471,8 +515,10 @@ mod app {
             .unwrap_or_else(|_| unreachable!("the default failsafe config is valid"));
             let guarded = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
                 .unwrap_or_else(|_| unreachable!("the default estimator failsafe config is valid"));
-            let commander = CrashDisarm::new(guarded, CrashCheckConfig::default())
+            let checked = CrashDisarm::new(guarded, CrashCheckConfig::default())
                 .unwrap_or_else(|_| unreachable!("the default crash check config is valid"));
+            let commander = AutotuneHold::new(checked, AutotuneHoldConfig::default())
+                .unwrap_or_else(|_| unreachable!("the default autotune hold config is valid"));
 
             let pins = usb::UsbPins {
                 otg: p.USB_OTG_FS,
@@ -486,13 +532,19 @@ mod app {
             };
             usb_link::spawn().ok();
             (
-                commander, publisher, poller, usb_link, hil_source, log_writer,
+                commander,
+                publisher,
+                poller,
+                usb_link,
+                hil_source,
+                log_writer,
+                (probes, autotune),
             )
         };
         #[cfg(not(feature = "link-native"))]
-        let (commander, telemetry, mut poller, usb_link, hil_source, log_writer) = {
+        let (commander, telemetry, mut poller, usb_link, hil_source, log_writer, tune_storage) = {
             let LinkStorage = cx.local.link_storage;
-            (stub::HoldCommander, (), (), UsbLink, (), None)
+            (stub::HoldCommander, (), (), UsbLink, (), None, ())
         };
 
         let imu_pins = ImuPins {
@@ -562,6 +614,9 @@ mod app {
             TableMixer::quad_x(),
             Timed::new(telemetry),
         ));
+        // Without the link there is no autotune: `()`, as `poller` is.
+        #[cfg_attr(not(feature = "link-native"), allow(clippy::let_unit_value))]
+        let autotune = wire_autotune(flight, tune_storage);
         // The airframe's values, before the saved params load over them: the defaults the link
         // reports, which a ground station's "reset to default" restores.
         snapshot_defaults(&mut poller, flight);
@@ -591,6 +646,7 @@ mod app {
             Local {
                 flight,
                 poller,
+                autotune,
                 usb_link,
                 leds,
                 imu,
@@ -659,7 +715,9 @@ mod app {
     /// Before the step (`link-native`) the estimator failsafe gets the estimate's health
     /// ([`guard_estimate`]), then the link is read: its commands reach this tick, param writes
     /// apply between ticks, and diagnostics requests are answered with this tick's arm blockers.
-    /// In that order a refused arm's drop can't swallow a request arriving this tick.
+    /// In that order a refused arm's drop can't swallow a request arriving this tick. Then the
+    /// autotune runs ([`serve_autotune`]): told of any overrun since the last tick, it takes the
+    /// link's start or stop and advances by `dt`.
     ///
     /// Under `hil` it steps only when the host's frame waits, on the frame's `dt`; the longest
     /// tick runs from this task's start (the poll and the step).
@@ -669,9 +727,11 @@ mod app {
     #[task(priority = 2, shared = [store], local = [
         flight,
         poller,
+        autotune,
         tick_period,
         last_start: Option<u32> = None,
         last_sample: Option<u32> = None,
+        last_overruns: u32 = 0,
         stage_stats: StageStats = StageStats::new(),
     ])]
     async fn flight_step(mut cx: flight_step::Context) {
@@ -682,7 +742,6 @@ mod app {
         cx.shared
             .store
             .lock(|store| poll_link(cx.local.poller, cx.local.flight, store, stage_stats));
-        let polled = DWT::cycle_count();
         #[cfg(feature = "hil")]
         let Some(dt) = cx.local.flight.vehicle().source().sensors().pending_dt() else {
             return;
@@ -700,6 +759,16 @@ mod app {
             // The estimate stays within 5% of 4 ms, so the cast can't saturate.
             Duration::from_nanos((period_s * 1e9) as u64)
         };
+        let overruns = OVERRUNS.load(Ordering::Relaxed);
+        let overran = core::mem::replace(cx.local.last_overruns, overruns) != overruns;
+        serve_autotune(
+            cx.local.poller,
+            cx.local.autotune,
+            cx.local.flight,
+            dt.as_secs_f32(),
+            overran,
+        );
+        let polled = DWT::cycle_count();
         let elapsed = match cx.local.last_start.replace(start) {
             Some(last) => cycles_to_duration(start.wrapping_sub(last)),
             None => TICK,
@@ -734,6 +803,8 @@ mod app {
         cx.local
             .stage_stats
             .record(tick_cycles, stage_cycles, parts);
+        #[cfg(feature = "bench-overrun")]
+        bench_overrun();
     }
 
     /// Toggles green every second, and lights blue if the flight loop ran [`ON_RATE_TICKS`]
@@ -984,11 +1055,93 @@ fn poll_link(
 fn guard_estimate(flight: &mut Flight) {
     let health = flight.vehicle().source().estimator().health();
     let setpoint = flight.limited_setpoint();
-    flight.commander_mut().update(setpoint, health);
+    flight.commander_mut().inner_mut().update(setpoint, health);
 }
 
 #[cfg(not(feature = "link-native"))]
 fn guard_estimate(_flight: &mut Flight) {}
+
+/// Lends the flight loop the autotune probes' buffer and builds the supervisor in its slot: the
+/// copter design search within the default envelope, its fits and designs spread over ticks
+/// ([`AUTOTUNE_FIT_ROWS_PER_TICK`], [`AUTOTUNE_WALKS_PER_UPDATE`]).
+#[cfg(feature = "link-native")]
+fn wire_autotune(
+    flight: &mut Flight,
+    (probes, slot): (
+        &'static mut MaybeUninit<ProbeBuffer>,
+        &'static mut MaybeUninit<Autotune>,
+    ),
+) -> Tuner {
+    // A fresh flight loop holds no buffer and runs no probe, so nothing comes back.
+    let _ = flight.lend_probe_buffer(init_probes(probes));
+    let plan = StagePlan::copter_design_search().map(|stage| {
+        stage.spread(
+            core::num::NonZeroUsize::new(AUTOTUNE_FIT_ROWS_PER_TICK),
+            core::num::NonZeroUsize::new(AUTOTUNE_WALKS_PER_UPDATE),
+        )
+    });
+    let autotune = Autotune::new(&plan, Envelope::default())
+        .unwrap_or_else(|_| unreachable!("the copter design search is a valid plan"));
+    slot.write(autotune)
+}
+
+/// Builds the probes' buffer in its slot. Kept out of `init` (`inline(never)`): the buffer's
+/// value passes through this frame (33 KB, `just fw-size`), which would otherwise add to
+/// `init`'s, the largest frame the stack check reads; at boot both are on the stack at once,
+/// about 50 KB of 128 KB, with interrupts off.
+#[cfg(feature = "link-native")]
+#[inline(never)]
+fn init_probes(slot: &'static mut MaybeUninit<ProbeBuffer>) -> &'static mut ProbeBuffer {
+    slot.write(ProbeBuffer::new())
+}
+
+#[cfg(not(feature = "link-native"))]
+fn wire_autotune(_flight: &mut Flight, _storage: ()) -> Tuner {}
+
+/// Runs the autotune between ticks ([`lapwing_link::autotune::serve`]): tells it of an overrun
+/// since the last tick (`overran`: a tick dropped, so the probe's timing can't be trusted),
+/// serves the link's start or stop, and advances the run by `dt_s`. Its reports go down the
+/// link, and to the flight log while armed; a probe's measurements stay on the board.
+#[cfg(feature = "link-native")]
+fn serve_autotune(
+    poller: &mut Poller,
+    autotune: &mut Tuner,
+    flight: &mut Flight,
+    dt_s: f32,
+    overran: bool,
+) {
+    if overran {
+        autotune.note_stall();
+    }
+    // The publisher drains the reports every tick, a few at most a step: none drop.
+    let _ = autotune::serve(poller, autotune, flight, dt_s);
+}
+
+#[cfg(not(feature = "link-native"))]
+fn serve_autotune(
+    _poller: &mut Poller,
+    _autotune: &mut Tuner,
+    _flight: &mut Flight,
+    _dt_s: f32,
+    _overran: bool,
+) {
+}
+
+/// How long `bench-overrun` holds a tick, in DWT cycles: 6 ms, past the next IMU mean (4 ms), so
+/// that one is dropped as an overrun.
+#[cfg(feature = "bench-overrun")]
+const BENCH_OVERRUN_CYCLES: u32 = 6 * 1_000 * CYCLES_PER_US;
+
+/// Holds one tick a second for [`BENCH_OVERRUN_CYCLES`], so the next is dropped as an overrun:
+/// for the bench check that overruns reach the autotune (`bench-overrun`).
+#[cfg(feature = "bench-overrun")]
+fn bench_overrun() {
+    if !TICKS.load(Ordering::Relaxed).is_multiple_of(LOOP_RATE_HZ) {
+        return;
+    }
+    let start = DWT::cycle_count();
+    while DWT::cycle_count().wrapping_sub(start) < BENCH_OVERRUN_CYCLES {}
+}
 
 /// Clocks and driver interrupt priorities for `embassy_stm32::init`.
 ///

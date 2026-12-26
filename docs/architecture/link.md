@@ -220,7 +220,10 @@ A ground station starts and stops an autotune (`Uplink::Autotune`) and follows i
 supervisor between ticks with `autotune::serve`, which maps requests and reports onto core's
 `tuning::autotune::held`: a start engages an `AutotuneHold` where the vehicle is, a stop or
 the pilot's sticks mid-run revert the run, and each step goes down as an `AutotuneReport`. So a link lost mid-run changes nothing the run needs: the failsafe holds,
-and a disarm reverts.
+and a disarm reverts. The ARK FPV serves it in its flight task after each poll, and its reports
+reach the on-board flight log while armed, as every downlink frame does. An agent starts and
+stops a run through the pilot's HTTP server (`POST /autotune/start`, `POST /autotune/stop`,
+answered with the report that answers the request), as a ground station does with the command.
 
 * **The plan is the flight controller's.** A start carries no preset: the airframe picks
   its plan, so a ground station can't run a large copter's plan on a small one.
