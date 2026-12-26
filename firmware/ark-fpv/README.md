@@ -20,7 +20,7 @@ sets it up again. Each solution reaches the estimator with its age (the receiver
 wait for the tick); the motors are placeholders
 (`src/stub.rs`); the companion link runs over USB (`link-native`, the default):
 
-| Component | Now | Replaced by ([`ark-fpv` milestone](https://github.com/wboayue/lapwing/milestone/3)) |
+| Component | Now | Replaced by ([`maiden-hover` milestone](https://github.com/wboayue/lapwing/milestone/11)) |
 |---|---|---|
 | Commander | `EstimatorFailsafe` around a `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise, armed only on an estimate that supports it, landing on a lost position and descending on a lost height. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
 | State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/lapwing/issues/133)) |

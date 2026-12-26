@@ -40,7 +40,7 @@ The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer,
 **Planned:**
 
 - A QGroundControl mission flown in X-Plane ([mission-demo](https://github.com/wboayue/lapwing/milestone/7)).
-- The first board ([ark-fpv](https://github.com/wboayue/lapwing/milestone/3)).
+- The first board flying a physical quad: a tethered hover ([maiden-hover](https://github.com/wboayue/lapwing/milestone/11)), then one with no sticks ([autonomous-hover](https://github.com/wboayue/lapwing/milestone/12)) and GNSS waypoint legs ([quail-waypoint](https://github.com/wboayue/lapwing/milestone/3)).
 - For autonomy on the flight controller: a target horizon ([#658](https://github.com/wboayue/lapwing/issues/658)), a flight envelope, arm checks, and return to launch ([#657](https://github.com/wboayue/lapwing/issues/657), [#136](https://github.com/wboayue/lapwing/issues/136), [#468](https://github.com/wboayue/lapwing/issues/468)).
 - For perception on the companion: measurements and timestamps ([#656](https://github.com/wboayue/lapwing/issues/656), [#655](https://github.com/wboayue/lapwing/issues/655)).
 
