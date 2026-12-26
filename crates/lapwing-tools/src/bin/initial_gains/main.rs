@@ -9,12 +9,17 @@
 //!
 //! - required: `mass_kg`, `diagonal_m` (motor to motor across the frame), one of
 //!   `max_thrust_n` (per motor) or `thrust_to_weight`, `motor_time_constant_s`,
-//!   `prop_diameter_m`, `inertia_kgm2` (roll, pitch, yaw, measured),
-//!   `yaw_torque_per_thrust_m` (measured);
-//! - optional airframe: `thrust_exponent` (default 2: thrust as command²);
+//!   `prop_diameter_m`;
+//! - the inertia, one of: the weighed parts, `arm_end_mass_kg` (a motor, its prop, and its
+//!   mount), `battery_mass_kg`, `battery_size_m` (length, width, height), and
+//!   `battery_offset_m` (its center above or below the arms); or `inertia_kgm2` (roll, pitch,
+//!   yaw, measured), which wins over the parts;
+//! - optional airframe: `thrust_exponent` (default 2: thrust as command²),
+//!   `yaw_torque_per_thrust_m` (measured; else from the prop diameter);
 //! - optional design: `loop_hz` (250, at most 1000), `assumed_latency_s`, `gain_back_off`,
-//!   `thrust_factor`, `yaw_ratio`, `gyro_cutoff_hz` (else from the prop), each defaulting to
-//!   core's.
+//!   `thrust_factor`, `yaw_ratio`, `gyro_cutoff_hz` (else from the prop),
+//!   `yaw_torque_per_diameter` and `least_yaw_torque_per_diameter` (the prop fit), each
+//!   defaulting to core's.
 //!
 //! A file may also hold a `description` string. A thrust given one way in the file and the
 //! other by flag takes the flag's.
@@ -26,21 +31,24 @@
 //! - `params`: one JSON object of the [`PARAMS`] the estimate sets, by name, for the pilot's
 //!   `POST /params` (then `just fc-diag params-save`); every other param stays at the board's
 //!   value, so start from core's defaults (`just fc-diag params-erase`);
-//! - `json`: one object, `inputs` (as resolved), `config`, `steps` (the physics and the design
-//!   before the back-off), `gains`, `hover_thrust`, and `params`.
+//! - `json`: one object, `inputs` (as resolved), `sources` (where the inertia and the yaw
+//!   torque came from), `config`, `steps` (the physics and the design before the back-off),
+//!   `gains`, `hover_thrust`, and `params`.
 //!
-//! `--explain` prints each gain's steps on stderr.
+//! `--explain` prints each gain's steps on stderr, naming where the inertia and yaw torque came
+//! from.
 //!
 //! It exits 0 on an estimate, 1 when there is none (an input out of range, an assumed latency past
 //! the loop rate's most in seconds and ticks, no hover headroom, or a loop with no design, named),
-//! and 2 on a usage error (an input missing, a missing inertia or yaw torque saying how to measure
-//! it, a loop rate past 1000 Hz, an unreadable or malformed file).
+//! and 2 on a usage error (an input missing, no inertia or parts saying what to weigh, a part
+//! missing by name, a loop rate past 1000 Hz, an unreadable or malformed file).
 //!
 //! ```text
 //! cargo run --bin initial_gains -- --airframe airframes/test/sim-quail-x4.json
 //! cargo run --bin initial_gains -- --mass 1.0 --diagonal 0.25 --thrust-to-weight 2.4 \
-//!     --motor-time-constant-s 0.03 --prop-diameter-m 0.127 --inertia-kgm2 0.01,0.01,0.018 \
-//!     --yaw-torque-per-thrust-m 0.016 --format json --explain
+//!     --motor-time-constant-s 0.03 --prop-diameter-m 0.127 --arm-end-mass-kg 0.045 \
+//!     --battery-mass-kg 0.2 --battery-size-m 0.075,0.035,0.035 --battery-offset-m 0.02 \
+//!     --format json --explain
 //! ```
 
 use std::fmt::Write as _;
@@ -60,7 +68,8 @@ use lapwing::params::ParamTable;
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
 use lapwing::tuning::autotune::COPTER_LOOP_SHAPING;
 use lapwing::tuning::initial::{
-    AirframeInputs, InitialConfig, InitialEstimate, MAX_LOOP_HZ, MaxThrust, estimate,
+    AirframeInputs, Inertia, InitialConfig, InitialEstimate, MAX_LOOP_HZ, MaxThrust, WeighedParts,
+    YawTorque, estimate,
 };
 
 #[cfg(test)]
@@ -93,11 +102,23 @@ struct Args {
     /// Prop diameter, in m.
     #[arg(long)]
     prop_diameter_m: Option<f32>,
-    /// Inertia roll,pitch,yaw in kg·m², measured (a pendulum or CAD).
+    /// Inertia roll,pitch,yaw in kg·m², measured (a pendulum or CAD); wins over the parts.
     #[arg(long, value_delimiter = ',')]
     inertia_kgm2: Option<Vec<f32>>,
+    /// One arm end weighed, in kg: a motor, its prop, and its mount.
+    #[arg(long)]
+    arm_end_mass_kg: Option<f32>,
+    /// The battery's mass, in kg.
+    #[arg(long)]
+    battery_mass_kg: Option<f32>,
+    /// The battery's length,width,height as mounted, in m.
+    #[arg(long, value_delimiter = ',')]
+    battery_size_m: Option<Vec<f32>>,
+    /// How far the battery's center sits above or below the arms, in m.
+    #[arg(long)]
+    battery_offset_m: Option<f32>,
     /// Prop drag torque per newton of thrust, in m, measured (a thrust stand's torque over
-    /// thrust, or the prop maker's tables).
+    /// thrust, or the prop maker's tables); else from the prop diameter.
     #[arg(long)]
     yaw_torque_per_thrust_m: Option<f32>,
     /// The flight loop's rate, in Hz: at most 1000, the board's configured gyro rate.
@@ -118,6 +139,12 @@ struct Args {
     /// The gyro low-pass, in Hz (else from the prop).
     #[arg(long)]
     gyro_cutoff_hz: Option<f32>,
+    /// Yaw torque per thrust over prop diameter, for a yaw torque from the prop.
+    #[arg(long)]
+    yaw_torque_per_diameter: Option<f32>,
+    /// The least yaw torque per thrust over prop diameter a prop may have: the heading's margin.
+    #[arg(long)]
+    least_yaw_torque_per_diameter: Option<f32>,
     /// Output: an `airframes.rs` snippet, `POST /params` JSON, or the whole estimate as JSON.
     #[arg(long, value_enum, default_value_t)]
     format: Format,
@@ -180,14 +207,18 @@ enum UsageError {
     LoopRate(f32),
 }
 
-/// How to get a missing inertia: the guide's section on measuring it.
-const INERTIA_HOW: &str = "measure it with a bifilar pendulum per axis or take CAD mass \
-     properties with the motors, props, and battery in \
-     (docs/tuning/copter-initial-gains.md#measuring-inertia)";
+/// How to give a missing inertia: the guide's section on weighing the parts.
+const INERTIA_HOW: &str = "weigh the parts and give arm_end_mass_kg, battery_mass_kg, \
+     battery_size_m, and battery_offset_m, or a measured inertia_kgm2 \
+     (docs/tuning/copter-initial-gains.md#weighing-the-parts)";
 
-/// How to get a missing yaw torque per thrust.
-const YAW_TORQUE_HOW: &str = "a thrust stand's torque over thrust near the hover, or the prop \
-     maker's torque and thrust tables (docs/tuning/copter-initial-gains.md#inputs)";
+/// The keys of the weighed parts.
+const PARTS_KEYS: [&str; 4] = [
+    "arm_end_mass_kg",
+    "battery_mass_kg",
+    "battery_size_m",
+    "battery_offset_m",
+];
 
 fn main() {
     match run(&Args::parse()) {
@@ -281,28 +312,21 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
             (None, None) => return Err(UsageError::Missing("max_thrust_n or thrust_to_weight")),
         },
     };
-    let inertia_kgm2 = match &args.inertia_kgm2 {
-        Some(axes) if axes.len() == 3 => Vec3::from_column_slice(axes),
-        Some(_) => {
-            return Err(UsageError::Key {
-                key: "inertia_kgm2".into(),
-                why: "must be three numbers: roll, pitch, yaw",
-            });
-        }
+    let measured_inertia = match &args.inertia_kgm2 {
+        Some(axes) => Some(three("inertia_kgm2", axes, INERTIA_AXES)?),
         None => file
             .get("inertia_kgm2")
-            .map(inertia_from_file)
-            .transpose()?
-            .ok_or(UsageError::Unmeasured {
-                field: "inertia_kgm2",
-                how: INERTIA_HOW,
-            })?,
+            .map(|value| three_from_file("inertia_kgm2", value, INERTIA_AXES))
+            .transpose()?,
     };
-    let yaw_torque_per_thrust_m = number("yaw_torque_per_thrust_m", args.yaw_torque_per_thrust_m)?
-        .ok_or(UsageError::Unmeasured {
-            field: "yaw_torque_per_thrust_m",
-            how: YAW_TORQUE_HOW,
-        })?;
+    let inertia = match measured_inertia {
+        Some(kgm2) => Inertia::Measured(kgm2),
+        None => Inertia::Parts(parts(args, &file, number)?),
+    };
+    let yaw_torque = match number("yaw_torque_per_thrust_m", args.yaw_torque_per_thrust_m)? {
+        Some(m) => YawTorque::PerThrustM(m),
+        None => YawTorque::FromPropDiameter,
+    };
     let inputs = AirframeInputs {
         mass_kg,
         diagonal_m,
@@ -310,8 +334,8 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
         thrust_exponent: number("thrust_exponent", args.thrust_exponent)?.unwrap_or(2.0),
         motor_time_constant_s: required("motor_time_constant_s", args.motor_time_constant_s)?,
         prop_diameter_m: required("prop_diameter_m", args.prop_diameter_m)?,
-        inertia_kgm2,
-        yaw_torque_per_thrust_m,
+        inertia,
+        yaw_torque,
     };
     let defaults = InitialConfig::default();
     let loop_hz = number("loop_hz", args.loop_hz)?;
@@ -332,13 +356,93 @@ fn resolve(args: &Args) -> Result<(AirframeInputs, InitialConfig), UsageError> {
             yaw_ratio: number("yaw_ratio", args.yaw_ratio)?.unwrap_or(defaults.mixer.yaw_ratio),
         },
         gyro_cutoff_hz: number("gyro_cutoff_hz", args.gyro_cutoff_hz)?,
+        yaw_torque_per_diameter: number("yaw_torque_per_diameter", args.yaw_torque_per_diameter)?
+            .unwrap_or(defaults.yaw_torque_per_diameter),
+        least_yaw_torque_per_diameter: number(
+            "least_yaw_torque_per_diameter",
+            args.least_yaw_torque_per_diameter,
+        )?
+        .unwrap_or(defaults.least_yaw_torque_per_diameter),
         ..defaults
     };
     Ok((inputs, config))
 }
 
+/// The weighed parts from `args`'s flags and `file`, a flag over the file's value: none of them
+/// asks for the inertia, some of them names the first missing.
+fn parts(
+    args: &Args,
+    file: &Map<String, Value>,
+    number: impl Fn(&'static str, Option<f32>) -> Result<Option<f32>, UsageError>,
+) -> Result<WeighedParts, UsageError> {
+    let battery_size_m = match &args.battery_size_m {
+        Some(sides) => Some(three("battery_size_m", sides, BATTERY_SIDES)?),
+        None => file
+            .get("battery_size_m")
+            .map(|value| three_from_file("battery_size_m", value, BATTERY_SIDES))
+            .transpose()?,
+    };
+    let arm_end_mass_kg = number("arm_end_mass_kg", args.arm_end_mass_kg)?;
+    let battery_mass_kg = number("battery_mass_kg", args.battery_mass_kg)?;
+    let battery_offset_m = number("battery_offset_m", args.battery_offset_m)?;
+    let given = [
+        arm_end_mass_kg.is_some(),
+        battery_mass_kg.is_some(),
+        battery_size_m.is_some(),
+        battery_offset_m.is_some(),
+    ];
+    match (
+        arm_end_mass_kg,
+        battery_mass_kg,
+        battery_size_m,
+        battery_offset_m,
+    ) {
+        (
+            Some(arm_end_mass_kg),
+            Some(battery_mass_kg),
+            Some(battery_size_m),
+            Some(battery_offset_m),
+        ) => Ok(WeighedParts {
+            arm_end_mass_kg,
+            battery_mass_kg,
+            battery_size_m,
+            battery_offset_m,
+        }),
+        _ if given.iter().any(|g| *g) => {
+            let missing = PARTS_KEYS
+                .iter()
+                .zip(given)
+                .find(|(_, given)| !given)
+                .map(|(key, _)| *key)
+                .unwrap_or_else(|| unreachable!("a part is missing when not all are given"));
+            Err(UsageError::Missing(missing))
+        }
+        _ => Err(UsageError::Unmeasured {
+            field: "the inertia",
+            how: INERTIA_HOW,
+        }),
+    }
+}
+
+/// `values` as a vector, `key` refused with `why` unless there are three.
+fn three(key: &'static str, values: &[f32], why: &'static str) -> Result<Vec3, UsageError> {
+    if values.len() != 3 {
+        return Err(UsageError::Key {
+            key: key.into(),
+            why,
+        });
+    }
+    Ok(Vec3::from_column_slice(values))
+}
+
+/// Why an inertia isn't one.
+const INERTIA_AXES: &str = "must be three numbers: roll, pitch, yaw";
+
+/// Why a battery size isn't one.
+const BATTERY_SIDES: &str = "must be three numbers: length, width, height";
+
 /// Every key an airframe file may hold.
-const FILE_KEYS: [&str; 16] = [
+const FILE_KEYS: [&str; 22] = [
     "description",
     "mass_kg",
     "diagonal_m",
@@ -348,6 +452,10 @@ const FILE_KEYS: [&str; 16] = [
     "motor_time_constant_s",
     "prop_diameter_m",
     "inertia_kgm2",
+    "arm_end_mass_kg",
+    "battery_mass_kg",
+    "battery_size_m",
+    "battery_offset_m",
     "yaw_torque_per_thrust_m",
     "loop_hz",
     "assumed_latency_s",
@@ -355,6 +463,8 @@ const FILE_KEYS: [&str; 16] = [
     "thrust_factor",
     "yaw_ratio",
     "gyro_cutoff_hz",
+    "yaw_torque_per_diameter",
+    "least_yaw_torque_per_diameter",
 ];
 
 /// `path`'s JSON object, every key one the tool reads (a misspelled key must not read as
@@ -375,15 +485,26 @@ fn read_file(path: &Path) -> Result<Map<String, Value>, UsageError> {
     Ok(map)
 }
 
-fn inertia_from_file(value: &Value) -> Result<Vec3, UsageError> {
-    let axes: Option<Vec<f32>> = value
+/// A file's three-number `key`, refused with `why` unless it is one.
+fn three_from_file(
+    key: &'static str,
+    value: &Value,
+    why: &'static str,
+) -> Result<Vec3, UsageError> {
+    let numbers: Option<Vec<f32>> = value
         .as_array()
-        .filter(|axes| axes.len() == 3)
-        .and_then(|axes| axes.iter().map(|v| v.as_f64().map(|v| v as f32)).collect());
-    axes.map(|axes| Vec3::from_column_slice(&axes))
+        .filter(|numbers| numbers.len() == 3)
+        .and_then(|numbers| {
+            numbers
+                .iter()
+                .map(|v| v.as_f64().map(|v| v as f32))
+                .collect()
+        });
+    numbers
+        .map(|numbers| Vec3::from_column_slice(&numbers))
         .ok_or(UsageError::Key {
-            key: "inertia_kgm2".into(),
-            why: "must be three numbers: roll, pitch, yaw",
+            key: key.into(),
+            why,
         })
 }
 
@@ -513,6 +634,22 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
     };
     let steps = &estimate.steps;
     let s = &estimate.stabilizer;
+    let (inertia_kgm2, parts) = match inputs.inertia {
+        Inertia::Measured(kgm2) => (vec_json(kgm2), Value::Null),
+        Inertia::Parts(parts) => (
+            Value::Null,
+            json!({
+                "arm_end_mass_kg": exact(parts.arm_end_mass_kg),
+                "battery_mass_kg": exact(parts.battery_mass_kg),
+                "battery_size_m": vec_json(parts.battery_size_m),
+                "battery_offset_m": exact(parts.battery_offset_m),
+            }),
+        ),
+    };
+    let yaw_torque_per_thrust_m = match inputs.yaw_torque {
+        YawTorque::PerThrustM(m) => exact(m),
+        YawTorque::FromPropDiameter => Value::Null,
+    };
     json!({
         "inputs": {
             "mass_kg": exact(inputs.mass_kg),
@@ -522,8 +659,13 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
             "thrust_exponent": exact(inputs.thrust_exponent),
             "motor_time_constant_s": exact(inputs.motor_time_constant_s),
             "prop_diameter_m": exact(inputs.prop_diameter_m),
-            "inertia_kgm2": vec_json(inputs.inertia_kgm2),
-            "yaw_torque_per_thrust_m": exact(inputs.yaw_torque_per_thrust_m),
+            "inertia_kgm2": inertia_kgm2,
+            "parts": parts,
+            "yaw_torque_per_thrust_m": yaw_torque_per_thrust_m,
+        },
+        "sources": {
+            "inertia": inertia_source(inputs),
+            "yaw_torque": yaw_torque_source(inputs),
         },
         "config": {
             "dt_s": exact(config.dt_s),
@@ -533,6 +675,8 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
             "yaw_ratio": exact(config.mixer.yaw_ratio),
             "large_lag_s": exact(config.large_lag_s),
             "gyro_cutoff_hz": config.gyro_cutoff_hz.map_or(Value::Null, exact),
+            "yaw_torque_per_diameter": exact(config.yaw_torque_per_diameter),
+            "least_yaw_torque_per_diameter": exact(config.least_yaw_torque_per_diameter),
         },
         "steps": {
             "max_thrust_n": exact(steps.max_thrust_n),
@@ -543,6 +687,7 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
             "yaw_torque_per_thrust_m": exact(steps.yaw_torque_per_thrust_m),
             "thrust_per_moment_n": exact(steps.thrust_per_moment_n),
             "accel_radps2": vec_json(steps.accel_radps2),
+            "heading_yaw_accel_radps2": exact(steps.heading_yaw_accel_radps2),
             "delay_ticks": steps.delay_ticks,
             "large": steps.large,
             "designed_rate": {
@@ -564,6 +709,22 @@ fn full_json(inputs: &AirframeInputs, config: &InitialConfig, estimate: &Initial
         "hover_thrust": exact(estimate.hover_thrust),
         "params": Value::Object(params(estimate)),
     })
+}
+
+/// Where `inputs`' inertia comes from: `measured` or `parts`.
+fn inertia_source(inputs: &AirframeInputs) -> &'static str {
+    match inputs.inertia {
+        Inertia::Measured(_) => "measured",
+        Inertia::Parts(_) => "parts",
+    }
+}
+
+/// Where `inputs`' yaw torque comes from: `measured` or `prop_diameter`.
+fn yaw_torque_source(inputs: &AirframeInputs) -> &'static str {
+    match inputs.yaw_torque {
+        YawTorque::PerThrustM(_) => "measured",
+        YawTorque::FromPropDiameter => "prop_diameter",
+    }
 }
 
 /// Each gain with the steps behind it, one line each.
@@ -593,10 +754,29 @@ fn explain(inputs: &AirframeInputs, config: &InitialConfig, estimate: &InitialEs
         n - 1.0,
         steps.thrust_per_moment_n
     ));
+    let inertia_from = match inputs.inertia {
+        Inertia::Measured(_) => "measured".to_owned(),
+        Inertia::Parts(p) => format!(
+            "from the parts: 4 arm ends of {} kg at the motors, a {} kg battery {:.3} x {:.3} x {:.3} m, {} m off the arms",
+            p.arm_end_mass_kg,
+            p.battery_mass_kg,
+            p.battery_size_m.x,
+            p.battery_size_m.y,
+            p.battery_size_m.z,
+            p.battery_offset_m
+        ),
+    };
     line(format!(
-        "inertia: roll {:.5}, pitch {:.5}, yaw {:.5} kg*m^2; arm {:.4} m from roll and pitch",
+        "inertia: roll {:.5}, pitch {:.5}, yaw {:.5} kg*m^2 ({inertia_from}); arm {:.4} m from roll and pitch",
         steps.inertia_kgm2.x, steps.inertia_kgm2.y, steps.inertia_kgm2.z, steps.moment_arm_m
     ));
+    line(match inputs.yaw_torque {
+        YawTorque::PerThrustM(m) => format!("yaw torque per thrust: {m:.4} m (measured)"),
+        YawTorque::FromPropDiameter => format!(
+            "yaw torque per thrust: {} x {:.4} m prop = {:.4} m (from the prop diameter)",
+            config.yaw_torque_per_diameter, inputs.prop_diameter_m, steps.yaw_torque_per_thrust_m
+        ),
+    });
     line(format!(
         "acceleration per unit moment: roll 4 x {:.4} m x {:.4} N / {:.5} = {:.2} rad/s^2, pitch {:.2}",
         steps.moment_arm_m,
@@ -668,5 +848,13 @@ fn explain(inputs: &AirframeInputs, config: &InitialConfig, estimate: &InitialEs
     line(angle("roll", s.attitude.roll_gains.p));
     line(angle("pitch", s.attitude.pitch_gains.p));
     line(angle("heading", s.yaw.gains.p));
+    if let YawTorque::FromPropDiameter = inputs.yaw_torque {
+        line(format!(
+            "  heading: designed on the weakest yaw the prop fit allows, {:.2} rad/s^2 (x {} / {})",
+            steps.heading_yaw_accel_radps2,
+            config.least_yaw_torque_per_diameter,
+            config.yaw_torque_per_diameter
+        ));
+    }
     out
 }

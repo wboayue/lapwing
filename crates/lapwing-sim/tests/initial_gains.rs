@@ -5,6 +5,10 @@
 //!
 //! The estimates run on the default margin (15 ms of assumed latency, no back-off) and the
 //! prop-size gyro low-pass. Each band is a measurement with its margin beside it (#406).
+//!
+//! The same estimates from a builder's easy inputs (weighed parts, the prop's diameter) are
+//! held to the specs at the ends of those inputs' error band: the inertia the parts read and
+//! the yaw torque the prop fit's spread allows (#995).
 
 mod common;
 
@@ -13,7 +17,8 @@ use lapwing::Vec3;
 use lapwing::stabilizers::copter::TunedLoop;
 use lapwing::tuning::autotune::{COPTER_IDENTIFY, COPTER_YAW_RATE_TEST_STEP};
 use lapwing::tuning::initial::{
-    AirframeInputs, InitialConfig, InitialEstimate, MaxThrust, estimate,
+    AirframeInputs, DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER, DEFAULT_YAW_TORQUE_PER_DIAMETER,
+    Inertia, InitialConfig, InitialError, InitialEstimate, MaxThrust, YawTorque, estimate,
 };
 use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, RateModel};
 use lapwing_sim::airframes::{self, Airframe};
@@ -49,8 +54,8 @@ fn inputs(airframe: &Airframe) -> (AirframeInputs, InitialConfig) {
         thrust_exponent: model.thrust_exponent,
         motor_time_constant_s: model.motor_time_constant_s,
         prop_diameter_m: airframe.prop_diameter_m,
-        inertia_kgm2: model.inertia_kgm2,
-        yaw_torque_per_thrust_m: model.yaw_torque_per_thrust_m,
+        inertia: Inertia::Measured(model.inertia_kgm2),
+        yaw_torque: YawTorque::PerThrustM(model.yaw_torque_per_thrust_m),
     };
     let config = InitialConfig {
         mixer: airframe.mixer.config(),
@@ -66,11 +71,39 @@ fn estimated(airframe: &Airframe) -> InitialEstimate {
 
 /// `airframe` flying its estimate: the stabilizer config and the hover thrust.
 fn on_estimate(airframe: &Airframe) -> Airframe {
-    let estimate = estimated(airframe);
+    flying(airframe, &estimated(airframe))
+}
+
+/// `airframe` flying `estimate`.
+fn flying(airframe: &Airframe, estimate: &InitialEstimate) -> Airframe {
     let mut flown = *airframe;
     flown.stabilizer = estimate.stabilizer;
     flown.guidance.altitude.hover_thrust = estimate.hover_thrust;
     flown
+}
+
+/// What a builder gets for `airframe` without a pendulum or a thrust stand: the inertia the
+/// weighed parts read, `inertia_share` of the true one on each axis, and with `yaw_read`, the
+/// yaw torque from the prop's diameter, read `yaw_read` times the true one (`None`: measured).
+/// The fit's spread keeps its share of the read, so the heading is designed as from the
+/// defaults.
+fn easy_inputs(
+    airframe: &Airframe,
+    inertia_share: Vec3,
+    yaw_read: Option<f32>,
+) -> (AirframeInputs, InitialConfig) {
+    let (mut inputs, mut config) = inputs(airframe);
+    let model = airframe.model;
+    inputs.inertia = Inertia::Measured(model.inertia_kgm2.component_mul(&inertia_share));
+    if let Some(read) = yaw_read {
+        inputs.yaw_torque = YawTorque::FromPropDiameter;
+        config.yaw_torque_per_diameter =
+            read * model.yaw_torque_per_thrust_m / airframe.prop_diameter_m;
+        config.least_yaw_torque_per_diameter = config.yaw_torque_per_diameter
+            * DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER
+            / DEFAULT_YAW_TORQUE_PER_DIAMETER;
+    }
+    (inputs, config)
 }
 
 /// `airframe` on `set`'s perturbations, in calm air.
@@ -237,7 +270,7 @@ fn a_large_copter_meets_its_steps_on_its_estimate() {
         TunedLoop::Roll,
         TunedLoop::Pitch,
     ];
-    check_large_steps(&airframe, &loops);
+    check_large_steps(&on_estimate(&airframe), &loops);
 }
 
 /// The Alia 250's yaw and heading on its estimate: yaw rate P comes out 1.38× its hand tune,
@@ -247,15 +280,16 @@ fn a_large_copter_meets_its_steps_on_its_estimate() {
 #[ignore = "the Alia's estimated yaw clips past the large-copter allowance (#980)"]
 fn a_large_copter_holds_yaw_on_its_estimate() {
     check_large_steps(
-        &airframes::alia250_hover(),
+        &on_estimate(&airframes::alia250_hover()),
         &[TunedLoop::YawRate, TunedLoop::Heading],
     );
 }
 
-/// Each of `loops` on `airframe`'s estimate, both ways, against the large-copter steps.
-fn check_large_steps(airframe: &Airframe, loops: &[TunedLoop]) {
+/// Each of `loops` on `flown`, an airframe on an estimate, both ways, against the large-copter
+/// steps.
+fn check_large_steps(flown: &Airframe, loops: &[TunedLoop]) {
     for set in [Set::Clean, Set::Delay10Ms] {
-        let plant = plant(&on_estimate(airframe), set);
+        let plant = plant(flown, set);
         for &target in loops {
             let (step, max_saturated_s) = large::step(target);
             for step in [step, step.reversed()] {
@@ -278,37 +312,162 @@ const GUST_RETURN_M: f32 = 0.1;
 #[test]
 fn each_airframe_hovers_on_its_estimate() {
     for (name, airframe) in airframes() {
-        let plant = Plant::clean(on_estimate(&airframe));
-        let mut flight_loop = common::hover(&plant);
-        check!(flight_loop.commander().is_complete(), "{name}");
-        let (mut altitude_m, mut horizontal_m, mut tilt_deg) = (0f32, 0f32, 0f32);
-        common::fly(&mut flight_loop, 10.0, |flight_loop, _| {
-            let state = flight_loop.state();
-            altitude_m = altitude_m.max((state.position_m.z - HOVER_ALTITUDE_M).abs());
-            horizontal_m = horizontal_m.max(state.position_m.xy().norm());
-            let (roll, pitch, _) = lapwing::euler_angles(&state.attitude);
-            tilt_deg = tilt_deg.max(roll.abs().max(pitch.abs()).to_degrees());
-        });
-        check!(altitude_m < CALM_ALTITUDE_M, "{name}: {altitude_m}");
-        check!(horizontal_m < CALM_HORIZONTAL_M, "{name}: {horizontal_m}");
-        check!(tilt_deg < CALM_ANGLE_DEG, "{name}: {tilt_deg}");
-
-        let gusty = Plant {
-            wind: Wind {
-                steady_mps: Vec3::zeros(),
-                gust: Some(Gust {
-                    start_s: HOVER_SETTLE_S + 1.0,
-                    duration_s: 2.0,
-                    peak_mps: Vec3::new(0.0, 5.0, 0.0),
-                }),
-            },
-            ..plant
-        };
-        let mut flight_loop = common::hover(&gusty);
-        let mut end_m = f32::NAN;
-        common::fly(&mut flight_loop, 30.0, |flight_loop, _| {
-            end_m = flight_loop.state().position_m.xy().norm();
-        });
-        check!(end_m < GUST_RETURN_M, "{name}: {end_m}");
+        check_hovers(name, on_estimate(&airframe));
     }
+}
+
+/// `flown`, an airframe on an estimate, holds a 10 s calm hover within the hover bands and
+/// returns over its point after a 5 m/s gust.
+fn check_hovers(name: &str, flown: Airframe) {
+    let plant = Plant::clean(flown);
+    let mut flight_loop = common::hover(&plant);
+    check!(flight_loop.commander().is_complete(), "{name}");
+    let (mut altitude_m, mut horizontal_m, mut tilt_deg) = (0f32, 0f32, 0f32);
+    common::fly(&mut flight_loop, 10.0, |flight_loop, _| {
+        let state = flight_loop.state();
+        altitude_m = altitude_m.max((state.position_m.z - HOVER_ALTITUDE_M).abs());
+        horizontal_m = horizontal_m.max(state.position_m.xy().norm());
+        let (roll, pitch, _) = lapwing::euler_angles(&state.attitude);
+        tilt_deg = tilt_deg.max(roll.abs().max(pitch.abs()).to_degrees());
+    });
+    check!(altitude_m < CALM_ALTITUDE_M, "{name}: {altitude_m}");
+    check!(horizontal_m < CALM_HORIZONTAL_M, "{name}: {horizontal_m}");
+    check!(tilt_deg < CALM_ANGLE_DEG, "{name}: {tilt_deg}");
+
+    let gusty = Plant {
+        wind: Wind {
+            steady_mps: Vec3::zeros(),
+            gust: Some(Gust {
+                start_s: HOVER_SETTLE_S + 1.0,
+                duration_s: 2.0,
+                peak_mps: Vec3::new(0.0, 5.0, 0.0),
+            }),
+        },
+        ..plant
+    };
+    let mut flight_loop = common::hover(&gusty);
+    let mut end_m = f32::NAN;
+    common::fly(&mut flight_loop, 30.0, |flight_loop, _| {
+        end_m = flight_loop.state().position_m.xy().norm();
+    });
+    check!(end_m < GUST_RETURN_M, "{name}: {end_m}");
+}
+
+/// The low end of the weighed parts' inertia, as shares of the true one (roll, pitch, yaw): what
+/// they read on the Quail X4 against a 34-part sum of its parts' shapes
+/// (`docs/tuning/copter-initial-gains.md#weighing-the-parts`, #995). The parts are points, so the
+/// model reads at most the true inertia, the band's high end.
+const PARTS_LOW_SHARE: Vec3 = Vec3::new(0.899, 0.891, 0.983);
+
+/// The most yaw torque per thrust over prop diameter among the props behind
+/// [`DEFAULT_YAW_TORQUE_PER_DIAMETER`] (the UIUC fit's range 0.0459–0.0805,
+/// `docs/tuning/copter-initial-gains.md#yaw-torque-from-prop-size`).
+const MOST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0805;
+
+/// The prop fit's yaw torque over a prop's, at the fit's two ends: 0.85× (a prop with the most
+/// drag) to 1.49× (the least).
+fn yaw_reads() -> [f32; 2] {
+    [
+        DEFAULT_YAW_TORQUE_PER_DIAMETER / MOST_YAW_TORQUE_PER_DIAMETER,
+        DEFAULT_YAW_TORQUE_PER_DIAMETER / DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER,
+    ]
+}
+
+/// Longest yaw rate rise, on the 1 s yaw step, of an estimate whose yaw torque comes from the
+/// prop's diameter, in s: 0.504 s measured (`quail_x4` at the parts' low end, the yaw torque
+/// read 1.49× high), so 0.60 s (#995). A yaw torque read high is a low yaw rate P, the sluggish
+/// side the estimate errs to; the spec's 0.2 s (PX4) is out of reach of the margin at any read.
+const MAX_PROP_SIZE_YAW_RISE_S: f32 = 0.60;
+
+/// Each small copter's estimate from the easy inputs, at the ends of their error band (the
+/// parts' inertia from its low end to the truth, the prop's yaw torque from 0.85× to 1.49× its
+/// own, and the low end with a measured yaw torque), meets the step spec as the estimates from
+/// measurements do (the yaw rise within [`MAX_PROP_SIZE_YAW_RISE_S`] when from the prop), clean
+/// and with 10 ms of delay, and hovers.
+#[test]
+fn small_copters_meet_the_specs_across_the_easy_inputs_band() {
+    let mut corners = vec![(PARTS_LOW_SHARE, None)];
+    for share in [PARTS_LOW_SHARE, Vec3::repeat(1.0)] {
+        for read in yaw_reads() {
+            corners.push((share, Some(read)));
+        }
+    }
+    for (name, airframe) in airframes() {
+        if estimated(&airframe).steps.large {
+            continue;
+        }
+        for &(share, yaw_read) in &corners {
+            let (inputs, config) = easy_inputs(&airframe, share, yaw_read);
+            let estimate = estimate(&inputs, &config).expect("a design");
+            let flown = flying(&airframe, &estimate);
+            let row = format!("{name} inertia {share:?} yaw read {yaw_read:?}");
+            let max_yaw_rise_s = if yaw_read.is_some() {
+                MAX_PROP_SIZE_YAW_RISE_S
+            } else {
+                MAX_ESTIMATE_YAW_RISE_S
+            };
+            check_small_steps(&row, &flown, max_yaw_rise_s);
+            check_hovers(&row, flown);
+        }
+    }
+}
+
+/// Every copter loop on `flown`, a small copter on an estimate, both ways, clean and with 10 ms
+/// of delay: the spec with the rate rise relaxed to [`MAX_ESTIMATE_RATE_RISE_S`], and yaw rate
+/// on the 1 s yaw step rising within `max_yaw_rise_s`.
+fn check_small_steps(row: &str, flown: &Airframe, max_yaw_rise_s: f32) {
+    for set in [Set::Clean, Set::Delay10Ms] {
+        let plant = plant(flown, set);
+        for target in spec::ALL {
+            let plan = spec::plan(target);
+            let (step, max_rise_s) = match target {
+                TunedLoop::YawRate => (COPTER_YAW_RATE_TEST_STEP, Some(max_yaw_rise_s)),
+                TunedLoop::RollRate | TunedLoop::PitchRate => {
+                    (plan.step, Some(MAX_ESTIMATE_RATE_RISE_S))
+                }
+                _ => (plan.step, None),
+            };
+            for step in [step, step.reversed()] {
+                let at = format!("{row} {set:?} {target:?} {}", step.amplitude);
+                let m = spec::respond(&plant, target, step).expect("a measurement");
+                let missed = spec::missed_bands(target, &m, plan.max_saturated_s, max_rise_s);
+                check!(missed.is_empty(), "{at}: {missed:?} in {m:?}");
+            }
+        }
+    }
+}
+
+/// The Alia 250's estimate from its weighed parts, at the band's two ends, meets the
+/// large-copter steps on roll and pitch and their rates, clean and with 10 ms of delay, and
+/// hovers, on its measured yaw torque. From its rotors' diameter the heading has no design: its
+/// 0.39 m of yaw torque per thrust is rotor drag and 3° of toe, which no prop fit covers, and
+/// the weakest yaw the fit allows leaves even the least heading P short of its margin.
+#[test]
+fn a_large_copter_meets_its_steps_across_the_parts_band() {
+    let airframe = airframes::alia250_hover();
+    let loops = [
+        TunedLoop::RollRate,
+        TunedLoop::PitchRate,
+        TunedLoop::Roll,
+        TunedLoop::Pitch,
+    ];
+    for share in [PARTS_LOW_SHARE, Vec3::repeat(1.0)] {
+        let (inputs, config) = easy_inputs(&airframe, share, None);
+        let estimate = estimate(&inputs, &config).expect("a design");
+        let flown = flying(&airframe, &estimate);
+        check_large_steps(&flown, &loops);
+        check_hovers(&format!("alia250_hover {share:?}"), flown);
+    }
+    let (inputs, config) = easy_inputs(&airframe, PARTS_LOW_SHARE, Some(1.0));
+    let refused = estimate(&inputs, &config);
+    check!(
+        matches!(
+            refused,
+            Err(InitialError::Design {
+                target: TunedLoop::Heading,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
 }

@@ -39,8 +39,8 @@ fn quad_x() -> AirframeInputs {
         thrust_exponent: 2.0,
         motor_time_constant_s: 0.03,
         prop_diameter_m: 5.0 * METERS_PER_INCH,
-        inertia_kgm2: Vec3::new(0.01, 0.01, 0.018),
-        yaw_torque_per_thrust_m: 0.016,
+        inertia: Inertia::Measured(Vec3::new(0.01, 0.01, 0.018)),
+        yaw_torque: YawTorque::PerThrustM(0.016),
     }
 }
 
@@ -54,8 +54,30 @@ fn quail_x4() -> AirframeInputs {
         thrust_exponent: 1.5,
         motor_time_constant_s: 0.06,
         prop_diameter_m: 10.0 * METERS_PER_INCH,
-        inertia_kgm2: Vec3::new(0.028_320_717, 0.028_320_717, 0.056_641_433),
-        yaw_torque_per_thrust_m: 0.032,
+        inertia: Inertia::Measured(QUAIL_SIM_INERTIA_KGM2),
+        yaw_torque: YawTorque::PerThrustM(0.032),
+    }
+}
+
+/// The sim's Quail X4 inertia, in kg·m².
+const QUAIL_SIM_INERTIA_KGM2: Vec3 = Vec3::new(0.028_320_717, 0.028_320_717, 0.056_641_433);
+
+/// The Quail X4's parts at their typical weights (`quail-x4-model`'s `src/quail_x4.toml`): a
+/// 65 g motor, 13 g prop, and 41.5 g mount at each arm end; a 540 g pack, 150 × 48 × 38 mm,
+/// its center 31 mm under the arms.
+const QUAIL_PARTS: WeighedParts = WeighedParts {
+    arm_end_mass_kg: 0.1195,
+    battery_mass_kg: 0.54,
+    battery_size_m: Vec3::new(0.150, 0.048, 0.038),
+    battery_offset_m: 0.031,
+};
+
+/// Quail X4's bench inputs with its weighed parts and the yaw torque from its 10-inch props.
+fn quail_x4_from_parts() -> AirframeInputs {
+    AirframeInputs {
+        inertia: Inertia::Parts(QUAIL_PARTS),
+        yaw_torque: YawTorque::FromPropDiameter,
+        ..quail_x4()
     }
 }
 
@@ -70,8 +92,8 @@ fn alia250() -> (AirframeInputs, InitialConfig) {
         thrust_exponent: 2.0 / 3.0,
         motor_time_constant_s: 0.17,
         prop_diameter_m: 3.81,
-        inertia_kgm2: Vec3::new(8_570.0, 14_300.0, 8_570.0 * 4.99 / 6.84),
-        yaw_torque_per_thrust_m: 0.39,
+        inertia: Inertia::Measured(Vec3::new(8_570.0, 14_300.0, 8_570.0 * 4.99 / 6.84)),
+        yaw_torque: YawTorque::PerThrustM(0.39),
     };
     let config = InitialConfig {
         mixer: MixerConfig {
@@ -91,7 +113,7 @@ fn estimated(inputs: &AirframeInputs) -> InitialEstimate {
 #[test]
 fn refuses_each_input_out_of_range() {
     type Set = fn(&mut AirframeInputs, f32);
-    let rows: [(&str, Set); 9] = [
+    let rows: [(&str, Set); 14] = [
         ("mass_kg", |i, v| i.mass_kg = v),
         ("diagonal_m", |i, v| i.diagonal_m = v),
         ("max_thrust_n", |i, v| i.thrust = MaxThrust::PerMotorN(v)),
@@ -102,10 +124,41 @@ fn refuses_each_input_out_of_range() {
         ("motor_time_constant_s", |i, v| i.motor_time_constant_s = v),
         ("prop_diameter_m", |i, v| i.prop_diameter_m = v),
         ("inertia_kgm2", |i, v| {
-            i.inertia_kgm2 = Vec3::new(0.01, v, 0.02)
+            i.inertia = Inertia::Measured(Vec3::new(0.01, v, 0.02))
         }),
         ("yaw_torque_per_thrust_m", |i, v| {
-            i.yaw_torque_per_thrust_m = v
+            i.yaw_torque = YawTorque::PerThrustM(v)
+        }),
+        ("arm_end_mass_kg", |i, v| {
+            i.inertia = Inertia::Parts(WeighedParts {
+                arm_end_mass_kg: v,
+                ..QUAIL_PARTS
+            })
+        }),
+        ("battery_mass_kg", |i, v| {
+            i.inertia = Inertia::Parts(WeighedParts {
+                battery_mass_kg: v,
+                ..QUAIL_PARTS
+            })
+        }),
+        ("battery_size_m", |i, v| {
+            i.inertia = Inertia::Parts(WeighedParts {
+                battery_size_m: Vec3::new(0.15, 0.05, v),
+                ..QUAIL_PARTS
+            })
+        }),
+        ("battery_offset_m", |i, v| {
+            // Zero is a battery on the arms' plane: only the negatives and NaN are refused.
+            let v = if v == 0.0 { -1e-3 } else { v };
+            i.inertia = Inertia::Parts(WeighedParts {
+                battery_offset_m: v,
+                ..QUAIL_PARTS
+            })
+        }),
+        ("mass_kg", |i, v| {
+            // The parts with the craft's mass out of range.
+            i.inertia = Inertia::Parts(QUAIL_PARTS);
+            i.mass_kg = v;
         }),
     ];
     for (field, set) in rows {
@@ -126,7 +179,7 @@ fn refuses_each_input_out_of_range() {
 fn refuses_each_config_field_out_of_range() {
     type Set = fn(&mut InitialConfig, f32);
     // (field, setter, values out of range)
-    let rows: [(&str, Set, &[f32]); 7] = [
+    let rows: [(&str, Set, &[f32]); 9] = [
         (
             "dt_s",
             |c, v| c.dt_s = v,
@@ -174,6 +227,17 @@ fn refuses_each_config_field_out_of_range() {
             "gyro_cutoff_hz",
             |c, v| c.gyro_cutoff_hz = Some(v),
             &[-1.0, f32::NAN, f32::INFINITY],
+        ),
+        (
+            "yaw_torque_per_diameter",
+            |c, v| c.yaw_torque_per_diameter = v,
+            &[0.0, -0.07, f32::NAN, f32::INFINITY],
+        ),
+        (
+            "least_yaw_torque_per_diameter",
+            |c, v| c.least_yaw_torque_per_diameter = v,
+            // Past the default yaw_torque_per_diameter, 0.0685.
+            &[0.0, -0.04, f32::NAN, f32::INFINITY, 0.07],
         ),
     ];
     for (field, set, values) in rows {
@@ -266,10 +330,10 @@ fn at_1000_hz(assumed_latency_s: f32) -> InitialConfig {
 #[test]
 fn flies_the_measured_inertia_and_yaw_torque() {
     let measured = estimated(&quail_x4());
-    check!(measured.steps.inertia_kgm2 == quail_x4().inertia_kgm2);
+    check!(measured.steps.inertia_kgm2 == QUAIL_SIM_INERTIA_KGM2);
     check!(measured.steps.yaw_torque_per_thrust_m == 0.032);
     let heavier = estimated(&AirframeInputs {
-        inertia_kgm2: 2.0 * quail_x4().inertia_kgm2,
+        inertia: Inertia::Measured(2.0 * QUAIL_SIM_INERTIA_KGM2),
         ..quail_x4()
     });
     assert_relative_eq!(
@@ -278,7 +342,7 @@ fn flies_the_measured_inertia_and_yaw_torque() {
         max_relative = 1e-6
     );
     let draggier = estimated(&AirframeInputs {
-        yaw_torque_per_thrust_m: 0.064,
+        yaw_torque: YawTorque::PerThrustM(0.064),
         ..quail_x4()
     });
     assert_relative_eq!(
@@ -287,6 +351,120 @@ fn flies_the_measured_inertia_and_yaw_torque() {
         max_relative = 1e-6
     );
     check!(draggier.steps.accel_radps2.x == measured.steps.accel_radps2.x);
+}
+
+/// The parts model: each arm end a point at its motor, the battery a box with its offset on
+/// roll and pitch. Worked by hand for the Quail X4's parts: roll 4 · 0.1195 · 0.17678² +
+/// 0.54 · (0.048² + 0.038²) / 12 + 0.54 · 0.031², pitch with the length for the width, yaw
+/// 4 · 0.1195 · 0.25² + 0.54 · (0.150² + 0.048²) / 12.
+#[test]
+fn works_the_inertia_out_from_the_parts() {
+    let kgm2 = parts_inertia_kgm2(0.5, &QUAIL_PARTS);
+    assert_relative_eq!(
+        kgm2.x,
+        0.014_937_5 + 0.000_168_66 + 0.000_518_94,
+        max_relative = 1e-4
+    );
+    assert_relative_eq!(
+        kgm2.y,
+        0.014_937_5 + 0.001_077_48 + 0.000_518_94,
+        max_relative = 1e-4
+    );
+    assert_relative_eq!(kgm2.z, 0.029_875 + 0.001_116_18, max_relative = 1e-4);
+    // (row, parts, roll, pitch, yaw): each part's own share.
+    let bare = WeighedParts {
+        arm_end_mass_kg: 0.1,
+        battery_mass_kg: 0.5,
+        battery_size_m: Vec3::new(1e-9, 1e-9, 1e-9),
+        battery_offset_m: 0.0,
+    };
+    let rows = [
+        ("arm ends alone", bare, 0.4 * 0.125, 0.4 * 0.125, 0.4 * 0.25),
+        (
+            "a 0.1 m offset",
+            WeighedParts {
+                battery_offset_m: 0.1,
+                ..bare
+            },
+            0.05 + 0.005,
+            0.05 + 0.005,
+            0.1,
+        ),
+        (
+            "a 0.12 m cube",
+            WeighedParts {
+                battery_size_m: Vec3::repeat(0.12),
+                ..bare
+            },
+            0.05 + 0.0012,
+            0.05 + 0.0012,
+            0.1 + 0.0012,
+        ),
+    ];
+    for (row, parts, roll, pitch, yaw) in rows {
+        // A 1 m diagonal: arms 0.5 m, 0.354 m from roll and pitch (0.125 m²).
+        let kgm2 = parts_inertia_kgm2(1.0, &parts);
+        check!((kgm2.x - roll).abs() < 1e-6, "{row}: {kgm2:?}");
+        check!((kgm2.y - pitch).abs() < 1e-6, "{row}: {kgm2:?}");
+        check!((kgm2.z - yaw).abs() < 1e-6, "{row}: {kgm2:?}");
+    }
+}
+
+/// Parts heavier than the craft are refused: four arm ends and the battery past its mass.
+#[test]
+fn refuses_parts_heavier_than_the_craft() {
+    // Four 0.1195 kg ends and 0.54 kg: 1.018 kg.
+    for (mass_kg, ok) in [(1.0, false), (1.017, false), (1.02, true), (1.473, true)] {
+        let inputs = AirframeInputs {
+            mass_kg,
+            ..quail_x4_from_parts()
+        };
+        let result = estimate(&inputs, &InitialConfig::default());
+        let refused =
+            matches!(result, Err(InitialError::Invalid(e)) if e.field == "arm_end_mass_kg");
+        check!(refused != ok, "{mass_kg} kg: {result:?}");
+    }
+}
+
+/// From the parts and the prop: the parts' inertia, the yaw torque `k · diameter`, and heading P
+/// designed around the yaw `least / k` as strong, lower than on the measured yaw torque it
+/// works out to.
+#[test]
+fn estimates_from_the_parts_and_the_prop() {
+    let from_parts = estimated(&quail_x4_from_parts());
+    let steps = from_parts.steps;
+    check!(steps.inertia_kgm2 == parts_inertia_kgm2(0.5, &QUAIL_PARTS));
+    let k_m = DEFAULT_YAW_TORQUE_PER_DIAMETER * 10.0 * METERS_PER_INCH;
+    assert_relative_eq!(steps.yaw_torque_per_thrust_m, k_m, max_relative = 1e-6);
+    let weakest = DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER / DEFAULT_YAW_TORQUE_PER_DIAMETER;
+    assert_relative_eq!(
+        steps.heading_yaw_accel_radps2,
+        steps.accel_radps2.z * weakest,
+        max_relative = 1e-6
+    );
+    // The same yaw torque given as measured: the same yaw rate gains, heading P designed on the
+    // predicted yaw.
+    let measured = estimated(&AirframeInputs {
+        yaw_torque: YawTorque::PerThrustM(steps.yaw_torque_per_thrust_m),
+        ..quail_x4_from_parts()
+    });
+    check!(measured.steps.heading_yaw_accel_radps2 == measured.steps.accel_radps2.z);
+    check!(measured.stabilizer.body_rate.yaw_gains == from_parts.stabilizer.body_rate.yaw_gains);
+    let (prop_p, measured_p) = (
+        from_parts.stabilizer.yaw.gains.p,
+        measured.stabilizer.yaw.gains.p,
+    );
+    check!(prop_p < 0.8 * measured_p, "{prop_p} against {measured_p}");
+    // A narrower spread designs closer to the measured: none at all, the same.
+    let no_spread = estimate(
+        &quail_x4_from_parts(),
+        &InitialConfig {
+            least_yaw_torque_per_diameter: DEFAULT_YAW_TORQUE_PER_DIAMETER,
+            ..InitialConfig::default()
+        },
+    )
+    .expect("a design");
+    check!(no_spread.stabilizer.yaw.gains.p == measured_p);
 }
 
 /// The predicted acceleration per unit moment matches the sim's fits: `quad_x` 27.1 rad/s² of
