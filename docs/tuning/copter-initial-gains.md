@@ -78,20 +78,22 @@ the design needs; the hub's size adds 3–4% and isn't asked for.
 ## Yaw torque from prop size
 
 A prop's drag torque over its thrust grows with its diameter: `torque / thrust = k · diameter`,
-with `k = CP / (2π · CT)` from a static test's power and thrust coefficients. Fitted to the 35
-static tests in the UIUC Propeller Data Site (Brandt, Deters, Ananda, and Selig, volumes 1–4)
-with pitch over diameter 0.3–0.6, each prop's `k` averaged over the upper half of its tested
-speeds: median 0.0617, range 0.0459–0.0805, 90th percentile 0.0685. Pitch barely moves it
-(+0.010 per unit of pitch over diameter). The tool takes the 90th percentile
-(`yaw_torque_per_diameter`, 0.0685), which reads most props' drag high: a low yaw rate P. A
-10-inch prop is 0.0174 m.
+with `k = CP / (2π · CT)` from a static test's power and thrust coefficients. Fitted to the
+static tests in the UIUC Propeller Data Site (Brandt, Deters, Ananda, and Selig, volumes 1–4):
+of the 231 static tests read from its 262 files, the 84 props with pitch over diameter 0.3–0.6
+(spec2 and spec3 repeats left out), each prop's `k` averaged over the upper half of its tested
+speeds: median 0.0618, range 0.0430–0.0910, 90th percentile 0.0708. Pitch moves it a little
+(+0.026 per unit of pitch over diameter). The tool takes 0.0745 (`yaw_torque_per_diameter`),
+above all but 6 of the 84, which reads most props' drag high: a low yaw rate P. The 90th
+percentile reads the props with the most drag 0.78× and overshoots two sim copters' yaw rate
+steps; at 0.0745 (0.82×) they meet the spec. A 10-inch prop is 0.0189 m.
 
-Against a real prop that is 0.85× (the most drag) to 1.49× (the least). A yaw weaker than
+Against a real prop that is 0.82× (the most drag) to 1.73× (the least). A yaw weaker than
 predicted leaves the yaw rate loop slower than designed, around which a heading designed on the
 prediction overshoots. So from the prop, heading P is designed on the weakest yaw the spread
 allows, the prediction times `least_yaw_torque_per_diameter / yaw_torque_per_diameter`
-(0.0459 / 0.0685). Across that spread the small sim copters meet the step spec, their yaw rate
-steps rising in 0.504 s at the slowest (Quail X4 at the parts' low end, read 1.49× high; the
+(0.0430 / 0.0745). Across that spread the small sim copters meet the step spec, their yaw rate
+steps rising in 0.636 s at the slowest (Quail X4 at the parts' low end, read 1.73× high; the
 spec's 0.2 s is out of reach behind the margin). A measured yaw torque keeps the heading
 designed on it. The Alia 250's rotors get no heading design this way: its yaw torque is rotor
 drag and toe, which no prop fit covers; give it measured.
@@ -135,7 +137,7 @@ about the center of mass, the frame as it flies (battery, props, camera on).
   or past half a 250 Hz loop's rate, which the gyro filter flies as no low-pass at all: give
   such a frame `--gyro-cutoff-hz`. There's no D-term cutoff to set: Lapwing has no separate D-term
   filter, and rate D acts on the gyro-filtered rate, so this low-pass filters both.
-- **Prop fit** (`yaw_torque_per_diameter`, 0.0685; `least_yaw_torque_per_diameter`, 0.0459):
+- **Prop fit** (`yaw_torque_per_diameter`, 0.0745; `least_yaw_torque_per_diameter`, 0.0430):
   the yaw torque per thrust over prop diameter, and the least a prop may have. Higher `k`: lower
   yaw rate P. Lower least: a lower heading P. Used only when the yaw torque isn't given.
 

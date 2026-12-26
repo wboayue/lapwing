@@ -360,12 +360,12 @@ fn check_hovers(name: &str, flown: Airframe) {
 const PARTS_LOW_SHARE: Vec3 = Vec3::new(0.899, 0.891, 0.983);
 
 /// The most yaw torque per thrust over prop diameter among the props behind
-/// [`DEFAULT_YAW_TORQUE_PER_DIAMETER`] (the UIUC fit's range 0.0459–0.0805,
+/// [`DEFAULT_YAW_TORQUE_PER_DIAMETER`] (the UIUC fit's range 0.0430–0.0910,
 /// `docs/tuning/copter-initial-gains.md#yaw-torque-from-prop-size`).
-const MOST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0805;
+const MOST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0910;
 
-/// The prop fit's yaw torque over a prop's, at the fit's two ends: 0.85× (a prop with the most
-/// drag) to 1.49× (the least).
+/// The prop fit's yaw torque over a prop's, at the fit's two ends: 0.82× (a prop with the most
+/// drag) to 1.73× (the least).
 fn yaw_reads() -> [f32; 2] {
     [
         DEFAULT_YAW_TORQUE_PER_DIAMETER / MOST_YAW_TORQUE_PER_DIAMETER,
@@ -374,13 +374,13 @@ fn yaw_reads() -> [f32; 2] {
 }
 
 /// Longest yaw rate rise, on the 1 s yaw step, of an estimate whose yaw torque comes from the
-/// prop's diameter, in s: 0.504 s measured (`quail_x4` at the parts' low end, the yaw torque
-/// read 1.49× high), so 0.60 s (#995). A yaw torque read high is a low yaw rate P, the sluggish
+/// prop's diameter, in s: 0.636 s measured (`quail_x4` at the parts' low end, the yaw torque
+/// read 1.73× high), plus 0.11 s (about 18%), so 0.75 s (#995). A yaw torque read high is a low yaw rate P, the sluggish
 /// side the estimate errs to; the spec's 0.2 s (PX4) is out of reach of the margin at any read.
-const MAX_PROP_SIZE_YAW_RISE_S: f32 = 0.60;
+const MAX_PROP_SIZE_YAW_RISE_S: f32 = 0.75;
 
 /// Each small copter's estimate from the easy inputs, at the ends of their error band (the
-/// parts' inertia from its low end to the truth, the prop's yaw torque from 0.85× to 1.49× its
+/// parts' inertia from its low end to the truth, the prop's yaw torque from 0.82× to 1.73× its
 /// own, and the low end with a measured yaw torque), meets the step spec as the estimates from
 /// measurements do (the yaw rise within [`MAX_PROP_SIZE_YAW_RISE_S`] when from the prop), clean
 /// and with 10 ms of delay, and hovers.

@@ -301,20 +301,22 @@ the tune share one method and one set of large-copter rules.
   3.1×, its yaw rate P 3.4× its tune. `quad_x`'s inertia is chosen, not buildable (more roll
   inertia than its 1 kg at the motors gives), so it scores the design's tolerance, not a parts
   model.
-* **Yaw torque from prop size:** `k · diameter`, `k` 0.0685, the 90th percentile of 35 UIUC
-  propDB static tests (median 0.0617, range 0.0459–0.0805,
+* **Yaw torque from prop size:** `k · diameter`, `k` 0.0745, above all but 6 of the 84 UIUC
+  propDB static tests it was fitted to (median 0.0618, range 0.0430–0.0910,
   [guide](../tuning/copter-initial-gains.md#yaw-torque-from-prop-size)). Reading high gives a
-  low yaw rate P. Against a real prop it reads 0.85–1.49×, and the design as it stands
+  low yaw rate P. Against a real prop it reads 0.82–1.73×, and the design as it stands
   tolerates about 1.0–1.2× (`quad_x`'s heading clips at 0.9×, and every small copter's
   overshoots by 5.7–8.1% at 1.4×), because heading P, designed on the predicted yaw, overshoots
   around a yaw rate loop slower than predicted. So from the prop, heading P is designed on the
-  weakest yaw the spread allows (the prediction × 0.0459 / 0.0685): it meets the spec across
-  the spread, the yaw rate rising in up to 0.504 s (the Quail at the parts' low end). Rejected:
-  the plain heading design (`quad_x`'s heading clips at 0.85×, all four small copters'
-  overshoot at 1.49×), and `k` 0.074 (above all but 2 of the 35), which passes too but reads the
-  yaw up to 1.61× high, a slower yaw (0.568 s on the Quail) and lower heading P for no step it
-  passes that 0.0685 misses. A measured yaw torque keeps the heading on the prediction: the
-  weak-yaw design lowers heading P by about 30% on the small copters (29.4–30.1%). The Alia 250 gets no heading
+  weakest yaw the spread allows (the prediction × 0.0430 / 0.0745): it meets the spec across
+  the spread, the yaw rate rising in up to 0.636 s (the Quail at the parts' low end). Rejected:
+  the plain heading design (`quad_x`'s heading clips at 0.82×, all four small copters'
+  overshoot at 1.73×); `k` 0.0708, the 90th percentile, whose 0.78× read of the props with the
+  most drag overshoots `quad_x`'s and `heavy_quad`'s yaw rate steps with 10 ms of delay; and `k`
+  0.0782, the 95th, which passes too but reads the yaw up to 1.82× high, a slower yaw (0.688 s
+  on the Quail) and lower heading P for no step it passes that 0.0745 misses. A measured yaw
+  torque keeps the heading on the prediction: the weak-yaw design lowers heading P by 38–39% on
+  the small copters. The Alia 250 gets no heading
   design from its rotors' size (its yaw is rotor drag and toe); it takes a measured one.
 * **Margin:** the model leaves out what a real build adds (ESC and gyro latency, a slower
   loop), so the design assumes 15 ms more delay than the tick, rounded up to whole ticks (10 ms

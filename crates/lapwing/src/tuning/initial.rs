@@ -44,7 +44,7 @@
 //! };
 //! let estimate = estimate(&inputs, &InitialConfig::default()).expect("a design");
 //! assert!((estimate.steps.inertia_kgm2.x - 0.0156).abs() < 0.0001);
-//! assert!((estimate.steps.yaw_torque_per_thrust_m - 0.0174).abs() < 0.0001);
+//! assert!((estimate.steps.yaw_torque_per_thrust_m - 0.0189).abs() < 0.0001);
 //! assert!((estimate.hover_thrust - 0.396).abs() < 0.001);
 //! assert!(estimate.stabilizer.validate().is_ok());
 //! ```
@@ -205,18 +205,20 @@ pub const DEFAULT_GAIN_BACK_OFF: f32 = 1.0;
 /// the Alia 250's 0.17 s.
 pub const DEFAULT_LARGE_LAG_S: f32 = 0.1;
 
-/// [`InitialConfig::yaw_torque_per_diameter`]'s default: the 90th percentile of 35 props'
-/// static tests in the UIUC Propeller Data Site (volumes 1–4, pitch over diameter 0.3–0.6),
-/// each prop's `CP / (2π · CT)` over the upper half of its tested speeds. The median is 0.0617,
-/// the range 0.0459–0.0805. Taking the 90th percentile reads most props' drag high, so yaw rate
-/// P comes out low, the sluggish side
-/// (`docs/tuning/copter-initial-gains.md#yaw-torque-from-prop-size`).
-pub const DEFAULT_YAW_TORQUE_PER_DIAMETER: f32 = 0.0685;
+/// [`InitialConfig::yaw_torque_per_diameter`]'s default, from the static tests of the UIUC
+/// Propeller Data Site (volumes 1–4): of the 231 static tests read from its 262 files, the 84
+/// props with pitch over diameter 0.3–0.6, each prop's `CP / (2π · CT)` over the upper half of
+/// its tested speeds, have a median of 0.0618 and a range of 0.0430–0.0910; 6 of the 84 read
+/// above 0.0745. Reading most props' drag high gives a low yaw rate P, the sluggish side. The
+/// 90th percentile (0.0708) reads the props with the most drag 0.78× and overshoots `quad_x`'s
+/// and `heavy_quad`'s yaw rate steps with 10 ms of delay; at 0.0745 (0.82×) they meet the spec
+/// (#995, `docs/tuning/copter-initial-gains.md#yaw-torque-from-prop-size`).
+pub const DEFAULT_YAW_TORQUE_PER_DIAMETER: f32 = 0.0745;
 
-/// [`InitialConfig::least_yaw_torque_per_diameter`]'s default: the least of the same 35 props
-/// ([`DEFAULT_YAW_TORQUE_PER_DIAMETER`]). Against the default it allows a yaw 1.49× weaker than
+/// [`InitialConfig::least_yaw_torque_per_diameter`]'s default: the least of the same 84 props
+/// ([`DEFAULT_YAW_TORQUE_PER_DIAMETER`]). Against the default it allows a yaw 1.73× weaker than
 /// predicted.
-pub const DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0459;
+pub const DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0430;
 
 impl Default for InitialConfig {
     fn default() -> Self {

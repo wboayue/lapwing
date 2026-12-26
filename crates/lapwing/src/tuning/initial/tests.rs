@@ -236,8 +236,8 @@ fn refuses_each_config_field_out_of_range() {
         (
             "least_yaw_torque_per_diameter",
             |c, v| c.least_yaw_torque_per_diameter = v,
-            // Past the default yaw_torque_per_diameter, 0.0685.
-            &[0.0, -0.04, f32::NAN, f32::INFINITY, 0.07],
+            // Past the default yaw_torque_per_diameter, 0.0745.
+            &[0.0, -0.04, f32::NAN, f32::INFINITY, 0.08],
         ),
     ];
     for (field, set, values) in rows {
