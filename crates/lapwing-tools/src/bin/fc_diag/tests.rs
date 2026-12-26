@@ -1456,6 +1456,15 @@ fn arm_and_disarm_need_the_pilot() {
         (vec!["fc_diag", "disarm"], false),
         (vec!["fc_diag", "--serial", "/dev/x", "arm"], true),
         (vec!["fc_diag", "--serial", "/dev/x", "disarm"], true),
+        (vec!["fc_diag", "autotune", "start"], false),
+        (
+            vec!["fc_diag", "--serial", "/dev/x", "autotune", "start"],
+            true,
+        ),
+        (
+            vec!["fc_diag", "--serial", "/dev/x", "autotune", "stop"],
+            true,
+        ),
         (vec!["fc_diag", "--serial", "/dev/x", "health"], false),
     ];
     for (line, usage) in cases {
@@ -1608,4 +1617,120 @@ fn arms_and_disarms_on_the_pilots_routes() {
         let got = served.join().expect("server");
         check!(got.starts_with(line), "{command:?}: {got}");
     }
+}
+
+#[test]
+fn reads_each_autotune_answer() {
+    use lapwing_link::lapwing::stabilizers::copter::TunedLoop;
+    use lapwing_link::lapwing::tuning::autotune::StartError;
+
+    // (answer, text, exit, JSON)
+    let cases = [
+        (
+            AutotuneProgress::Started,
+            "started",
+            ANSWERED,
+            json!("Started"),
+        ),
+        (
+            AutotuneProgress::Refused(StartError::NotArmed),
+            "refused: NotArmed",
+            ANSWERED_NO,
+            json!({"Refused": "NotArmed"}),
+        ),
+        (
+            AutotuneProgress::Refused(StartError::Running),
+            "refused: Running",
+            ANSWERED_NO,
+            json!({"Refused": "Running"}),
+        ),
+        (
+            AutotuneProgress::Reverted,
+            "stopped: start gains back",
+            ANSWERED,
+            json!("Reverted"),
+        ),
+        (
+            AutotuneProgress::Idle,
+            "idle: no run to stop",
+            ANSWERED,
+            json!("Idle"),
+        ),
+        (
+            AutotuneProgress::StageStarted(TunedLoop::RollRate),
+            "unexpected answer: StageStarted(RollRate)",
+            ANSWERED_NO,
+            json!({"StageStarted": "RollRate"}),
+        ),
+    ];
+    for (progress, text, exit, json) in cases {
+        check!(
+            autotune_answer(progress, false) == (text.to_owned(), exit),
+            "{progress:?}"
+        );
+        let (json_text, json_exit) = autotune_answer(progress, true);
+        check!(json_exit == exit, "{progress:?}");
+        let got: Value = serde_json::from_str(&json_text).expect("JSON");
+        check!(got == json!({ "autotune": json }), "{progress:?}");
+    }
+}
+
+#[test]
+fn starts_and_stops_the_autotune_on_the_pilots_routes() {
+    let start = Request::Autotune {
+        action: TuneAction::Start,
+    };
+    let stop = Request::Autotune {
+        action: TuneAction::Stop,
+    };
+    // (command, request line, response, exit)
+    let cases = [
+        (
+            start,
+            "POST /autotune/start HTTP/1.1",
+            "HTTP/1.1 200 OK\r\n\r\n\"Started\"",
+            ANSWERED,
+        ),
+        (
+            start,
+            "POST /autotune/start HTTP/1.1",
+            "HTTP/1.1 200 OK\r\n\r\n{\"Refused\":\"NotArmed\"}",
+            ANSWERED_NO,
+        ),
+        (
+            stop,
+            "POST /autotune/stop HTTP/1.1",
+            "HTTP/1.1 200 OK\r\n\r\n\"Reverted\"",
+            ANSWERED,
+        ),
+        (
+            stop,
+            "POST /autotune/stop HTTP/1.1",
+            "HTTP/1.1 504 Gateway Timeout\r\n\r\n{\"error\":\"silent\"}",
+            NO_ANSWER,
+        ),
+        (
+            start,
+            "POST /autotune/start HTTP/1.1",
+            "HTTP/1.1 200 OK\r\n\r\nnot json",
+            NO_ANSWER,
+        ),
+    ];
+    for (command, line, response, exit) in cases {
+        let (addr, served) = bridge(response);
+        let args = Args {
+            bridge: addr,
+            serial: None,
+            timeout: Duration::from_secs(2),
+            store_wait: Duration::from_secs(1),
+            json: false,
+            command,
+        };
+        let (text, status) = autotune(&args);
+        check!(status == exit, "{command:?}: {text}");
+        let got = served.join().expect("server");
+        check!(got.starts_with(line), "{command:?}: {got}");
+    }
+    let args = Args::try_parse_from(["fc_diag", "autotune", "stop"]).expect("parses");
+    check!(args.command == stop);
 }
