@@ -25,7 +25,7 @@ use crate::mission::{
     DEFAULT_CRUISE_SPEED_MPS, DEFAULT_RETURN_ALTITUDE_M, MissionService, Settings,
 };
 use crate::service::GCS;
-use crate::status::{Api, Shared};
+use crate::status::{Api, Shared, Status};
 
 #[cfg(test)]
 mod tests;
@@ -152,6 +152,9 @@ fn serve(args: &Args) -> Result<(), RunError> {
     let (arm, switch) = ArmService::new(ArmConfig::default());
     let progress = plan.clone();
     let api = Api::new(Arc::clone(&shared), plan.clone(), switch.clone());
+    // Held from before the HTTP server starts until the first status is in, so a request that
+    // arrives first waits for it instead of reading an empty status (#987).
+    let mut first = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let gcs = args
         .bridge
         .start(Some(Box::new(api)))?
@@ -174,6 +177,13 @@ fn serve(args: &Args) -> Result<(), RunError> {
     hub.add_service(Box::new(arm));
     hub.set_active(GCS)
         .unwrap_or_else(|_| unreachable!("the gcs service was just added"));
+    // What `GET /status` serves: the hub's view plus the mission's progress.
+    let status_at = |hub: &Hub<_, _>, now| Status {
+        mission: progress.progress().map(MissionStatus::from),
+        ..hub.status(now)
+    };
+    first.status = status_at(&hub, Instant::now());
+    drop(first);
 
     let start = Instant::now();
     let mut stdout = io::stdout().lock();
@@ -183,8 +193,7 @@ fn serve(args: &Args) -> Result<(), RunError> {
         let now = Instant::now();
         let activity = hub.step(now);
         let time_s = now.duration_since(start).as_secs_f64();
-        let mut status = hub.status(now);
-        status.mission = progress.progress().map(MissionStatus::from);
+        let status = status_at(&hub, now);
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
         if status.mission != reported_mission {
             reported_mission = status.mission;

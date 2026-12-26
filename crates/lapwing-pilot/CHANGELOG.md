@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `GET /status` right after start no longer answers before the pilot's first status (#987): a
+  request that arrives first waits for it, rather than reading `active_source: null`.
 - After a flight controller reboot over USB on macOS, the pilot could stop sending to it (the
   link failsafe stayed active) and then ignore SIGTERM; the serial link now sends on the
   reopened port and exits on SIGTERM within about 1 s (#905).
