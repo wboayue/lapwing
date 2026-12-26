@@ -1,6 +1,6 @@
 [package]
 name = "lapwing-tools"
-description = "Developer tools for Lapwing: flight-path plotting, waypoint-script generation, a native-link pilot, a diagnostics client, a simulator frame checker, a run watchdog, lap metrics, flip recovery metrics, and estimator metrics"
+description = "Developer tools for Lapwing: flight-path plotting, waypoint-script generation, a native-link pilot, a diagnostics client, a simulator frame checker, a run watchdog, lap metrics, flip recovery metrics, estimator metrics, and a copter's initial gains"
 publish = false
 version.workspace = true
 edition.workspace = true

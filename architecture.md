@@ -300,7 +300,7 @@ Probes excite and measure one loop inside the tick; between ticks a supervisor r
 procedure within a flight envelope.
 
 * [`autotune.md`](docs/architecture/autotune.md): probes, sides, the executor, the gain search,
-  stage order, the envelope, and robustness.
+  stage order, the envelope, robustness, and a copter's initial gains from the bench.
 * [`autotune-design-search.md`](docs/architecture/autotune-design-search.md): the copter
   default, which fits each rate axis, designs its gains, then searches each loop from the design.
 * [`autotune-plane.md`](docs/architecture/autotune-plane.md): the plane side, which fits a wing
