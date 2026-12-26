@@ -36,7 +36,7 @@
 - The group left, starting 21.9–22.2 s after arming, is a guidance event:
   - The roll setpoint ramps from −11° to −26° in 0.15 s.
   - Roll, then pitch, pin at ±1 for about 0.2 s, while yaw rises to +0.8 and thrust drops from 0.50 to 0.36.
-  - At P 1.08 it left one tick at or under 0.005 (least motor 0.0004); at P 0.756, 19 and 4 on the two runs; at P 0.648, 34. Neither these counts nor the ticks with roll or pitch moment pinned at ±1 in 21.6–22.6 s (59 at P 1.08; 54 and 42 at P 0.756; 54 at P 0.648) track P alone: the two P 0.756 runs differ as much as, or more than, the gains do (#973).
+  - At P 1.08 it left one tick at or under 0.005 (least motor 0.0004); at P 0.756, 19 and 4 on the two runs; at P 0.648, 34. These rise as P falls, but the two P 0.756 runs differ by as much as P 0.756 and 0.648 do. The ticks with roll or pitch moment pinned at ±1 in 21.6–22.6 s (59 at P 1.08; 54 and 42 at P 0.756; 54 at P 0.648) don't follow P: the two P 0.756 runs differ more than the gains do (#973).
 - P 0.648 cuts no more ringing than 0.756.
 
 **In the sim, delay is what makes this loop ring, and D is its damping.**
