@@ -4,7 +4,8 @@
 [quail-x4-model](https://github.com/wboayue/quail-x4-model)), Eli Field.
 - Figure-eights: `copter-auto-realflight --airframe quail-x4 flights/figure_eight.csv --end land`, roll and pitch rate P set by `--param`.
 - Straight legs: `flights/copter_legs.csv` at P 1.08.
-- Every run kept time: 248.9–250 Hz, at most 132 ticks skipped.
+- Tick rate: 248.9–250 Hz on average, at most 132 ticks skipped. The figure-eights had 6–9 slow stretches (2.7–3.6 s); at P 0.756 and 0.648, 3–4 of the 38–39 fast seconds fell under 245 Hz. Leaving those seconds out moves the fast-band figures by under 0.01.
+- One run per gain.
 - Sim sweeps on `lapwing-sim`'s `airframes::quail_x4`.
 
 **Data:** #979.
@@ -15,22 +16,25 @@
 - With a turn's yaw moment of 0.7–0.8 on top, the lowest motor reaches 0. The mixer clips nothing there, and its outputs fit [0, 1].
 - On the same script the QuadCopterX (D 0.004) shows 0.01 above 5 Hz.
 
-**Straight flight at speed doesn't ring.** On `copter_legs.csv`'s steady 7 m/s leg, the roll and pitch rate SD is 1.7/4.8°/s, about the hover's 1.1/4.5°/s. The ringing comes with maneuvering at speed: accelerating, braking, and turns.
+**The ringing is strongest in fast turns, but comes and goes in pitch elsewhere.** On `copter_legs.csv` at P 1.08 (250 Hz, no slow seconds in the leg):
+- On the steady 7 m/s leg (28–36 s) the pitch moments above 5 Hz have an SD of 0.29, peaking at 9.0 Hz. Roll stays quiet at 0.05. The figure-eight's fast band reads 0.38.
+- In hover and climbs, pitch rings too: 4 s windows reach 0.41, and 21% of them exceed 0.2.
+- The steady leg's rate SD is 0.4/2.7°/s roll/pitch.
 
 **Figure-eight by rate P** (D 0.0981 and I 0.54 kept):
 
-| Rate P | Moments > 5 Hz, roll/pitch, fast | same, hover | Hover rate rms roll/pitch (rad/s) | Ticks with a motor at 0 |
+| Rate P | Moments > 5 Hz, roll/pitch, fast | same, hover | Hover rate rms roll/pitch (rad/s) | Ticks with a motor ≤ 0.005 (exactly 0) |
 |---|---|---|---|---|
-| 1.08 | 0.37 / 0.38 | 0.07 / 0.16 | 0.073 / 0.061 | 26, in 3 groups |
-| 0.756 | 0.26 / 0.28 | 0.03 / 0.03 | 0.064 / 0.048 | 19, in 1 group |
-| 0.648 | 0.25 / 0.26 | 0.03 / 0.03 | 0.064 / 0.048 | 34, in 1 group |
+| 1.08 | 0.37 / 0.38 | 0.07 / 0.16 | 0.073 / 0.061 | 26 (19), in 3 groups |
+| 0.756 | 0.26 / 0.28 | 0.03 / 0.03 | 0.064 / 0.048 | 19 (13), in 1 group |
+| 0.648 | 0.25 / 0.26 | 0.03 / 0.03 | 0.064 / 0.048 | 34 (28), in 1 group |
 
 - "Fast" means above 3 m/s; "hover" means under 0.3 m/s and more than 2 m up.
 - At P 0.756 the two groups the ringing drove (31.3 s and 32.5 s) are gone.
 - The group left, at 21.9 s, is a guidance event:
   - The roll setpoint ramps from −11° to −26° in 0.15 s.
   - Roll, then pitch, pin at ±1 for about 0.2 s, while yaw rises to +0.8 and thrust drops from 0.50 to 0.36.
-  - At P 1.08 it left one tick at 0. A softer rate loop holds the pin longer, so the count grows as P falls (#973).
+  - At P 1.08 it left one tick at or under 0.005 (least motor 0.0004). The ticks near motor 0 grow as P falls, though the ticks pinned at ±1 in 21.6–22.6 s don't: 63, 56, 55 (#973).
 - P 0.648 cuts no more ringing than 0.756.
 
 **In the sim, delay is what makes this loop ring, and D is its damping.**
