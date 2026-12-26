@@ -414,7 +414,7 @@ fn main() {
                 warn!("barometer dropped {after_s} s after arming: the estimate has no height");
             }
             let health = flight_loop.vehicle().sensed().health();
-            let setpoint = *flight_loop.setpoint();
+            let setpoint = flight_loop.limited_setpoint();
             // Before the link is polled below, as `update` requires.
             let holds_disarmed = flight_loop
                 .commander_mut()

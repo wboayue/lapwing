@@ -367,7 +367,7 @@ fn main() {
         &shutdown,
         |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
         |flight_loop, _| {
-            let setpoint = *flight_loop.setpoint();
+            let setpoint = flight_loop.limited_setpoint();
             flight_loop.commander_mut().observe(setpoint);
             if flight_loop.commander().crashed() && !crashed {
                 warn!("crash check: disarmed");

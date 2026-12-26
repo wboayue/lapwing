@@ -494,6 +494,17 @@ impl<C, V, G, S, M, T> FlightLoop<C, V, G, S, M, T> {
     }
 }
 
+/// Accessors that need the stabilizer's limits.
+impl<C, V, G, S: Stabilizer, M, T> FlightLoop<C, V, G, S, M, T> {
+    /// The last tick's [`setpoint`](Self::setpoint) as the stabilizer flew it, its limits
+    /// applied ([`Stabilizer::limit_setpoint`]): a copter asked to roll 80° is held at its
+    /// tilt limit, and this reads that limit. The crash check compares the attitude with it
+    /// ([`CrashDisarm::observe`](crate::commanders::CrashDisarm::observe)).
+    pub fn limited_setpoint(&self) -> Setpoint {
+        self.stabilizer.limit_setpoint(&self.setpoint)
+    }
+}
+
 /// The guidance's params, then the stabilizer's, the commander's ([`Commander::params`]), and
 /// the vehicle's ([`StateSource::params`]) (see [`crate::params`]): combined indices run
 /// through each in that order. Nothing checks that their names are disjoint: on a duplicate,

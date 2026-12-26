@@ -15,8 +15,8 @@ use lapwing::nalgebra::UnitQuaternion;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::testing::RecordingTelemetry;
 use lapwing::{
-    AbsoluteRateCommand, AttitudeCommand, Command, Commander, ControlInput, FlightLoop,
-    LandCommand, TelemetryPublisher, Vec2, Vec3, VehicleState,
+    AbsoluteAttitudeCommand, AbsoluteRateCommand, AttitudeCommand, Command, Commander,
+    ControlInput, FlightLoop, LandCommand, TelemetryPublisher, Vec2, Vec3, VehicleState,
 };
 use lapwing_link::fc::FcLink;
 use lapwing_link::loopback::{Loopback, LoopbackLink};
@@ -59,7 +59,7 @@ fn fly_checked<C: Commander, T: TelemetryPublisher>(
     mut each: impl FnMut(&Pipeline<CrashDisarm<C>, T>, f32),
 ) {
     for tick in 1..=common::ticks(seconds) {
-        let setpoint = *flight_loop.setpoint();
+        let setpoint = flight_loop.limited_setpoint();
         flight_loop.commander_mut().observe(setpoint);
         flight_loop.step(TICK);
         each(flight_loop, common::seconds(tick));
@@ -365,6 +365,52 @@ fn righting_rolls_stick_reversals_and_dashes_stay_armed() {
     }
 }
 
+/// A companion asking an absolute roll past the stabilizer's 45° tilt limit gets a copter held
+/// at the limit, not one off its setpoint: into a headwind it holds still enough for the
+/// acceleration and speed tests, and measured against the 80° asked it disarmed in the air 3.0
+/// s in (quail_x4, 10 m/s) to 7.9 s (quad_x, 40 m/s) (#986).
+#[test]
+fn an_absolute_roll_past_the_tilt_limit_stays_armed() {
+    for (name, airframe) in frames() {
+        let hover_thrust = airframe.guidance.altitude.hover_thrust;
+        // East winds against a roll to the right: the copter hangs at its 45° limit.
+        for headwind_mps in [10.0, 20.0, 40.0] {
+            for roll_deg in [80.0f32, 89.0] {
+                let plant = Plant::in_wind(
+                    airframe,
+                    Wind {
+                        steady_mps: Vec3::new(0.0, -headwind_mps, 0.0),
+                        gust: None,
+                    },
+                );
+                let commander = script(move |t, _, _| {
+                    if t < 20.0 {
+                        return Command::new(
+                            true,
+                            ControlInput::Waypoint(waypoint(0.0, 0.0, 60.0)),
+                        );
+                    }
+                    // The thrust that holds height at 45° (1 / cos 45°).
+                    Command::new(
+                        true,
+                        ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
+                            roll_rad: roll_deg.to_radians(),
+                            pitch_rad: 0.0,
+                            heading_rad: 0.0,
+                            thrust: (hover_thrust * core::f32::consts::SQRT_2).min(1.0),
+                        }),
+                    )
+                });
+                let watch = watched(&plant, commander, 19.0, 26.0);
+                check!(
+                    watch.armed_throughout && !watch.crashed,
+                    "{name}: roll {roll_deg}° into {headwind_mps} m/s, {watch:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn landings_disarm_on_touchdown_not_as_crashes() {
     let gusty = Wind {
@@ -467,7 +513,7 @@ fn the_link_reports_the_crash_disarm() {
         }
     };
     for _ in 0..common::ticks(4.0) {
-        let setpoint = *flight_loop.setpoint();
+        let setpoint = flight_loop.limited_setpoint();
         flight_loop.commander_mut().observe(setpoint);
         flight_loop.step(TICK);
         drain(&mut companion);

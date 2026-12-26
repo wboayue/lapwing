@@ -188,6 +188,44 @@ fn saturation_from_the_sides_that_flew() {
     check!(stabilizer.saturation().thrust);
 }
 
+/// A copter setpoint and a blend's hover half come back at the hover side's tilt limits; a plane
+/// setpoint, and a blend's plane half, as given.
+#[test]
+fn limits_setpoints_on_the_side_that_flies_them() {
+    let stabilizer = QuadPlaneStabilizer::new(QuadPlaneStabilizerConfig::default());
+    let hover = CopterStabilizer::new(QuadPlaneStabilizerConfig::default().hover);
+    let steep = AttitudeSetpoint {
+        roll_rad: 1.5,
+        thrust: 0.5,
+        ..Default::default()
+    };
+    let Setpoint::Attitude(limited) = hover.limit_setpoint(&Setpoint::Attitude(steep)) else {
+        panic!("an attitude setpoint");
+    };
+    check!(
+        limited.roll_rad < steep.roll_rad,
+        "the hover side limits it"
+    );
+    check!(stabilizer.limit_setpoint(&Setpoint::Attitude(steep)) == Setpoint::Attitude(limited));
+    let steep_bank = Setpoint::Plane(PlaneSetpoint {
+        roll_rad: 1.5,
+        ..plane_attitude()
+    });
+    check!(stabilizer.limit_setpoint(&steep_bank) == steep_bank);
+    let both = BlendSetpoint {
+        hover: steep,
+        plane: plane_attitude(),
+        lift_share: 0.5,
+    };
+    check!(
+        stabilizer.limit_setpoint(&Setpoint::Blend(both))
+            == Setpoint::Blend(BlendSetpoint {
+                hover: limited,
+                ..both
+            })
+    );
+}
+
 /// `prime` returns to the hover side, clearing both sides' integrals.
 #[test]
 fn prime_clears_both_sides() {

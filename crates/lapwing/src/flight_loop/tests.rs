@@ -908,6 +908,53 @@ fn record_carries_the_commanders_crash_disarm() {
     }
 }
 
+/// `limited_setpoint` is guidance's setpoint as the stabilizer flies it: an absolute roll of
+/// 1.5 rad, which copter guidance passes through, at the stabilizer's 45° limit; a stabilizer
+/// with no limits of its own gives it as guidance did.
+#[test]
+fn limited_setpoint_is_the_setpoint_at_the_stabilizers_limits() {
+    use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+    use crate::mixers::TableMixer;
+    use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
+    use crate::testing::{ConstantCommander, NullVehicle};
+
+    let roll = Command::new(
+        true,
+        ControlInput::AbsoluteAttitude(crate::AbsoluteAttitudeCommand {
+            roll_rad: 1.5,
+            thrust: 0.5,
+            ..Default::default()
+        }),
+    );
+    let limit_rad = CopterStabilizerConfig::default().attitude.max_angles_rad.x;
+    let mut flight_loop = FlightLoop::new(
+        ConstantCommander::new(roll),
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        CopterStabilizer::new(CopterStabilizerConfig::default()),
+        TableMixer::quad_x(),
+        (),
+    );
+    flight_loop.prime();
+    flight_loop.step(Duration::from_millis(4));
+    assert2::assert!(let Setpoint::Attitude(asked) = *flight_loop.setpoint());
+    check!(asked.roll_rad == 1.5);
+    assert2::assert!(let Setpoint::Attitude(flown) = flight_loop.limited_setpoint());
+    check!(flown.roll_rad == limit_rad);
+
+    let mut unlimited = FlightLoop::new(
+        ConstantCommander::new(roll),
+        NullVehicle::new(),
+        CopterGuidance::new(CopterGuidanceConfig::default()),
+        Flagged(Saturation::default()),
+        TableMixer::quad_x(),
+        (),
+    );
+    unlimited.prime();
+    unlimited.step(Duration::from_millis(4));
+    check!(unlimited.limited_setpoint() == *unlimited.setpoint());
+}
+
 /// Records the regime each `guide` call is asked for, and reports a fixed flight mode.
 struct RegimeGuidance {
     requested: Option<FlightRegime>,

@@ -170,8 +170,12 @@ supplies pacing.
   acceleration through a 1 Hz low-pass under 3 m/s² (`CRASH_CHECK_ACCEL_MAX`,
   `LAND_DETECTOR_ACCEL_LPF_CUTOFF`), and its speed under 10 m/s (`CRASH_CHECK_SPEED_MAX`), all
   without a break for 2 s (`CRASH_CHECK_TRIGGER_SEC`). The application hands it the setpoint
-  the last tick flew between ticks (`FlightLoop::setpoint`), as it hands the estimator failsafe
-  its health; with none, or a rate setpoint (acro, a body-rate stream, as ArduCopter skips
+  the last tick flew between ticks, at the stabilizer's tilt limits
+  (`FlightLoop::limited_setpoint`, from `Stabilizer::limit_setpoint`), as it hands the
+  estimator failsafe its health: ArduCopter too measures the error against its controller's
+  limited attitude target, and against guidance's own a companion's absolute roll past the
+  45° limit read as an error while the copter hung at the limit into a headwind, disarming it
+  in the air. With none, or a rate setpoint (acro, a body-rate stream, as ArduCopter skips
   ACRO), nothing counts. Each test alone fails in flight: a righting roll from upside down
   holds the angles for 1.69 s of the 2 s on the sim, but its acceleration never falls below
   4.7 m/s² while it does; at rest the 1 Hz filter carries the count through the ground's

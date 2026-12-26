@@ -438,6 +438,22 @@ impl Stabilizer for CopterStabilizer {
     fn saturation(&self) -> Saturation {
         self.saturation
     }
+
+    /// An attitude setpoint's roll and pitch saturated to
+    /// [`max_angles_rad`](AttitudeControllerConfig::max_angles_rad) (pitch lifted through a
+    /// transition ramp), NaN as level, as [`stabilize`](Stabilizer::stabilize) flies them; any
+    /// other setpoint as given.
+    fn limit_setpoint(&self, setpoint: &Setpoint) -> Setpoint {
+        let Setpoint::Attitude(attitude) = setpoint else {
+            return *setpoint;
+        };
+        let tilt_rad = self.limited_tilt_rad(attitude);
+        Setpoint::Attitude(AttitudeSetpoint {
+            roll_rad: tilt_rad.x,
+            pitch_rad: tilt_rad.y,
+            ..*attitude
+        })
+    }
 }
 
 impl CopterStabilizer {
@@ -545,6 +561,14 @@ impl CopterStabilizer {
             moments,
             cruise: None,
         }
+    }
+
+    /// `setpoint`'s roll and pitch, in rad, saturated to [`max_angles_rad`](Self::max_angles_rad).
+    fn limited_tilt_rad(&self, setpoint: &AttitudeSetpoint) -> Vec2 {
+        AttitudeController::saturate_setpoint(
+            self.max_angles_rad(setpoint),
+            Vec2::new(setpoint.roll_rad, setpoint.pitch_rad),
+        )
     }
 
     /// The roll and pitch limits for `setpoint`: `max_angles_rad`, with pitch lifted to ±π/2

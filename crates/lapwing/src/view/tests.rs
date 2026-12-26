@@ -231,6 +231,22 @@ fn identity_view_is_the_inner_stabilizer() {
     }
 }
 
+/// A view limits a setpoint as its inner stabilizer does: the setpoint is in the view on both
+/// sides.
+#[test]
+fn limits_setpoints_as_the_inner_stabilizer() {
+    let config = CopterStabilizerConfig::default();
+    let viewed = View::tailsitter(CopterStabilizer::new(config));
+    let plain = CopterStabilizer::new(config);
+    let steep = Setpoint::Attitude(AttitudeSetpoint {
+        roll_rad: 1.5,
+        thrust: 0.5,
+        ..Default::default()
+    });
+    check!(viewed.limit_setpoint(&steep) == plain.limit_setpoint(&steep));
+    check!(viewed.limit_setpoint(&steep) != steep);
+}
+
 /// Viewed copter guidance holds the view heading of a nose-up hover, which the body frame's
 /// Euler angles can't give (roll and heading collapse at 90° pitch).
 #[test]

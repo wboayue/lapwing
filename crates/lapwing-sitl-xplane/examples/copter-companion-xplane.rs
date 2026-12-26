@@ -118,7 +118,7 @@ fn main() {
         |flight_loop, _| {
             // Before the link is polled, so a request arriving this tick is latched after the
             // crash hold drops the last one.
-            let setpoint = *flight_loop.setpoint();
+            let setpoint = flight_loop.limited_setpoint();
             let commander = flight_loop.commander_mut();
             commander.observe(setpoint);
             if commander.holds_disarmed() {

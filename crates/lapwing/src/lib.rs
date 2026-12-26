@@ -1874,6 +1874,15 @@ pub trait Stabilizer {
     fn saturation(&self) -> Saturation {
         Saturation::default()
     }
+
+    /// `setpoint` as this stabilizer flies it, its own limits applied: what its error is
+    /// measured against. A copter attitude's roll and pitch beyond the stabilizer's tilt limits
+    /// come back at them, so a check comparing the attitude with the target reads what the
+    /// vehicle was asked to hold, not a lean it was never let fly
+    /// ([`FlightLoop::limited_setpoint`]). The default applies no limits.
+    fn limit_setpoint(&self, setpoint: &Setpoint) -> Setpoint {
+        *setpoint
+    }
 }
 
 /// Which limits the pipeline hit on one tick, as reported by [`Guidance::saturation`],

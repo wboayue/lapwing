@@ -7,7 +7,8 @@ use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, Tuned
 use crate::stabilizers::plane::{PlaneLoop, PlaneStabilizer, PlaneStabilizerConfig};
 use crate::tuning::{ProbeBuffer, ProbeConfig, ProbeStatus, StoppedProbe, Tunable};
 use crate::{
-    Configurable, ControlOutput, CruiseOutput, Saturation, Setpoint, Stabilizer, Vec3, VehicleState,
+    BlendSetpoint, Configurable, ControlOutput, CruiseOutput, Saturation, Setpoint, Stabilizer,
+    Vec3, VehicleState,
 };
 
 #[cfg(test)]
@@ -215,6 +216,23 @@ impl Stabilizer for QuadPlaneStabilizer {
             Sides::Hover => self.hover.saturation(),
             Sides::Plane => self.plane.saturation(),
             Sides::Both => self.hover.saturation().merge(self.plane.saturation()),
+        }
+    }
+
+    /// A copter setpoint, and a blend's hover half, at the hover side's limits; a plane
+    /// setpoint as given.
+    fn limit_setpoint(&self, setpoint: &Setpoint) -> Setpoint {
+        match setpoint {
+            Setpoint::Plane(_) | Setpoint::PlaneRate(_) => *setpoint,
+            Setpoint::Blend(blend) => {
+                let Setpoint::Attitude(hover) =
+                    self.hover.limit_setpoint(&Setpoint::Attitude(blend.hover))
+                else {
+                    return *setpoint;
+                };
+                Setpoint::Blend(BlendSetpoint { hover, ..*blend })
+            }
+            _ => self.hover.limit_setpoint(setpoint),
         }
     }
 }
