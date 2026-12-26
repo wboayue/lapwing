@@ -48,6 +48,7 @@ fn heartbeat(armed: bool) -> Downlink {
         flight_mode: FlightModeReport::default(),
         link_ok: true,
         landed: None,
+        crashed: false,
         home: Default::default(),
     }
 }

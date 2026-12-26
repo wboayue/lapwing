@@ -872,6 +872,42 @@ fn record_carries_the_commanders_failsafe_state() {
     }
 }
 
+/// Reports a fixed crash state, flying a disarmed default command.
+struct ReportsCrashed(bool);
+
+impl Commander for ReportsCrashed {
+    fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+        Command::default()
+    }
+
+    fn crashed(&self) -> bool {
+        self.0
+    }
+}
+
+#[test]
+fn record_carries_the_commanders_crash_disarm() {
+    use crate::mixers::TableMixer;
+    use crate::testing::{NullVehicle, RecordingTelemetry};
+
+    for crashed in [false, true] {
+        let mut flight_loop = FlightLoop::new(
+            ReportsCrashed(crashed),
+            NullVehicle::new(),
+            Flagged(Saturation::default()),
+            Flagged(Saturation::default()),
+            TableMixer::quad_x(),
+            RecordingTelemetry::<1>::new(),
+        );
+        flight_loop.prime();
+        flight_loop.step(Duration::from_millis(4));
+
+        let (.., telemetry) = flight_loop.into_parts();
+        assert2::assert!(let Some(tick) = telemetry.iter().last());
+        check!(tick.crashed == crashed);
+    }
+}
+
 /// Records the regime each `guide` call is asked for, and reports a fixed flight mode.
 struct RegimeGuidance {
     requested: Option<FlightRegime>,

@@ -192,6 +192,21 @@
 //! | `FS_TD_HOLD` | `touchdown.hold_s` (s) |
 //! | `FS_REARM_QUIET` | `rearm_quiet_s` (s) |
 //!
+//! # Crash check ([`CrashCheckConfig`](crate::commanders::CrashCheckConfig))
+//!
+//! Served by a [`CrashDisarm`](crate::commanders::CrashDisarm) after the params of the
+//! commander it wraps.
+//!
+//! | Name | Field |
+//! |---|---|
+//! | `FS_CRASH_CHECK` | `enabled` (0 off, 1 on; no other value) |
+//! | `FS_CRASH_ANGLE` | `max_tilt_error_rad` |
+//! | `FS_CRASH_LEAN` | `min_lean_rad` |
+//! | `FS_CRASH_ACCEL` | `max_accel_mps2` (m/s²) |
+//! | `FS_CRASH_FILT` | `accel_filter_s` (s) |
+//! | `FS_CRASH_SPD` | `max_speed_mps` (m/s) |
+//! | `FS_CRASH_TIME` | `trigger_s` (s) |
+//!
 //! # Board rotation and magnetometer calibration ([`MountConfig`](crate::estimation::mount::MountConfig))
 //!
 //! Served by [`Mounted`](crate::estimation::mount::Mounted) sensors, a board's, after the

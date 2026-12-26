@@ -33,6 +33,7 @@ fn api() -> Api {
                 flight_mode: Default::default(),
                 link_ok: true,
                 landed: Some(false),
+                crashed: true,
                 home: Default::default(),
             }),
             position: None,
@@ -76,6 +77,7 @@ fn answers_status() {
     check!(json["active_source"] == "gcs");
     check!(json["fc"]["armed"] == true);
     check!(json["fc"]["landed"] == false);
+    check!(json["fc"]["crashed"] == true);
     check!(json["services"][0] == serde_json::json!({"name": "gcs", "alive": true}));
     check!(json["mission"] == serde_json::json!({"item": 2, "total": 5, "state": "active"}));
     check!(
@@ -282,6 +284,7 @@ fn on_the_ground(service: &mut MissionService) {
             flight_mode: FlightModeReport::default(),
             link_ok: true,
             landed: Some(true),
+            crashed: false,
             home: Home {
                 position_m: Some(Vec2::zeros()),
                 altitude_m: Some(0.0),

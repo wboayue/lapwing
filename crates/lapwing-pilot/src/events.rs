@@ -51,6 +51,9 @@ pub enum Event {
         /// The failsafe flies now.
         active: bool,
     },
+    /// The flight controller's crash check disarmed the vehicle: it stayed far off its attitude
+    /// setpoint, leaning and still, as after a crash.
+    Crashed,
     /// A mission started, moved to another item, or changed state.
     Mission {
         /// Where it is.

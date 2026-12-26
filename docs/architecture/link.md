@@ -168,6 +168,12 @@ ArduPilot answer a reconnecting ground station the same way, from home kept on t
 `GCS_MAVLINK::send_home_position` from AHRS home). In the heartbeat rather than a request after
 a reconnect (a new uplink, and a window with no home) or the 50 Hz state (bytes for a value that
 changes at arming); riding with `armed`, it never pairs one arming's state with another's home.
+The heartbeat's `crashed` says the [crash check](flight-loop.md#crash-check) disarmed the vehicle,
+from that disarm until the next arming, and the publisher sends "Crash: disarmed" once as status
+text when it starts, which the bridge shows in QGC (`STATUSTEXT`) and the pilot reports as a
+`crashed` event and in `/status`. A flag beside `armed` rather than a disarm reason: the
+companion needs only this one, and a crashed vehicle reads the same to a ground station that
+connects later.
 
 ### Flight logs
 

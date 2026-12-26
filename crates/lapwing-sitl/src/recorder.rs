@@ -3,7 +3,7 @@
 //! [`CsvRecorder`] is a [`TelemetryPublisher`] that writes one row per tick: `wall_s` (seconds
 //! since the recorder was made; from the first tick, [`TelemetryRecord::time`], for one made
 //! [`on_loop_time`](CsvRecorder::on_loop_time)), the loop's own fields (its measured tick time,
-//! failsafe state, and saturation: see [`CsvRecorder`]), then a [`Columns`] set's fields. Three
+//! failsafe state, saturation, and crash disarm: see [`CsvRecorder`]), then a [`Columns`] set's fields. Three
 //! sets ship: [`CopterColumns`], [`TailsitterColumns`], and [`QuadPlaneColumns`];
 //! [`SimTimeColumns`] adds a simulator's own time to any of them. Fan it out with the link as
 //! the flight loop's telemetry, `(link, recorder)`.
@@ -64,7 +64,7 @@ use lapwing::{
 /// assert_eq!(
 ///     csv,
 ///     b"wall_s,elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,\
-///       sat_mixer_thrust,sat_mixer_moments,dt_s,altitude,thrust\n"
+///       sat_mixer_thrust,sat_mixer_moments,dt_s,crashed,altitude,thrust\n"
 /// );
 /// ```
 pub trait Columns {
@@ -97,6 +97,8 @@ pub trait Columns {
 ///   saturated (all 0 while disarmed).
 /// - `dt_s`: the tick's `dt` ([`TelemetryRecord::dt`]): the nominal loop period, scaled to the
 ///   simulator's clock under `RealTimeRunner::run_on_sim_clock`.
+/// - `crashed`: 1 once the commander's crash check disarmed the vehicle, until it next arms
+///   ([`TelemetryRecord::crashed`]); 0 otherwise.
 ///
 /// A failed write loses diagnostics, not flight: it is ignored, never panics, and later ticks
 /// still try to write. Rows are buffered by `W` and flushed when it drops.
@@ -126,6 +128,7 @@ pub trait Columns {
 /// #     wind: None,
 /// #     landed: None,
 /// #     estimator_health: None,
+/// #     crashed: false,
 /// # };
 ///
 /// let mut recorder = CsvRecorder::new(Some(Vec::new()), CopterColumns).expect("header written");
@@ -211,7 +214,7 @@ impl<C: Columns, W: Write> TelemetryPublisher for CsvRecorder<C, W> {
 }
 
 /// The loop fields [`CsvRecorder`] writes after `wall_s`, before a [`Columns`] set's.
-const LOOP_HEADER: &str = "elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,sat_mixer_thrust,sat_mixer_moments,dt_s";
+const LOOP_HEADER: &str = "elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,sat_mixer_thrust,sat_mixer_moments,dt_s,crashed";
 
 /// Writes [`LOOP_HEADER`]'s fields, each followed by a comma.
 fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
@@ -227,7 +230,7 @@ fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Resu
     } = record.saturation;
     write!(
         out,
-        "{:.5},{},{},{},{},{},{},{},{},{:.5},",
+        "{:.5},{},{},{},{},{},{},{},{},{:.5},{},",
         record.elapsed.as_secs_f32(),
         failsafe_code(record.failsafe),
         u8::from(tilt),
@@ -238,6 +241,7 @@ fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Resu
         u8::from(mixer_thrust),
         u8::from(mixer_moments),
         record.dt.as_secs_f32(),
+        u8::from(record.crashed),
     )
 }
 

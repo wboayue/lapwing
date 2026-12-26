@@ -31,6 +31,7 @@ fn record_with_thrust(thrust: f32) -> RecordedTick {
         wind: None,
         landed: None,
         estimator_health: None,
+        crashed: false,
     })
 }
 

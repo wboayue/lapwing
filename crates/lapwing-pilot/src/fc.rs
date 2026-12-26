@@ -39,6 +39,8 @@ pub struct FcHeartbeat {
     pub link_ok: bool,
     /// Guidance reads the vehicle on the ground; `None` when it reads no ground, or disarmed.
     pub landed: Option<bool>,
+    /// The flight controller disarmed the vehicle on a crash, and it hasn't armed since.
+    pub crashed: bool,
     /// Home, local north/east and up (meters), once known.
     pub home: Home,
 }
@@ -52,6 +54,7 @@ impl FcHeartbeat {
             flight_mode,
             link_ok,
             landed,
+            crashed,
             home,
         } = *msg
         else {
@@ -63,6 +66,7 @@ impl FcHeartbeat {
             flight_mode,
             link_ok,
             landed,
+            crashed,
             home,
         })
     }
@@ -71,7 +75,7 @@ impl FcHeartbeat {
 /// Tracks whether the flight controller is on the link (a heartbeat within `timeout`) and turns
 /// changes between its heartbeats into [`Event`]s: connected (with the heartbeat) when it first
 /// appears or comes back, lost on the timeout, and, while connected, armed, mode, landed, and
-/// link failsafe each when it changes.
+/// link failsafe each when it changes, and a crash disarm when it starts.
 ///
 /// # Examples
 ///
@@ -89,6 +93,7 @@ impl FcHeartbeat {
 ///     flight_mode: Default::default(),
 ///     link_ok: true,
 ///     landed: None,
+///     crashed: false,
 ///     home: Default::default(),
 /// };
 /// let mut events = Vec::new();
@@ -162,5 +167,8 @@ fn changes(previous: &FcHeartbeat, next: &FcHeartbeat, events: &mut Vec<Event>) 
         events.push(Event::LinkFailsafe {
             active: !next.link_ok,
         });
+    }
+    if next.crashed && !previous.crashed {
+        events.push(Event::Crashed);
     }
 }
