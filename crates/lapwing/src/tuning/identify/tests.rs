@@ -317,26 +317,29 @@ fn noisy_probe(fit_rows_per_tick: Option<NonZeroUsize>) -> IdentifyProbe {
 }
 
 /// The integrated fit worked through a budget of rows per call fits the batch fit's model
-/// bit for bit, at any budget, in as many calls as its rows take: (window s, budget in
-/// rows). A row budget of 1 runs on a short window, which takes its 1.2 million rows in as
-/// many calls.
+/// bit for bit, at any budget, in as many calls as its rows take: (window s, dead time s,
+/// budget in rows). A row budget of 1 runs on a short window, which takes its 1.2 million rows
+/// in as many calls. With no dead time the fit reads a half-tick delay (1½ ticks), its moment
+/// on two ticks, and with 8 ms a whole one.
 #[test]
 fn a_budgeted_integrated_fit_equals_the_batch_fit() {
     let rows = [
-        (1.2, 1),
-        (1.2, usize::MAX),
-        (8.0, 100),
-        (8.0, 2_000),
-        (8.0, usize::MAX),
+        (1.2, 0.008, 1),
+        (1.2, 0.008, usize::MAX),
+        (8.0, 0.008, 100),
+        (8.0, 0.008, 2_000),
+        (8.0, 0.008, usize::MAX),
+        (8.0, 0.0, 2_000),
+        (8.0, 0.0, usize::MAX),
     ];
-    for (window_s, budget) in rows {
+    for (window_s, delay_s, budget) in rows {
         let config = IdentifyConfig {
             duration_s: window_s,
             noisy: None,
             ..CONFIG
         };
         let mut probe = identify_with(
-            single_lag(20.0, 0.03, 0.008),
+            single_lag(20.0, 0.03, delay_s),
             IdentifyProbe::new(config, test_buffer()),
             |tick, rate| rate + gyro_noise(tick, 0.06),
         );
@@ -353,6 +356,11 @@ fn a_budgeted_integrated_fit_equals_the_batch_fit() {
             calls += 1;
         };
         check!(model == batch, "{window_s} s at {budget} rows");
+        let half_tick = model.is_some_and(|model| model.moment_weights[1] != 0.0);
+        check!(
+            half_tick == (delay_s == 0.0),
+            "{window_s} s, {delay_s} s: {model:?}"
+        );
         // Each lag's pass and each delay's gain is a row per tick past the first few.
         let len = samples.len;
         let refine_passes = 2 * REFINE_STEPS;
