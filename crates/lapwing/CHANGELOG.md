@@ -99,7 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking:** `IdentifyConfig` has a `fit_rows_per_tick` field and `DesignPlan` a
   `walks_per_update` field; a struct literal that names every field adds them (`None` fits and
-  designs as before). `ProbeBuffer` holds the least squares' sums, fed a tick at a time as the
+  designs as before). `IdentifyStatus::Running` and `Progress::Identify` have a `fitting`
+  field (the probe fits its recorded window over ticks); a match or literal that names every
+  field adds it. Nothing on the wire changes. `ProbeBuffer` holds the least squares' sums, fed a tick at a time as the
   window records, and the integrated fit's progress: about 37 KB, from 34 (part of #306).
 - **Breaking (behavior):** copter waypoint flight (and a tailsitter's or quadplane's hover)
   shapes a lateral leg's start (#970):
