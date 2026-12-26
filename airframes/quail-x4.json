@@ -1,0 +1,9 @@
+{
+  "description": "Quail X4, the printed 500 mm X quad (github.com/wboayue/quail-x4-model): mass and diagonal from its RealFlight .RFX, thrust-to-weight 2.96 and thrust exponent 1.50 from RealFlight's hover and liftoff windows, motor lag 0.06 s from their spin-up (docs/findings/quail-x4-thrust.md, #956); 10-inch props. Inertia and yaw torque not measured.",
+  "mass_kg": 1.473,
+  "diagonal_m": 0.5,
+  "thrust_to_weight": 2.96,
+  "thrust_exponent": 1.5,
+  "motor_time_constant_s": 0.06,
+  "prop_diameter_m": 0.254
+}
