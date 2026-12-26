@@ -12,7 +12,8 @@
 //!
 //! The script path is the first argument (default `flights/figure_eight.csv`); the RealFlight
 //! host defaults to `10.211.55.3:8080` via `--host`; the link addresses are `--link-bind` and
-//! `--link-peer`. `--record` writes one row per tick (`CopterColumns`).
+//! `--link-peer`. `--record` writes one row per tick (`CopterColumns`). `--param NAME=VALUE`
+//! (repeatable) sets a param before takeoff, recorded in the run's `.meta.json`.
 //!
 //! An estimator runs on sensor readings synthesized from RealFlight's true state, GNSS
 //! included, and the record has both states (`EstimationColumns`), so the estimator's error
@@ -33,6 +34,7 @@
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --end loop
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --end land --record fig8.csv
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --airframe quail-x4 --end land --param STAB_RATE_RLL_P=0.756 --record fig8.csv
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --fly-on estimate --record fig8.csv
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
@@ -50,13 +52,15 @@ use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use lapwing::guidance::copter::CopterGuidance;
+use lapwing::params::Params;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
 use lapwing_link::fc::FcLink;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
+use lapwing_sitl::cli::parse_param;
 use lapwing_sitl::commanders::ScriptCommander;
 use lapwing_sitl::estimation::{EstimatorChoice, RecordedSensed};
-use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
+use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns};
 use lapwing_sitl::{RealTimeRunner, ShutdownSignal};
 use lapwing_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use lapwing_sitl_realflight::{
@@ -106,6 +110,9 @@ struct Args {
     /// When the gyro bias step begins, in s after the start.
     #[arg(long, default_value_t = 30.0)]
     gyro_bias_step_at_s: f32,
+    /// Set a param before takeoff, as `NAME=VALUE` (repeatable).
+    #[arg(long = "param", value_parser = parse_param)]
+    params: Vec<(String, f32)>,
 }
 
 /// An estimator whose gyro reads `step_radps` more about body z from `at_s` on.
@@ -325,12 +332,21 @@ fn main() {
     );
     poller.snapshot_defaults(&flight_loop);
 
-    // What flew, beside the recording (`<stem>.meta.json`).
+    let defaults = ParamSnapshot::of(&flight_loop);
+    for (name, value) in &args.params {
+        if let Err(e) = flight_loop.set_param(name, *value) {
+            eprintln!("--param {name}={value}: {e:?}");
+            std::process::exit(2);
+        }
+        info!("param {name} = {value}");
+    }
+    // What flew, beside the recording (`<stem>.meta.json`): the params as `--param` changed them.
     RunMeta::new(
         env!("CARGO_BIN_NAME"),
         args.airframe.name(),
         std::env::args().skip(1),
     )
+    .with_params(defaults.changes(&flight_loop))
     .write_beside(args.record.as_deref());
 
     // Ctrl-C stops the loop cleanly (RealFlightVehicle re-enables RC control on drop).
