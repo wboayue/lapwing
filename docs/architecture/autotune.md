@@ -21,8 +21,9 @@ feedback and a search from the start gains were rejected (see the [design search
   alone: the other side's setpoint or a transition (a quadplane's blend, a tailsitter's ramp)
   interrupts it, since a handoff isn't a loop to measure.
 * **Probe buffer** (`tuning::ProbeBuffer`): an identification records its window (2048 ticks of
-  rate, moment, and offset) and fits it with scratch of the same length, about 34 KB; the wing
-  fit uses a prefix of the same rows. No stabilizer holds that memory: whoever wires autotune
+  rate, moment, and offset), the least squares' sums it feeds as it records, and the integrated
+  fit's scratch of the window's length and its progress, about 37 KB; the wing fit uses a
+  prefix of the same rows. No stabilizer holds that memory: whoever wires autotune
   lends one `&'static mut ProbeBuffer` to the `FlightLoop` (`lend_probe_buffer`), which moves it
   into each probe it starts and takes it back when the probe stops (`StoppedProbe`). A stage
   that priming ends keeps it until stopped, so a re-arm can't lose it. One buffer serves a
@@ -41,6 +42,25 @@ feedback and a search from the start gains were rejected (see the [design search
     carried the 27 KB per stabilizer;
   * a lifetime parameter on the stabilizers borrowing the buffer, which would reach every
     stabilizer, `View`, and `FlightLoop` type for memory only autotune touches.
+* **Fit and design cost on a board:** the identification and its design run in the tick, and
+  a board's tick can't hold them whole (ARK FPV at 400 MHz:
+  [findings](../findings/ark-fpv-autotune-timing.md)). The least squares is fed a tick at a time
+  as the window records it (about 15 µs a tick on the M7, against 31 ms for an 8 s window at
+  once) and solved when the excitation ends. A noisy window's integrated fit works through
+  `IdentifyConfig::fit_rows_per_tick` rows of the window each `IdentifyProbe::step` once the
+  excitation ends, the probe running and offsetting nothing meanwhile (about 5.5 million rows;
+  1,400 a tick, about 0.5 ms with the M7's FPU, take 16 s). An angle design walks its 18
+  frequency-grid walks `DesignPlan::walks_per_update` at a time, asking to compute again
+  (`Action::Compute`), as the plane design spreads its candidates; a rate design is one walk.
+  Both budgets default to the whole at once (`None`), so a host or simulator, which fits in
+  about 12 ms, flies as before; `StagePlan::spread` sets both on a plan's design stages. Every
+  budget fits and designs the same model and gains, bit for bit. Rejected: a lower-priority
+  task fitting in the loop's idle time. About 1.7 ms of each 4 ms tick is idle, so it would
+  fit the FPU's 1.83 s in about 4.3 s against 16 s, but the window and its fit would leave the
+  probe for a board-specific task, the 37 KB buffer shared across priorities under a lock, and
+  no host or sim test would fly that handoff; in the tick, every host runs the code the board
+  runs. On soft doubles (no `target-cpu`) the fit takes about 26 s even at once, so the FPU,
+  not the spread, makes it fit (#306).
 * **Step response** (`tuning::StepProbe`): holds the setpoint at the starting measurement plus
   the step for a fixed window, so steps compare on equal terms, and reports `StepMetrics`
   normalized to the step (overshoot, 10–90% rise, settling, bounce-back after the peak, final
