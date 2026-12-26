@@ -33,7 +33,9 @@ translation.
   `GET /events?since=<seq>` on the bridge's HTTP server (polled: the server answers one
   connection at a time, so a held-open stream would block diagnostics), `--json` events on
   stdout, and SIGTERM, which flushes the flight log and sends nothing more, never a disarm: the
-  flight controller's failsafe takes over. Exit codes: the crate README.
+  flight controller's failsafe takes over. A crash disarm is an event (`crashed`) and a
+  `/status` field, so a run watching for the end of a flight sees it as such. Exit codes: the
+  crate README.
 * **An agent flies a mission without a ground station.** `POST /mission` takes QGC's plan file,
   each item read as the same `MISSION_ITEM_INT` an upload carries, so both paths share one set of
   checks; `POST /mission/{start,pause,continue,clear}` do what QGC's commands do. With no ground

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The crash check's `FS_CRASH_*` params in the QGC param metadata (#986).
 - `GET /diagnostics/raw-sensors` carries the gyro's rate, `gyro_radps`, before its bias is
   removed (#820).
 

@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** the recorder's loop fields end in `crashed` (#986): 1 from a crash check's
+  disarm until the next arming.
 - **Breaking (behavior):** `ScriptCommander` sends each waypoint's next target, except on a
   plane leg ending in a back transition, which flies level to its waypoint; plane legs pass
   a corner on its bisector, copter legs only past the end of the leg (#658).
