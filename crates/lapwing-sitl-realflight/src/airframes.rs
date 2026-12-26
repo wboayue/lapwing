@@ -158,8 +158,8 @@ pub fn quadcopter_x() -> CopterAirframe {
 /// mapping. Its props give thrust as command^1.50
 /// ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)),
 /// so the stabilizer's `thrust_curve_exponent` is 1/1.50. Its roll and pitch rate gains are a
-/// hand tune flown in RealFlight, since RealFlight's design search rings on this model, with P
-/// lowered to stop the loop ringing at 9 Hz in turns at speed
+/// hand tune flown in RealFlight, since RealFlight's design search rings on this model, its P
+/// set where the loop's 9 Hz ringing in fast turns is calm
 /// ([`quail-x4-rate-ringing`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-rate-ringing.md)); its
 /// angle gains are the sim autotune's on `lapwing-sim`'s `airframes::quail_x4`, a model sized
 /// from the `.RFX` and those measurements; yaw and heading are the sim quads' (`quad_x`'s). The
@@ -179,7 +179,7 @@ pub fn quail_x4() -> CopterAirframe {
     // Flown in RealFlight. At P 1.08 the loop rings at 9 Hz: on the figure-eight its moments
     // above 5 Hz have an SD of 0.37 above 3 m/s, and with a turn's yaw a motor reaches 0. P 0.756
     // cuts that to 0.26 (0.07–0.16 to 0.03 in hover) with no motor at 0 from it; P 0.648 cuts
-    // no more and holds a fast roll setpoint ramp's moments pinned longer (#979). Lower: less
+    // no more and leaves more ticks near motor 0 in a fast roll setpoint ramp (#979). Lower: less
     // ringing, slower rate response. D is the loop's damping here, not the ringing's source: the
     // sim's delayed loop rings harder on less D. Hover pitch rate is 0.048 rad/s rms on these,
     // 0.061 at P 1.08; at P 2.70 a hover wobbles at 4–5 Hz, 0.22–0.29 rad/s rms (#956). Rate

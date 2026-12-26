@@ -23,8 +23,8 @@ loop-shaping design:
 or from QGroundControl through the bridge ([copter-autotune-qgc.md](copter-autotune-qgc.md)). On RealFlight's
 Quail X4 its roll rate design rings (D near 0 on a plant slower than its fit reads), so
 that airframe's rate loops are a hand tune flown there
-([#959](https://github.com/wboayue/lapwing/issues/959)), with P lowered where the loop rang at
-9 Hz in fast turns; D, its damping, stays
+([#959](https://github.com/wboayue/lapwing/issues/959)), its P set where the loop's 9 Hz
+ringing in fast turns is calm, and D, its damping, kept
 ([finding](../findings/quail-x4-rate-ringing.md)).
 To try a rate gain on a scripted RealFlight run, pass it to `copter-auto-realflight` as
 `--param` (`STAB_RATE_RLL_P`, `STAB_RATE_PIT_P`); compare runs on the moments above 5 Hz. On the plane side,
