@@ -65,7 +65,7 @@ A start over HTTP arms a disarmed vehicle first, as ArduCopter's `AUTO_OPTIONS` 
 
 ## Status, events, the mission, and arming
 
-The bridge's HTTP server (`--http-bind`, `127.0.0.1:14580` by default) answers the pilot's routes beside the param metadata and [diagnostics](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#diagnostics) and [params](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#params-over-http) (`GET /params`, `POST /params`). Every body is JSON, every error `{"error": "<why>"}`, and another method on a route's path is `405`. A `POST` carrying an `Origin` header is `403`, so a web page open in a browser on the companion can't start a mission or arm the vehicle; curl and scripts send none.
+The bridge's HTTP server (`--http-bind`, `127.0.0.1:14580` by default) answers the pilot's routes beside the param metadata and [diagnostics](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#diagnostics) and [params](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#params-over-http) (`GET /params`, `POST /params`), and the [autotune's start and stop](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#autotune-from-qgc) (`POST /autotune/start`, `POST /autotune/stop`). Every body is JSON, every error `{"error": "<why>"}`, and another method on a route's path is `405`. A `POST` carrying an `Origin` header is `403`, so a web page open in a browser on the companion can't start a mission or arm the vehicle; curl and scripts send none.
 
 | Route | Answers |
 |---|---|
@@ -179,8 +179,8 @@ WantedBy=multi-user.target
                      the earth (degrees, degrees, meters above sea level)
                                                   [default: 34.884389,-120.4035,0]
 --no-origin          send no global position or home (altitude above home still goes out)
---http-bind <ADDR>   HTTP server: param metadata, diagnostics, /params, /status, /events,
-                     /mission, /arm, /disarm
+--http-bind <ADDR>   HTTP server: param metadata, diagnostics, /params, /autotune, /status,
+                     /events, /mission, /arm, /disarm
                                                   [default: 127.0.0.1:14580]
 --http-url <URL>     base URL QGC fetches the metadata from
                                                   [default: http://HTTP_BIND]

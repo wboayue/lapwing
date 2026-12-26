@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `POST /autotune/start` and `POST /autotune/stop` (#306): start or stop the flight controller's
+  autotune from a script with no QGC, answered with the report that answers the request
+  (`"Started"`, `{"Refused": ...}`, `"Reverted"`, `"Idle"`); `503`, `409`, and `504` as the
+  diagnostics routes' (no flight controller, another request in flight, no answer in 2 s).
 - The crash check's `FS_CRASH_*` params in the QGC param metadata (#986).
 - `GET /diagnostics/raw-sensors` carries the gyro's rate, `gyro_radps`, before its bias is
   removed (#820).

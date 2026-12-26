@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::BridgeConfig;
+use crate::autotune_calls::AutotuneClient;
 use crate::bridge::Bridge;
 use crate::diagnostics::DiagnosticsClient;
 use crate::http::{self, Clients, ServedFiles};
@@ -441,6 +442,7 @@ fn end_to_end(gcs: &MockConnection, fc_up: &AtomicBool, client: impl FnOnce(&str
     let clients = Clients {
         diagnostics,
         params,
+        autotune: AutotuneClient::new(Duration::from_secs(2)).0,
     };
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();

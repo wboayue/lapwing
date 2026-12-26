@@ -82,6 +82,7 @@ fn diagnostics_server(
     let clients = Clients {
         diagnostics,
         params,
+        autotune: AutotuneClient::new(Duration::from_secs(2)).0,
     };
     thread::spawn(move || {
         for call in calls {
@@ -280,6 +281,109 @@ fn without_clients_their_paths_are_not_found() {
     }
 }
 
+/// A server whose pump answers each autotune request with `answer`; returns its address.
+fn autotune_server(answer: impl Fn(AutotuneRequest) -> AutotuneAnswer + Send + 'static) -> String {
+    let (diagnostics, _) = DiagnosticsClient::new(Duration::from_secs(2));
+    let (params, _) = ParamClient::new(Duration::from_secs(2));
+    let (autotune, calls) = AutotuneClient::new(Duration::from_secs(2));
+    thread::spawn(move || {
+        for call in calls {
+            let _ = call.answer.send(answer(call.request));
+        }
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    let clients = Clients {
+        diagnostics,
+        params,
+        autotune,
+    };
+    serve(listener, ServedFiles::default(), Some(clients), None).expect("spawns");
+    addr
+}
+
+#[test]
+fn serves_each_autotune_route_with_its_request_and_method() {
+    use lapwing_link::autotune::AutotuneProgress;
+    use lapwing_link::lapwing::tuning::autotune::StartError;
+
+    // The pump answers each request differently, so each route shows which it sent.
+    let addr = autotune_server(|request| match request {
+        AutotuneRequest::Start => Ok(AutotuneProgress::Refused(StartError::NotArmed)),
+        AutotuneRequest::Stop => Ok(AutotuneProgress::Reverted),
+    });
+    // (case, request, expected status line, expected body)
+    let cases = [
+        (
+            "start",
+            "POST /autotune/start HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#"{"Refused":"NotArmed"}"#,
+        ),
+        (
+            "stop",
+            "POST /autotune/stop HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 200 OK",
+            r#""Reverted""#,
+        ),
+        (
+            "start by GET",
+            "GET /autotune/start HTTP/1.1\r\n\r\n",
+            "HTTP/1.1 405 Method Not Allowed",
+            r#"{"error":"this path takes POST"}"#,
+        ),
+    ];
+    for (case, request, status, body) in cases {
+        check!(
+            status_and_body(&addr, request) == (status.to_owned(), body.to_owned()),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn answers_each_autotune_error_with_its_status() {
+    let timeout = Duration::from_millis(1_500);
+    // (error, expected status line)
+    let cases = [
+        (
+            AutotuneCallError::NoFlightController,
+            "HTTP/1.1 503 Service Unavailable",
+        ),
+        (
+            AutotuneCallError::BridgeStopped,
+            "HTTP/1.1 503 Service Unavailable",
+        ),
+        (AutotuneCallError::Busy, "HTTP/1.1 409 Conflict"),
+        (
+            AutotuneCallError::Timeout(timeout),
+            "HTTP/1.1 504 Gateway Timeout",
+        ),
+    ];
+    for (error, status) in cases {
+        let addr = autotune_server(move |_| Err(error));
+        let (got, body) = status_and_body(&addr, "POST /autotune/start HTTP/1.1\r\n\r\n");
+        check!(got == status, "{error:?}");
+        let json: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        check!(json["error"] == error.to_string(), "{error:?}");
+    }
+
+    // The pump is gone.
+    let (diagnostics, _) = DiagnosticsClient::new(timeout);
+    let (params, _) = ParamClient::new(timeout);
+    let (autotune, _) = AutotuneClient::new(timeout);
+    let clients = Clients {
+        diagnostics,
+        params,
+        autotune,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
+    let addr = listener.local_addr().expect("bound").to_string();
+    serve(listener, ServedFiles::default(), Some(clients), None).expect("spawns");
+    let (status, _) = status_and_body(&addr, "POST /autotune/stop HTTP/1.1\r\n\r\n");
+    check!(status == "HTTP/1.1 503 Service Unavailable");
+}
+
 /// A server whose pump answers each param call with `answer`; returns its address.
 fn params_server(answer: impl Fn(ParamCall) -> ParamAnswer + Send + 'static) -> String {
     let (diagnostics, _) = DiagnosticsClient::new(Duration::from_secs(2));
@@ -294,6 +398,7 @@ fn params_server(answer: impl Fn(ParamCall) -> ParamAnswer + Send + 'static) -> 
     let clients = Clients {
         diagnostics,
         params,
+        autotune: AutotuneClient::new(Duration::from_secs(2)).0,
     };
     serve(listener, ServedFiles::default(), Some(clients), None).expect("spawns");
     addr
@@ -447,6 +552,7 @@ fn param_errors_are_http_errors_with_why() {
     let clients = Clients {
         diagnostics,
         params,
+        autotune: AutotuneClient::new(Duration::from_secs(2)).0,
     };
     let listener = TcpListener::bind("127.0.0.1:0").expect("binds");
     let addr = listener.local_addr().expect("bound").to_string();

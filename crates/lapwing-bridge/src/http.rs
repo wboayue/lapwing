@@ -7,10 +7,12 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use lapwing_link::autotune::AutotuneRequest;
 use lapwing_link::diagnostics::DiagnosticsRequest;
 use log::{debug, warn};
 use serde::Serialize;
 
+use crate::autotune_calls::{AutotuneAnswer, AutotuneCallError, AutotuneClient};
 use crate::diagnostics::{DiagnosticsAnswer, DiagnosticsClient, DiagnosticsError};
 use crate::param_calls::{Outcomes, ParamAnswer, ParamCall, ParamCallError, ParamClient, SetCall};
 
@@ -118,6 +120,12 @@ const DIAGNOSTICS_ROUTES: [(&str, &str, DiagnosticsRequest); 11] = [
     ),
 ];
 
+/// The autotune routes, both `POST`: path, and the request it sends.
+const AUTOTUNE_ROUTES: [(&str, AutotuneRequest); 2] = [
+    ("/autotune/start", AutotuneRequest::Start),
+    ("/autotune/stop", AutotuneRequest::Stop),
+];
+
 /// A status line, such as `"200 OK"`, and a JSON body.
 pub type Response = (&'static str, Vec<u8>);
 
@@ -153,6 +161,7 @@ pub trait Routes: Send + 'static {
 pub(crate) struct Clients {
     pub(crate) diagnostics: DiagnosticsClient,
     pub(crate) params: ParamClient,
+    pub(crate) autotune: AutotuneClient,
 }
 
 /// Serves `files` and, with `clients`, the flight controller's diagnostics and params on
@@ -179,6 +188,12 @@ pub(crate) struct Clients {
 ///   `{"error", "armed": true}`); `503` with no
 ///   flight controller or a stalled bridge; `504`, with `"unanswered"` and `"params"` beside the
 ///   error, when the flight controller didn't answer for every param.
+/// - `POST /autotune/start` and `POST /autotune/stop` start or stop the flight controller's
+///   autotune (an `AutotuneRequest`) and wait for its answer: `200` with the
+///   `AutotuneProgress` as JSON (`"Started"`, `{"Refused": "NotArmed"}`, `"Reverted"`,
+///   `"Idle"`); `503` with no flight controller or the bridge not taking requests; `409` with
+///   another autotune request in flight; `504` when the flight controller doesn't answer in
+///   time.
 /// - `routes`, the host's, answer before any of these, with the request's body: as many bytes
 ///   as its `Content-Length` says, `400` for one that isn't a number or a body cut short, `413`
 ///   past [`MAX_REQUEST_BODY`], and `411` for a chunked body, which isn't read.
@@ -357,6 +372,15 @@ fn route(method: &str, path: &str, query: &str, body: &[u8], served: &Served<'_>
         let answer = clients.diagnostics.ask(request);
         return diagnostics_response(answer.unwrap_or(Err(DiagnosticsError::BridgeStopped)));
     }
+    if let Some(clients) = served.clients
+        && let Some(&(_, request)) = AUTOTUNE_ROUTES.iter().find(|r| r.0 == path)
+    {
+        if method != "POST" {
+            return method_not_allowed("POST");
+        }
+        let answer = clients.autotune.ask(request);
+        return autotune_response(answer.unwrap_or(Err(AutotuneCallError::BridgeStopped)));
+    }
     if method != "GET" {
         return method_not_allowed("GET");
     }
@@ -407,6 +431,23 @@ fn diagnostics_response(answer: DiagnosticsAnswer) -> Response {
         }
         DiagnosticsError::Busy | DiagnosticsError::RecentTimeout => "409 Conflict",
         DiagnosticsError::Timeout(_) => "504 Gateway Timeout",
+    };
+    (status, error_body(&error.to_string()))
+}
+
+/// The status line and JSON body for an autotune request's answer.
+fn autotune_response(answer: AutotuneAnswer) -> Response {
+    let error = match answer {
+        // Gains and plain enums: it always serializes.
+        Ok(progress) => return ("200 OK", serde_json::to_vec(&progress).unwrap_or_default()),
+        Err(error) => error,
+    };
+    let status = match error {
+        AutotuneCallError::NoFlightController | AutotuneCallError::BridgeStopped => {
+            "503 Service Unavailable"
+        }
+        AutotuneCallError::Busy => "409 Conflict",
+        AutotuneCallError::Timeout(_) => "504 Gateway Timeout",
     };
     (status, error_body(&error.to_string()))
 }

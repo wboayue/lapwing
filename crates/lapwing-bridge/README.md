@@ -44,6 +44,13 @@ While the ground station is alive (any message within 3 s; QGC also heartbeats a
 
 QGC's autotune page is PX4's only (`PX4TuningComponent*.qml`'s `showAutoTuning`), so the start and stop come from QGC's MAVLink Actions (`MavlinkActionManager`), which work with any autopilot: [`qgc/AutotuneActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/AutotuneActions.json) holds "Autotune start" and "Autotune stop / revert". Setting it up, flying the run, and reading its messages: the [autotune from QGC guide](https://github.com/wboayue/lapwing/blob/main/docs/tuning/copter-autotune-qgc.md).
 
+Agents and scripts start and stop it on the HTTP server instead, with no QGC: `POST /autotune/start` and `POST /autotune/stop` send the `AutotuneRequest` and wait up to 2 s for the report that answers it, a start's `"Started"` or `{"Refused": "NotArmed"}` (or `"Running"`, `"NoProbeBuffer"`), a stop's `"Reverted"` or `"Idle"` (no run to undo), the `200` body as the link's `AutotuneProgress` in JSON. `503` with no flight controller heard within 3 s, `409` with another start or stop from HTTP in flight, `504` with no answer in time; errors are `{"error": "<why>"}`. A report carries no request id, so a QGC start or stop answered meanwhile answers this one too. The run's progress goes to QGC's messages as above, and to the flight controller's log. `just fc-diag autotune start` and `stop` read these routes (exit 0 started or stopped, 1 refused, 3 no answer):
+
+```bash
+just fc-diag arm --hold-s 600 && just fc-diag autotune start
+curl -s -X POST http://127.0.0.1:14580/autotune/stop
+```
+
 ## Missions from QGC
 
 QGC's Plan view uploads a plan and reads it back; how the host flies it is in the [pilot's README](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-pilot#missions). QGC offers its Start Mission slider only for PX4 and ArduPilot, so [`qgc/MissionActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/MissionActions.json) gives "Mission start", "Mission pause", and "Mission continue" as MAVLink Actions. Set it as the Fly View actions file in Application Settings → MAVLink Actions; QGC takes one file at a time, so it replaces the autotune actions until switched back. Arm, then pick "Mission start" from the Fly view's action button.

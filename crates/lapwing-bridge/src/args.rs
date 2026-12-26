@@ -10,6 +10,7 @@ use mavlink::common::MavMessage;
 use mavlink::{MavConnection, MavlinkVersion};
 use thiserror::Error;
 
+use crate::autotune_calls::AutotuneClient;
 use crate::bridge::BridgeConfig;
 use crate::cli::{parse_origin, parse_speed};
 use crate::diagnostics::DiagnosticsClient;
@@ -60,7 +61,7 @@ pub struct BridgeArgs {
     /// Send no global position or home.
     #[arg(long, conflicts_with = "origin")]
     pub no_origin: bool,
-    /// Local address the HTTP server (param metadata, diagnostics, params) listens on
+    /// Local address the HTTP server (param metadata, diagnostics, params, autotune) listens on
     /// (0.0.0.0:14580 for QGC on another machine).
     #[arg(long, default_value = "127.0.0.1:14580")]
     pub http_bind: String,
@@ -132,10 +133,10 @@ impl BridgeArgs {
     }
 
     /// Opens the ground station connection, starts the HTTP server on `--http-bind` (param
-    /// metadata, the flight controller's diagnostics and params, and `routes`, the host's own),
-    /// and returns the [`Pump`] that serves the ground station. The host owns the flight
-    /// controller's link: it hands the pump every message the flight controller sends and sends
-    /// the uplinks the pump returns.
+    /// metadata, the flight controller's diagnostics, params, and autotune, and `routes`, the
+    /// host's own), and returns the [`Pump`] that serves the ground station. The host owns the
+    /// flight controller's link: it hands the pump every message the flight controller sends and
+    /// sends the uplinks the pump returns.
     ///
     /// # Errors
     ///
@@ -170,6 +171,7 @@ impl BridgeArgs {
         );
         let (diagnostics, diagnostics_calls) = DiagnosticsClient::new(ANSWER_WAIT);
         let (params, param_calls) = ParamClient::new(ANSWER_WAIT);
+        let (autotune, autotune_calls) = AutotuneClient::new(ANSWER_WAIT);
         let http_error = |source| StartError::Http {
             addr: self.http_bind.clone(),
             source,
@@ -178,6 +180,7 @@ impl BridgeArgs {
         let clients = Clients {
             diagnostics,
             params,
+            autotune,
         };
         http::serve(listener, files.clone(), Some(clients), routes).map_err(http_error)?;
         info!(
@@ -187,7 +190,8 @@ impl BridgeArgs {
 
         let pump = Pump::new(Box::new(gcs), config)
             .with_diagnostics(diagnostics_calls)
-            .with_params(param_calls);
+            .with_params(param_calls)
+            .with_autotune(autotune_calls);
         Ok(match metadata {
             Some(metadata) => pump.with_metadata(metadata, files),
             None => pump,

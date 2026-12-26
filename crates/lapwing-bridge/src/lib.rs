@@ -18,6 +18,7 @@
 
 mod args;
 mod autotune;
+mod autotune_calls;
 mod bridge;
 mod call;
 mod cli;
