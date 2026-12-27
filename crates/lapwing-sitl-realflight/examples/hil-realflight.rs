@@ -159,6 +159,7 @@ fn main() {
             &params,
             HilPlant::new(NullVehicle::new(), sensors),
             |_| None,
+            |_| true,
         );
         return;
     }
@@ -174,9 +175,13 @@ fn main() {
     // Primed as `FlightLoop::prime` primes a vehicle: one exchange, so the first frame carries a
     // state RealFlight reported, not the unread one (its position NaN).
     vehicle.state(Duration::ZERO);
-    fly(&args, &params, HilPlant::new(vehicle, sensors), |vehicle| {
-        vehicle.sim_time_s()
-    });
+    fly(
+        &args,
+        &params,
+        HilPlant::new(vehicle, sensors),
+        RealFlightVehicle::sim_time_s,
+        |vehicle| !vehicle.state_is_stale(),
+    );
 }
 
 /// The SITL examples' readings, GNSS included, with `gyro_noise_radps` of white gyro noise; the
@@ -190,12 +195,14 @@ fn sensors(gyro_noise_radps: f32) -> SensorModel {
 
 /// Runs the host until Ctrl-C: the board restarted and `params` set on it, then `plant`'s frames
 /// to the board and its answers back, the companion's messages relayed. `sim_time_s` reads the
-/// simulator's physics clock, `None` without one.
+/// simulator's physics clock, `None` without one; `read_new_state` says whether the last
+/// exchange read a new state (`false` when it failed).
 fn fly<V: Vehicle>(
     args: &Args,
     params: &[ParamChange],
     mut plant: HilPlant<V>,
     sim_time_s: impl Fn(&V) -> Option<f32>,
+    read_new_state: impl Fn(&V) -> bool,
 ) {
     let (mut board_rx, mut board_tx) = open_restarted(&args.board, args.baud);
     set_params(&mut board_rx, &mut board_tx, params);
@@ -232,8 +239,10 @@ fn fly<V: Vehicle>(
     let mut answered_truth: Option<(VehicleState, f32)> = None;
     let start = Instant::now();
     // When the vehicle's state was last read from the simulator (the exchange the board's answer
-    // makes, or the priming one before the loop), on the host's clock since `start`: the next
-    // frame carries that state.
+    // makes), on the host's clock since `start`: the next frame carries that state. The first
+    // frame's state is the priming read's, before the restart and params, but `start` stands
+    // in for it: the second frame tells only the time since `start`, harmless with the vehicle
+    // at rest and disarmed.
     let mut state_read_at = Duration::ZERO;
     info!(
         "HIL: board on {}, companion link {} -> {}",
@@ -258,7 +267,10 @@ fn fly<V: Vehicle>(
             match &message {
                 Downlink::Actuators(answer) => {
                     if plant.actuate(answer) {
-                        state_read_at = start.elapsed();
+                        // A failed exchange leaves the last state: its frame tells no new time.
+                        if read_new_state(plant.vehicle()) {
+                            state_read_at = start.elapsed();
+                        }
                         pacer.answered();
                         counts.answered += 1;
                         counts

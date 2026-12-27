@@ -39,8 +39,10 @@ const BURST_EVERY_S: f32 = 3.0;
 const BURST_FRAMES: u32 = 10;
 const LATE_FRAME: Duration = Duration::from_millis(17);
 
-/// RealFlight's speed against the host's clock over both of #1009's HIL runs.
-const REALFLIGHT_SPEED: f64 = 0.997;
+/// RealFlight's speed against the host's clock: 1.000 over both of #1009's HIL runs (its clock
+/// spanned 123.31 and 432.44 s against the host's 123.31 and 432.41 s). A RealFlight slowed by
+/// host load runs slower, which `FrameClock`'s unit tests cover at 0.8.
+const REALFLIGHT_SPEED: f64 = 1.0;
 
 /// RealFlight's clock at the start, in s: #1009's runs read it about 6.8 days up, an `f32`
 /// stepping 62.5 ms.
@@ -59,7 +61,11 @@ const GYRO_NOISE_RADPS: f32 = 0.01;
 /// Most the estimate's roll and pitch may stray from the truth on frames told the time flown,
 /// in degrees: `COPTER_STEP_SETTLE`'s tilt band, inside which the autotune takes the vehicle for
 /// level. Told the grid, the estimate leaned up to 15.6° away in #1009's sweep; told the time
-/// flown, at most 2.0° over 160 runs.
+/// flown, at most 2.0° over 160 runs. Told honestly, a late frame still carries one gyro
+/// reading for its whole time, so the estimate misses how the rate changed within it: a HIL
+/// limit no `dt` fixes. On bursts of 10 frames of 28 ms (#1009's longest) it reached 1.92°, and
+/// 2.49° with the host's clock at 0.997: this band holds for the 17 ms bursts here, with no
+/// margin for much longer frames.
 const MAX_TILT_ERROR_DEG: f32 = 2.5;
 
 /// What each frame tells the board.

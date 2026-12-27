@@ -50,8 +50,12 @@ pub fn copter_params(
 }
 
 /// The span RealFlight's speed against the host's clock is measured over, in s. Its clock is an
-/// `f32` that steps 62.5 ms once RealFlight has been up 6 days (2^19 s), and over 10 s that reads
-/// its speed within 0.7%; its speed held 0.997 over both of #1009's HIL runs (2 and 7 min).
+/// `f32` that steps 62.5 ms once RealFlight has been up 6 days (2^19 s). Over 10 s of even
+/// frames that reads its speed within 0.7% there, 1.2% past 2^20 s (12 days), and 2.5% past
+/// 2^21 s (24 days); replayed on #1009's recorded frames, late ones among them, it read
+/// 0.994–1.009. Its speed held 1.000 over both of #1009's HIL runs (2 and 7 min): the
+/// measure is for a RealFlight slowed by host load, where the host's clock alone would tell
+/// each frame too much (25% at 0.8).
 const SPEED_WINDOW_S: f64 = 10.0;
 
 /// The `dt` each HIL frame tells the board: the simulator time between the state it carries and
@@ -68,9 +72,11 @@ const SPEED_WINDOW_S: f64 = 10.0;
 /// vehicle at rest, paused), the speed reads 1.
 ///
 /// The first frame tells `first_dt`. Each frame's `dt` is held within the board's
-/// [`MIN_STEP_DT`] and [`MAX_STEP_DT`], so the board flies the `dt` told: a frame carrying the
-/// same state as the last (no new read) tells [`MIN_STEP_DT`], not zero, which a host's
-/// `HilPlant::read` takes for a priming read.
+/// [`MIN_STEP_DT`] and [`MAX_STEP_DT`], so the board flies the `dt` told. A frame carrying the
+/// same state as the last (no new read: a lost answer, a failed exchange) tells
+/// [`MIN_STEP_DT`], not zero, which a host's `HilPlant::read` takes for a priming read, and
+/// leaves the speed's measure as it was: the next new state's frame tells all the time since
+/// the last.
 ///
 /// # Examples
 ///
@@ -107,6 +113,9 @@ impl FrameClock {
     /// The `dt` of a frame carrying the state read at `read_at` on the host's clock (since any
     /// fixed start), the simulator's own time then `sim_time_s` (`None` without one).
     pub fn dt(&mut self, read_at: Duration, sim_time_s: Option<f32>) -> Duration {
+        if self.last_read == Some(read_at) {
+            return MIN_STEP_DT;
+        }
         self.speed.observe(sim_time_s, read_at.as_secs_f64());
         let Some(last_read) = self.last_read.replace(read_at) else {
             return self.first_dt;
