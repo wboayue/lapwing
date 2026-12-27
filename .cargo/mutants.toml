@@ -11,6 +11,8 @@ minimum_test_timeout = 120
 exclude_re = [
     # The default body only discards its arguments, so it already is `()`.
     'replace Fallback::engage with \(\)',
+    # The same for the default `Commander::flown_instead`.
+    'replace Commander::flown_instead with \(\)',
     # The drivers' register fields and the read bit never share a bit, so `|` and `^` agree.
     '(iim42653|bmp3xx|lis2mdl)\.rs:.*replace \| with \^',
     # A FAT entry's kept top four bits and its new cluster bits never share a bit either.

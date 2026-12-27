@@ -19,8 +19,9 @@
 //! The link also starts and stops an autotune (`Uplink::Autotune`, from the bridge's
 //! `MAV_CMD_DO_AUTOTUNE_ENABLE` or `link_pilot --autotune`): the copter design search, flown
 //! from an `AutotuneHold` where the quad was, since a ground station's sticks hold no height.
-//! The roll or pitch stick takes over and reverts the run; a disarm before completion reverts
-//! it too. On completion the tuned gains fly and print for pasting into the airframe; a stop
+//! The roll or pitch stick takes over and reverts the run; a disarm before completion, a lost
+//! link (the link failsafe's hold flies), and the estimator failsafe's land or descend, which
+//! judges the hold, revert it too. On completion the tuned gains fly and print for pasting into the airframe; a stop
 //! afterwards, in the air or landed, puts the start gains back. Each step goes down the link
 //! as an `AutotuneReport`.
 //!
@@ -348,7 +349,7 @@ fn main() {
     let (mut poller, link, link_commander) = fc_link.wire_linked(link_rx, link_tx, link_config);
 
     // Hold position after 1 s without a message; hand back after 1 s of messages. Around
-    // it, the hold an autotune flies from.
+    // it, the hold an autotune flies from, which tells the estimator failsafe what it flies.
     let failsafe = FailsafeCommander::new(
         link_commander,
         HoldCommander::default(),

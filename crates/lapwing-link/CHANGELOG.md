@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `autotune::serve` reports `AutotuneProgress::Reverted` when the link is lost mid-run: core's
+  `AutotuneHold` ends on the link failsafe's fallback and the run reverts (#1001).
 - **Breaking:** `PROTOCOL_VERSION` 32 (#986): `Downlink::Heartbeat::crashed` and
   `Record::crashed` carry the crash check's disarm, and `LinkPublisher` sends "Crash: disarmed"
   once as status text when it starts.

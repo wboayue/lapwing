@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Commander::flown_instead` (#1001): an outer commander tells the one it wraps what it flies in
+  place of its command, defaulted to ignore it; wrappers forward it. `AutotuneHold` tells it
+  its hold, and `EstimatorFailsafe` judges it. `EstimatorFailsafeConfig::takeover_stick_delta`
+  (how far a stick moves before it ends a land or descend started under a hold) and
+  `commanders::DEFAULT_TAKEOVER_STICK_DELTA` (0.1, also `FailsafeConfig`'s default).
 - Autotune's fit and design spread over ticks, for a board whose tick can't hold them whole
   (part of #306): `IdentifyConfig::fit_rows_per_tick` (rows of a noisy window's integrated fit
   per `IdentifyProbe::step`, the probe running until it's fitted), `DesignPlan::walks_per_update`
@@ -129,6 +134,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   full path (`hover.body_rate.roll_gains.p must be ...`), where a tailsitter's or quadplane's
   hover rate and angle gains both read `hover.roll_gains.p`. An autotune plan's
   `plan.step_test` is two sections, `plan` and `step_test`.
+- **Breaking (behavior):** an `AutotuneHold` ends on a lost link (the inner commander's
+  `FailsafeState::Fallback`), so a run mid-way reverts to its start gains and the link
+  failsafe's hold flies, as ArduPilot's AUTOTUNE ends on a radio or ground station failsafe
+  (#1001).
+- **Breaking:** `EstimatorFailsafeConfig` has a new field, `takeover_stick_delta`: a struct
+  literal without `..Default::default()` needs it (#1001).
 - **Breaking (behavior):** `IdentifyProbe` also reads a window as noisy when its least squares
   leaves more than 0.75 of the rate's change per tick unexplained (RMS about its mean), beside
   the 0.017 rad/s gate: the excitation then moves the axis less than the gyro noise does, and
@@ -285,6 +296,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `AutotuneHold` flew outside its `EstimatorFailsafe`: a hold on a lost position held on the
+  untrusted estimate, and one on a lost height never descended. The failsafe now judges the hold
+  and lands or descends, ending the hold and the run, and the land or descend stays on under the
+  pilot's resting sticks until they move (#1001).
 - A failsafe land on `FusionNav` with GNSS still fused disarms 1.04–1.05 s after touchdown on
   the sim's seeds 0–9, as one with no position does (2 lands from 5 m in seeds 10–109 wait
   1.66 and 1.86 s); it waited up to 24.9 s on the ground, armed, while the 0.4 m/s receiver

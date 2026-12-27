@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use assert2::check;
 use lapwing::commanders::{
-    DEFAULT_ACCEL_FILTER_S, DEFAULT_CUT_S, DEFAULT_TOUCHDOWN_HOLD_S, EstimatorFailsafe,
-    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander,
-    RouteEnd, WaypointFollower,
+    AutotuneHold, AutotuneHoldConfig, DEFAULT_ACCEL_FILTER_S, DEFAULT_CUT_S,
+    DEFAULT_TOUCHDOWN_HOLD_S, EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander,
+    FailsafeConfig, HoldCommander, LinkedCommander, RouteEnd, WaypointFollower,
 };
 use lapwing::estimation::complementary::{ComplementaryFilter, DEFAULT_ALIGN_S};
 use lapwing::estimation::fusion_nav::{
@@ -1897,5 +1897,172 @@ fn records_carry_the_estimators_health() {
         // Aligning, then aligned: the records follow a health that changes.
         check!(tilt_trusted.first() == Some(&false), "{fly_on:?}");
         check!(tilt_trusted.last() == Some(&true), "{fly_on:?}");
+    }
+}
+
+type HeldLoop<C, E> = FlightLoop<
+    AutotuneHold<EstimatorFailsafe<C>>,
+    Sensed<SimCopter, E>,
+    CopterGuidance,
+    CopterStabilizer,
+    TableMixer<4>,
+    (),
+>;
+
+/// How a hover under an autotune's hold went through an estimator fault.
+#[derive(Debug)]
+struct HoldFlown {
+    /// When the hold engaged, and when it let go, in s.
+    engaged_s: Option<f32>,
+    released_s: Option<f32>,
+    /// Whether the failsafe landed or descended.
+    landed: bool,
+    descended: bool,
+    /// Fastest true sink from the release until the disarm, in m/s.
+    peak_sink_mps: f32,
+    /// When, and at what true height, it disarmed.
+    disarmed_s: Option<f32>,
+    disarmed_at_m: Option<f32>,
+}
+
+/// When the hold engages, in s from when [`ClimbThen`] starts counting: hovering after the climb.
+const HOLD_AT_S: f32 = 7.0;
+
+/// A climb, a hover on altitude hold, the hold engaged at [`HOLD_AT_S`] where the copter is, and
+/// from a second later the pilot's sticks resting at zero throttle under it, as a companion's arm
+/// service streams them; flown by `estimator` for `seconds`.
+fn fly_held<E: Estimator>(
+    sensors: SensorModelConfig,
+    estimator: E,
+    positioned: bool,
+    seconds: f32,
+) -> HoldFlown {
+    let flight = |t: f32| {
+        if t < HOLD_AT_S + 1.0 {
+            ControlInput::AltitudeHold(AltitudeHoldCommand::default())
+        } else {
+            ControlInput::Attitude(Default::default())
+        }
+    };
+    let commander = if positioned {
+        ClimbThen::once_positioned(flight)
+    } else {
+        ClimbThen::new(flight)
+    };
+    let plant = Plant::clean(airframes::quad_x());
+    let guarded = EstimatorFailsafe::new(commander, EstimatorFailsafeConfig::default())
+        .expect("valid config");
+    let hold = AutotuneHold::new(guarded, AutotuneHoldConfig::default()).expect("valid config");
+    let mut flight_loop: HeldLoop<_, E> = FlightLoop::new(
+        hold,
+        Sensed::new(
+            plant.vehicle(),
+            SensorModel::new(sensors),
+            estimator,
+            FlyOn::Estimate,
+        ),
+        CopterGuidance::new(plant.airframe.guidance),
+        CopterStabilizer::new(plant.airframe.stabilizer),
+        plant.airframe.mixer,
+        (),
+    );
+    flight_loop.prime();
+    let mut flown = HoldFlown {
+        engaged_s: None,
+        released_s: None,
+        landed: false,
+        descended: false,
+        peak_sink_mps: 0.0,
+        disarmed_s: None,
+        disarmed_at_m: None,
+    };
+    for tick in 1..=ticks(seconds) {
+        let t = self::seconds(tick);
+        let health = flight_loop.vehicle().estimator().health();
+        flight_loop.commander_mut().inner_mut().set_health(health);
+        flight_loop.step(TICK);
+        let hold = flight_loop.commander();
+        if flown.engaged_s.is_none() && hold.inner().inner().elapsed_s >= HOLD_AT_S {
+            let state = flight_loop.state().clone();
+            flight_loop.commander_mut().engage(&state);
+            flown.engaged_s = Some(t);
+            continue;
+        }
+        if flown.engaged_s.is_none() || flown.disarmed_s.is_some() {
+            continue;
+        }
+        if !hold.is_engaged() {
+            flown.released_s.get_or_insert(t);
+        }
+        flown.landed |= hold.inner().is_landing();
+        flown.descended |= hold.inner().is_descending();
+        let truth = flight_loop.vehicle().truth();
+        if flown.released_s.is_some() {
+            flown.peak_sink_mps = flown.peak_sink_mps.max(-truth.velocity_mps.z);
+        }
+        if !flight_loop.armed() {
+            flown.disarmed_s = Some(t);
+            flown.disarmed_at_m = Some(truth.position_m.z);
+        }
+    }
+    flown
+}
+
+/// An autotune's hold that loses the position it holds lands, and one that loses the height
+/// descends: the estimator failsafe judges what the hold flies, and the land or descend keeps
+/// flying under the pilot's resting sticks instead of handing the copter to their zero throttle
+/// (#1001).
+#[test]
+fn an_autotune_hold_that_loses_its_estimate_lands_or_descends_without_dropping() {
+    /// When the fault starts, in s of sensor time: hovering under the hold by then.
+    const FAULT_AT_S: f32 = 20.0;
+    /// Fastest true sink allowed once the hold lets go, in m/s: measured 0.72–0.77 on the land
+    /// (`DEFAULT_LAND_SPEED_MPS`, PX4's `MPC_LAND_SPEED`, 0.7) and 1.00–1.01 on the descend,
+    /// whose climb rate drifts on the accelerometer alone (#736), with 50% margin. Handed to the
+    /// resting sticks' zero throttle, the copter falls far past it.
+    const PEAK_SINK_MPS: f32 = 1.5;
+
+    for seed in [0, 10] {
+        let gnss = GnssModelConfig {
+            faults: GnssFaults::NONE.with(GnssFault {
+                start: Duration::from_secs_f32(FAULT_AT_S),
+                end: Duration::from_secs_f32(1000.0),
+                kind: GnssFaultKind::Silent,
+            }),
+            ..noisy(seed).gnss.unwrap_or_default()
+        };
+        let with_gnss = SensorModelConfig {
+            gnss: Some(gnss),
+            ..noisy(seed)
+        };
+        let position = fly_held(with_gnss, FusionNav::default(), true, 70.0);
+        let losing_baro = Losing {
+            filter: ComplementaryFilter::default(),
+            lost: Some(Sensor::Barometer),
+            after_s: FAULT_AT_S,
+            elapsed_s: 0.0,
+        };
+        let height = fly_held(noisy(seed), losing_baro, false, 90.0);
+        // (what, how it went, lands, descends)
+        for (what, flown, lands, descends) in [
+            ("position lost", position, true, false),
+            ("height lost", height, false, true),
+        ] {
+            let row = format!("{what}, seed {seed}: {flown:?}");
+            check!(
+                flown.engaged_s.is_some_and(|s| s < FAULT_AT_S - 5.0),
+                "{row}"
+            );
+            check!(flown.released_s.is_some_and(|s| s > FAULT_AT_S), "{row}");
+            check!(
+                flown.landed == lands && flown.descended == descends,
+                "{row}"
+            );
+            check!(flown.peak_sink_mps < PEAK_SINK_MPS, "{row}");
+            check!(
+                flown.disarmed_at_m.is_some_and(|m| m < ON_GROUND_M),
+                "{row}"
+            );
+        }
     }
 }

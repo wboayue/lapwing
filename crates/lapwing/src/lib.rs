@@ -175,6 +175,16 @@ pub trait Commander {
     fn params_mut(&mut self) -> Option<&mut dyn params::Params> {
         None
     }
+
+    /// Tells this commander that on the coming [`next_command`](Self::next_command) call an
+    /// outer commander flies `input` in place of the one this commander returns
+    /// ([`AutotuneHold`](crate::commanders::AutotuneHold)'s position hold). A commander that
+    /// judges what flies ([`EstimatorFailsafe`](crate::commanders::EstimatorFailsafe)) judges
+    /// `input` on that call. The default ignores it, so a commander that wraps another must
+    /// forward this, or a judge under it never sees what flies.
+    fn flown_instead(&mut self, input: ControlInput) {
+        let _ = input;
+    }
 }
 
 /// Which commander a [`FailsafeCommander`](crate::commanders::FailsafeCommander) let fly: its

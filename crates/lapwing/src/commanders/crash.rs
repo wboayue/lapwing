@@ -14,7 +14,7 @@ use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
 use crate::estimation::EstimatorHealth;
 use crate::math::{DEG, attitude_error, lagged, tilt_cosine};
 use crate::params::{ParamError, ParamTable, Params};
-use crate::{Command, Commander, FailsafeState, Setpoint, Vec3, VehicleState};
+use crate::{Command, Commander, ControlInput, FailsafeState, Setpoint, Vec3, VehicleState};
 
 mod params;
 #[cfg(test)]
@@ -480,6 +480,10 @@ impl<C: Commander> Commander for CrashDisarm<C> {
 
     fn params_mut(&mut self) -> Option<&mut dyn Params> {
         Some(self)
+    }
+
+    fn flown_instead(&mut self, input: ControlInput) {
+        self.inner.flown_instead(input);
     }
 }
 

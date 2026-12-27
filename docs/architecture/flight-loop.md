@@ -154,7 +154,11 @@ supplies pacing.
   needs no position, as ArduPilot's `Copter::set_mode` still enters such a mode after its EKF
   failsafe; a link fallback's hold at no position doesn't end it. An altitude hold, waypoint,
   or land that has gone 1 s without a trusted height descends (`ControlInput::Descend`), a land
-  included, and so does a flight that lost both; only attitude or rate sticks end it. A land
+  included, and so does a flight that lost both; only attitude or rate sticks end it. Under an
+  outer hold (an autotune's `AutotuneHold`, which tells it what it flies through
+  `Commander::flown_instead`) it judges the hold's input rather than the pilot's, and a land or
+  descend started there ends only once a stick moves `takeover_stick_delta` (0.1) from where it
+  rested: the sticks under a hold never flew and may rest at zero throttle. A land
   flies the altitude loop on the height it lost: on the sim one held its estimated sink while
   the vehicle stayed 5–11 m up, and a hold on it climbed past 30 m. The climb rate the
   accelerometer integrates stays close for tens of seconds where that height doesn't, so copter

@@ -15,7 +15,8 @@
 //! of an armed tick goes to a flight log on the microSD card too (`sd_log`, not under `hil`).
 //! Around them an `AutotuneHold` holds where the vehicle is while the copter autotune, which
 //! the link starts and stops, runs between ticks ([`serve_autotune`]), each overrun telling it
-//! of a stall.
+//! of a stall; it tells the `EstimatorFailsafe` what it flies, so a hold on a lost position or
+//! height lands or descends, and a lost link ends it.
 //! Without it, the stub `HoldCommander` flies alone with no telemetry. With `hil` the board flies a
 //! simulated vehicle instead: a host sends each tick's sensor readings over the link and the
 //! board answers with its motor commands, stepping once per frame on the frame's `dt` (each IMU
@@ -230,7 +231,8 @@ const BENCH_CRASH_S: u32 = 15;
 
 /// The companion's commands while fresh, a position hold while not (and from boot until the
 /// first frame arrives), armed only on an estimate that supports it, disarmed on a crash, and
-/// around them the hold an autotune flies from: the SITL examples' nesting.
+/// around them the hold an autotune flies from, judged by the estimator failsafe inside it
+/// (`Commander::flown_instead`): the SITL examples' nesting.
 #[cfg(feature = "link-native")]
 type Commander = AutotuneHold<
     CrashDisarm<EstimatorFailsafe<FailsafeCommander<LinkCommander<'static>, HoldCommander>>>,
