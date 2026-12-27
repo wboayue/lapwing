@@ -54,6 +54,10 @@ only.
    why; in a Medium file, list them for the builder. A mutant counts as caught only when a test
    fails on its behavior: read the log of any you cite, since any failure reports as caught (jobs
    sharing one target dir fail to compile doctests).
+   `cargo mutants` replaces function bodies and operators and deletes match arms and struct
+   fields, but never a statement: in a High file, delete each changed assignment, reset, or
+   clear by hand and run the same tests as the mutants run. An "equivalent" claim names every path
+   back to the state, param writes included.
 4. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
    the figures from the recorder CSV. Evidence the builder didn't supply is a finding. A follow-up
    that changes code a flight ran: replay the flight's logged inputs through the new code, and say
