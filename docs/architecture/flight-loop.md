@@ -77,6 +77,21 @@ supplies pacing.
   still works); `health` with a healthy default (an estimator that forgot it would pass an arming
   check); raw pressure in `BaroSample` (every estimator would repeat the conversion and need a
   ground reference).
+* **FusionNav sheds a tilt error through GNSS.** In flight a multirotor's accelerometer reads
+  its thrust along body z whatever the lean, so it can't show a tilt error; a tilt error instead
+  accelerates the estimate sideways, and the velocity it drifts off the receiver's corrects it.
+  PX4's EKF2 levels on the accelerometer only with no horizontal aiding
+  (`Ekf::controlGravityFusion`, `EKF2_IMU_CTRL`) for that reason. In a QuadCopterX hover on the
+  sim, a 5° error falls under 1° in 5.3 s and an 8° one in 6.1 s (medians of 20 seeds; worst 6.5
+  and 7.9 s, 9.7 s at three times the gyro noise), against 6.8 and 7.6 s for EKF2 and 6.6 and
+  7.4 s for ArduPilot's EKF3 at their defaults, from a model of their tilt and GNSS fusion
+  (#1016). Rejected: halving fusion-nav's accelerometer white noise (`accel_white`) sheds it
+  1.2–1.6 s sooner, but replaying fusion-nav's real logs on lapwing's
+  config, a vibrating airframe's tilt peaked at 4.2° against 2.7° and a flight's GNSS rejections
+  doubled (795 against 392); at 0.8× still 3.0° and 465. More gyro noise (`gyro_white` ×1.5–2)
+  costs tilt health without GNSS; raising the tilt's covariance on a lasting velocity innovation
+  sheds it in 2.3 s, but through `Eskf::initialize_from` it drops health for up to 1.8 s and
+  doubles the vehicle's worst drift.
 * **FusionNav fuses one reading a tick.** On the ARK FPV a fuse costs about as much as the
   predict (fusion-nav's Joseph-form update is two dense 15×15 products): at worst GNSS position
   772 µs, GNSS velocity 619 µs, barometer 313 µs, magnetometer 321 µs, against the predict's
