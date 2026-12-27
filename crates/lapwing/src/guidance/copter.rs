@@ -72,7 +72,7 @@ pub use ground::{
     DEFAULT_LIFTOFF_HOLD_MAX_S, DEFAULT_MAX_HORIZONTAL_MPS, GroundConfig,
 };
 use hover_wind::HoverWind;
-use leg_heading::LegHeading;
+use leg_heading::{LegHeading, shaped_turn_rad};
 use tilt_ramp::TiltRamp;
 
 mod altitude_hold;
@@ -659,6 +659,12 @@ pub struct CopterGuidance {
     heading: f32,
     /// Turns the heading-hold target along the waypoint leg, or yields it.
     leg_heading: LegHeading,
+    /// How far, in rad (positive right), the setpoint's heading is off the heading-hold
+    /// target after a liftoff that flew the vehicle's own heading: eased to zero once the
+    /// liftoff ends, so the heading loop takes the target over without a step.
+    liftoff_offset_rad: f32,
+    /// How fast that offset closes, in rad/s, positive turning right ([`shaped_turn_rad`]).
+    liftoff_offset_radps: f32,
 
     /// Paces the lateral loop.
     lateral_rate: RateDivider,
@@ -705,6 +711,8 @@ impl CopterGuidance {
 
             heading: 0.0,
             leg_heading: LegHeading::default(),
+            liftoff_offset_rad: 0.0,
+            liftoff_offset_radps: 0.0,
 
             lateral_rate: RateDivider::default(),
             tilt_rad: Vec2::zeros(),
@@ -807,6 +815,7 @@ impl Guidance for CopterGuidance {
             self.hold.reset();
         }
 
+        let target_before_rad = self.heading;
         let mut setpoint = match input {
             ControlInput::Attitude(attitude_command) => {
                 Setpoint::Attitude(self.attitude_setpoint(dt, attitude_command, estimated_state))
@@ -850,17 +859,17 @@ impl Guidance for CopterGuidance {
             if let Setpoint::Attitude(attitude) = &mut setpoint {
                 attitude.heading_rad = self.heading;
             }
-        } else if setpoint.lifting_off() {
-            // Lifting off, a heading loop pushing against the ground takes motor range from
-            // roll and pitch while the liftoff needs it (#985), so the setpoint flies the
-            // vehicle's own heading, as ArduCopter's takeoff commands no heading rate while
-            // still landed (`_AutoTakeoff::run`). The target stays: a wind that turns the
-            // vehicle as it leaves the ground, before it reads airborne, is turned back.
-            if let Setpoint::Attitude(attitude) = &mut setpoint
-                && estimated_state.heading_rad.is_finite()
-            {
-                attitude.heading_rad = wrap_angle(estimated_state.heading_rad);
+            self.clear_liftoff_offset();
+        } else if let Setpoint::Attitude(attitude) = &mut setpoint {
+            if attitude.lifting_off {
+                self.fly_liftoff_heading(target_before_rad, attitude, estimated_state);
+            } else if self.heading_held(input) {
+                self.ease_liftoff_offset(dt, attitude);
+            } else {
+                self.clear_liftoff_offset();
             }
+        } else {
+            self.clear_liftoff_offset();
         }
         self.ground.note_idle(setpoint.idle());
         setpoint
@@ -884,6 +893,7 @@ impl Guidance for CopterGuidance {
         self.thrust_floored = false;
         self.heading = state.heading_rad;
         self.leg_heading.reset();
+        self.clear_liftoff_offset();
         self.lateral_rate.reset();
         self.tilt_rad = Vec2::zeros();
         self.tilt_ramp.reset();
@@ -981,6 +991,69 @@ impl CopterGuidance {
             saturate_unit(roll) * max_stick.x,
             saturate_unit(pitch) * max_stick.y,
         )
+    }
+
+    /// Lifting off, a heading loop pushing against the ground takes motor range from roll and
+    /// pitch while the liftoff needs it (#985), so `setpoint` flies the vehicle's own heading,
+    /// as ArduCopter's takeoff commands no heading rate while still landed
+    /// (`_AutoTakeoff::run`). The heading-hold target stays where it was before this tick
+    /// (`target_before_rad`), a leg's turn and a yaw stick waiting for the vehicle to fly; how
+    /// far the vehicle is off it, as a wind turning it as it leaves the ground before it reads
+    /// airborne, is eased back once the liftoff ends ([`ease_liftoff_offset`](Self::ease_liftoff_offset)).
+    /// An unknown heading flies the target.
+    fn fly_liftoff_heading(
+        &mut self,
+        target_before_rad: f32,
+        setpoint: &mut AttitudeSetpoint,
+        estimated_state: &VehicleState,
+    ) {
+        self.heading = target_before_rad;
+        self.leg_heading.stop_turn();
+        self.liftoff_offset_radps = 0.0;
+        let offset_rad = wrap_angle(estimated_state.heading_rad - self.heading);
+        if !offset_rad.is_finite() {
+            self.liftoff_offset_rad = 0.0;
+            setpoint.heading_rad = self.heading;
+            return;
+        }
+        self.liftoff_offset_rad = offset_rad;
+        setpoint.heading_rad = wrap_angle(self.heading + offset_rad);
+    }
+
+    /// Turns `setpoint`'s heading by what's left of a liftoff's offset off the heading-hold
+    /// target, closing it as a turn to a waypoint's heading does: at up to
+    /// [`heading_rate_radps`](CopterGuidanceConfig::heading_rate_radps), its rate building and
+    /// easing off at [`waypoint_yaw_accel_radps2`](CopterGuidanceConfig::waypoint_yaw_accel_radps2)
+    /// ([`shaped_turn_rad`]), so the heading loop takes over the target without a step.
+    fn ease_liftoff_offset(&mut self, dt: f32, setpoint: &mut AttitudeSetpoint) {
+        if self.liftoff_offset_rad == 0.0 {
+            return;
+        }
+        self.liftoff_offset_rad = shaped_turn_rad(
+            &mut self.liftoff_offset_radps,
+            dt,
+            self.config.waypoint_yaw_accel_radps2,
+            self.config.heading_rate_radps,
+            self.liftoff_offset_rad,
+            0.0,
+        );
+        setpoint.heading_rad = wrap_angle(setpoint.heading_rad + self.liftoff_offset_rad);
+    }
+
+    /// Whether `input`'s setpoint flies the heading-hold target as guidance holds it, so a
+    /// liftoff's offset off it eases back: not an absolute attitude, whose heading is the
+    /// command's, nor a leg that has yielded its heading to the vehicle's, the target already
+    /// where the vehicle is.
+    fn heading_held(&self, input: &ControlInput) -> bool {
+        let yielded = matches!(input, ControlInput::Waypoint(_) | ControlInput::Land(_))
+            && self.leg_heading.yielding();
+        !matches!(input, ControlInput::AbsoluteAttitude(_)) && !yielded
+    }
+
+    /// Forgets a liftoff's heading offset: the setpoint flies the heading-hold target.
+    fn clear_liftoff_offset(&mut self) {
+        self.liftoff_offset_rad = 0.0;
+        self.liftoff_offset_radps = 0.0;
     }
 
     /// Rate flight: tracks the vehicle so attitude or waypoint flight holds the heading it has

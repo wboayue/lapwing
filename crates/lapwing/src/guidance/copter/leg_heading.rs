@@ -154,6 +154,16 @@ impl LegHeading {
         )
     }
 
+    /// Whether this leg has yielded its heading: the heading-hold target follows the vehicle.
+    pub(crate) fn yielding(&self) -> bool {
+        self.yielding
+    }
+
+    /// Stops the turn under way: the next one starts from rest.
+    pub(crate) fn stop_turn(&mut self) {
+        self.turn_radps = 0.0;
+    }
+
     /// Forgets the leg and its yield, keeping the wingtip heading and the turn under way.
     pub(crate) fn clear(&mut self) {
         *self = Self {

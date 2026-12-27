@@ -3,8 +3,8 @@ use assert2::check;
 use super::*;
 use crate::guidance::copter::CopterGuidanceConfig;
 use crate::{
-    AltitudeHoldCommand, AttitudeCommand, ControlInput, FlightRegime, Guidance, LandCommand,
-    Setpoint, Vec2, Vec3, WaypointCommand,
+    AbsoluteAttitudeCommand, AltitudeHoldCommand, AttitudeCommand, ControlInput, FlightRegime,
+    Guidance, LandCommand, RateCommand, Setpoint, Vec2, Vec3, WaypointCommand,
 };
 
 /// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, and a
@@ -916,14 +916,25 @@ fn a_liftoff_is_marked_until_airborne() {
 }
 
 /// Lifting off holds the mark tick after tick, the setpoint's heading on the vehicle as it
-/// turns, and drops it on the first tick airborne, the setpoint then back on the heading target
-/// it armed with: a turn the ground let the vehicle make is turned back.
+/// turns, and drops it on the first tick airborne. The setpoint's heading then starts where the
+/// vehicle is, not on the heading target it armed with (no step for the heading loop), and eases
+/// back onto the target: no faster than
+/// [`heading_rate_radps`](CopterGuidanceConfig::heading_rate_radps), its rate changing by no more
+/// than [`waypoint_yaw_accel_radps2`](CopterGuidanceConfig::waypoint_yaw_accel_radps2) per
+/// second, landing on it. A turn the ground let the vehicle make is turned back.
 #[test]
-fn the_liftoff_mark_ends_on_the_first_airborne_tick() {
-    let mut guidance = armed_on_ground();
+fn a_liftoff_eases_its_heading_back_to_the_target_once_airborne() {
+    // The vehicle here never turns: a yield would end the ease (see below).
+    let config = CopterGuidanceConfig {
+        heading_yield_s: 0.0,
+        ..Default::default()
+    };
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
     let climb = waypoint_at(3.0);
     for tick in 0..50 {
-        let heading_rad = 0.7 + 0.01 * tick as f32;
+        // Turned from 0.7 rad to 1.5 rad by the last tick on the ground.
+        let heading_rad = 0.7 + 0.8 * tick as f32 / 49.0;
         let state = VehicleState {
             heading_rad,
             ..at(0.0, 0.0)
@@ -941,12 +952,128 @@ fn the_liftoff_mark_ends_on_the_first_airborne_tick() {
         heading_rad: 1.5,
         ..at(0.3, 0.5)
     };
-    let Setpoint::Attitude(setpoint) = guide(&mut guidance, &climb, &off) else {
-        unreachable!("attitude setpoints");
-    };
-    check!(!setpoint.lifting_off);
+    // The most a tick's turn moves from rest, with a margin for rounding.
+    let first_step_rad = config.waypoint_yaw_accel_radps2 * DT * DT + 1e-5;
+    let mut last_rad = 1.5;
+    let mut last_step_rad = 0.0;
+    let mut on_target_s = None;
+    for tick in 0..400 {
+        let Setpoint::Attitude(setpoint) = guide(&mut guidance, &climb, &off) else {
+            unreachable!("attitude setpoints");
+        };
+        check!(!setpoint.lifting_off, "tick {tick}");
+        let step_rad = last_rad - setpoint.heading_rad;
+        if tick == 0 {
+            check!(step_rad.abs() <= first_step_rad, "a step: {setpoint:?}");
+        }
+        check!(step_rad >= 0.0, "tick {tick}: turns toward the target");
+        check!(
+            step_rad <= config.heading_rate_radps * DT + 1e-5,
+            "tick {tick}"
+        );
+        // The last step lands on the target, a fraction of a tick's turn.
+        let rate_change_rad = (step_rad - last_step_rad).abs();
+        check!(
+            (setpoint.heading_rad - 0.7).abs() < 1e-6
+                || rate_change_rad <= config.waypoint_yaw_accel_radps2 * DT * DT + 1e-5,
+            "tick {tick}"
+        );
+        if on_target_s.is_none() && (setpoint.heading_rad - 0.7).abs() < 1e-6 {
+            on_target_s = Some(tick as f32 * DT);
+        }
+        (last_rad, last_step_rad) = (setpoint.heading_rad, step_rad);
+    }
     check!(guidance.landed() == Some(false));
-    check!((setpoint.heading_rad - 0.7).abs() < 1e-6, "{setpoint:?}");
+    // 0.8 rad, accelerating and braking at 40°/s² without reaching 60°/s: 2·√(0.8/0.698) s.
+    let triangle_s = 2.0 * libm::sqrtf(0.8 / config.waypoint_yaw_accel_radps2);
+    let on_target_s = on_target_s.expect("on the target");
+    check!(on_target_s < triangle_s + 0.1);
+    check!((last_rad - 0.7).abs() < 1e-6);
+}
+
+/// With no yaw acceleration set, the liftoff's heading offset closes at
+/// [`heading_rate_radps`](CopterGuidanceConfig::heading_rate_radps) from the first tick
+/// airborne. Rate sticks or an absolute attitude forget it, the heading theirs; a leg that
+/// yields its heading forgets it too, the setpoint already on the vehicle, without a step.
+#[test]
+fn a_liftoffs_heading_offset_closes_at_the_heading_rate_or_is_forgotten() {
+    let off = VehicleState {
+        heading_rad: 1.5,
+        ..at(0.3, 0.5)
+    };
+    let rising = VehicleState {
+        heading_rad: 1.5,
+        ..at(0.0, 0.0)
+    };
+    // Lifted off facing 1.5 rad, 0.8 rad right of the 0.7 rad target.
+    let lift_off = |config: CopterGuidanceConfig| {
+        let mut guidance = CopterGuidance::new(config);
+        guidance.prime(&at(0.0, 0.0));
+        guide(&mut guidance, &waypoint_at(3.0), &rising);
+        guidance
+    };
+    let heading_of = |setpoint: Setpoint| match setpoint {
+        Setpoint::Attitude(attitude) => attitude.heading_rad,
+        _ => f32::NAN,
+    };
+
+    let config = CopterGuidanceConfig {
+        waypoint_yaw_accel_radps2: 0.0,
+        ..Default::default()
+    };
+    let mut guidance = lift_off(config);
+    let first_rad = heading_of(guide(&mut guidance, &waypoint_at(3.0), &off));
+    let step_rad = config.heading_rate_radps * DT;
+    check!((first_rad - (1.5 - step_rad)).abs() < 1e-5, "{first_rad}");
+
+    // (case, the input after the liftoff, the heading-hold target it leaves)
+    let rows = [
+        (
+            "rate sticks",
+            ControlInput::Rate(RateCommand {
+                throttle: 0.5,
+                ..Default::default()
+            }),
+            1.5,
+        ),
+        (
+            "absolute attitude",
+            ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
+                heading_rad: 0.2,
+                thrust: 0.5,
+                ..Default::default()
+            }),
+            0.2,
+        ),
+    ];
+    for (case, input, target_rad) in rows {
+        let mut guidance = lift_off(CopterGuidanceConfig::default());
+        let flown_rad = heading_of(guide(&mut guidance, &input, &off));
+        if matches!(input, ControlInput::AbsoluteAttitude(_)) {
+            check!((flown_rad - target_rad).abs() < 1e-6, "{case}");
+        }
+        let heading_rad = heading_of(guide(&mut guidance, &waypoint_at(3.0), &off));
+        check!(
+            (heading_rad - target_rad).abs() < 1e-5,
+            "{case}: {heading_rad}"
+        );
+    }
+
+    let config = CopterGuidanceConfig {
+        heading_yield_s: 0.05,
+        ..Default::default()
+    };
+    let mut guidance = lift_off(config);
+    let mut last_rad = 1.5;
+    for tick in 0..20 {
+        let heading_rad = heading_of(guide(&mut guidance, &waypoint_at(3.0), &off));
+        check!(
+            (heading_rad - last_rad).abs() < 0.01,
+            "tick {tick}: {heading_rad}"
+        );
+        last_rad = heading_rad;
+    }
+    check!((last_rad - 1.5).abs() < 1e-6, "yielded to the vehicle");
 }
 
 /// A liftoff holds for [`liftoff_hold_max_s`](GroundConfig::liftoff_hold_max_s) at most: a
