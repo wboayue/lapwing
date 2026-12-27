@@ -66,21 +66,21 @@ impl AutotuneHoldConfig {
 /// - lands or descends (a pilot's land, or a failsafe's landing fallback);
 /// - moves a roll or pitch stick past [`AutotuneHoldConfig::override_stick`] (PX4's rule),
 ///   measured from center;
-/// - reports its link failsafe's fallback flying ([`FailsafeState::Fallback`]): with the
-///   link gone, nothing can stop the run, so it ends and the fallback's own hold flies, as
+/// - reports its link failsafe's fallback flying ([`FailsafeState::Fallback`]): with the link
+///   gone, nothing can stop the run, so it ends and the fallback's own hold flies, as
 ///   ArduPilot's AUTOTUNE ends when a radio or ground station failsafe changes mode
-///   (`ModeAutoTune::exit`). Once the link is back ([`FailsafeState::AwaitingSticks`]) the
-///   hold stays.
+///   (`ModeAutoTune::exit`). Once the link is back ([`FailsafeState::AwaitingSticks`]) the hold
+///   stays.
 ///
 /// Only those take over: an offboard input (a waypoint, an absolute attitude or rate) never
 /// ends the hold, so a companion's setpoints wait until it lets go.
 ///
 /// While engaged it tells `inner` what it flies ([`Commander::flown_instead`]) before each
-/// tick, so an [`EstimatorFailsafe`](super::EstimatorFailsafe) under it judges the hold: a
-/// hold on a lost position lands, on a lost height descends, and that land or descend ends the
-/// hold as any other does. A run that ends leaves the
-/// hold engaged; [`tuning::autotune::held`](crate::tuning::autotune::held) reverts a run the
-/// pilot took over mid-run, and a disarm reverts it anyway.
+/// tick, so an [`EstimatorFailsafe`](super::EstimatorFailsafe) under it judges the hold: a hold
+/// on a lost position lands, on a lost height descends, and that land or descend ends the hold
+/// as any other does. A run that ends leaves the hold engaged;
+/// [`tuning::autotune::held`](crate::tuning::autotune::held) reverts a run the hold let go of
+/// mid-run, and a disarm reverts it anyway.
 ///
 /// # Examples
 ///
