@@ -58,8 +58,40 @@ each loop from its design, so the search starts near its answer.
   rate's own noise (the RMS of its second difference) read a clean `racer` at 1.75× its
   gains, ringing, as 0.074 against RealFlight's 0.020 at most.
 
+  A window is noisy too when the least squares leaves more than 0.75 of the rate's change per
+  tick (its RMS about the mean) unexplained, whatever the residual: the excitation then moves
+  the axis less than the gyro noise does, every delay fits about as well, and the 1% tie takes
+  the shortest. Under HIL on core's defaults (rate P 0.15), through the board's estimate with
+  0.01 rad/s of gyro noise, the 0.7 rad/s excitation left 0.0118–0.0129 rad/s, under the
+  absolute gate, but 0.82–0.87 of the change, 5–7 delays tied, and the fit read 1–2 ticks for
+  a true 3–4 and designed rate P 0.87–2.95, against 0.60–0.99 from the same windows' true
+  rates. Every other recorded window leaves 0.35–0.68: RealFlight's QuadCopterX and eXplora,
+  the HIL windows' true rates, and their estimate at rate P 0.94
+  ([finding](../findings/hil-noise-dominated-windows.md)). The absolute residual doesn't tell
+  the two apart (0.0118–0.0168 on both sides), and the absolute gate stays beside the share,
+  so a window noisy before stays noisy.
+
+  On the sim flown as the board flies HIL (core's defaults on the `FusionNav` estimate, the
+  fit and design spread at 1,400 rows a tick), over 10 seeds at 0.01 rad/s of gyro noise, the
+  share completes the autotune 9 and 7 times on the sim QuadCopterX and on it shaped as
+  RealFlight's fits (3 ticks of delay, a 3 ms lag), against 2 and 0 on the absolute gate
+  alone, and the 3-tick plant's rate fits read 1 tick on none of 40 against 18 of 53,
+  designing rate P 0.83–1.04 against 0.37–1.75. Between 0.6 and 0.8 the share completes 8–10 and 7–9: 0.75 comes from the
+  recorded windows, not the sim. What it leaves fails mostly in the pitch angle stage
+  (`NotSettled`), as the absolute gate alone does at 0.02 rad/s, where every fit is
+  integrated: core's angle D 1.0 ([#1004](https://github.com/wboayue/lapwing/issues/1004)).
+  Rejected there (completes of 10 on the two plants): noisy when 4 or more delays tie (3,
+  0); the least residual outright, no tie (3, 3); noisy when the least squares reads 1 tick
+  and no lag (9, 9, but it catches only those: 21 of 40 fits still read 2 ticks for 3); every
+  window integrated (8, 8; it changes the noise-free path, the sim QuadCopterX's final rate P
+  2.70 → 1.67–2.43, and costs every stage the extension and the board's 16 s fit); an extended
+  window integrated even if it ends quiet (9, 7; on the airframe's configs its designs spread
+  1.03–2.07 against 0.89–1.09); and after a design that doesn't hold, the stage's next fit
+  forced noisy (2, 2: the first fit still designs up to P 2.75, which rings through the settle).
+
   A noisy window goes on to 8 s at twice the amplitude (`IdentifyConfig::noisy`,
-  1.4 rad/s for the copter), then takes the integrated fit. The recorded moment goes through
+  1.4 rad/s for the copter) and is classified again; still noisy, it takes the integrated fit
+  (one quiet at its end keeps the least squares). The recorded moment goes through
   each lag on a grid (0, then 1–500 ms in 5% steps, refined between the best point's
   neighbors) and each delay in half ticks (the zero-order hold leaves a moment's first tick
   partly felt), and the rate is fitted to it with a gain and a constant, both sides through a

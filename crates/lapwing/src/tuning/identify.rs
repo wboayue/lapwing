@@ -43,6 +43,17 @@ const SATURATED_MOMENT: f32 = 0.999;
 /// 0.001 whatever its gains, a loop that rings included (#551).
 const NOISY_RESIDUAL_RADPS: f32 = 0.017;
 
+/// Share of the rate's change per tick (RMS about its mean) the least squares may leave
+/// unexplained before the window counts as noisy, beside [`NOISY_RESIDUAL_RADPS`]: when the
+/// excitation moves the axis less than the gyro noise does, the least squares has only noise
+/// to fit, every delay leaves about the same residual, and the tie rule takes the shortest,
+/// which designs too hot a loop. That residual can sit under the absolute gate. RealFlight's
+/// windows the least squares reads well leave 0.35–0.68 unexplained (QuadCopterX, eXplora,
+/// and HIL's true rates, 26 windows); the HIL windows it read as noise, at rate P 0.15
+/// through the board's estimate, 0.82–0.87 (8 windows, 1–2 ticks for a true 3–4)
+/// (`docs/findings/hil-noise-dominated-windows.md`).
+const NOISY_UNEXPLAINED_SHARE: f32 = 0.75;
+
 /// Ticks of rate, moment, and excitation the probe records: 8.2 s at 250 Hz, past the copter's
 /// 8 s noisy window. A longer window fits its first `WINDOW_CAPACITY` ticks.
 pub(super) const WINDOW_CAPACITY: usize = 2048;
@@ -341,9 +352,11 @@ pub enum IdentifyStatus {
 ///
 /// In closed loop, though, the gyro noise is in the measured rate, and the moment carries the
 /// controller's answer to it, so that fit reads the noise as part of the airframe. When it
-/// leaves more than 0.017 rad/s of the rate's change per tick unexplained (RMS), the window is
-/// noisy: the probe goes on exciting it to the config's [`noisy`](IdentifyConfig::noisy)
-/// length and amplitude, then fits it another way. It filters the recorded moment through each
+/// leaves more than 0.017 rad/s of the rate's change per tick unexplained (RMS), or more than
+/// three quarters of it (the excitation moving the axis less than the noise does: every delay
+/// then fits about as well, and the shortest wins), the window is noisy: the probe goes on
+/// exciting it to the config's [`noisy`](IdentifyConfig::noisy) length and amplitude, and
+/// classifies it again at the end. If it's still noisy, it fits it another way. It filters the recorded moment through each
 /// lag on a grid and each delay, half ticks included, and fits the rate to it (a gain and a
 /// constant for the trim), with both sides integrated: the measured rate only the target, so
 /// the noise in it doesn't bend the airframe's terms, and the integration keeps most of the
@@ -681,12 +694,13 @@ enum Fit {
 }
 
 /// By least squares on the recorded moments (`recorded`, from [`DelayFits`]), unless that fit
-/// leaves more than [`NOISY_RESIDUAL_RADPS`] unexplained, when the integrated fit fits it
-/// instead, or the window aborts as saturated if more than [`SATURATED_SHARE`] of its moments
-/// sit at the rate loop's limit. Unexcited when the least squares doesn't solve.
+/// leaves more than [`NOISY_RESIDUAL_RADPS`] unexplained, or more than
+/// [`NOISY_UNEXPLAINED_SHARE`] of the rate's change, when the integrated fit fits it instead,
+/// or the window aborts as saturated if more than [`SATURATED_SHARE`] of its moments sit at
+/// the rate loop's limit. Unexcited when the least squares doesn't solve.
 fn classify(window: &Samples, recorded: Option<RecordedFit>) -> Result<Fit, IdentifyAbort> {
     let recorded = recorded.ok_or(IdentifyAbort::Unexcited)?;
-    if recorded.residual_radps <= NOISY_RESIDUAL_RADPS {
+    if !recorded.is_noisy() {
         return Ok(Fit::Recorded(recorded.model));
     }
     let moments = &window.moments[..window.len];
@@ -1220,6 +1234,18 @@ struct RecordedFit {
     model: RateModel,
     /// RMS of the residual per tick, in rad/s.
     residual_radps: f32,
+    /// RMS of the fitted rate change per tick about its mean, in rad/s: what a fit of the
+    /// constant alone would leave.
+    rate_change_radps: f32,
+}
+
+impl RecordedFit {
+    /// Whether the least squares leaves the window noisy: more than [`NOISY_RESIDUAL_RADPS`]
+    /// unexplained, or more than [`NOISY_UNEXPLAINED_SHARE`] of the rate's change.
+    fn is_noisy(&self) -> bool {
+        self.residual_radps > NOISY_RESIDUAL_RADPS
+            || self.residual_radps > NOISY_UNEXPLAINED_SHARE * self.rate_change_radps
+    }
 }
 
 /// Moments [`DelayFits`] keeps: the longest delay's oldest term, `u[k − d − 2]`.
@@ -1307,10 +1333,22 @@ impl DelayFits {
             fits.map(|fit| fit.map(|(model, residual)| (model.moment_effect(), residual)));
         let delay_ticks = delay_to_fit(&effects, TIE_SHARE)?;
         let (model, residual) = fits[delay_ticks - 1]?;
+        let rows = self.rows.max(1) as f32;
         Some(RecordedFit {
             model,
-            residual_radps: libm::sqrtf(residual / self.rows.max(1) as f32),
+            residual_radps: libm::sqrtf(residual / rows),
+            rate_change_radps: self.rate_change_radps(rows),
         })
+    }
+
+    /// RMS of the rate's change per tick about its mean over `rows` rows, in rad/s, from the
+    /// sums every delay shares: the target `t` is the same at each, and the constant regressor
+    /// makes `Σφt`'s last entry `Σt`.
+    fn rate_change_radps(&self, rows: f32) -> f32 {
+        let sums = &self.sums[0];
+        let mean_radps = sums.projected[TERMS - 1] / rows;
+        let mean_square = sums.target_squared / rows;
+        libm::sqrtf((mean_square - mean_radps * mean_radps).max(0.0))
     }
 }
 

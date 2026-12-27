@@ -206,24 +206,74 @@ enum Taken {
     Saturated,
 }
 
-/// (case, rate P of the closed loop, gyro noise amplitude in rad/s, the fit taken).
+/// (case, rate P of the closed loop, the square wave's amplitude in rad, gyro noise: the
+/// repeating sequence's amplitude and white noise's RMS, both in rad/s, the fit taken). The
+/// repeating noise's rows leave over 0.017 rad/s but under half the rate's change
+/// unexplained, so the absolute gate alone calls them noisy. Under 0.01 rad/s of white noise
+/// at the small amplitude the least squares leaves 0.012 rad/s, under the absolute gate, but
+/// 0.85 of the rate's change, as the HIL windows at rate P 0.15 did (0.82–0.87, #306); ten
+/// times the amplitude leaves 0.61.
 #[test]
 fn a_window_takes_the_fit_its_noise_and_saturation_call_for() {
     let params = single_lag(20.0, 0.03, 0.0);
+    let small = CONFIG.amplitude;
     let rows = [
-        ("quiet", RATE_P, 0.0, Taken::LeastSquares),
-        ("quiet and stiff", 4.0 * RATE_P, 0.0, Taken::LeastSquares),
-        ("quiet and saturated", 40.0, 0.0, Taken::LeastSquares),
-        ("noisy", RATE_P, 0.06, Taken::Integrated),
-        ("noisy and saturated", 40.0, 0.06, Taken::Saturated),
+        ("quiet", RATE_P, small, 0.0, 0.0, Taken::LeastSquares),
+        (
+            "quiet and stiff",
+            4.0 * RATE_P,
+            small,
+            0.0,
+            0.0,
+            Taken::LeastSquares,
+        ),
+        (
+            "quiet and saturated",
+            40.0,
+            small,
+            0.0,
+            0.0,
+            Taken::LeastSquares,
+        ),
+        ("noisy", RATE_P, small, 0.06, 0.0, Taken::Integrated),
+        (
+            "noisy and saturated",
+            40.0,
+            small,
+            0.06,
+            0.0,
+            Taken::Saturated,
+        ),
+        (
+            "moved less than the noise",
+            RATE_P,
+            small,
+            0.0,
+            0.01,
+            Taken::Integrated,
+        ),
+        (
+            "moved past the noise",
+            RATE_P,
+            10.0 * small,
+            0.0,
+            0.01,
+            Taken::LeastSquares,
+        ),
     ];
-    for (case, rate_p, noise, taken) in rows {
+    for (case, rate_p, amplitude, repeating, white_rms, taken) in rows {
+        let config = IdentifyConfig {
+            amplitude,
+            ..CONFIG
+        };
         let mut plant = Plant::new(params, DT);
         let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
-        let mut probe = IdentifyProbe::new(CONFIG, test_buffer());
+        let mut probe = IdentifyProbe::new(config, test_buffer());
+        let mut white = crate::SplitMix64::new(7);
         let mut tick = 0;
         while matches!(probe.status(), IdentifyStatus::Running { .. }) {
-            let rate_radps = plant.measure() + gyro_noise(tick, noise);
+            let noise_radps = gyro_noise(tick, repeating) + white_rms * white.normal();
+            let rate_radps = plant.measure() + noise_radps;
             tick += 1;
             let offset_rad = probe.step(DT, rate_radps, last_moment);
             let rate_setpoint_radps = ANGLE_P * (offset_rad - angle_rad);
@@ -627,16 +677,14 @@ fn realflight_windows<const N: usize>(fixture: &str) -> [Vec<(f32, f32)>; N] {
     windows
 }
 
-/// The probe's fit to a recorded window, and the least squares' residual on it, in rad/s.
-fn fit_recorded_window(window: &[(f32, f32)]) -> (RateModel, f32) {
+/// The probe's fit to a recorded window, and the least squares' fit to it.
+fn fit_recorded_window(window: &[(f32, f32)]) -> (RateModel, RecordedFit) {
     let mut probe = IdentifyProbe::new(crate::tuning::autotune::COPTER_IDENTIFY, test_buffer());
     for &(rate_radps, last_moment) in window {
         probe.step(DT, rate_radps, last_moment);
     }
-    let residual_radps = fit_recorded(&probe.window.split().0)
-        .expect("recorded fit")
-        .residual_radps;
-    (model(probe.status()), residual_radps)
+    let recorded = fit_recorded(&probe.window.split().0).expect("recorded fit");
+    (model(probe.status()), recorded)
 }
 
 /// Rate P designed from `fitted` at the copter's loop shaping and the 40 Hz gyro filter.
@@ -664,11 +712,8 @@ fn realflight_quadcopterx_windows_design_rate_p_in_range() {
     };
     let windows = realflight_windows::<4>(include_str!("realflight_quadcopterx_windows.csv"));
     for (index, window) in windows.iter().enumerate() {
-        let (fitted, residual) = fit_recorded_window(window);
-        check!(
-            residual < NOISY_RESIDUAL_RADPS,
-            "window {index}: residual {residual}"
-        );
+        let (fitted, recorded) = fit_recorded_window(window);
+        check!(!recorded.is_noisy(), "window {index}: {recorded:?}");
         let p = designed_p(&fitted, start);
         check!(
             p.is_some_and(|p| (0.5..=1.0).contains(&p)),
@@ -691,15 +736,106 @@ fn realflight_explora_windows_design_realflights_rate_p() {
     let designs = [("roll", 0.94), ("pitch", 1.69)];
     let windows = realflight_windows::<2>(include_str!("realflight_explora_windows.csv"));
     for ((axis, realflight_p), window) in designs.into_iter().zip(&windows) {
-        let (fitted, residual) = fit_recorded_window(window);
-        check!(
-            residual < NOISY_RESIDUAL_RADPS,
-            "{axis}: residual {residual}"
-        );
+        let (fitted, recorded) = fit_recorded_window(window);
+        check!(!recorded.is_noisy(), "{axis}: {recorded:?}");
         let p = designed_p(&fitted, start);
         check!(
             p.is_some_and(|p| (p - realflight_p).abs() <= 0.05 * realflight_p),
             "{axis}: P {p:?} against {realflight_p} from {fitted:?}"
+        );
+    }
+}
+
+/// A tick of [`HIL_WINDOWS`]: the board's tick in s, its estimated rate and RealFlight's true
+/// rate in rad/s, and the moment commanded on the tick before.
+#[derive(Clone, Copy, Debug)]
+struct HilTick {
+    dt_s: f32,
+    estimate_radps: f32,
+    truth_radps: f32,
+    last_moment: f32,
+}
+
+/// The HIL fixture: QuadCopterX in RealFlight flown by the ARK FPV's `hil` firmware on core's
+/// defaults (#306), windows 0–7 at rate P 0.15, 8–10 under the roll angle designs.
+const HIL_WINDOWS: &str = include_str!("hil_quadcopterx_windows.csv");
+
+/// The windows at the start's rate P 0.15; those after them flew at rate P 0.94.
+const HIL_START_WINDOWS: usize = 8;
+
+fn hil_windows() -> [Vec<HilTick>; 11] {
+    let mut windows: [Vec<HilTick>; 11] = core::array::from_fn(|_| Vec::new());
+    for line in HIL_WINDOWS.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<f32> = line
+            .split(',')
+            .map(|field| field.parse().expect("number"))
+            .collect();
+        windows[fields[0] as usize].push(HilTick {
+            dt_s: fields[1],
+            estimate_radps: fields[2],
+            truth_radps: fields[3],
+            last_moment: fields[4],
+        });
+    }
+    windows
+}
+
+/// A recorded HIL window through the copter's probe, unextended (a recording can't be excited
+/// further), on the estimated or the true rate: the least squares' fit, and the probe's.
+fn fit_hil_window(window: &[HilTick], truth: bool) -> (RecordedFit, IdentifyStatus) {
+    let config = IdentifyConfig {
+        noisy: None,
+        ..crate::tuning::autotune::COPTER_IDENTIFY
+    };
+    let mut probe = IdentifyProbe::new(config, test_buffer());
+    for tick in window {
+        let rate_radps = if truth {
+            tick.truth_radps
+        } else {
+            tick.estimate_radps
+        };
+        probe.step(tick.dt_s, rate_radps, tick.last_moment);
+    }
+    let recorded = fit_recorded(&probe.window.split().0).expect("recorded fit");
+    (recorded, probe.status())
+}
+
+/// The HIL windows at rate P 0.15 through the board's estimate move the axis less than its
+/// 0.01 rad/s of gyro noise: the least squares leaves 0.012–0.013 rad/s, under the absolute
+/// gate, but 0.82–0.87 of the rate's change unexplained, and read 1–2 ticks for a true 3–4,
+/// designing rate P 0.87–2.95. They read noisy, and the integrated fit designs within the true
+/// rates' least-squares designs (0.60–0.99) and the 35% over them it runs on RealFlight's
+/// windows (`docs/architecture/autotune-design-search.md`). Their true rates, and the
+/// estimate's windows at rate P 0.94, leave at most 0.68 and stay on the least squares
+/// (`docs/findings/hil-noise-dominated-windows.md`).
+#[test]
+fn hil_windows_under_the_gyro_noise_read_noisy() {
+    let start = crate::controllers::BodyRateControllerConfig::default().roll_gains;
+    let (low_p, high_p) = (0.60, 0.99 * 1.35);
+    for (index, window) in hil_windows().iter().enumerate() {
+        let (truth, _) = fit_hil_window(window, true);
+        check!(!truth.is_noisy(), "window {index}, truth: {truth:?}");
+        let (estimate, status) = fit_hil_window(window, false);
+        if index >= HIL_START_WINDOWS {
+            check!(!estimate.is_noisy(), "window {index}: {estimate:?}");
+            continue;
+        }
+        check!(
+            estimate.residual_radps < NOISY_RESIDUAL_RADPS,
+            "window {index}: {estimate:?}"
+        );
+        check!(estimate.is_noisy(), "window {index}: {estimate:?}");
+        let IdentifyStatus::Done(fitted) = status else {
+            panic!("window {index}: {status:?}");
+        };
+        check!(
+            fitted != estimate.model,
+            "window {index}: the least squares' fit"
+        );
+        let p = designed_p(&fitted, start);
+        check!(
+            p.is_some_and(|p| (low_p..=high_p).contains(&p)),
+            "window {index}: P {p:?} from {fitted:?}"
         );
     }
 }
