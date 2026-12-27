@@ -4,6 +4,7 @@
 // Each test binary compiles this module and uses only part of it.
 #![allow(dead_code)]
 
+pub mod board;
 pub mod large;
 pub mod plane;
 pub mod plane_spec;

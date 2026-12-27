@@ -15,8 +15,7 @@ use std::time::Duration;
 
 use assert2::check;
 use lapwing::commanders::{AutotuneHold, AutotuneHoldConfig};
-use lapwing::estimation::fusion_nav::{FusionNav, FusionNavConfig};
-use lapwing::estimation::synthetic::{DEFAULT_BARO_NOISE_M, SensorModel, SensorModelConfig};
+use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::tuning::autotune::{
@@ -26,6 +25,7 @@ use lapwing::{Actuator, ActuatorCommand, FlightLoop, FlyOn, Sensed, StateSource,
 use lapwing_sim::{SimCopter, airframes};
 use lapwing_sitl::hil::FrameClock;
 
+use common::board;
 use common::{ArmThenHover, TICK};
 
 /// The late frames: every [`BURST_EVERY_S`] of the host's 4 ms grid, [`BURST_FRAMES`] in a row, each
@@ -166,11 +166,7 @@ fn autotune(told: Told) -> Run {
         gyro_noise_radps: GYRO_NOISE_RADPS,
         ..SensorModelConfig::default()
     });
-    // The board's estimator under `hil`: told the synthesized barometer's noise.
-    let estimator = FusionNav::new(FusionNavConfig {
-        baro_noise_m: DEFAULT_BARO_NOISE_M,
-        ..FusionNavConfig::default()
-    });
+    let estimator = board::estimator();
     let commander = AutotuneHold::new(ArmThenHover::default(), AutotuneHoldConfig::default())
         .expect("valid hold");
     let mut flight_loop = FlightLoop::new(

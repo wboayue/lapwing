@@ -7,8 +7,7 @@ mod common;
 
 use assert2::check;
 use lapwing::controllers::GyroFilters;
-use lapwing::estimation::fusion_nav::{FusionNav, FusionNavConfig};
-use lapwing::estimation::synthetic::{DEFAULT_BARO_NOISE_M, SensorModel, SensorModelConfig};
+use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use lapwing::tuning::autotune::{COPTER_IDENTIFY, COPTER_LOOP_SHAPING};
@@ -19,6 +18,7 @@ use lapwing::{FlightLoop, FlyOn, Sensed};
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{Perturbations, Wind};
 
+use common::board;
 use common::robustness::{Set, Start, notch_for, perturbations, starting};
 use common::{ArmThenHover, Plant, spec};
 
@@ -275,10 +275,7 @@ fn the_board_at_its_defaults_reads_the_delay_through_gyro_noise() {
     plant.perturbations.actuator_delay_s = REALFLIGHT_DELAY_S;
     let plant_ticks = 3;
     for seed in 0..5 {
-        let estimator = FusionNav::new(FusionNavConfig {
-            baro_noise_m: DEFAULT_BARO_NOISE_M,
-            ..FusionNavConfig::default()
-        });
+        let estimator = board::estimator();
         let sensors = SensorModel::new(SensorModelConfig {
             seed,
             ..SensorModelConfig::default()
