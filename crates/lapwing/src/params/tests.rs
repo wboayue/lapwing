@@ -363,6 +363,13 @@ fn a_switch_takes_only_0_or_1() {
         .set_param("GUID_GND_TKO_HLD", 0.5)
         .unwrap_err();
     check!(refused.to_string() == "invalid param value: GUID_GND_TKO_HLD must be 0 or 1");
+    // Only the switches say so: the liftoff hold is the guidance table's one.
+    let switches: Vec<_> = CopterGuidanceConfig::PARAMS
+        .iter()
+        .filter(|param| param.is_switch())
+        .map(|param| param.name)
+        .collect();
+    check!(switches == ["GUID_GND_TKO_HLD"]);
 }
 
 #[test]
