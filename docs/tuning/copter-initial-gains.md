@@ -19,7 +19,11 @@ evidence: [architecture](../architecture/autotune.md#initial-gains).
    curl -s --data-binary @gains.json 'http://127.0.0.1:14580/params?require=disarmed'
    just fc-diag params-save
    ```
-   Or paste `--format rust`'s snippet into the airframe's `airframes.rs` entry.
+   Or paste `--format rust`'s snippet into the airframe's `airframes.rs` entry. The board
+   saves only params off its defaults, so after a firmware whose defaults changed, load the
+   set again: gains saved when angle D 1.0 was the default fly core's 0.1 after the flash, and
+   the Quail's angle P 9.0 at 0.1 overshoots a 5° step by 17% on the sim
+   ([#1004](https://github.com/wboayue/lapwing/issues/1004)).
 4. Hover it, then run the autotune ([`docs/architecture/autotune.md`](../architecture/autotune.md#autotune)),
    which tunes from these gains.
 

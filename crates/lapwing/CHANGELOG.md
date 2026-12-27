@@ -146,7 +146,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   core's defaults completed 23 and 25 of 30 seeds at 1.0 and completes all 30 at 0.1 (#1004).
   `initial::estimate` designs around it: the Quail X4's angle P is 4.90, was 9.0. A config or
   board left at the default `STAB_ATT_RLL_D`/`STAB_ATT_PIT_D` now flies 0.1; set 1.0 to keep
-  the old response.
+  the old response. A board's saved params hold only values off the defaults, so gains saved
+  at angle D 1.0 lose it on flashing: the Quail's former initial set (angle P 9.0) at 0.1
+  overshoots a 5° step by 17% on the sim, past the step spec. Set `STAB_ATT_RLL_D` and
+  `STAB_ATT_PIT_D` to 1.0 and save before flashing, or reload `initial_gains`' set and retune.
 - **Breaking (behavior):** `IdentifyProbe` also reads a window as noisy when its least squares
   leaves more than 0.75 of the rate's change per tick unexplained (RMS about its mean), beside
   the 0.017 rad/s gate: the excitation then moves the axis less than the gyro noise does, and
