@@ -74,7 +74,7 @@ fn config_validation() {
     let mut guidance = CopterGuidanceConfig::default();
     guidance.ground.grounded_target_share = 0.0;
     let error = guidance.validate().expect_err("invalid");
-    check!(error.section == Some("ground"));
+    check!(error.sections().eq(["ground"]));
 }
 
 const DT: f32 = 0.01;

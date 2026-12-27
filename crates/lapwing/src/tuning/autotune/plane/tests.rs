@@ -710,10 +710,26 @@ fn rejects_an_invalid_design_plan() {
     for (name, plan) in rows {
         let error = plan.validate().expect_err(name);
         check!(
-            error.section == Some(name) || error.field == name,
+            error.sections().eq([name]) || error.field == name,
             "{error:?}"
         );
     }
+}
+
+/// A supervisor's error names every section down to the design plan's part, the deepest
+/// chain an `InvalidConfig` holds (#1015).
+#[test]
+fn a_bad_design_plan_reads_its_full_path() {
+    let mut plan = PlaneDesignPlan::for_plane(PlaneLoop::Roll, &config());
+    plan.identify.duration_s = 0.0;
+    let stage = StagePlan {
+        target: PlaneLoop::Roll,
+        method: PlaneMethod::Design(plan),
+    };
+    let error = PlaneAutotune::new(&[stage], PlaneEnvelope::for_plane(&config()))
+        .expect_err("a bad identification");
+    check!(error.sections().eq(["plan", "design", "identify"]));
+    check!(error.field == "duration_s");
 }
 
 /// A design plan's targets come from the airframe's config: the axis's rate limit for the

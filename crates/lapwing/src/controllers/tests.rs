@@ -1,3 +1,5 @@
+use assert2::check;
+
 use super::*;
 
 #[test]
@@ -115,4 +117,43 @@ fn rescale_integral_keeps_the_i_term_or_resets() {
             "{integral} {old_i} → {new_i}"
         );
     }
+}
+
+#[test]
+fn invalid_config_from_a_controller_names_no_section() {
+    let error = InvalidConfig::new("max_integral", "non-negative and finite");
+    check!(error.sections().next().is_none());
+    check!(error.to_string() == "max_integral must be non-negative and finite");
+}
+
+#[test]
+fn invalid_config_names_every_section_outermost_first() {
+    let error = InvalidConfig::new("p", "non-negative and finite")
+        .in_section("identify")
+        .in_section("design")
+        .in_section("plan");
+    check!(error.sections().eq(["plan", "design", "identify"]));
+    check!(error.to_string() == "plan.design.identify.p must be non-negative and finite");
+}
+
+#[test]
+fn invalid_configs_differing_in_an_inner_section_differ() {
+    let error = |inner| {
+        InvalidConfig::new("roll_gains.p", "non-negative and finite")
+            .in_section(inner)
+            .in_section("hover")
+    };
+    check!(error("body_rate") != error("attitude"));
+}
+
+/// Past the capacity the newest section replaces the outermost, keeping the inner ones.
+#[test]
+fn invalid_config_past_its_capacity_keeps_the_inner_sections() {
+    let error = InvalidConfig::new("p", "positive and finite")
+        .in_section("a")
+        .in_section("b")
+        .in_section("c")
+        .in_section("d")
+        .in_section("e");
+    check!(error.sections().eq(["e", "c", "b", "a"]));
 }

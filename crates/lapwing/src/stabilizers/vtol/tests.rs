@@ -200,3 +200,31 @@ fn tailsitter_stabilizer_reports_no_disarmed_only_params() {
         .collect();
     check!(disarmed_only.is_empty());
 }
+
+/// A config error names every section it sits in, so a hover rate gain and a hover angle gain
+/// read apart (#1015).
+#[test]
+fn validate_names_the_full_path_of_a_bad_value() {
+    type Corrupt = fn(&mut TailsitterStabilizerConfig);
+    // (corrupt, path)
+    let cases: [(Corrupt, &str); 3] = [
+        (
+            |c| c.hover.body_rate.roll_gains.p = -1.0,
+            "hover.body_rate.roll_gains.p must be non-negative and finite",
+        ),
+        (
+            |c| c.hover.attitude.roll_gains.p = -1.0,
+            "hover.attitude.roll_gains.p must be non-negative and finite",
+        ),
+        (
+            |c| c.plane.rate.roll.p = -1.0,
+            "plane.rate.roll.p must be non-negative and finite",
+        ),
+    ];
+    for (corrupt, path) in cases {
+        let mut config = TailsitterStabilizerConfig::default();
+        corrupt(&mut config);
+        let error = config.validate().expect_err(path);
+        check!(error.to_string() == path);
+    }
+}

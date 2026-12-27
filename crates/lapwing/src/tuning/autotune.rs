@@ -300,12 +300,12 @@ impl Method {
         }
     }
 
-    /// The section [`Autotune::new`] reports this method's errors in.
+    /// The section of `plan` [`Autotune::new`] reports this method's errors in.
     fn plan_section(&self) -> &'static str {
         match self {
-            Self::StepTest(_) => "plan.step_test",
-            Self::Search(_) => "plan.search",
-            Self::Design(_) => "plan.design",
+            Self::StepTest(_) => "step_test",
+            Self::Search(_) => "search",
+            Self::Design(_) => "design",
         }
     }
 }

@@ -198,7 +198,7 @@ impl Side for CopterSide {
     fn validate_method(method: &Method) -> Result<(), InvalidConfig> {
         method
             .validate()
-            .map_err(|e| e.in_section(method.plan_section()))
+            .map_err(|e| e.in_section(method.plan_section()).in_section("plan"))
     }
 
     fn method_settle(method: &Method) -> Option<Settle> {

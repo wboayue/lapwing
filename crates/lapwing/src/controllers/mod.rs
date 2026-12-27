@@ -40,40 +40,71 @@ mod tests;
 /// A controller config value that [`validate`](BodyRateControllerConfig::validate) rejected.
 ///
 /// Controllers assume a valid config: check it once at construction and on every live change.
+/// A composite config (e.g.
+/// [`CopterStabilizerConfig`](crate::stabilizers::copter::CopterStabilizerConfig)) attributes
+/// its part's error to that part's section, so the error names every section it passed through:
+///
+/// ```
+/// use lapwing::stabilizers::vtol::TailsitterStabilizerConfig;
+///
+/// let mut config = TailsitterStabilizerConfig::default();
+/// config.hover.body_rate.roll_gains.p = -1.0;
+/// let error = config.validate().unwrap_err();
+/// assert!(error.sections().eq(["hover", "body_rate"]));
+/// assert_eq!(error.field, "roll_gains.p");
+/// assert_eq!(
+///     error.to_string(),
+///     "hover.body_rate.roll_gains.p must be non-negative and finite"
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InvalidConfig {
-    /// The loop the field belongs to when a composite config (e.g.
-    /// [`CopterStabilizerConfig`](crate::stabilizers::copter::CopterStabilizerConfig))
-    /// reported it, e.g. `Some("body_rate")`; `None` from a controller config itself.
-    pub section: Option<&'static str>,
+    /// The sections the error passed through, innermost first, unused slots `None`.
+    sections: [Option<&'static str>; MAX_SECTIONS],
     /// The offending field, e.g. `"max_integral"`.
     pub field: &'static str,
     /// What the field must satisfy, e.g. `"non-negative and finite"`.
     pub requirement: &'static str,
 }
 
+/// How many sections an [`InvalidConfig`] keeps. The deepest chain is 3, an autotune plane
+/// design plan's `plan.design.identify`; past the capacity, a new outermost section replaces
+/// the previous outermost, keeping the inner ones that name the loop.
+const MAX_SECTIONS: usize = 4;
+
 impl InvalidConfig {
     pub(crate) fn new(field: &'static str, requirement: &'static str) -> Self {
         Self {
-            section: None,
+            sections: [None; MAX_SECTIONS],
             field,
             requirement,
         }
     }
 
-    /// The same error, attributed to `section` of a composite config.
-    pub(crate) fn in_section(self, section: &'static str) -> Self {
-        Self {
-            section: Some(section),
-            ..self
+    /// The same error, attributed to `section` of a composite config, outside the sections it
+    /// already names.
+    pub(crate) fn in_section(mut self, section: &'static str) -> Self {
+        match self.sections.iter_mut().find(|slot| slot.is_none()) {
+            Some(slot) => *slot = Some(section),
+            None => {
+                let [.., outermost] = &mut self.sections;
+                *outermost = Some(section);
+            }
         }
+        self
+    }
+
+    /// The sections of composite configs the field sits in, outermost first (`hover`, then
+    /// `body_rate`); empty from a controller config itself.
+    pub fn sections(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.sections.iter().rev().flatten().copied()
     }
 }
 
 impl fmt::Display for InvalidConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(section) = self.section {
+        for section in self.sections() {
             write!(f, "{section}.")?;
         }
         write!(f, "{} must be {}", self.field, self.requirement)

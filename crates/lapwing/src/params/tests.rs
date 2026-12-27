@@ -353,21 +353,14 @@ fn angles_and_rates_are_degrees_stored_as_radians() {
 #[test]
 fn rejected_values_leave_the_config_unchanged() {
     // (name, value, error)
-    let body_rate_max_integral = ParamError::Invalid(InvalidConfig {
-        section: Some("body_rate"),
-        field: "max_integral",
-        requirement: "in [0, 1]",
-    });
-    let body_rate_yaw_max_integral = ParamError::Invalid(InvalidConfig {
-        section: Some("body_rate"),
-        field: "yaw_max_integral",
-        requirement: "in [0, 1]",
-    });
-    let body_rate_yaw_trim = ParamError::Invalid(InvalidConfig {
-        section: Some("body_rate"),
-        field: "yaw_trim",
-        requirement: "in [-1, 1]",
-    });
+    let body_rate_max_integral = ParamError::Invalid(
+        InvalidConfig::new("max_integral", "in [0, 1]").in_section("body_rate"),
+    );
+    let body_rate_yaw_max_integral = ParamError::Invalid(
+        InvalidConfig::new("yaw_max_integral", "in [0, 1]").in_section("body_rate"),
+    );
+    let body_rate_yaw_trim =
+        ParamError::Invalid(InvalidConfig::new("yaw_trim", "in [-1, 1]").in_section("body_rate"));
     let cases = [
         ("NO_SUCH_PARAM", 1.0, ParamError::Unknown),
         ("GUID_ALT_P", 1.0, ParamError::Unknown), // the guidance's, not the stabilizer's
@@ -449,11 +442,9 @@ fn flight_loop_visits_guidance_then_stabilizer() {
 
 #[test]
 fn errors_describe_the_rejection() {
-    let invalid = ParamError::Invalid(InvalidConfig {
-        section: Some("yaw"),
-        field: "max_rate_radps",
-        requirement: "non-negative and finite",
-    });
+    let invalid = ParamError::Invalid(
+        InvalidConfig::new("max_rate_radps", "non-negative and finite").in_section("yaw"),
+    );
     check!(ParamError::Unknown.to_string() == "unknown param");
     check!(ParamError::NotFinite.to_string() == "param value must be finite");
     check!(

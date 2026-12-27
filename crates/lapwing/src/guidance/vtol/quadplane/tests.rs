@@ -627,12 +627,17 @@ fn params_and_config_chain_the_parts() {
 
     let mut bad = *guidance.config();
     bad.transition.lift_ramp_s = 0.0;
-    let error = guidance.set_config(bad).map_err(|e| e.section);
-    check!(error == Err(Some("transition")));
+    let error = guidance
+        .set_config(bad)
+        .map_err(|e| e.sections().collect::<Vec<_>>());
+    check!(error == Err(vec!["transition"]));
     check!(guidance.config().transition.lift_ramp_s > 0.0);
     let mut bad = *guidance.config();
     bad.forward.gain = -1.0;
-    check!(guidance.set_config(bad).map_err(|e| e.section) == Err(Some("forward")));
+    let error = guidance
+        .set_config(bad)
+        .map_err(|e| e.sections().collect::<Vec<_>>());
+    check!(error == Err(vec!["forward"]));
     let mut good = *guidance.config();
     good.transition.handoff_s = 1.0;
     check!(guidance.set_config(good).is_ok());
@@ -693,4 +698,32 @@ fn quadplane_guidance_reports_no_disarmed_only_params() {
         .filter(|&i| composite.requires_disarmed(i))
         .collect();
     check!(disarmed_only.is_empty());
+}
+
+/// A config error names every section it sits in: the hover's altitude and lateral loops and
+/// the plane's TECS (#1015).
+#[test]
+fn validate_names_the_full_path_of_a_bad_value() {
+    type Corrupt = fn(&mut QuadPlaneGuidanceConfig);
+    // (corrupt, path)
+    let cases: [(Corrupt, &str); 3] = [
+        (
+            |c| c.hover.altitude.gains.p = -1.0,
+            "hover.altitude.gains.p must be non-negative and finite",
+        ),
+        (
+            |c| c.hover.lateral.velocity.p = -1.0,
+            "hover.lateral.velocity.p must be non-negative and finite",
+        ),
+        (
+            |c| c.plane.tecs.time_constant_s = -1.0,
+            "plane.tecs.time_constant_s must be positive and finite",
+        ),
+    ];
+    for (corrupt, path) in cases {
+        let mut config = QuadPlaneGuidanceConfig::default();
+        corrupt(&mut config);
+        let error = config.validate().expect_err(path);
+        check!(error.to_string() == path);
+    }
 }

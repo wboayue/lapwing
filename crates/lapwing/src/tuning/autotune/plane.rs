@@ -618,10 +618,12 @@ impl Side for PlaneSide {
 
     fn validate_method(method: &PlaneMethod) -> Result<(), InvalidConfig> {
         match method {
-            PlaneMethod::StepTest(plan) => {
-                plan.validate().map_err(|e| e.in_section("plan.step_test"))
-            }
-            PlaneMethod::Design(plan) => plan.validate().map_err(|e| e.in_section("plan.design")),
+            PlaneMethod::StepTest(plan) => plan
+                .validate()
+                .map_err(|e| e.in_section("step_test").in_section("plan")),
+            PlaneMethod::Design(plan) => plan
+                .validate()
+                .map_err(|e| e.in_section("design").in_section("plan")),
         }
     }
 

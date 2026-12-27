@@ -255,8 +255,10 @@ fn params_and_config_chain_the_parts() {
     let mut bad = *stabilizer.config();
     bad.hover.thrust_curve_exponent = 3.0;
     bad.plane.trim_airspeed_mps = -1.0;
-    let error = stabilizer.set_config(bad).map_err(|e| e.section);
-    check!(error == Err(Some("plane")));
+    let error = stabilizer
+        .set_config(bad)
+        .map_err(|e| e.sections().collect::<Vec<_>>());
+    check!(error == Err(vec!["plane"]));
     check!(stabilizer.config().hover.thrust_curve_exponent != 3.0);
 }
 
@@ -366,4 +368,32 @@ fn quadplane_stabilizer_reports_no_disarmed_only_params() {
         .filter(|&i| composite.requires_disarmed(i))
         .collect();
     check!(disarmed_only.is_empty());
+}
+
+/// A config error names every section it sits in, so a hover rate gain and a hover angle gain
+/// read apart (#1015).
+#[test]
+fn validate_names_the_full_path_of_a_bad_value() {
+    type Corrupt = fn(&mut QuadPlaneStabilizerConfig);
+    // (corrupt, path)
+    let cases: [(Corrupt, &str); 3] = [
+        (
+            |c| c.hover.body_rate.roll_gains.p = -1.0,
+            "hover.body_rate.roll_gains.p must be non-negative and finite",
+        ),
+        (
+            |c| c.hover.attitude.roll_gains.p = -1.0,
+            "hover.attitude.roll_gains.p must be non-negative and finite",
+        ),
+        (
+            |c| c.plane.rate.roll.p = -1.0,
+            "plane.rate.roll.p must be non-negative and finite",
+        ),
+    ];
+    for (corrupt, path) in cases {
+        let mut config = QuadPlaneStabilizerConfig::default();
+        corrupt(&mut config);
+        let error = config.validate().expect_err(path);
+        check!(error.to_string() == path);
+    }
 }

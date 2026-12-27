@@ -762,7 +762,7 @@ fn an_invalid_calibration_fails_the_config() {
         ..MountConfig::default()
     };
     let error = config.validate().expect_err("out of range");
-    check!(error.section == Some("mag_calibration"));
+    check!(error.sections().eq(["mag_calibration"]));
     check!(error.field == "hard_iron_ut");
     check!(Mounted::new(Quiet, config).is_err());
     // A rotation that names none is reported first.

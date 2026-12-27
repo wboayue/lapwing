@@ -124,6 +124,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `InvalidConfig` keeps every section an error passes through (#1015): the
+  `section` field is gone, `sections()` iterates them outermost first, and the text reads the
+  full path (`hover.body_rate.roll_gains.p must be ...`), where a tailsitter's or quadplane's
+  hover rate and angle gains both read `hover.roll_gains.p`. An autotune plan's
+  `plan.step_test` is two sections, `plan` and `step_test`.
 - **Breaking (behavior):** `IdentifyProbe` also reads a window as noisy when its least squares
   leaves more than 0.75 of the rate's change per tick unexplained (RMS about its mean), beside
   the 0.017 rad/s gate: the excitation then moves the axis less than the gyro noise does, and
