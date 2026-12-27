@@ -62,7 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `LinkPublisher` announces the link failsafe's hold turning into a land, "Link quiet:
-  landing" (or "Link back: landing; move the sticks to take control" while the link is back
+  landing" (or "Link back: landing; move sticks to take control" while the link is back
   but waits for the sticks), as it announces each failsafe state change (#1034).
 - `autotune::serve` reports `AutotuneProgress::Reverted` when the link is lost mid-run: core's
   `AutotuneHold` ends on the link failsafe's fallback and the run reverts (#1001).
