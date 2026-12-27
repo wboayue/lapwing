@@ -62,6 +62,8 @@ struct FallbackScript {
     engaged: Cell<u32>,
     engaged_armed: Cell<Option<bool>>,
     can_release: Cell<bool>,
+    /// [`Fallback::land`] calls so far.
+    lands: Cell<u32>,
 }
 
 /// A [`Fallback`] that keeps the arm state it was engaged with; flies an attitude command.
@@ -89,9 +91,14 @@ impl Fallback for Recorder {
     fn can_release(&self) -> bool {
         self.script.can_release.get()
     }
+
+    fn land(&mut self) {
+        self.script.lands.set(self.script.lands.get() + 1);
+    }
 }
 
-/// A 0.5 s timeout (0.2 s for a rate stream), 0.3 s recovery, and a 0.3 s re-arm quiet.
+/// A 0.5 s timeout (0.2 s for a rate stream), 0.3 s recovery, a 0.3 s re-arm quiet, and no
+/// land: the tables that judge the hold alone run past any `land_after_s`.
 const CONFIG: FailsafeConfig = FailsafeConfig {
     timeout_s: 0.5,
     rate_stream_timeout_s: 0.2,
@@ -102,6 +109,7 @@ const CONFIG: FailsafeConfig = FailsafeConfig {
         hold_s: DEFAULT_TOUCHDOWN_HOLD_S,
     },
     rearm_quiet_s: 0.3,
+    land_after_s: 0.0,
 };
 
 /// A failsafe over the scripted link and recorder, per [`CONFIG`].
@@ -126,6 +134,7 @@ fn failsafe_with(
         engaged: Cell::new(0),
         engaged_armed: Cell::new(None),
         can_release: Cell::new(true),
+        lands: Cell::new(0),
     });
     let commander = FailsafeCommander::new(
         Link(link.clone()),
@@ -297,6 +306,186 @@ fn honors_a_fresh_disarm_while_the_fallback_flies() {
     );
 }
 
+/// A tick of a land-timer scenario: its `dt`, the link's freshness, and its input if changed.
+type TimerTick = (f32, Option<f32>, Option<ControlInput>);
+
+/// [`CONFIG`] landing after 1 s, which 0.5 s ticks reach exactly: the tick at 1.0 s lands.
+const LAND_AFTER: FailsafeConfig = FailsafeConfig {
+    land_after_s: 1.0,
+    ..CONFIG
+};
+
+/// Half-second ticks, binary-exact, so a sum lands on `land_after_s` exactly.
+const HALF_S: f32 = 0.5;
+
+/// A failsafe per `config` whose link armed the vehicle flying `input` (two fresh `HALF_S`
+/// ticks: recovered, then armed), followed by `ticks`. Returns the fallback's land calls after
+/// each tick, and the failsafe.
+fn lands_after(
+    config: FailsafeConfig,
+    input: ControlInput,
+    ticks: &[TimerTick],
+) -> (Vec<u32>, FailsafeCommander<Link, Recorder>) {
+    let (mut commander, link, fallback) = failsafe_with(config);
+    link.since_s.set(Some(0.0));
+    link.input.set(Some(input));
+    commander.next_command(HALF_S, &VehicleState::default());
+    link.arm.set(true);
+    let command = commander.next_command(HALF_S, &VehicleState::default());
+    assert!(commander.failsafe() == Some(FailsafeState::Primary) && command.arm);
+    let lands = ticks
+        .iter()
+        .map(|&(dt, since_s, input)| {
+            link.since_s.set(since_s);
+            if input.is_some() {
+                link.input.set(input);
+            }
+            commander.next_command(dt, &VehicleState::default());
+            fallback.lands.get()
+        })
+        .collect();
+    (lands, commander)
+}
+
+/// A link lost for good ends in a land: once the fallback has flown the armed vehicle for
+/// `land_after_s`, counted from when it took over, it is told to land every tick (#1034).
+#[test]
+fn tells_the_fallback_to_land_once_it_has_flown_armed_for_land_after() {
+    let (stale, fresh) = (Some(0.6), Some(0.0));
+    let lost = (HALF_S, stale, None);
+    // (case, config, link's input, ticks, the fallback's land calls after each)
+    type Case = (
+        &'static str,
+        FailsafeConfig,
+        ControlInput,
+        Vec<TimerTick>,
+        Vec<u32>,
+    );
+    let cases: [Case; 10] = [
+        (
+            "lost for good: lands at 1.0 s, every tick after",
+            LAND_AFTER,
+            hover_at(5.0),
+            vec![lost; 4],
+            vec![0, 1, 2, 3],
+        ),
+        (
+            "0 never lands",
+            CONFIG,
+            hover_at(5.0),
+            vec![lost; 120],
+            vec![0; 120],
+        ),
+        (
+            "back with unmoved sticks: the hold still flies, and lands",
+            LAND_AFTER,
+            sticks(0.6, 0.0),
+            vec![lost, (HALF_S, fresh, None), (HALF_S, fresh, None)],
+            vec![0, 1, 2],
+        ),
+        (
+            "back before the time: the link flies; lost again, a full time from then",
+            LAND_AFTER,
+            hover_at(5.0),
+            vec![lost, (HALF_S, fresh, None), lost, lost, lost],
+            vec![0, 0, 0, 1, 2],
+        ),
+        (
+            "a NaN dt counts nothing",
+            LAND_AFTER,
+            hover_at(5.0),
+            vec![(f32::NAN, stale, None), lost, lost],
+            vec![0, 0, 1],
+        ),
+        (
+            "an infinite dt counts nothing",
+            LAND_AFTER,
+            hover_at(5.0),
+            vec![(f32::INFINITY, stale, None), lost, lost],
+            vec![0, 0, 1],
+        ),
+        (
+            "a negative infinite dt counts nothing",
+            LAND_AFTER,
+            hover_at(5.0),
+            vec![(f32::NEG_INFINITY, stale, None), lost, lost],
+            vec![0, 0, 1],
+        ),
+        (
+            "a negative dt counts nothing",
+            LAND_AFTER,
+            hover_at(5.0),
+            vec![(-HALF_S, stale, None), lost, lost],
+            vec![0, 0, 1],
+        ),
+        (
+            "a zero dt counts nothing",
+            LAND_AFTER,
+            hover_at(5.0),
+            vec![(0.0, stale, None), lost, lost],
+            vec![0, 0, 1],
+        ),
+        (
+            "a tick short of the time doesn't land",
+            FailsafeConfig {
+                land_after_s: 1.25,
+                ..CONFIG
+            },
+            hover_at(5.0),
+            vec![lost, lost, lost],
+            vec![0, 0, 1],
+        ),
+    ];
+    for (case, config, input, ticks, expected) in cases {
+        let (lands, _) = lands_after(config, input, &ticks);
+        check!(lands == expected, "{case}");
+    }
+}
+
+/// A disarmed vehicle never lands: a board that never heard its link sits in a disarmed hold.
+#[test]
+fn a_disarmed_fallback_never_lands() {
+    let (mut commander, link, fallback) = failsafe_with(LAND_AFTER);
+    for _ in 0..120 {
+        link.since_s.set(None);
+        let command = commander.next_command(HALF_S, &VehicleState::default());
+        check!(!command.arm);
+    }
+    check!(fallback.lands.get() == 0);
+}
+
+/// A new `land_after_s` applies to the time already flown, from the next tick.
+#[test]
+fn a_new_land_after_applies_to_the_time_flown() {
+    let stale = Some(0.6);
+    let lost = (HALF_S, stale, None);
+    let (lands, mut commander) = lands_after(LAND_AFTER, hover_at(5.0), &[lost]);
+    check!(lands == [0]);
+    // (case, land_after_s set before the tick, land calls after it)
+    let rows = [
+        ("raised to 2 s at 0.5 s: not at 1.0 s", 2.0, 0),
+        ("nor at 1.5 s", 2.0, 0),
+        ("lands at 2.0 s", 2.0, 1),
+        ("lowered under the time flown: lands on", 0.5, 2),
+        ("0: stops", 0.0, 2),
+        ("0: still stopped", 0.0, 2),
+    ];
+    for (case, land_after_s, expected) in rows {
+        commander
+            .set_config(FailsafeConfig {
+                land_after_s,
+                ..LAND_AFTER
+            })
+            .expect("valid config");
+        commander.primary_mut().0.since_s.set(stale);
+        commander.next_command(HALF_S, &VehicleState::default());
+        check!(
+            commander.fallback().script.lands.get() == expected,
+            "{case}"
+        );
+    }
+}
+
 #[test]
 fn rejects_invalid_config() {
     // (config, valid)
@@ -312,6 +501,34 @@ fn rejects_invalid_config() {
         (
             FailsafeConfig {
                 timeout_s: 0.0,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                land_after_s: 0.0, // never lands
+                ..FailsafeConfig::default()
+            },
+            true,
+        ),
+        (
+            FailsafeConfig {
+                land_after_s: -1.0,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                land_after_s: f32::NAN,
+                ..FailsafeConfig::default()
+            },
+            false,
+        ),
+        (
+            FailsafeConfig {
+                land_after_s: f32::INFINITY,
                 ..FailsafeConfig::default()
             },
             false,
@@ -542,6 +759,76 @@ fn hold_finishes_an_armed_land_and_holds_otherwise() {
             );
         }
     }
+}
+
+/// Told to land, the hold lands where it holds, keeping its arm state, and keeps that land when
+/// told again; a land it finishes keeps its own position. Engaged again, it holds again.
+#[test]
+fn hold_lands_at_its_hold_point_when_told() {
+    let land_at = |x, y| {
+        ControlInput::Land(LandCommand {
+            position_m: Vec2::new(x, y),
+        })
+    };
+    let hovering = |armed| Command::new(armed, hover_at(20.0));
+    // (case, engaged at, last command, expected land)
+    let cases = [
+        (
+            "armed hover",
+            at(3.0, 4.0, 10.0),
+            hovering(true),
+            land_at(3.0, 4.0),
+        ),
+        (
+            "disarmed: a disarmed land",
+            at(3.0, 4.0, 0.0),
+            hovering(false),
+            land_at(3.0, 4.0),
+        ),
+        (
+            "finishing the primary's land: its position",
+            at(3.0, 4.0, 10.0),
+            Command::new(true, land_at(1.0, 2.0)),
+            land_at(1.0, 2.0),
+        ),
+    ];
+    for (case, engaged_at, last, expected) in cases {
+        let mut hold = HoldCommander::default();
+        hold.engage(&engaged_at, &last);
+        hold.land();
+        check!(hold.is_landing(), "{case}");
+        let command = hold.next_command(DT, &at(5.0, 5.0, 8.0));
+        check!(command.input == expected, "{case}");
+        check!(command.arm == last.arm, "{case}: keeps the arm state");
+        hold.land(); // told again after drifting: the same land
+        check!(
+            hold.next_command(DT, &at(6.0, 6.0, 6.0)).input == expected,
+            "{case}: told again"
+        );
+        hold.engage(&at(7.0, 8.0, 9.0), &hovering(true));
+        check!(!hold.is_landing(), "{case}: engaged again, holds");
+        let (target, _) = hold_target(&mut hold, &at(7.0, 8.0, 9.0));
+        check!(
+            (target.position_m.x, target.position_m.y) == (7.0, 8.0),
+            "{case}: engaged again, holds"
+        );
+    }
+}
+
+/// Without a horizontal position, the hold's land has none either: guidance comes down level.
+#[test]
+fn hold_lands_level_without_a_position() {
+    let mut hold = HoldCommander::default();
+    hold.engage(
+        &at(f32::NAN, f32::NAN, 10.0),
+        &Command::new(true, hover_at(20.0)),
+    );
+    hold.land();
+    hold.next_command(DT, &at(3.0, 4.0, 10.0)); // a position after the land: not latched
+    let ControlInput::Land(land) = hold.next_command(DT, &at(3.0, 4.0, 10.0)).input else {
+        panic!("a land");
+    };
+    check!(land.position_m.x.is_nan() && land.position_m.y.is_nan());
 }
 
 #[test]
@@ -1080,6 +1367,135 @@ fn the_hold_finishes_a_land_the_link_dropped() {
     }
 }
 
+/// A link lost for good: the hold flies, lands at its hold point after `land_after_s`, and the
+/// failsafe disarms on touchdown. A link back mid-land takes the vehicle back as from the hold:
+/// a waypoint at once, sticks once they move (#1034).
+#[test]
+fn a_link_lost_for_good_lands_and_disarms_on_touchdown() {
+    use FailsafeState::{AwaitingSticks as A, Fallback as F, Primary as P};
+    // 0.35 s ticks: the third stale tick reaches the 1 s `land_after_s`, three stopped ticks
+    // pass the 1 s touchdown hold, and one fresh tick the 0.3 s recovery.
+    const TICK_S: f32 = 0.35;
+    let (fresh, stale) = (Some(0.0), Some(0.6));
+    let config = FailsafeConfig {
+        land_after_s: 1.0,
+        ..CONFIG
+    };
+    let hold_land = ControlInput::Land(LandCommand::default()); // held at the origin
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Flies {
+        Hold,
+        Land,
+        Link,
+    }
+    use Flies::{Hold, Land, Link as L};
+    // (case, since, input if changed, vertical speed, expected state, arm, what flies)
+    type Row = (
+        &'static str,
+        Option<f32>,
+        Option<ControlInput>,
+        f32,
+        FailsafeState,
+        bool,
+        Flies,
+    );
+    let lost: [Row; 6] = [
+        (
+            "hears the link",
+            fresh,
+            Some(hover_at(5.0)),
+            0.0,
+            P,
+            false,
+            L,
+        ),
+        ("arms", fresh, None, 0.0, P, true, L),
+        ("the link drops: holds", stale, None, 0.0, F, true, Hold),
+        ("holding 0.7 s", stale, None, 0.0, F, true, Hold),
+        ("held 1.05 s: lands", stale, None, 0.0, F, true, Land),
+        ("descending", stale, None, -0.7, F, true, Land),
+    ];
+    let scenarios: [(&str, &[Row]); 3] = [
+        (
+            "never back",
+            &[
+                ("stopped", stale, None, 0.0, F, true, Land),
+                ("stopped 0.7 s", stale, None, 0.0, F, true, Land),
+                (
+                    "stopped 1.05 s: down, disarmed",
+                    stale,
+                    None,
+                    0.0,
+                    F,
+                    false,
+                    Land,
+                ),
+                ("stays disarmed", stale, None, 0.0, F, false, Land),
+            ],
+        ),
+        (
+            "back with a waypoint mid-land",
+            &[("back: the link flies", fresh, None, -0.7, P, true, L)],
+        ),
+        (
+            "back with sticks mid-land",
+            &[
+                (
+                    "back, sticks unmoved",
+                    fresh,
+                    Some(sticks(0.2, 0.0)),
+                    -0.7,
+                    A,
+                    true,
+                    Land,
+                ),
+                ("still unmoved: lands on", fresh, None, -0.7, A, true, Land),
+                (
+                    "moved: the pilot has them",
+                    fresh,
+                    Some(sticks(0.5, 0.0)),
+                    -0.7,
+                    P,
+                    true,
+                    L,
+                ),
+            ],
+        ),
+    ];
+    for (scenario, rows) in scenarios {
+        let link = Rc::new(LinkScript::default());
+        let mut commander =
+            FailsafeCommander::new(Link(link.clone()), HoldCommander::default(), config)
+                .expect("valid config");
+        for (i, (case, since_s, input, vertical_speed_mps, state, armed, flies)) in
+            lost.iter().chain(rows).enumerate()
+        {
+            link.since_s.set(*since_s);
+            if input.is_some() {
+                link.input.set(*input);
+            }
+            if i == 1 {
+                link.arm.set(true); // after the handover, which drops an earlier request
+            }
+            let command = commander.next_command(TICK_S, &sinking(*vertical_speed_mps));
+            check!(
+                commander.failsafe() == Some(*state),
+                "{scenario}: tick {i}: {case}"
+            );
+            check!(command.arm == *armed, "{scenario}: tick {i}: {case}");
+            let flew = match command.input {
+                ControlInput::Waypoint(_) if *state != P => Hold,
+                input if input == hold_land => Land,
+                _ => L,
+            };
+            check!(flew == *flies, "{scenario}: tick {i}: {case}: flies");
+        }
+        if scenario == "never back" {
+            check!(link.synced.get() == Some(false), "the primary synced");
+        }
+    }
+}
+
 /// Ticks of [`DT`] the 1 s re-arm quiet takes, clear of rounding.
 const QUIET_TICKS: usize = 11;
 
@@ -1367,6 +1783,7 @@ fn serves_its_config_as_params() {
         ("FS_TD_SPD", DEFAULT_STOPPED_MPS),
         ("FS_TD_HOLD", DEFAULT_TOUCHDOWN_HOLD_S),
         ("FS_REARM_QUIET", 0.3),
+        ("FS_LAND_AFTER", 0.0),
     ];
     let params = commander.params().expect("has params");
     check!(params.param_count() == reads.len());
@@ -1380,7 +1797,10 @@ fn serves_its_config_as_params() {
     check!(params.set_param("FS_TD_SPD", 0.5).is_err());
     check!(params.set_param("FS_REARM_QUIET", 2.0).is_ok());
     check!(params.set_param("FS_REARM_QUIET", -1.0).is_err());
+    check!(params.set_param("FS_LAND_AFTER", 30.0).is_ok());
+    check!(params.set_param("FS_LAND_AFTER", -1.0).is_err());
     check!(commander.config().rearm_quiet_s == 2.0);
+    check!(commander.config().land_after_s == 30.0);
     check!(commander.config().rate_stream_timeout_s == 0.3);
     check!(commander.config().touchdown.stopped_mps == DEFAULT_STOPPED_MPS);
 }

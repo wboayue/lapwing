@@ -132,6 +132,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** a link lost for good ends in a land (#1034): once
+  `FailsafeCommander`'s fallback has flown an armed vehicle for `FailsafeConfig::land_after_s`
+  (10 s by default, `DEFAULT_LAND_AFTER_S`, PX4's `COM_DL_LOSS_T`; param `FS_LAND_AFTER`; 0
+  never lands), it calls the new `Fallback::land` (default: nothing), and `HoldCommander`
+  lands at its hold point and disarms on touchdown. A link lost mid-autotune ends the same way.
+- **Breaking:** `FailsafeConfig` has a new field, `land_after_s`: a struct literal without
+  `..Default::default()` needs it (#1034).
 - **Breaking:** `InvalidConfig` keeps every section an error passes through (#1015): the
   `section` field is gone, `sections()` iterates them outermost first, and the text reads the
   full path (`hover.body_rate.roll_gains.p must be ...`), where a tailsitter's or quadplane's

@@ -70,7 +70,8 @@ Code comments and docs link here instead of redefining a term.
   [#657](https://github.com/wboayue/lapwing/issues/657)).
 - **Offboard:** setpoints sent by a companion computer or ground station rather than sticks.
 - **Failsafe:** what the vehicle flies on its own when the link goes quiet: a fallback
-  commander takes over ([architecture](architecture/link.md#link-failsafe)).
+  commander takes over, a hold that lands if the link stays lost
+  ([architecture](architecture/link.md#link-failsafe)).
 - **Crash check:** disarming a copter that has crashed: its attitude stays more than 30° off
   the attitude setpoint, leaning past 15°, with its filtered acceleration under 3 m/s² and its
   speed under 10 m/s, for 2 s (upside down on the ground, as ArduCopter's `crash_check` does;

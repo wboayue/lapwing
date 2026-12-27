@@ -441,7 +441,12 @@ fn a_lost_link_holds_the_height_without_a_position() {
     const FROM_HOVER_M: f32 = 0.13;
     const FROM_CLIMB_M: f32 = 2.1;
 
-    let failsafe = FailsafeConfig::default();
+    // The hold alone, past the land a link lost for good ends in
+    // (`a_link_lost_for_good_lands_without_a_position`).
+    let failsafe = FailsafeConfig {
+        land_after_s: 0.0,
+        ..FailsafeConfig::default()
+    };
     let engaged_s = LostLink::LAST_HEARD_S + failsafe.timeout_s;
     for (stick, band_m) in [(0.0, FROM_HOVER_M), (1.0, FROM_CLIMB_M)] {
         // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
@@ -474,6 +479,55 @@ fn a_lost_link_holds_the_height_without_a_position() {
                 check!(held_m > 5.0, "{row}: should be flying");
                 check!(off_m < band_m, "{row}: left {held_m:.1} m by {off_m:.3} m");
             }
+        }
+    }
+}
+
+/// A link lost for good over a vehicle with no position estimate: the hold keeps the height,
+/// then lands level where it is (`FS_LAND_AFTER`), and disarms on the ground (#1034).
+#[test]
+fn a_link_lost_for_good_lands_without_a_position() {
+    /// Seconds past the hold, the descent at `land_speed_mps`, and the touchdown hold the land
+    /// may take: the descent's ramp and the detector's descent check measured 0.3–0.7 s over
+    /// seeds 0, 10, 13, 16 and thrust 0.9–1.1, and the rest is margin.
+    const OVERHEAD_S: f32 = 1.5;
+
+    let failsafe = FailsafeConfig::default();
+    let land_speed_mps = airframes::quad_x().guidance.land_speed_mps;
+    let engaged_s = LostLink::LAST_HEARD_S + failsafe.timeout_s;
+    // Motors 10% weak, as tuned, and 10% strong: hover thrust alone sinks or climbs.
+    for thrust in [0.9, 1.0, 1.1] {
+        for seed in [0, 10, 13, 16] {
+            let mut plant = Plant::clean(airframes::quad_x());
+            plant.perturbations.motor_thrust_scale = [thrust; 8];
+            let sensors = SensorModelConfig {
+                seed,
+                ..Default::default()
+            };
+            let commander =
+                FailsafeCommander::new(LostLink::new(0.0), HoldCommander::default(), failsafe)
+                    .expect("valid config");
+            let mut flight_loop = sensed_loop(&plant, sensors, commander);
+            let mut held_m = 0.0;
+            let mut disarmed: Option<(f32, f32)> = None;
+            fly(&mut flight_loop, engaged_s + 40.0, |flight_loop, t| {
+                let height_m = flight_loop.vehicle().truth().position_m.z;
+                if t <= engaged_s {
+                    held_m = height_m;
+                } else if !flight_loop.armed() && disarmed.is_none() {
+                    disarmed = Some((t - engaged_s, height_m));
+                }
+            });
+            let row = format!("thrust {thrust}, seed {seed}");
+            check!(held_m > 5.0, "{row}: should be flying");
+            let by_s = failsafe.land_after_s
+                + held_m / land_speed_mps
+                + failsafe.touchdown.hold_s
+                + OVERHEAD_S;
+            check!(
+                disarmed.is_some_and(|(s, height_m)| s <= by_s && height_m < 0.05),
+                "{row}: from {held_m:.1} m, disarmed (s, m) {disarmed:?}, by {by_s:.1} s"
+            );
         }
     }
 }

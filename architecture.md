@@ -46,7 +46,7 @@ it with the companion gone; otherwise on the companion. Core's `WaypointFollower
 missions come from the companion.
 
 Missions stay off the flight controller. If it held the mission, every replan would be a
-re-upload, and after the companion went quiet it would fly on with a plan nobody can correct. The failsafe flies instead: a hold, or in plane a loiter
+re-upload, and after the companion went quiet it would fly on with a plan nobody can correct. The failsafe flies instead: a hold, then a land if the link stays lost, or in plane a loiter
 then return to launch ([#468](https://github.com/wboayue/lapwing/issues/468)).
 
 **Autonomous first.** An operator flies a whole mission, from arming through takeoff,
@@ -255,8 +255,8 @@ when the horizon runs out. Details: [`link.md`](docs/architecture/link.md); the 
 ## Link Failsafe
 
 `FailsafeCommander` flies a fallback (a hold) when the link goes stale, sooner for a body-rate
-stream, which keeps turning the vehicle until then, and hands back only after it has been fresh
-for a while; the fallback never arms the vehicle, and after a hold a stick
+stream, which keeps turning the vehicle until then, lands it if the link stays lost
+(`FS_LAND_AFTER`), and hands back only after the link has been fresh for a while; the fallback never arms the vehicle, and after a hold a stick
 takes over only once it moves. A hold that takes over an overturned copter rights it on the
 copter loops: the attitude loop turns faster past a large tilt and tilt error. Details:
 [`link.md#link-failsafe`](docs/architecture/link.md#link-failsafe).

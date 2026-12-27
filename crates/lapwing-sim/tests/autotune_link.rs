@@ -375,3 +375,55 @@ fn a_link_lost_mid_run_ends_the_autotune_and_holds() {
     check!(flight.flight_loop.armed());
     check!(*flight.flight_loop.stabilizer().config() == start_gains);
 }
+
+/// A link lost mid-run for good ends the run, and the link failsafe's hold then lands the copter
+/// and disarms it on the ground, with no sticks; a link back with the same sticks leaves the
+/// hold flying, so it lands all the same (#1034).
+#[test]
+fn a_link_lost_mid_run_for_good_ends_the_autotune_and_lands() {
+    let failsafe = FailsafeConfig::default();
+    let land_speed_mps = airframes::quad_x().guidance.land_speed_mps;
+    // (case, silent for s)
+    for (case, silent_s) in [("never back", f32::INFINITY), ("back, sticks unmoved", 6.0)] {
+        let mut flight = Flight::new();
+        flight.take_off();
+        let start_gains = *flight.flight_loop.stabilizer().config();
+        flight.send(Uplink::Autotune(AutotuneRequest::Start));
+        flight.fly(20.0);
+        assert!(flight.autotune.is_running());
+
+        flight.silent = true;
+        let held_m = flight.flight_loop.state().position_m.z;
+        let mut disarmed: Option<(f32, f32)> = None;
+        for tick in 0..common::ticks(30.0) {
+            let since_s = common::seconds(tick + 1);
+            flight.silent = since_s < silent_s;
+            flight.tick();
+            if !flight.flight_loop.armed() && disarmed.is_none() {
+                disarmed = Some((since_s, flight.flight_loop.state().position_m.z));
+            }
+        }
+        let progress: Vec<_> = flight.reports.iter().map(|r| r.progress).collect();
+        check!(
+            progress.contains(&AutotuneProgress::Reverted),
+            "{case}: {progress:?}"
+        );
+        check!(
+            *flight.flight_loop.stabilizer().config() == start_gains,
+            "{case}"
+        );
+        // The hold's time, the descent at `land_speed_mps`, and the touchdown hold; the
+        // descent's ramp and the detector's descent check add 0.3 s (measured), and 0.7 s more
+        // is margin.
+        let by_s = failsafe.timeout_s
+            + failsafe.land_after_s
+            + held_m / land_speed_mps
+            + failsafe.touchdown.hold_s
+            + 1.0;
+        check!(
+            disarmed.is_some_and(|(s, height_m)| s <= by_s && height_m < 0.05),
+            "{case}: from {held_m:.1} m, disarmed (s, m) {disarmed:?}, by {by_s:.1} s"
+        );
+        check!(!flight.flight_loop.armed(), "{case}: stays disarmed");
+    }
+}

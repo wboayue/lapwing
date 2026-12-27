@@ -4,7 +4,8 @@
 //! the flight controller, not the companion, decides what happens then. The primary commander
 //! reports how long ago it last heard the link ([`LinkedCommander`]); when that exceeds a
 //! timeout, a [`Fallback`] such as [`HoldCommander`] flies until the link has been back long
-//! enough.
+//! enough. A fallback that has flown an armed vehicle for long enough lands it, so a link lost for
+//! good ends on the ground, disarmed, rather than in a hold that lasts until the battery runs out.
 
 use crate::Configurable;
 use crate::commanders::{ArmHold, DEFAULT_REARM_QUIET_S, TouchdownConfig, TouchdownDetector};
@@ -56,6 +57,13 @@ pub trait Fallback: Commander {
     fn can_release(&self) -> bool {
         true
     }
+
+    /// The failsafe has flown this fallback over an armed vehicle for
+    /// [`land_after_s`](FailsafeConfig::land_after_s): land, from this tick's
+    /// [`next_command`](Commander::next_command) on, until engaged again. Called every tick past
+    /// that time, so it must keep a land already started (a [`HoldCommander`] keeps the land's
+    /// position). The default does nothing.
+    fn land(&mut self) {}
 }
 
 /// [`FailsafeConfig::timeout_s`]'s default, in s: PX4's `COM_OF_LOSS_T`.
@@ -71,6 +79,12 @@ pub const DEFAULT_RATE_STREAM_TIMEOUT_S: f32 = 0.2;
 /// default, normalized to full stick: a tenth of the stick's travel, clear of a joystick's
 /// resting noise.
 pub const DEFAULT_TAKEOVER_STICK_DELTA: f32 = 0.1;
+
+/// [`FailsafeConfig::land_after_s`]'s default, in s: PX4's `COM_DL_LOSS_T`, its wait after a
+/// data link loss before its action. With [`DEFAULT_FAILSAFE_TIMEOUT_S`] the descent starts 11 s
+/// after the last message, between ArduPilot's (`FS_GCS_TIMEOUT` 5 s, then a 4 s pause in land)
+/// and PX4's (`COM_DL_LOSS_T`, then `COM_FAIL_ACT_T`'s 5 s hold).
+pub const DEFAULT_LAND_AFTER_S: f32 = 10.0;
 
 /// When a [`FailsafeCommander`] falls back, and when it returns.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,12 +116,20 @@ pub struct FailsafeConfig {
     /// change applies from the next one. Must be non-negative and finite. Defaults to
     /// [`DEFAULT_REARM_QUIET_S`].
     pub rearm_quiet_s: f32,
+    /// How long, in s, the fallback flies an armed vehicle before it [lands](Fallback::land) it,
+    /// counted from when the fallback took over (so [`timeout_s`](Self::timeout_s) more after
+    /// the last message). Higher: a link that comes back later still finds the vehicle in the
+    /// air, at the cost of battery spent holding; lower: a shorter outage ends the flight. 0
+    /// never lands: the fallback flies until the link is back. Must be non-negative and finite.
+    /// Defaults to [`DEFAULT_LAND_AFTER_S`].
+    pub land_after_s: f32,
 }
 
 impl Default for FailsafeConfig {
-    /// Fall back after 1 s without a message, 0.2 s for a rate stream; return after 1 s of
-    /// messages, sticks once one axis has moved 0.1; touchdown per [`TouchdownConfig::default`];
-    /// re-arm after a touchdown once the arm request has stayed dropped for 1 s.
+    /// Fall back after 1 s without a message, 0.2 s for a rate stream; land after 10 s of it;
+    /// return after 1 s of messages, sticks once one axis has moved 0.1; touchdown per
+    /// [`TouchdownConfig::default`]; re-arm after a touchdown once the arm request has stayed
+    /// dropped for 1 s.
     fn default() -> Self {
         Self {
             timeout_s: DEFAULT_FAILSAFE_TIMEOUT_S,
@@ -116,6 +138,7 @@ impl Default for FailsafeConfig {
             takeover_stick_delta: DEFAULT_TAKEOVER_STICK_DELTA,
             touchdown: TouchdownConfig::default(),
             rearm_quiet_s: DEFAULT_REARM_QUIET_S,
+            land_after_s: DEFAULT_LAND_AFTER_S,
         }
     }
 }
@@ -133,6 +156,7 @@ impl FailsafeConfig {
         check_limit("recover_after_s", self.recover_after_s)?;
         check_positive("takeover_stick_delta", self.takeover_stick_delta)?;
         check_limit("rearm_quiet_s", self.rearm_quiet_s)?;
+        check_limit("land_after_s", self.land_after_s)?;
         self.touchdown
             .validate()
             .map_err(|e| e.in_section(Section::Touchdown))
@@ -146,6 +170,12 @@ impl FailsafeConfig {
 ///   without a message ([`rate_stream_timeout_s`](FailsafeConfig::rate_stream_timeout_s) while
 ///   it flies absolute body rates), [engaging](Fallback::engage) the fallback with the current
 ///   state and arm state.
+/// - **Lands** a link lost for good: once the fallback has flown an armed vehicle for
+///   [`land_after_s`](FailsafeConfig::land_after_s), it tells the fallback to
+///   [land](Fallback::land), and the land disarms on touchdown (**Landing**). The time starts
+///   over each time the fallback takes over, and counts while the primary is back but waits for
+///   its sticks to move, so a forgotten joystick can't keep the vehicle up. A primary that takes
+///   over mid-land flies again, as from the hold.
 /// - **Returns** once the primary has been fresh for
 ///   [`recover_after_s`](FailsafeConfig::recover_after_s) without a break and the fallback
 ///   [can release](Fallback::can_release). To an **armed** vehicle, sticks (an attitude or rate
@@ -227,6 +257,8 @@ pub struct FailsafeCommander<P, F> {
     state: Option<FailsafeState>,
     /// How long the primary has been fresh without a break, while the fallback flies.
     fresh_for_s: f32,
+    /// How long the fallback has flown the vehicle armed since it last took over.
+    fallback_for_s: f32,
     /// The last command flown, to engage the fallback with.
     last: Command,
     /// The primary's sticks when it recovered over an armed vehicle, waiting to move before
@@ -253,6 +285,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
             config,
             state: None,
             fresh_for_s: 0.0,
+            fallback_for_s: 0.0,
             last: Command::default(),
             takeover_reference: None,
             touchdown,
@@ -280,6 +313,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
     fn fall_back(&mut self, state: &VehicleState) {
         self.state = Some(FailsafeState::Fallback);
         self.fresh_for_s = 0.0;
+        self.fallback_for_s = 0.0;
         self.takeover_reference = None;
         self.fallback.engage(state, &self.last);
     }
@@ -323,6 +357,21 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
         Command {
             arm: false,
             ..command
+        }
+    }
+
+    /// Counts the time the fallback has flown an armed vehicle, and tells it to land once that
+    /// reaches [`land_after_s`](FailsafeConfig::land_after_s) (never at 0). A tick whose `dt`
+    /// isn't positive and finite counts no time, as the re-arm quiet's doesn't.
+    fn land_a_long_fallback(&mut self, dt: f32) {
+        if !self.last.arm || self.config.land_after_s <= 0.0 {
+            return;
+        }
+        if dt.is_finite() && dt > 0.0 {
+            self.fallback_for_s += dt;
+        }
+        if self.fallback_for_s >= self.config.land_after_s {
+            self.fallback.land();
         }
     }
 
@@ -395,6 +444,7 @@ impl<P: LinkedCommander, F: Fallback> Commander for FailsafeCommander<P, F> {
                 primary
             }
         } else {
+            self.land_a_long_fallback(dt);
             let mut command = self.fallback.next_command(dt, current_state);
             // The fallback never arms, and a disarm from any source is honored.
             command.arm &= self.last.arm && (!fresh || primary.arm);
@@ -474,7 +524,9 @@ pub const DEFAULT_HOLD_SPEED_MPS: f32 = 2.0;
 ///
 /// Engaged during an armed land ([`ControlInput::Land`]), it [finishes that
 /// land](Self::is_landing) at the same position instead, as PX4 does when the link drops
-/// mid-land; the [`FailsafeCommander`] disarms on touchdown.
+/// mid-land; the [`FailsafeCommander`] disarms on touchdown. [Told to land](Fallback::land)
+/// (the failsafe's [`land_after_s`](FailsafeConfig::land_after_s) has passed), it lands at its
+/// hold point, keeping its arm state: a link lost for good ends on the ground.
 ///
 /// The altitude and the horizontal position latch apart, each where the vehicle was when engaged,
 /// or at its first finite value after. Until then the waypoint has NaN there (the input policy):
@@ -497,6 +549,10 @@ pub const DEFAULT_HOLD_SPEED_MPS: f32 = 2.0;
 /// assert!(command.arm);
 /// let ControlInput::Waypoint(waypoint) = command.input else { panic!("a waypoint") };
 /// assert_eq!((waypoint.position_m.x, waypoint.altitude_m), (3.0, 10.0));
+///
+/// hold.land(); // the link stayed lost
+/// let at_hold_point = LandCommand { position_m: Vec2::new(3.0, 4.0) };
+/// assert_eq!(hold.next_command(0.004, &state).input, ControlInput::Land(at_hold_point));
 ///
 /// let land = LandCommand { position_m: Vec2::new(1.0, 2.0) };
 /// let landing = Command::new(true, ControlInput::Land(land));
@@ -543,7 +599,8 @@ impl HoldCommander {
         })
     }
 
-    /// Whether it finishes a land rather than holding: it was engaged during an armed land.
+    /// Whether it lands rather than holding: it was engaged during an armed land, or told to land
+    /// since it was engaged.
     pub fn is_landing(&self) -> bool {
         self.land.is_some()
     }
@@ -586,5 +643,15 @@ impl Fallback for HoldCommander {
         self.position_m = Vec2::repeat(f32::NAN);
         self.altitude_m = f32::NAN;
         self.latch(state);
+    }
+
+    /// Lands at the hold point (level, drifting with the wind, if it has no horizontal position),
+    /// unless it already lands: a land it finishes, or one it started, keeps its position.
+    fn land(&mut self) {
+        if self.land.is_none() {
+            self.land = Some(LandCommand {
+                position_m: self.position_m,
+            });
+        }
     }
 }
