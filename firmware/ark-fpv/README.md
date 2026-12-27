@@ -355,6 +355,12 @@ checks below that it doesn't stay by hand, and RC, the outputs, and battery volt
 their drivers (#134, #135, #137). Flight logic itself is verified on the host
 ([verification](../../docs/architecture/verification.md)).
 
+Two at-rest rows read the room as well as the board. The calibrated field's strength fails
+near steel, house wiring, or magnets (a laptop's speakers and lid, a tablet) with the board
+fine: run it a meter or more from them, and move the board and rerun before suspecting it.
+The barometer's height is against boot, so on a board up for a while indoor pressure drift
+reads past its band: `just fc-diag reboot` and rerun.
+
 Bench check, over USB through `just pilot --link serial:<port>:921600`:
 
 1. The board boots to blue (LEDs below).
