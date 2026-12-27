@@ -508,7 +508,7 @@ fn rejects_a_staleness_limit_that_is_not_a_positive_finite_time() {
         for value in bad {
             let config = with(set, value);
             let error = config.validate().expect_err("rejected");
-            check!(error.section == Some(section), "{section} {value}");
+            check!(error.sections().eq([section]), "{section} {value}");
             check!(error.field == "stale_after_s", "{section} {value}");
             check!(SensorStats::new(config).is_err(), "{section} {value}");
         }

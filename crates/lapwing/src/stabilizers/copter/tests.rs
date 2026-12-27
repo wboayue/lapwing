@@ -498,8 +498,10 @@ fn refuses_a_negative_or_non_finite_gain_and_keeps_the_held_one() {
         for bad in bad_values {
             let mut config = CopterStabilizerConfig::default();
             param.set(&mut config, bad);
-            let error = config.validate().map_err(|e| (e.section, e.field));
-            check!(error == Err((Some(section), field)), "{name} = {bad}");
+            let error = config
+                .validate()
+                .map_err(|e| (e.sections().collect::<Vec<_>>(), e.field));
+            check!(error == Err((vec![section], field)), "{name} = {bad}");
 
             let mut stabilizer = setup_controller();
             let held = stabilizer.param(name);
@@ -523,8 +525,8 @@ fn validate_reports_the_loop_of_a_controller_error() {
         }
         let error = config.validate().unwrap_err();
         assert_eq!(
-            (error.section, error.field),
-            (Some(section), "max_integral")
+            (error.sections().collect::<Vec<_>>(), error.field),
+            (vec![section], "max_integral")
         );
     }
 }

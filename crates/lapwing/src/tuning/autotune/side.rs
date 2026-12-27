@@ -7,7 +7,7 @@ use core::fmt;
 use super::procedure::{Action, Input, Procedure, Verdict};
 use super::{AutotuneAbort, Envelope, Method, Settle, YAW_AXIS, tilt_axis};
 use crate::controllers::gyro::GyroFilter;
-use crate::controllers::{Gains, InvalidConfig};
+use crate::controllers::{Gains, InvalidConfig, Section};
 use crate::math::euler_angles;
 use crate::stabilizers::copter::{CopterStabilizerConfig, TunedLoop};
 use crate::tuning::{Measurement, ProbeAbort, ProbeConfig, Tunable};
@@ -196,9 +196,10 @@ impl Side for CopterSide {
     }
 
     fn validate_method(method: &Method) -> Result<(), InvalidConfig> {
-        method
-            .validate()
-            .map_err(|e| e.in_section(method.plan_section()))
+        method.validate().map_err(|e| {
+            e.in_section(method.plan_section())
+                .in_section(Section::Plan)
+        })
     }
 
     fn method_settle(method: &Method) -> Option<Settle> {

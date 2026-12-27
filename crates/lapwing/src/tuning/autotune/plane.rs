@@ -4,7 +4,7 @@
 use super::procedure::{Action, PlaneProcedure, Verdict};
 use super::side::{Decide, Motion, RateFilters, Side, SideConfig, StageView, Waits, zero_if_nan};
 use super::{AutotuneAbort, DEFAULT_SETTLE_SPEED_MPS, Settle, StagePlan, StepTestPlan, Supervisor};
-use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
+use crate::controllers::{InvalidConfig, Section, check, check_limit, check_positive};
 use crate::math::DEG;
 use crate::stabilizers::plane::{PlaneAxisGains, PlaneLoop, PlaneStabilizerConfig};
 use crate::stabilizers::vtol::{QuadPlaneStabilizerConfig, TailsitterStabilizerConfig};
@@ -194,9 +194,13 @@ impl PlaneDesignPlan {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         self.identify
             .validate()
-            .map_err(|e| e.in_section("identify"))?;
-        self.design.validate().map_err(|e| e.in_section("design"))?;
-        self.verify.validate().map_err(|e| e.in_section("verify"))?;
+            .map_err(|e| e.in_section(Section::Identify))?;
+        self.design
+            .validate()
+            .map_err(|e| e.in_section(Section::Design))?;
+        self.verify
+            .validate()
+            .map_err(|e| e.in_section(Section::Verify))?;
         check(
             "verify_rise_margin",
             self.verify_rise_margin >= 1.0,
@@ -618,10 +622,12 @@ impl Side for PlaneSide {
 
     fn validate_method(method: &PlaneMethod) -> Result<(), InvalidConfig> {
         match method {
-            PlaneMethod::StepTest(plan) => {
-                plan.validate().map_err(|e| e.in_section("plan.step_test"))
-            }
-            PlaneMethod::Design(plan) => plan.validate().map_err(|e| e.in_section("plan.design")),
+            PlaneMethod::StepTest(plan) => plan
+                .validate()
+                .map_err(|e| e.in_section(Section::StepTest).in_section(Section::Plan)),
+            PlaneMethod::Design(plan) => plan
+                .validate()
+                .map_err(|e| e.in_section(Section::Design).in_section(Section::Plan)),
         }
     }
 

@@ -675,8 +675,15 @@ fn new_and_start_reject_bad_input() {
         recovery_s: -1.0,
         ..Envelope::default()
     };
+    let bad_design = StagePlan {
+        target: TunedLoop::RollRate,
+        method: Method::Design(DesignPlan {
+            rate_i_per_p: Some(-0.1),
+            ..DesignPlan::copter()
+        }),
+    };
     // (plan, envelope, section, field)
-    let cases: [(&[StagePlan], Envelope, &str, &str); 8] = [
+    let cases: [(&[StagePlan], Envelope, &str, &str); 9] = [
         (&[stage], no_recovery, "envelope", "recovery_s"),
         (&[], Envelope::default(), "plan", "stages"),
         (
@@ -694,6 +701,12 @@ fn new_and_start_reject_bad_input() {
         ),
         (&[no_pairs], Envelope::default(), "plan.step_test", "pairs"),
         (
+            &[bad_design],
+            Envelope::default(),
+            "plan.design",
+            "rate_i_per_p",
+        ),
+        (
             &[loose_settle],
             Envelope::default(),
             "plan",
@@ -708,7 +721,7 @@ fn new_and_start_reject_bad_input() {
     ];
     for (plan, envelope, section, field) in cases {
         let error = Autotune::new(plan, envelope).expect_err(field);
-        check!(error.section == Some(section));
+        check!(error.sections().collect::<Vec<_>>().join(".") == section);
         check!(error.field == field);
     }
 
@@ -1981,7 +1994,7 @@ fn search_plan_validation() {
         }),
     };
     let error = Autotune::new(&[stage], Envelope::default()).expect_err("bad factor");
-    check!(error.section == Some("plan.search"));
+    check!(error.sections().eq(["plan", "search"]));
 }
 
 /// The angle criterion judges overshoot from where each step ended, and fails a step that

@@ -29,7 +29,7 @@
 //! [`ModeRefusal::Unsupported`](crate::ModeRefusal::Unsupported)
 //! ([`FlightModeReport::plane_only`]).
 
-use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
+use crate::controllers::{InvalidConfig, Section, check, check_limit, check_positive};
 use crate::math::{
     DEG, all_finite, assert_dt, clamp_symmetric, euler_angles, saturate_throttle, saturate_unit,
 };
@@ -180,7 +180,9 @@ impl PlaneGuidanceConfig {
         check_limit("altitude_p", self.altitude_p)?;
         check_limit("altitude_i", self.altitude_i)?;
         check_limit("altitude_max_integral", self.altitude_max_integral)?;
-        self.tecs.validate().map_err(|e| e.in_section("tecs"))?;
+        self.tecs
+            .validate()
+            .map_err(|e| e.in_section(Section::Tecs))?;
         check("min_thrust", unit(self.min_thrust), "in [0, 1]")?;
         check("max_thrust", unit(self.max_thrust), "in [0, 1]")?;
         check_limit("climb_thrust_per_rad", self.climb_thrust_per_rad)

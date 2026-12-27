@@ -305,3 +305,31 @@ fn tailsitter_guidance_reports_no_disarmed_only_params() {
         .collect();
     check!(disarmed_only.is_empty());
 }
+
+/// A config error names every section it sits in: the hover's altitude and lateral loops and
+/// the plane's TECS (#1015).
+#[test]
+fn validate_names_the_full_path_of_a_bad_value() {
+    type Corrupt = fn(&mut TailsitterGuidanceConfig);
+    // (corrupt, path)
+    let cases: [(Corrupt, &str); 3] = [
+        (
+            |c| c.hover.altitude.gains.p = -1.0,
+            "hover.altitude.gains.p must be non-negative and finite",
+        ),
+        (
+            |c| c.hover.lateral.velocity.p = -1.0,
+            "hover.lateral.velocity.p must be non-negative and finite",
+        ),
+        (
+            |c| c.plane.tecs.time_constant_s = -1.0,
+            "plane.tecs.time_constant_s must be positive and finite",
+        ),
+    ];
+    for (corrupt, path) in cases {
+        let mut config = TailsitterGuidanceConfig::default();
+        corrupt(&mut config);
+        let error = config.validate().expect_err(path);
+        check!(error.to_string() == path);
+    }
+}

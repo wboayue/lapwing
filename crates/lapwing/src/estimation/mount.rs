@@ -25,7 +25,7 @@ use super::mag_calibration::{
 use super::{SensorFrame, Sensors};
 use crate::Configurable;
 use crate::Vec3;
-use crate::controllers::InvalidConfig;
+use crate::controllers::{InvalidConfig, Section};
 #[cfg(feature = "param-metadata")]
 use crate::params::metadata::{ParamMeta, ParamMetadata};
 use crate::params::{Param, ParamTable, Params, param};
@@ -386,7 +386,7 @@ impl MountConfig {
             .ok_or_else(|| InvalidConfig::new("board_rotation", "one of BoardRotation's codes"))?;
         self.mag_calibration
             .validate()
-            .map_err(|e| e.in_section("mag_calibration"))?;
+            .map_err(|e| e.in_section(Section::MagCalibration))?;
         Ok(rotation)
     }
 }

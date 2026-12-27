@@ -4,7 +4,7 @@ use core::time::Duration;
 
 use super::wind::specific_force_ned;
 use super::{BaroSample, ImuSample, MagSample, SensorFrame};
-use crate::controllers::{InvalidConfig, check, check_limit};
+use crate::controllers::{InvalidConfig, Section, check, check_limit};
 use crate::math::all_finite;
 use crate::{SplitMix64, Vec3, VehicleState};
 
@@ -155,7 +155,9 @@ impl SensorModelConfig {
         check_limit("mag_noise_ut", self.mag_noise_ut)?;
         check_finite("field_ned_ut", &self.field_ned_ut)?;
         match &self.gnss {
-            Some(gnss) => gnss.validate().map_err(|error| error.in_section("gnss")),
+            Some(gnss) => gnss
+                .validate()
+                .map_err(|error| error.in_section(Section::Gnss)),
             None => Ok(()),
         }
     }

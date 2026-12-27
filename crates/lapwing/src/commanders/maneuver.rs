@@ -37,7 +37,7 @@
 
 use nalgebra::UnitQuaternion;
 
-use crate::controllers::{InvalidConfig, check, check_positive, check_unit_interval};
+use crate::controllers::{InvalidConfig, Section, check, check_positive, check_unit_interval};
 use crate::math::{DEG, assert_dt, euler_angles, twist_angle_rad, wrap_angle};
 use crate::{AbsoluteAttitudeCommand, AbsoluteRateCommand, ControlInput, VehicleState};
 
@@ -139,9 +139,9 @@ impl ManeuverConfig {
         )?;
         self.path
             .validate()
-            .map_err(|e: InvalidConfig| e.in_section("path"))?;
+            .map_err(|e: InvalidConfig| e.in_section(Section::Path))?;
         let recovery = &self.recovery;
-        let section = |e: InvalidConfig| e.in_section("recovery");
+        let section = |e: InvalidConfig| e.in_section(Section::Recovery);
         check(
             "pitch_rad",
             (-core::f32::consts::FRAC_PI_2..=core::f32::consts::FRAC_PI_2)

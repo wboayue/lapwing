@@ -8,7 +8,7 @@
 
 use crate::Configurable;
 use crate::commanders::{ArmHold, DEFAULT_REARM_QUIET_S, TouchdownConfig, TouchdownDetector};
-use crate::controllers::{InvalidConfig, check_limit, check_positive};
+use crate::controllers::{InvalidConfig, Section, check_limit, check_positive};
 use crate::math::all_finite;
 use crate::params::Params;
 use crate::{
@@ -129,7 +129,7 @@ impl FailsafeConfig {
         check_limit("rearm_quiet_s", self.rearm_quiet_s)?;
         self.touchdown
             .validate()
-            .map_err(|e| e.in_section("touchdown"))
+            .map_err(|e| e.in_section(Section::Touchdown))
     }
 }
 

@@ -57,7 +57,7 @@
 //! - The stage is runtime state, not config; [`prime`](crate::Stabilizer::prime) ends it.
 
 use crate::controllers::{
-    InvalidConfig, PlaneRateController, PlaneRateControllerConfig, check, check_limit,
+    InvalidConfig, PlaneRateController, PlaneRateControllerConfig, Section, check, check_limit,
     check_positive,
 };
 use crate::math::{
@@ -139,7 +139,9 @@ impl PlaneStabilizerConfig {
     ///
     /// [`InvalidConfig`] naming the first field out of range.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
-        self.rate.validate().map_err(|e| e.in_section("rate"))?;
+        self.rate
+            .validate()
+            .map_err(|e| e.in_section(Section::Rate))?;
         check_positive("time_constant_s.x", self.time_constant_s.x)?;
         check_positive("time_constant_s.y", self.time_constant_s.y)?;
         check_limit("max_attitude_rate_radps.x", self.max_attitude_rate_radps.x)?;

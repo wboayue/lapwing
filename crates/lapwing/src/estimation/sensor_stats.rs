@@ -3,7 +3,7 @@
 use core::time::Duration;
 
 use super::SensorFrame;
-use crate::controllers::InvalidConfig;
+use crate::controllers::{InvalidConfig, Section};
 use crate::timing::Every;
 
 #[cfg(test)]
@@ -132,7 +132,13 @@ impl SensorStatsConfig {
 
     /// Each sensor's `stale_after_s` as a [`Duration`], in [`SensorKind::ALL`] order.
     fn stale_after(&self) -> Result<[Duration; SENSOR_KINDS], InvalidConfig> {
-        const SECTIONS: [&str; SENSOR_KINDS] = ["imu", "baro", "mag", "gnss", "rc"];
+        const SECTIONS: [Section; SENSOR_KINDS] = [
+            Section::Imu,
+            Section::Baro,
+            Section::Mag,
+            Section::Gnss,
+            Section::Rc,
+        ];
         let mut stale_after = [Duration::ZERO; SENSOR_KINDS];
         for ((limit, sensor), section) in stale_after.iter_mut().zip(self.sensors()).zip(SECTIONS) {
             let duration = Duration::try_from_secs_f32(sensor.stale_after_s)

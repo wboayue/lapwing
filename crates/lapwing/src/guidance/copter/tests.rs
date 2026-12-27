@@ -3757,9 +3757,11 @@ fn rejects_thrust_limits_out_of_range() {
             thrust,
             ..Default::default()
         };
-        let result = config.validate().map_err(|e| (e.section, e.field));
+        let result = config
+            .validate()
+            .map_err(|e| (e.sections().collect::<Vec<_>>(), e.field));
         assert!(
-            result == rejected.map_or(Ok(()), |field| Err((Some("thrust"), field))),
+            result == rejected.map_or(Ok(()), |field| Err((vec!["thrust"], field))),
             "{thrust:?}"
         );
     }
@@ -3790,8 +3792,10 @@ fn refuses_a_negative_or_non_finite_gain_and_keeps_the_held_one() {
         for bad in bad_values {
             let mut config = CopterGuidanceConfig::default();
             param.set(&mut config, bad);
-            let error = config.validate().map_err(|e| (e.section, e.field));
-            assert!(error == Err((Some(section), field)), "{name} = {bad}");
+            let error = config
+                .validate()
+                .map_err(|e| (e.sections().collect::<Vec<_>>(), e.field));
+            assert!(error == Err((vec![section], field)), "{name} = {bad}");
 
             let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
             let held = guidance.param(name);

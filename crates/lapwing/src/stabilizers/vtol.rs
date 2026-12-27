@@ -2,7 +2,7 @@
 //! hover or plane; [`QuadPlaneStabilizer`] flies a lift+cruise VTOL's lift rotors and surfaces,
 //! both at once through a transition.
 
-use crate::controllers::InvalidConfig;
+use crate::controllers::{InvalidConfig, Section};
 use crate::params::{ParamError, Params, locate, requires_disarmed_in};
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use crate::stabilizers::plane::{PlaneLoop, PlaneStabilizer, PlaneStabilizerConfig};
@@ -32,8 +32,12 @@ impl TailsitterStabilizerConfig {
     ///
     /// The first part's [`InvalidConfig`], in its section (`hover`, `plane`).
     pub fn validate(&self) -> Result<(), InvalidConfig> {
-        self.hover.validate().map_err(|e| e.in_section("hover"))?;
-        self.plane.validate().map_err(|e| e.in_section("plane"))
+        self.hover
+            .validate()
+            .map_err(|e| e.in_section(Section::Hover))?;
+        self.plane
+            .validate()
+            .map_err(|e| e.in_section(Section::Plane))
     }
 }
 

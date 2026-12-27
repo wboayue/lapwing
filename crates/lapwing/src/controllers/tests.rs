@@ -1,3 +1,5 @@
+use assert2::check;
+
 use super::*;
 
 #[test]
@@ -114,5 +116,90 @@ fn rescale_integral_keeps_the_i_term_or_resets() {
             expected,
             "{integral} {old_i} → {new_i}"
         );
+    }
+}
+
+#[test]
+fn invalid_config_from_a_controller_names_no_section() {
+    let error = InvalidConfig::new("max_integral", "non-negative and finite");
+    check!(error.sections().next().is_none());
+    check!(error.to_string() == "max_integral must be non-negative and finite");
+}
+
+#[test]
+fn invalid_config_names_every_section_outermost_first() {
+    let error = InvalidConfig::new("p", "non-negative and finite")
+        .in_section(Section::Identify)
+        .in_section(Section::Design)
+        .in_section(Section::Plan);
+    check!(error.sections().eq(["plan", "design", "identify"]));
+    check!(error.to_string() == "plan.design.identify.p must be non-negative and finite");
+}
+
+#[test]
+fn invalid_configs_differing_in_an_inner_section_differ() {
+    let error = |inner| {
+        InvalidConfig::new("roll_gains.p", "non-negative and finite")
+            .in_section(inner)
+            .in_section(Section::Hover)
+    };
+    check!(error(Section::BodyRate) != error(Section::Attitude));
+}
+
+/// Past the capacity the innermost section drops.
+#[test]
+fn invalid_config_past_its_capacity_keeps_the_outer_sections() {
+    let error = InvalidConfig::new("p", "positive and finite")
+        .in_section(Section::Identify)
+        .in_section(Section::Design)
+        .in_section(Section::Plan)
+        .in_section(Section::Hover)
+        .in_section(Section::Plane);
+    check!(error.sections().eq(["plane", "hover", "plan", "design"]));
+}
+
+/// Each section reads the field name of its part in the parent config.
+#[test]
+fn each_section_reads_its_field_name() {
+    let rows = [
+        (Section::Hover, "hover"),
+        (Section::Plane, "plane"),
+        (Section::BodyRate, "body_rate"),
+        (Section::Attitude, "attitude"),
+        (Section::Yaw, "yaw"),
+        (Section::GyroNotch, "gyro_notch"),
+        (Section::Rate, "rate"),
+        (Section::Altitude, "altitude"),
+        (Section::Lateral, "lateral"),
+        (Section::AltitudeHold, "altitude_hold"),
+        (Section::Ground, "ground"),
+        (Section::Descend, "descend"),
+        (Section::Thrust, "thrust"),
+        (Section::Wind, "wind"),
+        (Section::Tecs, "tecs"),
+        (Section::Transition, "transition"),
+        (Section::Forward, "forward"),
+        (Section::OffNose, "off_nose"),
+        (Section::Path, "path"),
+        (Section::Recovery, "recovery"),
+        (Section::Touchdown, "touchdown"),
+        (Section::DescendTouchdown, "descend_touchdown"),
+        (Section::MagCalibration, "mag_calibration"),
+        (Section::Imu, "imu"),
+        (Section::Baro, "baro"),
+        (Section::Mag, "mag"),
+        (Section::Gnss, "gnss"),
+        (Section::Rc, "rc"),
+        (Section::Plan, "plan"),
+        (Section::Envelope, "envelope"),
+        (Section::StepTest, "step_test"),
+        (Section::Search, "search"),
+        (Section::Design, "design"),
+        (Section::Identify, "identify"),
+        (Section::Verify, "verify"),
+    ];
+    for (section, name) in rows {
+        let error = InvalidConfig::new("p", "positive and finite").in_section(section);
+        check!(error.sections().eq([name]), "{section:?}");
     }
 }

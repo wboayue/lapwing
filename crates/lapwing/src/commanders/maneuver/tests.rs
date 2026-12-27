@@ -552,7 +552,8 @@ fn validates_config() {
         let mut config = ManeuverConfig::default();
         corrupt(&mut config);
         let error = config.validate().expect_err(field);
-        check!((error.section, error.field) == (section, field));
+        check!(error.sections().eq(section), "{field}");
+        check!(error.field == field);
     }
 }
 

@@ -113,7 +113,7 @@ fn config_validation() {
     let mut guidance = CopterGuidanceConfig::default();
     guidance.altitude_hold.deadzone = 1.0;
     let error = guidance.validate().expect_err("invalid");
-    check!(error.section == Some("altitude_hold"));
+    check!(error.sections().eq(["altitude_hold"]));
 }
 
 fn hold(climb: f32) -> ControlInput {

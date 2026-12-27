@@ -44,7 +44,9 @@ use crate::{GRAVITY, Vec2, WindEstimate};
 use crate::commanders::touchdown::DESCENDING_MPS;
 use crate::commanders::waypoint::DEFAULT_ACCEPTANCE_RADIUS_M;
 use crate::controllers::*;
-use crate::controllers::{check, check_limit, check_positive, check_tilt, check_unit_interval};
+use crate::controllers::{
+    Section, check, check_limit, check_positive, check_tilt, check_unit_interval,
+};
 use crate::{
     AbsoluteAttitudeCommand, AbsoluteRateCommand, AttitudeCommand, AttitudeSetpoint,
     BodyRateSetpoint, Configurable, ControlInput, FlightRegime, Guidance, LandCommand,
@@ -550,10 +552,10 @@ impl CopterGuidanceConfig {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         self.altitude
             .validate()
-            .map_err(|e| e.in_section("altitude"))?;
+            .map_err(|e| e.in_section(Section::Altitude))?;
         self.lateral
             .validate()
-            .map_err(|e| e.in_section("lateral"))?;
+            .map_err(|e| e.in_section(Section::Lateral))?;
         check_limit("navigation_period_s", self.navigation_period_s)?;
         check(
             "tilt_ramp_share",
@@ -576,11 +578,13 @@ impl CopterGuidanceConfig {
         check_positive("altitude_leash_m", self.altitude_leash_m)?;
         self.altitude_hold
             .validate()
-            .map_err(|e| e.in_section("altitude_hold"))?;
-        self.ground.validate().map_err(|e| e.in_section("ground"))?;
+            .map_err(|e| e.in_section(Section::AltitudeHold))?;
+        self.ground
+            .validate()
+            .map_err(|e| e.in_section(Section::Ground))?;
         self.descend
             .validate()
-            .map_err(|e| e.in_section("descend"))?;
+            .map_err(|e| e.in_section(Section::Descend))?;
         check(
             "land_speed_mps",
             self.land_speed_mps > DESCENDING_MPS && self.land_speed_mps.is_finite(),
@@ -603,8 +607,12 @@ impl CopterGuidanceConfig {
         check_limit("wind_heading_deadband_rad", self.wind_heading_deadband_rad)?;
         check_limit("airborne_height_m", self.airborne_height_m)?;
         check_limit("feedforward_hold_band_mps", self.feedforward_hold_band_mps)?;
-        self.thrust.validate().map_err(|e| e.in_section("thrust"))?;
-        self.wind.validate().map_err(|e| e.in_section("wind"))
+        self.thrust
+            .validate()
+            .map_err(|e| e.in_section(Section::Thrust))?;
+        self.wind
+            .validate()
+            .map_err(|e| e.in_section(Section::Wind))
     }
 }
 

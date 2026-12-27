@@ -724,16 +724,8 @@ fn each_param_reads_and_writes_its_field() {
 
 #[test]
 fn rejects_bad_writes_and_keeps_the_config() {
-    let not_a_switch = ParamError::Invalid(InvalidConfig {
-        section: None,
-        field: "enabled",
-        requirement: "0 or 1",
-    });
-    let bad_time = ParamError::Invalid(InvalidConfig {
-        section: None,
-        field: "trigger_s",
-        requirement: "positive and finite",
-    });
+    let not_a_switch = ParamError::Invalid(InvalidConfig::new("enabled", "0 or 1"));
+    let bad_time = ParamError::Invalid(InvalidConfig::new("trigger_s", "positive and finite"));
     // (name, value, error)
     let cases = [
         ("FS_CRASH_CHECK", 0.5, not_a_switch),
@@ -745,11 +737,10 @@ fn rejects_bad_writes_and_keeps_the_config() {
         (
             "FS_CRASH_QUIET",
             -1.0,
-            ParamError::Invalid(InvalidConfig {
-                section: None,
-                field: "rearm_quiet_s",
-                requirement: "non-negative and finite",
-            }),
+            ParamError::Invalid(InvalidConfig::new(
+                "rearm_quiet_s",
+                "non-negative and finite",
+            )),
         ),
         ("FS_NO_SUCH", 1.0, ParamError::Unknown),
     ];
