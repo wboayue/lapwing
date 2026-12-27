@@ -235,8 +235,7 @@ const AGREEMENT: f32 = 0.25;
 /// one design run on the square-root thrust curve that designed it (#759); the rest are from run
 /// 3 (#539), on the squared curve, which the curve leaves within [`AGREEMENT`]. RealFlight's
 /// pitch-rate designs spread wider than [`AGREEMENT`] from run to run (1.69 in #539, 3.17 and
-/// 2.48 in #759), so this row holds the sim near one run's, not RealFlight's spread
-/// (TODO(#949): a repeatable RealFlight design).
+/// 2.48 in #759), so this row holds the sim near one run's, not RealFlight's spread.
 const REALFLIGHT_DESIGNS: [(TunedLoop, f32); 4] = [
     (TunedLoop::RollRate, 0.9394),
     (TunedLoop::PitchRate, 2.4818),
