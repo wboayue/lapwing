@@ -22,6 +22,14 @@
 //! estimate and arm state, and sends nothing. Both step the board on frames of a vehicle at rest,
 //! so it answers.
 //!
+//! Between the restart and the first frame it sets the QuadCopterX's params on the board
+//! (`airframes::quadcopter_x`'s guidance and stabilizer where they differ from core's defaults,
+//! `lapwing_sitl::hil::copter_params`): a `hil` board keeps no params and builds core's
+//! defaults, so without them it would fly core's gains on the QuadCopterX the host simulates.
+//! Its mixer is the board's own (`TableMixer::quad_x`). Each param is sent until the board echoes
+//! it; a refused or unanswered one panics with its name, so the run never starts on the wrong
+//! gains. The params set are logged and written to `<stem>.meta.json`'s `params`.
+//!
 //! `--record <csv>` writes a row per answered tick: the board's `Downlink::Record` (sitl's
 //! `CopterColumns`) beside the true state of the frame it answered (`EstimationColumns` through
 //! an `EstimationFeed`; `est_*_ok` from the record's estimator health). Beside it,
@@ -37,6 +45,10 @@
 //!
 //! `--bench` flies a vehicle at rest instead of RealFlight: the link and the board's timing
 //! alone, such as the round trip, with no simulator running.
+//!
+//! `--gyro-noise-radps <rms>` sets the synthesized gyro's white noise (default
+//! `SensorModelConfig::default()`'s, 0.01 rad/s): a larger one makes the autotune's fits read
+//! noisy, for timing the board's slower fit.
 //!
 //! Ctrl-C stops it (the board disarmed, RealFlight given its RC back). Reflash the default firmware after
 //! (`just fw-flash`): a `hil` board never flies its own sensors.
@@ -60,10 +72,14 @@ use lapwing_link::hil::{
 };
 use lapwing_link::serial::{SerialLink, SerialRx, SerialTx};
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
-use lapwing_link::{Control, Downlink, LinkError, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
+use lapwing_link::{
+    Control, Downlink, LinkError, MAX_FRAME_LEN, ParamName, ParamRequest, RecvMessage, SendMessage,
+    Uplink,
+};
 use lapwing_sitl::ShutdownSignal;
 use lapwing_sitl::estimation::EstimationFeed;
-use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, RunMeta, SimTimeColumns};
+use lapwing_sitl::hil;
+use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, ParamChange, RunMeta, SimTimeColumns};
 use lapwing_sitl::runner::SimClock;
 use lapwing_sitl::sidecar;
 use lapwing_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
@@ -109,6 +125,9 @@ struct Args {
     /// timing alone, e.g. the round trip.
     #[arg(long)]
     bench: bool,
+    /// RMS white noise of the synthesized gyro, in rad/s.
+    #[arg(long, default_value_t = SensorModelConfig::default().gyro_noise_radps)]
+    gyro_noise_radps: f32,
 }
 
 /// What the run counted, for the summary.
@@ -128,15 +147,20 @@ struct Counts {
 fn main() {
     Builder::from_default_env().format_timestamp_millis().init();
     let args = Args::parse();
+    let airframe = airframes::quadcopter_x();
+    let params = hil::copter_params(airframe.guidance, airframe.stabilizer);
+    let sensors = sensors(args.gyro_noise_radps);
     if args.bench {
         info!("bench: a vehicle at rest, no RealFlight");
-        fly(&args, HilPlant::new(NullVehicle::new(), sensors()), |_| {
-            None
-        });
+        fly(
+            &args,
+            &params,
+            HilPlant::new(NullVehicle::new(), sensors),
+            |_| None,
+        );
         return;
     }
 
-    let airframe = airframes::quadcopter_x();
     let host = args.host.clone();
     let connect =
         move || RealFlightRemoteBridge::with_timeouts(&host, CONNECT_TIMEOUT, REMOTE_IO_TIMEOUT);
@@ -148,22 +172,31 @@ fn main() {
     // Primed as `FlightLoop::prime` primes a vehicle: one exchange, so the first frame carries a
     // state RealFlight reported, not the unread one (its position NaN).
     vehicle.state(Duration::ZERO);
-    fly(&args, HilPlant::new(vehicle, sensors()), |vehicle| {
+    fly(&args, &params, HilPlant::new(vehicle, sensors), |vehicle| {
         vehicle.sim_time_s()
     });
 }
 
-/// The SITL examples' readings, GNSS included; the board's estimator is told their barometer
-/// noise.
-fn sensors() -> SensorModel {
-    SensorModel::new(SensorModelConfig::default())
+/// The SITL examples' readings, GNSS included, with `gyro_noise_radps` of white gyro noise; the
+/// board's estimator is told their barometer noise.
+fn sensors(gyro_noise_radps: f32) -> SensorModel {
+    SensorModel::new(SensorModelConfig {
+        gyro_noise_radps,
+        ..SensorModelConfig::default()
+    })
 }
 
-/// Runs the host until Ctrl-C: `plant`'s frames to the board and its answers back, the
-/// companion's messages relayed. `sim_time_s` reads the simulator's physics clock, `None`
-/// without one.
-fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) -> Option<f32>) {
+/// Runs the host until Ctrl-C: the board restarted and `params` set on it, then `plant`'s frames
+/// to the board and its answers back, the companion's messages relayed. `sim_time_s` reads the
+/// simulator's physics clock, `None` without one.
+fn fly<V: Vehicle>(
+    args: &Args,
+    params: &[ParamChange],
+    mut plant: HilPlant<V>,
+    sim_time_s: impl Fn(&V) -> Option<f32>,
+) {
     let (mut board_rx, mut board_tx) = open_restarted(&args.board, args.baud);
+    set_params(&mut board_rx, &mut board_tx, params);
     let (mut pilot_rx, mut pilot_tx) = UdpLink::bind(&args.link_bind, &args.link_peer)
         .expect("failed to open the companion's link socket")
         .into_halves();
@@ -182,6 +215,7 @@ fn fly<V: Vehicle>(args: &Args, mut plant: HilPlant<V>, sim_time_s: impl Fn(&V) 
         "quadcopter_x",
         std::env::args().skip(1),
     )
+    .with_params(params.to_vec())
     .write_beside(args.record.as_deref());
 
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
@@ -381,6 +415,53 @@ fn open_restarted(path: &str, baud: u32) -> (SerialRx, SerialTx) {
     }
 }
 
+/// Sets each of `params` on the board, in order, as the link's ground station would: sent every
+/// [`RESTART_ASK_INTERVAL`] until the board echoes it. Panics naming the param if the board
+/// refuses it (its echo holds another value) or doesn't answer within [`PARAM_TIMEOUT`] (an
+/// unknown name gets no reply).
+fn set_params(rx: &mut SerialRx, tx: &mut SerialTx, params: &[ParamChange]) {
+    for param in params {
+        let name = ParamName::try_from(param.name.as_str())
+            .unwrap_or_else(|_| panic!("param name {} is too long for the link", param.name));
+        let ask = [Uplink::Param(ParamRequest::Set {
+            name: name.clone(),
+            value: param.value,
+        })];
+        let mut echo = None;
+        let answered =
+            exchange_at_rest(
+                rx,
+                tx,
+                Instant::now(),
+                PARAM_TIMEOUT,
+                &ask,
+                |message| match message {
+                    Some(Downlink::Param(reply)) if reply.name == name => {
+                        echo = Some(reply.value);
+                        Ask::Done
+                    }
+                    _ => Ask::Again(&ask),
+                },
+            );
+        assert!(
+            answered,
+            "the board didn't answer param {} within {PARAM_TIMEOUT:?}",
+            param.name
+        );
+        assert!(
+            echo == Some(param.value),
+            "the board refused param {} = {}: it holds {echo:?}",
+            param.name,
+            param.value
+        );
+        info!(
+            "param {} = {} (core's {})",
+            param.name, param.value, param.default
+        );
+    }
+    info!("{} params set: the board flies quadcopter_x", params.len());
+}
+
 /// Disarms the board before the host lets it go: a `hil` board steps only on frames, so one
 /// left armed stays armed (and refuses a restart) until the next host. `true` once a record
 /// shows it disarmed, within [`DISARM_TIMEOUT`].
@@ -411,26 +492,29 @@ const HEALTH: &[Uplink] = &[Uplink::Diagnostics(DiagnosticsRequest::Health)];
 const DISARM: &[Uplink] = &[Uplink::Control(Control::Arm(false))];
 
 /// What [`exchange_at_rest`] does after a message from the board.
-enum Ask {
+enum Ask<'a> {
     /// Stop: the exchange is over.
     Done,
     /// Send these (once every [`RESTART_ASK_INTERVAL`]) and go on.
-    Again(&'static [Uplink]),
+    Again(&'a [Uplink]),
 }
 
 /// Steps the board on frames of a vehicle at rest every [`PERIOD`] (a `hil` board sends its
 /// replies and records only as it steps), sending `asks` and handing `next` each message from
 /// the board (`None` for a lost port) until it says [`Ask::Done`]; `true` then, `false` once
 /// `timeout` from `start` passes.
-fn exchange_at_rest(
+fn exchange_at_rest<'a>(
     rx: &mut SerialRx,
     tx: &mut SerialTx,
     start: Instant,
     timeout: Duration,
-    mut asks: &'static [Uplink],
-    mut next: impl FnMut(Option<&Downlink>) -> Ask,
+    mut asks: &'a [Uplink],
+    mut next: impl FnMut(Option<&Downlink>) -> Ask<'a>,
 ) -> bool {
-    let mut rest = HilPlant::new(NullVehicle::new(), sensors());
+    let mut rest = HilPlant::new(
+        NullVehicle::new(),
+        SensorModel::new(SensorModelConfig::default()),
+    );
     let mut buf = [0u8; MAX_FRAME_LEN];
     let mut out = [0u8; MAX_FRAME_LEN];
     let mut asked_at: Option<Instant> = None;
@@ -481,6 +565,8 @@ fn open_board(path: &str, baud: u32) -> (SerialRx, SerialTx) {
 const RESTART_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest the board may take to disarm when the host stops.
 const DISARM_TIMEOUT: Duration = Duration::from_secs(1);
+/// Longest the board may take to echo a param it's sent: five asks.
+const PARAM_TIMEOUT: Duration = Duration::from_secs(1);
 /// How often a restart's request is sent again until it's answered.
 const RESTART_ASK_INTERVAL: Duration = Duration::from_millis(200);
 
