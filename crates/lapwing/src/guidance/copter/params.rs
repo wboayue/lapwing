@@ -71,6 +71,7 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_DSC_BOOST", descend.max_tilt_boost),
         param!("GUID_LAT_JERK", lateral.max_jerk_mps3),
         param!("GUID_LAT_BJERK", lateral.max_brake_jerk_mps3),
+        param!("GUID_LAT_BSPD", lateral.brake_min_speed_mps),
         param!(deg "GUID_YAW_ACC", waypoint_yaw_accel_radps2),
         param!("GUID_TILT_RAMP", tilt_ramp_share),
     ];
@@ -461,6 +462,13 @@ mod metadata {
                     "Most the acceleration request changes per second braking or turning (0: off)",
                 )
                 .with_units("m/s/s/s")
+                .at_least(0.0),
+            LATERAL
+                .param(
+                    "GUID_LAT_BSPD",
+                    "Least speed against a growing request that counts as braking",
+                )
+                .with_units("m/s")
                 .at_least(0.0),
             NAVIGATION
                 .param(

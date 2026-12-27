@@ -92,6 +92,7 @@ fn tables_cover_every_config_field() {
                 brake_mps2: _,
                 max_jerk_mps3: _,
                 max_brake_jerk_mps3: _,
+                brake_min_speed_mps: _,
                 braking_share: _,
             },
         navigation_period_s: _,
@@ -164,7 +165,7 @@ fn tables_cover_every_config_field() {
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
     check!(names::<CopterStabilizerConfig>().len() == 38);
-    check!(names::<CopterGuidanceConfig>().len() == 68);
+    check!(names::<CopterGuidanceConfig>().len() == 69);
 }
 
 /// Fails to compile when the plane guidance config gains a field, so its param table gets

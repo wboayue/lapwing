@@ -630,6 +630,182 @@ fn largest_tilt_step_rad(ticks_flown: &[LegStartTick]) -> f32 {
         .fold(0.0_f32, f32::max)
 }
 
+/// Hovers on waypoint flight at the origin, drifts north-east at `drift_mps` from
+/// [`DRIFT_FROM_S`], then flies a 7 m/s leg south-west from [`DRIFT_LEG_FROM_S`]: a leg started
+/// against the vehicle's velocity.
+struct DriftThenLeg {
+    hover: common::Hover,
+    elapsed_s: f32,
+    drift_mps: f32,
+}
+
+/// When [`DriftThenLeg`] starts drifting, and then the leg, in seconds: settled from the
+/// climb, then drifting long enough to reach its speed.
+const DRIFT_FROM_S: f32 = 12.0;
+const DRIFT_LEG_FROM_S: f32 = 16.0;
+/// [`DriftThenLeg`]'s height, in m.
+const DRIFT_ALTITUDE_M: f32 = 20.0;
+
+impl Commander for DriftThenLeg {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        let leg = |position_m: Vec2, cruise_speed_mps: f32| {
+            Command::new(
+                true,
+                ControlInput::Waypoint(WaypointCommand {
+                    position_m,
+                    altitude_m: DRIFT_ALTITUDE_M,
+                    cruise_speed_mps,
+                    ..Default::default()
+                }),
+            )
+        };
+        if self.elapsed_s >= DRIFT_LEG_FROM_S {
+            return leg(Vec2::new(-35.0, -35.0), SWITCH_CRUISE_MPS);
+        }
+        if self.elapsed_s >= DRIFT_FROM_S {
+            return leg(Vec2::new(35.0, 35.0), self.drift_mps);
+        }
+        self.hover.next_command(dt, state)
+    }
+}
+
+/// Each tick of a [`DriftThenLeg`] flight: the time, the attitude setpoint's tilt from level,
+/// the least motor command, and the position (north, east).
+struct DriftLog(Rc<RefCell<Vec<DriftTick>>>);
+
+#[derive(Clone, Copy)]
+struct DriftTick {
+    time_s: f32,
+    setpoint_tilt_rad: f32,
+    least_motor: f32,
+    position_m: Vec2,
+}
+
+impl TelemetryPublisher for DriftLog {
+    fn publish(&mut self, record: &TelemetryRecord) {
+        let Setpoint::Attitude(setpoint) = record.setpoint else {
+            return;
+        };
+        let tilt_cos = setpoint.roll_rad.cos() * setpoint.pitch_rad.cos();
+        self.0.borrow_mut().push(DriftTick {
+            time_s: record.time.as_secs_f32(),
+            setpoint_tilt_rad: tilt_cos.clamp(-1.0, 1.0).acos(),
+            least_motor: record.actuators.motors[..4]
+                .iter()
+                .copied()
+                .fold(f32::INFINITY, f32::min),
+            position_m: record.state.position_m.xy(),
+        });
+    }
+}
+
+/// How a [`DriftThenLeg`] leg started: the seconds until its tilt setpoint passed
+/// [`LEG_START_TILT_RAD`] (`None` within the flight), the most the vehicle carried on
+/// north-east past where it started the leg, in m, and the least motor's dip under the hover
+/// command of the second before the drift.
+fn fly_drift_then_leg(
+    airframe: lapwing_sim::airframes::Airframe,
+    drift_mps: f32,
+) -> (Option<f32>, f32, f32) {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let commander = DriftThenLeg {
+        hover: hover_at(DRIFT_ALTITUDE_M),
+        elapsed_s: 0.0,
+        drift_mps,
+    };
+    let mut flight_loop = pipeline(&Plant::clean(airframe), commander, DriftLog(log.clone()));
+    fly(&mut flight_loop, DRIFT_LEG_FROM_S + 6.0, |_, _| {});
+
+    let ticks_flown = log.borrow();
+    let hovering = ticks_flown
+        .iter()
+        .filter(|tick| (DRIFT_FROM_S - 1.0..DRIFT_FROM_S).contains(&tick.time_s));
+    let (sum, count) = hovering.fold((0.0, 0), |(sum, n), tick| (sum + tick.least_motor, n + 1));
+    let hover_motor = sum / count as f32;
+    let start = ticks_flown
+        .iter()
+        .position(|tick| tick.time_s >= DRIFT_LEG_FROM_S)
+        .expect("flew the leg");
+    let leg = &ticks_flown[start..];
+    let to_tilt_s = leg
+        .iter()
+        .find(|tick| tick.setpoint_tilt_rad > LEG_START_TILT_RAD)
+        .map(|tick| tick.time_s - leg[0].time_s);
+    let north_east = Vec2::new(1.0, 1.0).normalize();
+    let carry_m = leg
+        .iter()
+        .map(|tick| (tick.position_m - leg[0].position_m).dot(&north_east))
+        .fold(0.0_f32, f32::max);
+    let least_motor = leg
+        .iter()
+        .map(|tick| tick.least_motor)
+        .fold(f32::INFINITY, f32::min);
+    (to_tilt_s, carry_m, hover_motor - least_motor)
+}
+
+/// The tilt a leg's start is timed to, in radians: 20°, `g · tan 20°` = 3.57 m/s² of the
+/// lateral acceleration.
+const LEG_START_TILT_RAD: f32 = 20.0_f32.to_radians();
+
+/// Least time a leg's start may take to lean to [`LEG_START_TILT_RAD`], in seconds: 3.57 m/s²
+/// at ArduPilot's horizontal jerk (`PSC_NE_JERK`, 5 m/s³) takes 0.71 s, less about 10% for the
+/// tilt ramped over the 20 ms navigation period. Measured 0.74–0.77 s; at the braking jerk,
+/// 0.11 s (#970).
+const LEG_START_MIN_TO_TILT_S: f32 = 0.65;
+
+/// A drift [`DriftThenLeg`] starts its leg against, in m/s: slower than the least speed that
+/// counts as braking, and 20 times the 0.006–0.008 m/s RealFlight's Quail X4 hovered at
+/// against its figure-eight's first leg (#970).
+const SLOW_DRIFT_MPS: f32 = 0.2;
+
+/// A leg started against a slow drift leans over at the jerk limit, as from rest: a hover's
+/// drift is no stop to brake from. Treating any speed against the leg as braking, both
+/// airframes leaned 20° in 0.09–0.11 s (#970), as RealFlight's Quail X4 did on every figure-eight.
+#[test]
+fn a_leg_started_against_a_slow_drift_leans_over_at_the_jerk_limit() {
+    for (name, airframe, allowed_dip) in [
+        (
+            "quadcopter_x",
+            airframes::quadcopter_x(),
+            QUADCOPTER_X_LEG_START_DIP,
+        ),
+        ("quail_x4", airframes::quail_x4(), QUAIL_X4_LEG_START_DIP),
+    ] {
+        let (to_tilt_s, _, dip) = fly_drift_then_leg(airframe, SLOW_DRIFT_MPS);
+        let to_tilt_s = to_tilt_s.expect("leaned to 20°");
+        check!(
+            to_tilt_s >= LEG_START_MIN_TO_TILT_S,
+            "{name}: 20° in {to_tilt_s} s"
+        );
+        check!(dip < allowed_dip, "{name}: dipped {dip} under hover");
+    }
+}
+
+/// A drift [`DriftThenLeg`] starts its leg against, in m/s: three times the least speed that
+/// counts as braking.
+const FAST_DRIFT_MPS: f32 = 1.5;
+
+/// Most a leg started against [`FAST_DRIFT_MPS`] may carry on past where it started, in m:
+/// measured 0.48–0.53 m braking at the braking jerk, 1.2× margin.
+const FAST_DRIFT_MAX_CARRY_M: f32 = 0.65;
+
+/// A leg started against a faster drift brakes it promptly, at the braking jerk limit: the
+/// least speed that counts as braking stays well under a real stop's.
+#[test]
+fn a_leg_started_against_a_fast_drift_brakes_promptly() {
+    for (name, airframe) in [
+        ("quadcopter_x", airframes::quadcopter_x()),
+        ("quail_x4", airframes::quail_x4()),
+    ] {
+        let (_, carry_m, _) = fly_drift_then_leg(airframe, FAST_DRIFT_MPS);
+        check!(
+            carry_m < FAST_DRIFT_MAX_CARRY_M,
+            "{name}: carried {carry_m} m"
+        );
+    }
+}
+
 /// Hovers on waypoint flight at the origin until [`TURN_LEG_FROM_S`], flies north toward
 /// [`TURN_LEG_END`] at [`SWITCH_CRUISE_MPS`], and once past [`TURN_SWITCH_AT_M`] north switches
 /// to `next`: a turn commanded at speed.

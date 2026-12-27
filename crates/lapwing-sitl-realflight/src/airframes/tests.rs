@@ -69,6 +69,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             brake_mps2: 0.0,
             max_jerk_mps3: 5.0,
             max_brake_jerk_mps3: 40.0,
+            brake_min_speed_mps: 0.5,
             braking_share: 0.7,
         },
         navigation_period_s: 0.02,

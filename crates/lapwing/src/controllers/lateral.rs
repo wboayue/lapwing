@@ -63,6 +63,16 @@ pub struct LateralControllerConfig {
     /// Defaults to [`DEFAULT_MAX_BRAKE_JERK_MPS3`].
     pub max_brake_jerk_mps3: f32,
 
+    /// Least speed against a growing request, in m/s, at which it counts as braking and moves
+    /// at [`max_brake_jerk_mps3`](Self::max_brake_jerk_mps3) instead of
+    /// [`max_jerk_mps3`](Self::max_jerk_mps3). A hovering vehicle drifts a few mm/s in no
+    /// particular direction, so without it a leg started from a hover leans over at the
+    /// braking jerk whenever that drift points away from the leg (#970). Higher: a slow
+    /// drift's correction leans over gently too, and a real stop from that speed starts
+    /// later; 0 brakes against any speed. Must be non-negative and finite. Defaults to
+    /// [`DEFAULT_BRAKE_MIN_SPEED_MPS`].
+    pub brake_min_speed_mps: f32,
+
     /// Share of [`max_accel_mps2`](Self::max_accel_mps2) the braking curve slows at with
     /// shaping on. The curve is read at the vehicle's distance, and the vehicle trails its
     /// shaped velocity target, so it runs ahead of the curve: there the curve's speed drops
@@ -91,6 +101,7 @@ impl Default for LateralControllerConfig {
             brake_mps2: 0.0,
             max_jerk_mps3: DEFAULT_MAX_JERK_MPS3,
             max_brake_jerk_mps3: DEFAULT_MAX_BRAKE_JERK_MPS3,
+            brake_min_speed_mps: DEFAULT_BRAKE_MIN_SPEED_MPS,
             braking_share: DEFAULT_BRAKING_SHARE,
         }
     }
@@ -98,7 +109,8 @@ impl Default for LateralControllerConfig {
 
 impl LateralControllerConfig {
     /// Checks the config: `position_p`, the `velocity` gains, `max_integral`, `max_accel_mps2`, `brake_mps2`,
-    /// `max_jerk_mps3`, and `max_brake_jerk_mps3` must be non-negative and finite, and
+    /// `max_jerk_mps3`, `max_brake_jerk_mps3`, and `brake_min_speed_mps` must be non-negative
+    /// and finite, and
     /// `braking_share` in `(0, 1]`.
     ///
     /// # Examples
@@ -118,6 +130,7 @@ impl LateralControllerConfig {
         check_limit("brake_mps2", self.brake_mps2)?;
         check_limit("max_jerk_mps3", self.max_jerk_mps3)?;
         check_limit("max_brake_jerk_mps3", self.max_brake_jerk_mps3)?;
+        check_limit("brake_min_speed_mps", self.brake_min_speed_mps)?;
         check_unit_interval("braking_share", self.braking_share)
     }
 }
@@ -362,8 +375,9 @@ impl LateralController {
     }
 
     /// `requested_mps2`, moved toward from the last request by at most `jerk · dt`: `jerk` is
-    /// `max_jerk_mps3` for a request that speeds the vehicle up and is larger than the last,
-    /// else `max_brake_jerk_mps3` (a stop, a turn, a reversal, easing off). A limit of 0
+    /// `max_jerk_mps3` for a request that is larger than the last and not against the velocity
+    /// faster than `brake_min_speed_mps`, else `max_brake_jerk_mps3` (a stop, a turn, a
+    /// reversal, easing off). A limit of 0
     /// passes its requests at once, as does the first after a reset unless
     /// [`start_from`](Self::start_from) gave one. Records what it cut for the next run's
     /// integral. [`control`](Self::control) passes only finite requests (it zeroes a
@@ -378,7 +392,12 @@ impl LateralController {
     ) -> Vec2 {
         let limited_mps2 = match self.accel_mps2 {
             Some(last_mps2) => {
-                let jerk_mps3 = if grows(last_mps2, requested_mps2, velocity_mps) {
+                let jerk_mps3 = if grows(
+                    last_mps2,
+                    requested_mps2,
+                    velocity_mps,
+                    config.brake_min_speed_mps,
+                ) {
                     config.max_jerk_mps3
                 } else {
                     config.max_brake_jerk_mps3
@@ -470,10 +489,30 @@ pub const DEFAULT_MAX_JERK_MPS3: f32 = 5.0;
 /// a waypoint switch here asks for its reversal unplanned.
 pub const DEFAULT_MAX_BRAKE_JERK_MPS3: f32 = 40.0;
 
+/// Default [`LateralControllerConfig::brake_min_speed_mps`]: 0.5 m/s, about 50 times the
+/// drift RealFlight's Quail X4 hovered at before each figure-eight's first leg (0.006–0.008 m/s
+/// against it, on all 7 runs, so that leg leaned 20° in 0.09 s instead of 0.7 s). On the sim, a
+/// leg started against a drift under it carries at most 0.08 m farther, and a stop from 1 m/s
+/// counts as braking (#970).
+pub const DEFAULT_BRAKE_MIN_SPEED_MPS: f32 = 0.5;
+
 /// Whether `requested_mps2` grows the acceleration from `last_mps2` while speeding the vehicle
-/// up: larger, and not against `velocity_mps`. False for a non-finite request or velocity.
-fn grows(last_mps2: Vec2, requested_mps2: Vec2, velocity_mps: Vec2) -> bool {
-    requested_mps2.dot(&velocity_mps) >= 0.0 && requested_mps2.norm() > last_mps2.norm()
+/// up: larger, and `velocity_mps` (north, east) carries the vehicle against the request's
+/// direction no faster than `brake_min_speed_mps` (negative or NaN acts as 0). False for a
+/// non-finite request or velocity.
+fn grows(
+    last_mps2: Vec2,
+    requested_mps2: Vec2,
+    velocity_mps: Vec2,
+    brake_min_speed_mps: f32,
+) -> bool {
+    let requested_norm_mps2 = requested_mps2.norm();
+    // `max` returns 0 for NaN.
+    let min_speed_mps = brake_min_speed_mps.max(0.0);
+    // Speed against the request, `-(requested · velocity) / |requested|`, at most the minimum,
+    // without dividing by a zero request.
+    let not_braking = requested_mps2.dot(&velocity_mps) >= -min_speed_mps * requested_norm_mps2;
+    not_braking && requested_norm_mps2 > last_mps2.norm()
 }
 
 /// Default [`LateralControllerConfig::braking_share`]: on a 260 m quadplane leg from 0.5 to
@@ -1045,6 +1084,27 @@ mod tests {
                 },
             ),
             (
+                "brake_min_speed_mps",
+                LateralControllerConfig {
+                    brake_min_speed_mps: -0.1,
+                    ..base()
+                },
+            ),
+            (
+                "brake_min_speed_mps",
+                LateralControllerConfig {
+                    brake_min_speed_mps: f32::NAN,
+                    ..base()
+                },
+            ),
+            (
+                "brake_min_speed_mps",
+                LateralControllerConfig {
+                    brake_min_speed_mps: f32::INFINITY,
+                    ..base()
+                },
+            ),
+            (
                 "braking_share",
                 LateralControllerConfig {
                     braking_share: 0.0,
@@ -1407,6 +1467,105 @@ mod tests {
             "{last:?} to {turned:?}"
         );
         check!(turned.y > 0.0, "{turned:?}");
+    }
+
+    /// A growing request against a drift no faster than `brake_min_speed_mps` moves at
+    /// `max_jerk_mps3`, as from rest: a hover's few mm/s don't decide how a leg starts (#970).
+    /// Against a faster drift it brakes, at `max_brake_jerk_mps3`. Only the drift's component
+    /// against the request counts. The minimum negative or NaN acts as 0: braking against any
+    /// drift, not along one; at +inf, against none. A NaN velocity zeroes the request (`control`'s policy).
+    #[test]
+    fn a_slow_drift_against_a_growing_request_is_not_braking() {
+        let grown = 1.0 + 5.0 * 0.1; // at the jerk limit, from the first run's 1 m/s² north
+        let braked = 1.0 + 20.0 * 0.1; // at the braking jerk limit
+        // (case, brake_min_speed_mps, vehicle velocity (north, east) in m/s, expected second
+        // acceleration north); the second run asks 10 m/s² north.
+        let cases = [
+            ("a hover's drift", 0.5, Vec2::new(-0.01, 0.0), grown),
+            ("under the minimum", 0.5, Vec2::new(-0.4, 0.0), grown),
+            ("past the minimum", 0.5, Vec2::new(-0.6, 0.0), braked),
+            (
+                "fast, but across the request",
+                0.5,
+                Vec2::new(-0.4, 3.0),
+                grown,
+            ),
+            ("minimum off", 0.0, Vec2::new(-0.01, 0.0), braked),
+            (
+                "minimum off, drifting along",
+                0.0,
+                Vec2::new(0.01, 0.0),
+                grown,
+            ),
+            (
+                "minimum negative, against",
+                -1.0,
+                Vec2::new(-0.01, 0.0),
+                braked,
+            ),
+            ("minimum negative, along", -1.0, Vec2::new(0.01, 0.0), grown),
+            (
+                "minimum NaN, against",
+                f32::NAN,
+                Vec2::new(-0.01, 0.0),
+                braked,
+            ),
+            ("minimum NaN, along", f32::NAN, Vec2::new(0.01, 0.0), grown),
+            (
+                "minimum infinite",
+                f32::INFINITY,
+                Vec2::new(-5.0, 0.0),
+                grown,
+            ),
+        ];
+        for (case, brake_min_speed_mps, velocity_mps, expected) in cases {
+            let config = LateralControllerConfig {
+                max_brake_jerk_mps3: 20.0,
+                brake_min_speed_mps,
+                ..jerk_limited(5.0)
+            };
+            let mut controller = LateralController::default();
+            controller.control(
+                &config,
+                0.1,
+                at(Vec2::new(1.0, 0.0)), // 1 m/s² north from rest
+                moving(Vec2::zeros()),
+                Vec2::zeros(),
+            );
+            // P 2 on the velocity error: a target 10 m north at the drift asks
+            // 2 · (0.5 · 10 − v), so the velocity's north part adds to the target to keep the
+            // request at 10 m/s².
+            let target_north_m = 10.0 + 2.0 * velocity_mps.x;
+            let target = LateralTarget {
+                velocity_mps: Vec2::new(0.0, velocity_mps.y),
+                ..at(Vec2::new(target_north_m, 0.0))
+            };
+            let second =
+                controller.control(&config, 0.1, target, moving(velocity_mps), Vec2::zeros());
+            check!((second.x - expected).abs() < 1e-4, "{case}: {second:?}");
+            check!(second.y.abs() < 1e-4, "{case}: {second:?}");
+        }
+
+        let config = LateralControllerConfig {
+            max_brake_jerk_mps3: 20.0,
+            ..jerk_limited(5.0)
+        };
+        let mut controller = LateralController::default();
+        controller.control(
+            &config,
+            0.1,
+            at(Vec2::new(1.0, 0.0)),
+            moving(Vec2::zeros()),
+            Vec2::zeros(),
+        );
+        let nan = controller.control(
+            &config,
+            0.1,
+            at(Vec2::new(10.0, 0.0)),
+            moving(Vec2::new(f32::NAN, 0.0)),
+            Vec2::zeros(),
+        );
+        check!(nan.iter().all(|a| a.is_finite()), "NaN velocity: {nan:?}");
     }
 
     /// Started from an acceleration, the first request grows from it like any other; a

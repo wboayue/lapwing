@@ -59,6 +59,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LateralControllerConfig::max_brake_jerk_mps3` (param `GUID_LAT_BJERK`,
   `DEFAULT_MAX_BRAKE_JERK_MPS3`, 40 m/s³): most the lateral acceleration request changes per
   second while braking, turning, or easing off (#973).
+- `LateralControllerConfig::brake_min_speed_mps` (param `GUID_LAT_BSPD`,
+  `DEFAULT_BRAKE_MIN_SPEED_MPS`, 0.5 m/s): a growing lateral request against a drift slower
+  than it moves at `max_jerk_mps3`, not `max_brake_jerk_mps3`, so a leg started from a hover
+  leans over at the jerk limit whichever way the hover drifts. RealFlight's Quail X4 drifted
+  0.006–0.008 m/s against its figure-eight's first leg and leaned 20° in 0.09 s instead of
+  0.7 s (#970). 0 counts any speed against the request as braking.
 - `CopterGuidanceConfig::max_climb_mps` (param `GUID_CLIMB_MAX`, `DEFAULT_MAX_WAYPOINT_CLIMB_MPS`,
   3 m/s, PX4's `MPC_Z_V_AUTO_UP`): the fastest climb waypoint flight asks for (#958).
 - `FusionNavConfig::max_fuses_per_tick` (`DEFAULT_MAX_FUSES_PER_TICK`, 1): the most readings
