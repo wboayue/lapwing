@@ -772,14 +772,18 @@ struct HilTick {
 }
 
 /// The HIL fixture: QuadCopterX in RealFlight flown by the ARK FPV's `hil` firmware on core's
-/// defaults (#306), windows 0–7 at rate P 0.15, 8–10 under the roll angle designs.
+/// defaults (#306).
 const HIL_WINDOWS: &str = include_str!("hil_quadcopterx_windows.csv");
 
-/// The windows at the start's rate P 0.15; those after them flew at rate P 0.94.
-const HIL_START_WINDOWS: usize = 8;
+/// The fixture's windows at the start's rate P 0.15.
+const HIL_START_WINDOWS: core::ops::Range<usize> = 0..8;
 
-fn hil_windows() -> [Vec<HilTick>; 11] {
-    let mut windows: [Vec<HilTick>; 11] = core::array::from_fn(|_| Vec::new());
+/// The fixture's window that designed the pitch rate P run 1 flew, on a ringing pitch with
+/// 5.5 ms ticks: its true rate leaves 0.85 unexplained too, so only its estimate is checked.
+const HIL_RINGING_WINDOW: usize = 11;
+
+fn hil_windows() -> [Vec<HilTick>; 12] {
+    let mut windows: [Vec<HilTick>; 12] = core::array::from_fn(|_| Vec::new());
     for line in HIL_WINDOWS.lines().filter(|line| !line.starts_with('#')) {
         let fields: Vec<f32> = line
             .split(',')
@@ -818,20 +822,24 @@ fn fit_hil_window(window: &[HilTick], truth: bool) -> (RecordedFit, IdentifyStat
 /// The HIL windows at rate P 0.15 through the board's estimate move the axis less than its
 /// 0.01 rad/s of gyro noise: the least squares leaves 0.012–0.013 rad/s, under the absolute
 /// gate, but 0.82–0.87 of the rate's change unexplained, and read 1–2 ticks for a true 3–4,
-/// designing rate P 0.87–2.95. They read noisy, and the integrated fit designs within the true
-/// rates' least-squares designs (0.60–0.99) and the 35% over them it runs on RealFlight's
-/// windows (`docs/architecture/autotune-design-search.md`). Their true rates, and the
-/// estimate's windows at rate P 0.94, leave at most 0.68 and stay on the least squares
+/// designing rate P 0.87–2.95. They read noisy, as does the ringing window run 1 flew its
+/// pitch rate P 1.23 from (0.90), and the integrated fit designs within their true rates'
+/// least-squares designs (0.60–0.87) and the 35% over them it runs on RealFlight's windows
+/// (`docs/architecture/autotune-design-search.md`). Their true rates, and the estimate's
+/// windows at rate P 0.94, leave at most 0.66 and stay on the least squares
 /// (`docs/findings/hil-noise-dominated-windows.md`).
 #[test]
 fn hil_windows_under_the_gyro_noise_read_noisy() {
     let start = crate::controllers::BodyRateControllerConfig::default().roll_gains;
-    let (low_p, high_p) = (0.60, 0.99 * 1.35);
+    let (low_p, high_p) = (0.60, 0.87 * 1.35);
     for (index, window) in hil_windows().iter().enumerate() {
         let (truth, _) = fit_hil_window(window, true);
-        check!(!truth.is_noisy(), "window {index}, truth: {truth:?}");
+        if index != HIL_RINGING_WINDOW {
+            check!(!truth.is_noisy(), "window {index}, truth: {truth:?}");
+        }
         let (estimate, status) = fit_hil_window(window, false);
-        if index >= HIL_START_WINDOWS {
+        let noisy = HIL_START_WINDOWS.contains(&index) || index == HIL_RINGING_WINDOW;
+        if !noisy {
             check!(!estimate.is_noisy(), "window {index}: {estimate:?}");
             continue;
         }
