@@ -20,9 +20,10 @@ README owns its usage.
   airframe updates its guide in the same PR. `docs/glossary.md` defines the control terms
   code and docs use. `docs/architecture/` holds each subsystem's design and rationale,
   summarized in `architecture.md`.
-- `airframes/` holds real airframes' bench measurements as JSON, the input of `initial_gains`
-  ([copter initial gains](docs/tuning/copter-initial-gains.md)); `airframes/test/` holds
-  test-only inputs (sim models' values, not measurements) and the golden params they print.
+- `airframes/` holds real airframes' bench inputs as JSON, the input of `initial_gains`
+  ([copter initial gains](docs/tuning/copter-initial-gains.md)), measured or computed until
+  measured (each file's description says which), and the golden params each prints;
+  `airframes/test/` holds test-only inputs (sim models' values, not measurements) and theirs.
 - Untracked: `target/`, `mutants.out*/`, `firmware/*/*.bin`, `sandbox/` and `tasks/` (local notes).
 - `Cargo.lock` is committed and CI builds `--locked`: commit lockfile changes with the manifest
   change that causes them. A dependency that needs a newer compiler raises `rust-version` and the

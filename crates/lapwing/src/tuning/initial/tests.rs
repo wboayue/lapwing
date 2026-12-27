@@ -45,7 +45,7 @@ fn quad_x() -> AirframeInputs {
 }
 
 /// Quail X4's bench inputs, with the sim model's inertia and yaw torque (`airframes::quail_x4`;
-/// the real Quail's await a measurement, #994).
+/// the real Quail's are computed from its parts until measured, #994).
 fn quail_x4() -> AirframeInputs {
     AirframeInputs {
         mass_kg: 1.473,
