@@ -103,6 +103,16 @@ fn hover_and_cruise_thrusts_are_pinned() {
     }
 }
 
+/// Quail X4 keeps the angle D its angle P was designed around and RealFlight's Quail flies
+/// (#956, #979), not core's default.
+#[test]
+fn quail_x4_flies_its_own_angle_d() {
+    let attitude = quail_x4().stabilizer.attitude;
+    check!(attitude.roll_gains.d == QUAIL_X4_ANGLE_D);
+    check!(attitude.pitch_gains.d == QUAIL_X4_ANGLE_D);
+    check!(QUAIL_X4_ANGLE_D != lapwing::controllers::attitude::DEFAULT_ANGLE_D);
+}
+
 #[test]
 fn max_thrust_gives_the_thrust_to_weight() {
     let racer = racer().model;
