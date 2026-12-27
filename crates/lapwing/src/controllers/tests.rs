@@ -157,3 +157,49 @@ fn invalid_config_past_its_capacity_keeps_the_outer_sections() {
         .in_section(Section::Plane);
     check!(error.sections().eq(["plane", "hover", "plan", "design"]));
 }
+
+/// Each section reads the field name of its part in the parent config.
+#[test]
+fn each_section_reads_its_field_name() {
+    let rows = [
+        (Section::Hover, "hover"),
+        (Section::Plane, "plane"),
+        (Section::BodyRate, "body_rate"),
+        (Section::Attitude, "attitude"),
+        (Section::Yaw, "yaw"),
+        (Section::GyroNotch, "gyro_notch"),
+        (Section::Rate, "rate"),
+        (Section::Altitude, "altitude"),
+        (Section::Lateral, "lateral"),
+        (Section::AltitudeHold, "altitude_hold"),
+        (Section::Ground, "ground"),
+        (Section::Descend, "descend"),
+        (Section::Thrust, "thrust"),
+        (Section::Wind, "wind"),
+        (Section::Tecs, "tecs"),
+        (Section::Transition, "transition"),
+        (Section::Forward, "forward"),
+        (Section::OffNose, "off_nose"),
+        (Section::Path, "path"),
+        (Section::Recovery, "recovery"),
+        (Section::Touchdown, "touchdown"),
+        (Section::DescendTouchdown, "descend_touchdown"),
+        (Section::MagCalibration, "mag_calibration"),
+        (Section::Imu, "imu"),
+        (Section::Baro, "baro"),
+        (Section::Mag, "mag"),
+        (Section::Gnss, "gnss"),
+        (Section::Rc, "rc"),
+        (Section::Plan, "plan"),
+        (Section::Envelope, "envelope"),
+        (Section::StepTest, "step_test"),
+        (Section::Search, "search"),
+        (Section::Design, "design"),
+        (Section::Identify, "identify"),
+        (Section::Verify, "verify"),
+    ];
+    for (section, name) in rows {
+        let error = InvalidConfig::new("p", "positive and finite").in_section(section);
+        check!(error.sections().eq([name]), "{section:?}");
+    }
+}

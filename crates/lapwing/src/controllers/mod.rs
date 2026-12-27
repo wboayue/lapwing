@@ -110,9 +110,9 @@ impl core::error::Error for InvalidConfig {}
 /// A composite config's part, named in an [`InvalidConfig`]'s path: the field name of that
 /// part in its parent config (`hover`, `body_rate`).
 ///
-/// One byte, not a `&'static str`: with four string sections an error grows from 24 to 48 B,
-/// and moving it through every `validate` grew the ARK FPV firmware's flash by 6.7 KB, against
-/// 2.1 KB for one-byte sections (`just fw-size`, #1015).
+/// One byte, not a `&'static str`: four string sections, carried through every `validate`,
+/// cost the ARK FPV firmware 6.5 KB of flash against 1.8 KB for one-byte sections (CI's
+/// `embedded` job, #1015).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Section {
     Hover,

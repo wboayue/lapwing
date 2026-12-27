@@ -716,6 +716,21 @@ fn rejects_an_invalid_design_plan() {
     }
 }
 
+/// A supervisor's error on a step test names its method's section under the plan's.
+#[test]
+fn a_bad_step_test_plan_reads_its_full_path() {
+    let mut plan = StepTestPlan::plane(PlaneLoop::Roll, &config());
+    plan.pairs = 0;
+    let stage = StagePlan {
+        target: PlaneLoop::Roll,
+        method: PlaneMethod::StepTest(plan),
+    };
+    let error =
+        PlaneAutotune::new(&[stage], PlaneEnvelope::for_plane(&config())).expect_err("no pairs");
+    check!(error.sections().eq(["plan", "step_test"]));
+    check!(error.field == "pairs");
+}
+
 /// A supervisor's error names every section down to the design plan's part, the deepest
 /// chain an `InvalidConfig` holds (#1015).
 #[test]
