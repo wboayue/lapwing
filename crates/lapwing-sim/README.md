@@ -337,9 +337,9 @@ and from about 0.07 m/s the waits grow to seconds ([#937](https://github.com/wbo
 
 Core's synthetic accelerometer is white noise, with no vibration, so an estimator setting that
 trades tilt against vibration goes unjudged here: halving `FusionNav`'s accelerometer noise
-sheds a tilt error 1.2–1.6 s sooner on the sim and costs nothing it shows, where fusion-nav's replay
-of a real airframe vibrating on the ground peaked its tilt 1.5° higher
-([#1016](https://github.com/wboayue/lapwing/issues/1016)).
+sheds a tilt error 0.8–1.6 s sooner on the sim, where fusion-nav's replay of a real airframe
+vibrating on the ground peaked its tilt 1.5° higher
+([finding](../../docs/findings/fusion-nav-tilt-recovery.md)).
 
 The motors take their geometry from the mixer's own rows (each row's roll and pitch factors
 place its thrust, its yaw factor sets its reaction torque), so the sim flies a mixer table as

@@ -82,16 +82,20 @@ supplies pacing.
   accelerates the estimate sideways, and the velocity it drifts off the receiver's corrects it.
   PX4's EKF2 levels on the accelerometer only with no horizontal aiding
   (`Ekf::controlGravityFusion`, `EKF2_IMU_CTRL`) for that reason. In a QuadCopterX hover on the
-  sim, a 5° error falls under 1° in 5.3 s and an 8° one in 6.1 s (medians of 20 seeds; worst 6.5
-  and 7.9 s, 9.7 s at three times the gyro noise), against 6.8 and 7.6 s for EKF2 and 6.6 and
-  7.4 s for ArduPilot's EKF3 at their defaults, from a model of their tilt and GNSS fusion
-  (#1016). Rejected: halving fusion-nav's accelerometer white noise (`accel_white`) sheds it
-  1.2–1.6 s sooner, but replaying fusion-nav's real logs on lapwing's
-  config, a vibrating airframe's tilt peaked at 4.2° against 2.7° and a flight's GNSS rejections
-  doubled (795 against 392); at 0.8× still 3.0° and 465. More gyro noise (`gyro_white` ×1.5–2)
-  costs tilt health without GNSS; raising the tilt's covariance on a lasting velocity innovation
-  sheds it in 2.3 s, but through `Eskf::initialize_from` it drops health for up to 1.8 s and
-  doubles the vehicle's worst drift.
+  sim, a 5° error falls under 1° in 4.1–6.1 s and an 8° one in 5.0–6.9 s (medians by direction:
+  a knock that adds to the hover's standing error takes longest), against 6.8 and 7.6 s for EKF2
+  and 6.6 and 7.4 s for ArduPilot's EKF3 at their defaults, from a model of their tilt and GNSS
+  fusion (`docs/findings/fusion-nav-tilt-recovery.md`). Rejected: halving fusion-nav's
+  accelerometer white noise (`accel_white`) sheds it 0.8–1.6 s sooner, but replaying fusion-nav's
+  real logs on lapwing's config, a vibrating airframe's tilt peaked at 4.2° against 2.7° and a
+  flight's GNSS rejections doubled (795 against 392); at 0.8× still 3.0° and 465. More gyro
+  noise: at `gyro_white` ×1.5 a silent receiver leaves the position 7 m off while still called
+  healthy, and at ×2 nine core estimator tests fail, among them the tilt's trust at rest and after a
+  restart. Raising the tilt's covariance on
+  a lasting velocity innovation sheds it in 2.3 s, but through `Eskf::initialize_from` it drops
+  health for up to 1.8 s and nearly doubles the vehicle's worst drift; a clean version needs
+  fusion-nav to raise it ([#1037](https://github.com/wboayue/lapwing/issues/1037)). Without GNSS
+  the tilt takes 15–19 s ([#1036](https://github.com/wboayue/lapwing/issues/1036)).
 * **FusionNav fuses one reading a tick.** On the ARK FPV a fuse costs about as much as the
   predict (fusion-nav's Joseph-form update is two dense 15×15 products): at worst GNSS position
   772 µs, GNSS velocity 619 µs, barometer 313 µs, magnetometer 321 µs, against the predict's
