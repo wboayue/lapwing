@@ -89,6 +89,7 @@ fn the_board_at_its_defaults_completes_the_autotune_through_gyro_noise() {
             continue;
         }
         let mut run_s = 0.0;
+        let mut last_event = None;
         while autotune.is_running() && run_s < RUN_LIMIT_S {
             // As the board's flight step: the autotune between ticks, then the tick.
             let event = held::step(&mut autotune, &mut flight_loop, TICK.as_secs_f32()).event;
@@ -99,9 +100,12 @@ fn the_board_at_its_defaults_completes_the_autotune_through_gyro_noise() {
                     "seed {seed}: {target:?} {reason:?} at {run_s:.0} s"
                 ));
             }
+            last_event = event.or(last_event);
         }
         if autotune.is_running() {
             failures.push(format!("seed {seed}: running after {RUN_LIMIT_S} s"));
+        } else if last_event != Some(AutotuneEvent::Complete) {
+            failures.push(format!("seed {seed}: ended on {last_event:?}"));
         }
     }
     check!(failures.is_empty(), "{failures:#?}");
