@@ -94,6 +94,9 @@ pub(crate) fn check_limit(field: &'static str, value: f32) -> Result<(), Invalid
 /// `Ok` when each of `gains`' terms is non-negative and finite ([`check_limit`]), `fields`
 /// naming the P, I, and D terms in errors. A negative gain turns its term's feedback positive:
 /// the loop pushes further the way the error already points, and the vehicle flips (#1010).
+// Out of line: inlined into its eight callers it grew the ARK FPV firmware's flash by 2,224 B,
+// called by 888 B (CI's `embedded` job, from 381,996 B; #1011).
+#[inline(never)]
 pub(crate) fn check_gains(fields: [&'static str; 3], gains: Gains) -> Result<(), InvalidConfig> {
     let [p_field, i_field, d_field] = fields;
     check_limit(p_field, gains.p)?;
