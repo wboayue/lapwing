@@ -354,7 +354,8 @@ file takes the level of its row; a new file takes its module's.
   reach (an equivalent mutant, a numeric guard) is named in the PR with why; an equivalent
   mutant goes in `.cargo/mutants.toml`'s `exclude_re` with a comment. `cargo mutants` never
   deletes a statement, so each changed assignment, reset, or clear is also deleted by hand and
-  fails a test. Each per-tick input has robustness rows: NaN, ±inf, its range's ends, and zero where it divides (input policy).
+  fails a test or is named in the PR as above. Each per-tick input has robustness rows: NaN,
+  ±inf, its range's ends, and zero where it divides (input policy).
 - **Medium:** 90%+ lines; the verifier reports branch gaps and survivors, the builder decides.
 - **Low:** the coverage target above.
 
