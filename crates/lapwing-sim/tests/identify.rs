@@ -15,12 +15,12 @@ use lapwing::tuning::autotune::{COPTER_IDENTIFY, COPTER_LOOP_SHAPING};
 use lapwing::tuning::{
     Measurement, ProbeConfig, ProbeStatus, RateModel, design_angle_p, design_rate,
 };
-use lapwing::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
+use lapwing::{FlightLoop, FlyOn, Sensed};
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{Perturbations, Wind};
 
 use common::robustness::{Set, Start, notch_for, perturbations, starting};
-use common::{Plant, spec};
+use common::{ArmThenHover, Plant, spec};
 
 /// Most the fitted lag may miss the model's motor lag, as a share of it: measured within 0.6%
 /// (#516), so 5% leaves about 8× margin.
@@ -254,26 +254,6 @@ const REALFLIGHT_DELAY_S: f32 = 0.008;
 /// That plant's motor lag, in s: RealFlight's QuadCopterX fits read 0–3 ms (#306).
 const REALFLIGHT_MOTOR_LAG_S: f32 = 0.003;
 
-/// Disarmed until the estimate has had a position for a second (`FusionNav` trusts its tilt
-/// only after holding it 0.5 s, `DEFAULT_TILT_HOLD_S`), then the hover point.
-struct ArmThenHover {
-    hover: common::Hover,
-    positioned_s: Option<f32>,
-}
-
-impl Commander for ArmThenHover {
-    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
-        if let Some(seconds) = self.positioned_s.as_mut() {
-            *seconds += dt;
-        } else if state.position_m.xy().iter().all(|m| m.is_finite()) {
-            self.positioned_s = Some(0.0);
-        }
-        let mut command = self.hover.next_command(dt, state);
-        command.arm = self.positioned_s.is_some_and(|s| s >= 1.0);
-        command
-    }
-}
-
 /// Seconds the board-wired copter flies before its first probe: alignment, arming, the climb,
 /// and the hover settling.
 const BOARD_SETTLE_S: f32 = 20.0;
@@ -303,10 +283,7 @@ fn the_board_at_its_defaults_reads_the_delay_through_gyro_noise() {
             seed,
             ..SensorModelConfig::default()
         });
-        let commander = ArmThenHover {
-            hover: common::hover_follower(),
-            positioned_s: None,
-        };
+        let commander = ArmThenHover::default();
         let mut flight_loop = FlightLoop::new(
             commander,
             Sensed::new(plant.vehicle(), sensors, estimator, FlyOn::Estimate),

@@ -22,14 +22,11 @@ use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::tuning::autotune::{
     Autotune, AutotuneAbort, AutotuneEvent, Envelope, StagePlan, held,
 };
-use lapwing::{
-    Actuator, ActuatorCommand, Command, Commander, FlightLoop, FlyOn, Sensed, StateSource,
-    VehicleState,
-};
+use lapwing::{Actuator, ActuatorCommand, FlightLoop, FlyOn, Sensed, StateSource, VehicleState};
 use lapwing_sim::{SimCopter, airframes};
 use lapwing_sitl::hil::FrameClock;
 
-use common::{Hover, TICK};
+use common::{ArmThenHover, TICK};
 
 /// The late frames: every [`BURST_EVERY_S`] of the host's 4 ms grid, [`BURST_FRAMES`] in a row, each
 /// [`LATE_FRAME`] after the last. #1009's failed HIL run reversed its failed roll try through 10
@@ -95,26 +92,6 @@ impl StateSource for Clocked {
 impl Actuator for Clocked {
     fn actuate(&mut self, command: &ActuatorCommand) {
         self.inner.actuate(command);
-    }
-}
-
-/// Disarmed until the estimate has had a position for a second (`FusionNav` trusts its tilt
-/// once held 0.5 s), then the hover point.
-struct ArmThenHover {
-    hover: Hover,
-    positioned_s: Option<f32>,
-}
-
-impl Commander for ArmThenHover {
-    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
-        if let Some(seconds) = self.positioned_s.as_mut() {
-            *seconds += dt;
-        } else if state.position_m.xy().iter().all(|m| m.is_finite()) {
-            self.positioned_s = Some(0.0);
-        }
-        let mut command = self.hover.next_command(dt, state);
-        command.arm = self.positioned_s.is_some_and(|s| s >= 1.0);
-        command
     }
 }
 
@@ -194,14 +171,8 @@ fn autotune(told: Told) -> Run {
         baro_noise_m: DEFAULT_BARO_NOISE_M,
         ..FusionNavConfig::default()
     });
-    let commander = AutotuneHold::new(
-        ArmThenHover {
-            hover: common::hover_follower(),
-            positioned_s: None,
-        },
-        AutotuneHoldConfig::default(),
-    )
-    .expect("valid hold");
+    let commander = AutotuneHold::new(ArmThenHover::default(), AutotuneHoldConfig::default())
+        .expect("valid hold");
     let mut flight_loop = FlightLoop::new(
         commander,
         Sensed::new(vehicle, sensors, estimator, FlyOn::Estimate),
