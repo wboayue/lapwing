@@ -108,11 +108,8 @@ impl LegHeading {
         self.turn_rad(dt, config, rate_radps, target_rad, bearing_rad)
     }
 
-    /// `from_rad` turned toward `to_rad`, the shorter way round: by `max_radps · dt` with
-    /// `waypoint_yaw_accel_radps2` at 0; otherwise at a rate that changes by at most
-    /// `waypoint_yaw_accel_radps2 · dt` per tick, toward `max_radps` and slowing so that it
-    /// stops on `to_rad` (as PX4's `HeadingSmoothing` does). A non-finite heading passes
-    /// through and leaves the rate as it was.
+    /// `from_rad` turned toward `to_rad` at up to `max_radps` ([`shaped_turn_rad`]), its rate
+    /// kept for the next turn.
     fn turn_rad(
         &mut self,
         dt: f32,
@@ -121,23 +118,14 @@ impl LegHeading {
         from_rad: f32,
         to_rad: f32,
     ) -> f32 {
-        let accel_radps2 = config.waypoint_yaw_accel_radps2;
-        let remaining_rad = wrap_angle(to_rad - from_rad);
-        // `>` is false for NaN: an invalid acceleration turns at the full rate.
-        if !(accel_radps2 > 0.0 && remaining_rad.is_finite()) {
-            return turned_toward(from_rad, to_rad, max_radps * dt);
-        }
-        // The fastest rate that still stops on the direction, decelerating at the limit.
-        let stopping_radps = libm::sqrtf(2.0 * accel_radps2 * remaining_rad.abs());
-        let wanted_radps = libm::copysignf(max_radps.min(stopping_radps), remaining_rad);
-        self.turn_radps += clamp_symmetric(wanted_radps - self.turn_radps, accel_radps2 * dt);
-        let step_rad = self.turn_radps * dt;
-        // Passing the direction lands on it instead, the turn done.
-        if (remaining_rad - step_rad) * remaining_rad <= 0.0 {
-            self.turn_radps = 0.0;
-            return from_rad + remaining_rad;
-        }
-        from_rad + step_rad
+        shaped_turn_rad(
+            &mut self.turn_radps,
+            dt,
+            config.waypoint_yaw_accel_radps2,
+            max_radps,
+            from_rad,
+            to_rad,
+        )
     }
 
     /// The heading-hold target for this tick of a land, from the current `target_rad`: turned
@@ -247,6 +235,37 @@ impl LegHeading {
         self.yielding = self.stuck_s > config.heading_yield_s;
         self.yielding
     }
+}
+
+/// `from_rad` turned toward `to_rad`, the shorter way round: by `max_radps · dt` with
+/// `accel_radps2` at 0; otherwise at a rate, `turn_radps` (positive turning right), that changes
+/// by at most `accel_radps2 · dt` per tick, toward `max_radps` and slowing so that it stops on
+/// `to_rad` (as PX4's `HeadingSmoothing` does). A non-finite heading passes through and leaves
+/// the rate as it was.
+pub(super) fn shaped_turn_rad(
+    turn_radps: &mut f32,
+    dt: f32,
+    accel_radps2: f32,
+    max_radps: f32,
+    from_rad: f32,
+    to_rad: f32,
+) -> f32 {
+    let remaining_rad = wrap_angle(to_rad - from_rad);
+    // `>` is false for NaN: an invalid acceleration turns at the full rate.
+    if !(accel_radps2 > 0.0 && remaining_rad.is_finite()) {
+        return turned_toward(from_rad, to_rad, max_radps * dt);
+    }
+    // The fastest rate that still stops on the direction, decelerating at the limit.
+    let stopping_radps = libm::sqrtf(2.0 * accel_radps2 * remaining_rad.abs());
+    let wanted_radps = libm::copysignf(max_radps.min(stopping_radps), remaining_rad);
+    *turn_radps += clamp_symmetric(wanted_radps - *turn_radps, accel_radps2 * dt);
+    let step_rad = *turn_radps * dt;
+    // Passing the direction lands on it instead, the turn done.
+    if (remaining_rad - step_rad) * remaining_rad <= 0.0 {
+        *turn_radps = 0.0;
+        return from_rad + remaining_rad;
+    }
+    from_rad + step_rad
 }
 
 /// `from_rad` turned toward `to_rad` the shorter way round by at most `step_rad`, unwrapped.
