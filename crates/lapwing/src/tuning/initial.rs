@@ -1,6 +1,12 @@
 //! A copter's first gains from what can be measured on the bench, with no flight: its mass, size,
-//! thrust, motor lag, prop size, inertia, and yaw torque ([`AirframeInputs`]) go to a stabilizer
-//! config and a hover thrust ([`estimate`]).
+//! thrust, motor lag, prop size, and either weighed parts or a measured inertia
+//! ([`AirframeInputs`]) go to a stabilizer config and a hover thrust ([`estimate`]).
+//!
+//! Inertia and yaw torque need no special rig. The inertia comes from a kitchen scale and a
+//! ruler: the arm ends at the motors and the battery as its box ([`parts_inertia_kgm2`]). The
+//! yaw torque comes from the prop's diameter, by a fit to published prop tests
+//! ([`InitialConfig::yaw_torque_per_diameter`]). A pendulum's inertia or a thrust stand's torque
+//! replaces either when there is one ([`Inertia::Measured`], [`YawTorque::PerThrustM`]).
 //!
 //! The estimate predicts each axis's [`RateModel`] from the physics (how fast a unit of moment
 //! turns the frame, and the motors' lag), then runs the autotune's own design on it
@@ -16,9 +22,11 @@
 //!
 //! ```
 //! use lapwing::Vec3;
-//! use lapwing::tuning::initial::{AirframeInputs, InitialConfig, MaxThrust, estimate};
+//! use lapwing::tuning::initial::{
+//!     AirframeInputs, Inertia, InitialConfig, MaxThrust, WeighedParts, YawTorque, estimate,
+//! };
 //!
-//! // A 1.47 kg, 500 mm quad with 10-inch props: Quail X4.
+//! // A 1.47 kg, 500 mm quad with 10-inch props, from its parts' typical weights: Quail X4.
 //! let inputs = AirframeInputs {
 //!     mass_kg: 1.473,
 //!     diagonal_m: 0.5,
@@ -26,13 +34,18 @@
 //!     thrust_exponent: 1.5,
 //!     motor_time_constant_s: 0.06,
 //!     prop_diameter_m: 0.254,
-//!     // The sim model's inertia and yaw torque: the real Quail's await a measurement (#994).
-//!     inertia_kgm2: Vec3::new(0.0283, 0.0283, 0.0566),
-//!     yaw_torque_per_thrust_m: 0.032,
+//!     inertia: Inertia::Parts(WeighedParts {
+//!         arm_end_mass_kg: 0.1195,
+//!         battery_mass_kg: 0.54,
+//!         battery_size_m: Vec3::new(0.150, 0.048, 0.038),
+//!         battery_offset_m: 0.031,
+//!     }),
+//!     yaw_torque: YawTorque::FromPropDiameter,
 //! };
 //! let estimate = estimate(&inputs, &InitialConfig::default()).expect("a design");
+//! assert!((estimate.steps.inertia_kgm2.x - 0.0156).abs() < 0.0001);
+//! assert!((estimate.steps.yaw_torque_per_thrust_m - 0.0196).abs() < 0.0001);
 //! assert!((estimate.hover_thrust - 0.396).abs() < 0.001);
-//! assert_eq!(estimate.stabilizer.gyro_cutoff_hz, 42.0);
 //! assert!(estimate.stabilizer.validate().is_ok());
 //! ```
 
@@ -71,18 +84,58 @@ pub struct AirframeInputs {
     pub thrust_exponent: f32,
     /// A motor's first-order lag from command to thrust, in s: its time to 63% of a step.
     pub motor_time_constant_s: f32,
-    /// Prop diameter, in m: sets the gyro low-pass ([`gyro_cutoff_hz`]).
+    /// Prop diameter, in m: sets the gyro low-pass ([`gyro_cutoff_hz`]) and, from
+    /// [`YawTorque::FromPropDiameter`], the yaw torque.
     pub prop_diameter_m: f32,
+    /// The principal inertia: weighed parts or a measurement.
+    pub inertia: Inertia,
+    /// The props' drag torque per newton of thrust: from the prop's diameter or a measurement.
+    pub yaw_torque: YawTorque,
+}
+
+/// Where an estimate's inertia comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Inertia {
     /// Principal inertia (roll, pitch, yaw), in kg·m², measured: a bifilar pendulum per axis,
-    /// or CAD mass properties with the motors, props, and battery in. No size-based model
-    /// stands in for it: a ring of half the mass through the motors reads `quad_x`'s at 0.39×
-    /// and the Alia 250's yaw at 3.1×: `quad_x`'s rate P comes out at 0.12× its tune and the
-    /// Alia's yaw rate P at 3.4× (#995).
-    pub inertia_kgm2: Vec3,
+    /// or CAD mass properties with the motors, props, and battery in.
+    Measured(Vec3),
+    /// Worked out from weighed parts ([`parts_inertia_kgm2`]).
+    Parts(WeighedParts),
+}
+
+/// What a kitchen scale and a ruler give for [`parts_inertia_kgm2`], an X quad's inertia.
+///
+/// The frame is taken as four arm ends at the motors, the battery as a solid box, and the rest
+/// of the mass at the center. Each arm end and the rest are points, so the model leaves out
+/// their own extent (the tubes, the hub's spread) and reads low: on the Quail X4 it reads 0.89×
+/// roll, 0.88× pitch, and 0.98× yaw of a 34-part sum of its parts' shapes
+/// (`docs/tuning/copter-initial-gains.md#weighing-the-parts`). Low inertia gives low rate P, the
+/// sluggish side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WeighedParts {
+    /// One arm end, in kg: a motor, its prop, and the mount holding it, weighed together.
+    pub arm_end_mass_kg: f32,
+    /// The battery, in kg.
+    pub battery_mass_kg: f32,
+    /// The battery's length (nose to tail), width, and height as it is mounted, in m.
+    pub battery_size_m: Vec3,
+    /// How far the battery's center sits above or below the arms, in m, positive either way
+    /// (the inertia takes its square): the arms' plane stands
+    /// in for the center of mass.
+    pub battery_offset_m: f32,
+}
+
+/// Where an estimate's yaw torque per thrust comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum YawTorque {
     /// Prop drag torque about the yaw axis per newton of thrust, in m, measured: a thrust
     /// stand's torque over its thrust near the hover, or the prop maker's torque and thrust
     /// tables.
-    pub yaw_torque_per_thrust_m: f32,
+    PerThrustM(f32),
+    /// [`InitialConfig::yaw_torque_per_diameter`] times the prop diameter, with the heading
+    /// designed for the weakest yaw the fit's spread allows
+    /// ([`InitialConfig::least_yaw_torque_per_diameter`]).
+    FromPropDiameter,
 }
 
 /// A motor's thrust at full command, as measured.
@@ -118,6 +171,15 @@ pub struct InitialConfig {
     /// The gyro low-pass, in Hz; `None`: from the prop diameter ([`gyro_cutoff_hz`]), which
     /// on props under about 2.7 inches reaches a 250 Hz loop's Nyquist rate (no low-pass).
     pub gyro_cutoff_hz: Option<f32>,
+    /// Yaw torque per thrust over prop diameter for [`YawTorque::FromPropDiameter`]: a prop's
+    /// drag torque over its thrust is this times its diameter. Higher: lower yaw rate P, a
+    /// slower yaw. Default [`DEFAULT_YAW_TORQUE_PER_DIAMETER`].
+    pub yaw_torque_per_diameter: f32,
+    /// The least [`InitialConfig::yaw_torque_per_diameter`] a prop may have, at most it: the
+    /// heading is designed around a yaw this much weaker than predicted, so a prop with less drag
+    /// than assumed doesn't overshoot its heading steps. Lower: a lower heading P. Default
+    /// [`DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER`].
+    pub least_yaw_torque_per_diameter: f32,
 }
 
 /// [`InitialConfig::dt_s`]'s default: the flight loop's 250 Hz.
@@ -144,6 +206,21 @@ pub const DEFAULT_GAIN_BACK_OFF: f32 = 1.0;
 /// the Alia 250's 0.17 s.
 pub const DEFAULT_LARGE_LAG_S: f32 = 0.1;
 
+/// [`InitialConfig::yaw_torque_per_diameter`]'s default: the 95th percentile of 94 props'
+/// static tests in the UIUC Propeller Data Site (volumes 1–4, pitch over diameter 0.3–0.6), each
+/// prop's `CP / (2π · CT)` over the upper half of its tested speeds; their median is 0.0618, the
+/// range 0.0430–0.0910 (`docs/findings/prop-yaw-torque-per-diameter.md`). Reading most props'
+/// drag high gives a low yaw rate P, the sluggish side. At this k the props with the most drag
+/// read 0.85×, and `quad_x`'s and `heavy_quad`'s yaw rate steps overshoot at most 4.1% with
+/// 10 ms of delay against the 5% spec; the 90th percentile (0.0720) reads them 0.79× and
+/// overshoots (#995).
+pub const DEFAULT_YAW_TORQUE_PER_DIAMETER: f32 = 0.0773;
+
+/// [`InitialConfig::least_yaw_torque_per_diameter`]'s default: the least of the same 94 props
+/// ([`DEFAULT_YAW_TORQUE_PER_DIAMETER`]). Against the default it allows a yaw 1.80× weaker than
+/// predicted.
+pub const DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER: f32 = 0.0430;
+
 impl Default for InitialConfig {
     fn default() -> Self {
         Self {
@@ -153,6 +230,8 @@ impl Default for InitialConfig {
             mixer: MixerConfig::default(),
             large_lag_s: DEFAULT_LARGE_LAG_S,
             gyro_cutoff_hz: None,
+            yaw_torque_per_diameter: DEFAULT_YAW_TORQUE_PER_DIAMETER,
+            least_yaw_torque_per_diameter: DEFAULT_LEAST_YAW_TORQUE_PER_DIAMETER,
         }
     }
 }
@@ -181,14 +260,18 @@ pub struct Steps {
     pub hover_command: f32,
     /// Distance from the roll and pitch axes to each motor, in m.
     pub moment_arm_m: f32,
-    /// Inertia (roll, pitch, yaw), in kg·m².
+    /// Inertia (roll, pitch, yaw), in kg·m²: measured or from the parts.
     pub inertia_kgm2: Vec3,
-    /// Yaw torque per newton of thrust, in m.
+    /// Yaw torque per newton of thrust, in m: measured or from the prop diameter.
     pub yaw_torque_per_thrust_m: f32,
     /// Thrust one motor gains per unit of moment command around the hover, in N.
     pub thrust_per_moment_n: f32,
     /// Angular acceleration per unit of moment command (roll, pitch, yaw), in rad/s².
     pub accel_radps2: Vec3,
+    /// The yaw acceleration per unit of moment command heading P is designed around, in
+    /// rad/s²: the predicted one, or with a yaw torque from the prop diameter, the weakest the
+    /// fit's spread allows.
+    pub heading_yaw_accel_radps2: f32,
     /// Ticks from a moment command to its effect the design assumes.
     pub delay_ticks: usize,
     /// Whether the frame is a large copter ([`InitialConfig::large_lag_s`]).
@@ -247,12 +330,19 @@ pub enum InitialError {
 ///    headroom: `n · max_thrust · hover^(n−1) · (1 − thrust_factor)`.
 /// 2. Roll and pitch: the four motors push on their arms, so a unit of moment turns the frame at
 ///    `4 · arm · that thrust / inertia` rad/s². Yaw: the props' drag torque, `4 · yaw torque per
-///    thrust · that thrust · yaw_ratio / yaw inertia`.
+///    thrust · that thrust · yaw_ratio / yaw inertia`. The inertia is measured or from the
+///    weighed parts ([`parts_inertia_kgm2`]), the yaw torque measured or
+///    [`InitialConfig::yaw_torque_per_diameter`] times the prop diameter.
 /// 3. Each axis is that acceleration through the motors' lag and the assumed delay: a
 ///    [`RateModel::lagged_integrator`].
 /// 4. The autotune's design: rate P (and D that cancels the lag, on a small copter) at its
 ///    phase margin through the gyro low-pass, rate I from P ([`RATE_I_PER_P`],
 ///    [`YAW_RATE_I_PER_P`]); angle P around that rate loop; heading P around the yaw loop.
+///    A yaw torque from the prop diameter may be off by the props' spread, and a yaw weaker
+///    than predicted makes the yaw rate loop slower than designed, around which the heading
+///    overshoots. So heading P is designed around the weakest yaw that spread allows: the
+///    predicted acceleration over `yaw_torque_per_diameter / least_yaw_torque_per_diameter`.
+///    A measured yaw torque keeps the predicted one.
 ///
 /// # Errors
 ///
@@ -293,8 +383,19 @@ pub fn estimate(
 
     // Physics: acceleration per unit of moment command on each axis.
     let moment_arm_m = x_moment_arm_m(inputs.diagonal_m);
-    let inertia_kgm2 = inputs.inertia_kgm2;
-    let yaw_torque_per_thrust_m = inputs.yaw_torque_per_thrust_m;
+    let inertia_kgm2 = match inputs.inertia {
+        Inertia::Measured(kgm2) => kgm2,
+        Inertia::Parts(parts) => parts_inertia_kgm2(inputs.diagonal_m, &parts),
+    };
+    // How many times weaker than predicted the yaw may be: the fit's spread when the yaw
+    // torque comes from it, none when it's measured.
+    let (yaw_torque_per_thrust_m, weakest_yaw_share) = match inputs.yaw_torque {
+        YawTorque::PerThrustM(m) => (m, 1.0),
+        YawTorque::FromPropDiameter => (
+            config.yaw_torque_per_diameter * inputs.prop_diameter_m,
+            config.least_yaw_torque_per_diameter / config.yaw_torque_per_diameter,
+        ),
+    };
     let headroom = 1.0 - thrust_factor;
     let thrust_per_moment_n = n * max_thrust_n * libm::powf(hover_command, n - 1.0) * headroom;
     let roll_pitch_torque_nm = MOTORS * moment_arm_m * thrust_per_moment_n;
@@ -362,6 +463,9 @@ pub fn estimate(
         ..shaping
     };
     let yaw_model = model(2);
+    let heading_yaw_accel_radps2 = accel_radps2.z * weakest_yaw_share;
+    let heading_model =
+        RateModel::lagged_integrator(heading_yaw_accel_radps2, lag_s, delay_ticks, config.dt_s);
     designed_rate[2] = design(
         TunedLoop::YawRate,
         design_rate(&yaw_model, Gains::default(), filters, &yaw_shaping),
@@ -376,7 +480,7 @@ pub fn estimate(
         p: design(
             TunedLoop::Heading,
             design_angle_p(
-                &yaw_model,
+                &heading_model,
                 rate[2],
                 defaults.yaw.gains,
                 filters,
@@ -418,6 +522,7 @@ pub fn estimate(
             yaw_torque_per_thrust_m,
             thrust_per_moment_n,
             accel_radps2,
+            heading_yaw_accel_radps2,
             delay_ticks,
             large,
             designed_rate,
@@ -426,7 +531,9 @@ pub fn estimate(
 }
 
 impl AirframeInputs {
-    /// Checks every input is positive and finite (a given inertia's each axis).
+    /// Checks every input is positive and finite (a given inertia's each axis), but the
+    /// battery's offset, which may be 0; and that four arm ends and the battery weigh no more
+    /// than the craft.
     ///
     /// # Errors
     ///
@@ -441,16 +548,96 @@ impl AirframeInputs {
         check_positive("thrust_exponent", self.thrust_exponent)?;
         check_positive("motor_time_constant_s", self.motor_time_constant_s)?;
         check_positive("prop_diameter_m", self.prop_diameter_m)?;
-        check(
-            "inertia_kgm2",
-            self.inertia_kgm2
-                .iter()
-                .all(|kgm2| *kgm2 > 0.0 && kgm2.is_finite()),
-            "positive and finite on each axis",
-        )?;
-        check_positive("yaw_torque_per_thrust_m", self.yaw_torque_per_thrust_m)?;
+        match self.inertia {
+            Inertia::Measured(kgm2) => check(
+                "inertia_kgm2",
+                kgm2.iter().all(|axis| *axis > 0.0 && axis.is_finite()),
+                "positive and finite on each axis",
+            )?,
+            Inertia::Parts(parts) => parts.validate(self.mass_kg)?,
+        }
+        if let YawTorque::PerThrustM(m) = self.yaw_torque {
+            check_positive("yaw_torque_per_thrust_m", m)?;
+        }
         Ok(())
     }
+}
+
+impl WeighedParts {
+    /// Checks each mass and size is positive and finite, the offset non-negative and finite,
+    /// and four arm ends and the battery no heavier than `mass_kg`, the whole craft.
+    ///
+    /// # Errors
+    ///
+    /// The first field out of range, by name.
+    pub fn validate(&self, mass_kg: f32) -> Result<(), InvalidConfig> {
+        check_positive("arm_end_mass_kg", self.arm_end_mass_kg)?;
+        check_positive("battery_mass_kg", self.battery_mass_kg)?;
+        check(
+            "battery_size_m",
+            self.battery_size_m
+                .iter()
+                .all(|m| *m > 0.0 && m.is_finite()),
+            "positive and finite on each side",
+        )?;
+        check_limit("battery_offset_m", self.battery_offset_m)?;
+        check(
+            "arm_end_mass_kg",
+            MOTORS * self.arm_end_mass_kg + self.battery_mass_kg <= mass_kg,
+            "four of it and the battery at most mass_kg",
+        )
+    }
+}
+
+/// An X quad's principal inertia (roll, pitch, yaw), in kg·m², from its weighed parts
+/// ([`WeighedParts`]), its motors `diagonal_m` apart across the diagonal.
+///
+/// Each arm end is a point at its motor: `arm_end · moment_arm²` on roll and pitch (the arm's
+/// distance from each axis, [`x_moment_arm_m`]), `arm_end · (diagonal / 2)²` on yaw, times four.
+/// The battery is a solid box, `battery · (side² + side²) / 12` about each axis from the two
+/// sides across it (roll: width and height; pitch: length and height; yaw: length and width),
+/// plus `battery · offset²` on roll and pitch for sitting above or below the arms. The rest of
+/// the mass is at the center and adds nothing.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing::Vec3;
+/// use lapwing::tuning::initial::{WeighedParts, parts_inertia_kgm2};
+///
+/// // A 250 mm quad: 40 g arm ends, a 180 g pack 75 × 35 × 30 mm flat on the arms.
+/// let parts = WeighedParts {
+///     arm_end_mass_kg: 0.04,
+///     battery_mass_kg: 0.18,
+///     battery_size_m: Vec3::new(0.075, 0.035, 0.03),
+///     battery_offset_m: 0.0,
+/// };
+/// let kgm2 = parts_inertia_kgm2(0.25, &parts);
+/// // Roll: 4 · 0.04 · 0.0884² + 0.18 · (0.035² + 0.03²) / 12.
+/// assert!((kgm2.x - 0.001_282).abs() < 1e-6);
+/// ```
+pub fn parts_inertia_kgm2(diagonal_m: f32, parts: &WeighedParts) -> Vec3 {
+    let moment_arm_m = x_moment_arm_m(diagonal_m);
+    let motor_radius_m = diagonal_m / 2.0;
+    let arm_ends_kg = MOTORS * parts.arm_end_mass_kg;
+    let arm_ends_roll_pitch_kgm2 = arm_ends_kg * moment_arm_m * moment_arm_m;
+    let arm_ends_yaw_kgm2 = arm_ends_kg * motor_radius_m * motor_radius_m;
+
+    let battery_kg = parts.battery_mass_kg;
+    let size_m = parts.battery_size_m;
+    let (length_sq, width_sq, height_sq) = (
+        size_m.x * size_m.x,
+        size_m.y * size_m.y,
+        size_m.z * size_m.z,
+    );
+    let offset_kgm2 = battery_kg * parts.battery_offset_m * parts.battery_offset_m;
+    let box_kgm2 = |side_sq: f32, other_sq: f32| battery_kg * (side_sq + other_sq) / 12.0;
+
+    Vec3::new(
+        arm_ends_roll_pitch_kgm2 + box_kgm2(width_sq, height_sq) + offset_kgm2,
+        arm_ends_roll_pitch_kgm2 + box_kgm2(length_sq, height_sq) + offset_kgm2,
+        arm_ends_yaw_kgm2 + box_kgm2(length_sq, width_sq),
+    )
 }
 
 impl InitialConfig {
@@ -479,6 +666,16 @@ impl InitialConfig {
         if let Some(cutoff_hz) = self.gyro_cutoff_hz {
             check_limit("gyro_cutoff_hz", cutoff_hz)?;
         }
+        check_positive("yaw_torque_per_diameter", self.yaw_torque_per_diameter)?;
+        check_positive(
+            "least_yaw_torque_per_diameter",
+            self.least_yaw_torque_per_diameter,
+        )?;
+        check(
+            "least_yaw_torque_per_diameter",
+            self.least_yaw_torque_per_diameter <= self.yaw_torque_per_diameter,
+            "at most yaw_torque_per_diameter",
+        )?;
         Ok(())
     }
 

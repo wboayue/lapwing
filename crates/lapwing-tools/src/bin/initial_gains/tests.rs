@@ -73,7 +73,9 @@ fn a_flag_overrides_the_files_value() {
     check!(inputs.mass_kg == 1.473);
     check!(inputs.thrust == MaxThrust::ThrustToWeight(2.96));
     check!(inputs.thrust_exponent == 1.5);
-    check!(inputs.inertia_kgm2 == Vec3::new(0.028_320_717, 0.028_320_717, 0.056_641_433));
+    check!(
+        inputs.inertia == Inertia::Measured(Vec3::new(0.028_320_717, 0.028_320_717, 0.056_641_433))
+    );
     let (inputs, config) = resolve(&args(&[
         "--airframe",
         path_text,
@@ -90,7 +92,7 @@ fn a_flag_overrides_the_files_value() {
     check!(inputs.mass_kg == 1.6);
     check!(inputs.diagonal_m == 0.5);
     check!(inputs.thrust == MaxThrust::PerMotorN(11.0));
-    check!(inputs.inertia_kgm2 == Vec3::new(0.02, 0.02, 0.04));
+    check!(inputs.inertia == Inertia::Measured(Vec3::new(0.02, 0.02, 0.04)));
     check!(config.dt_s == 1.0 / 500.0);
 }
 
@@ -102,8 +104,11 @@ fn reads_every_key_of_a_file() {
         r#"{"description": "x", "mass_kg": 2, "diagonal_m": 0.4, "max_thrust_n": 12,
             "thrust_exponent": 1.8, "motor_time_constant_s": 0.04, "prop_diameter_m": 0.2,
             "inertia_kgm2": [0.03, 0.04, 0.06], "yaw_torque_per_thrust_m": 0.02,
+            "arm_end_mass_kg": 0.1, "battery_mass_kg": 0.5, "battery_size_m": [0.15, 0.05, 0.04],
+            "battery_offset_m": 0.03,
             "loop_hz": 400, "assumed_latency_s": 0.01, "gain_back_off": 0.9,
-            "thrust_factor": 0.85, "yaw_ratio": 2, "gyro_cutoff_hz": 50}"#,
+            "thrust_factor": 0.85, "yaw_ratio": 2, "gyro_cutoff_hz": 50,
+            "yaw_torque_per_diameter": 0.07, "least_yaw_torque_per_diameter": 0.05}"#,
     );
     let (inputs, config) =
         resolve(&args(&["--airframe", path.to_str().expect("UTF-8")])).expect("resolves");
@@ -114,8 +119,9 @@ fn reads_every_key_of_a_file() {
         thrust_exponent: 1.8,
         motor_time_constant_s: 0.04,
         prop_diameter_m: 0.2,
-        inertia_kgm2: Vec3::new(0.03, 0.04, 0.06),
-        yaw_torque_per_thrust_m: 0.02,
+        // The measured inertia wins over the parts.
+        inertia: Inertia::Measured(Vec3::new(0.03, 0.04, 0.06)),
+        yaw_torque: YawTorque::PerThrustM(0.02),
     };
     let expected_config = InitialConfig {
         dt_s: 1.0 / 400.0,
@@ -126,10 +132,148 @@ fn reads_every_key_of_a_file() {
             yaw_ratio: 2.0,
         },
         gyro_cutoff_hz: Some(50.0),
+        yaw_torque_per_diameter: 0.07,
+        least_yaw_torque_per_diameter: 0.05,
         ..InitialConfig::default()
     };
     check!(inputs == expected_inputs);
     check!(config == expected_config);
+}
+
+/// A 1 kg, 250 mm quad on 5-inch props from its weighed parts and its prop alone: no inertia or
+/// yaw torque.
+const PARTS_FLAGS: [&str; 18] = [
+    "--mass",
+    "1.0",
+    "--diagonal",
+    "0.25",
+    "--thrust-to-weight",
+    "2.4",
+    "--motor-time-constant-s",
+    "0.03",
+    "--prop-diameter-m",
+    "0.127",
+    "--arm-end-mass-kg",
+    "0.045",
+    "--battery-mass-kg",
+    "0.2",
+    "--battery-size-m",
+    "0.075,0.035,0.035",
+    "--battery-offset-m",
+    "0.02",
+];
+
+/// A file of the parts keys alone, no inertia or yaw torque, prints a config, its inertia from
+/// the parts and its yaw torque from the prop (#995).
+#[test]
+fn parts_keys_alone_print_a_config() {
+    let path = file_with(
+        "parts",
+        r#"{"mass_kg": 1.473, "diagonal_m": 0.5, "thrust_to_weight": 2.96,
+            "thrust_exponent": 1.5, "motor_time_constant_s": 0.06, "prop_diameter_m": 0.254,
+            "arm_end_mass_kg": 0.1195, "battery_mass_kg": 0.54,
+            "battery_size_m": [0.150, 0.048, 0.038], "battery_offset_m": 0.031}"#,
+    );
+    let path = path.to_str().expect("UTF-8");
+    let printed = run(&args(&["--airframe", path])).expect("an estimate");
+    check!(
+        printed.output.contains("CopterStabilizerConfig {"),
+        "{}",
+        printed.output
+    );
+    let (inputs, _) = resolve(&args(&["--airframe", path])).expect("resolves");
+    let parts = WeighedParts {
+        arm_end_mass_kg: 0.1195,
+        battery_mass_kg: 0.54,
+        battery_size_m: Vec3::new(0.150, 0.048, 0.038),
+        battery_offset_m: 0.031,
+    };
+    check!(inputs.inertia == Inertia::Parts(parts));
+    check!(inputs.yaw_torque == YawTorque::FromPropDiameter);
+    // Each part by flag over the file's.
+    let (inputs, _) = resolve(&args(&[
+        "--airframe",
+        path,
+        "--arm-end-mass-kg",
+        "0.12",
+        "--battery-size-m",
+        "0.16,0.05,0.04",
+    ]))
+    .expect("resolves");
+    check!(
+        inputs.inertia
+            == Inertia::Parts(WeighedParts {
+                arm_end_mass_kg: 0.12,
+                battery_size_m: Vec3::new(0.16, 0.05, 0.04),
+                ..parts
+            })
+    );
+}
+
+/// `--format json` and `--explain` name where the inertia and yaw torque came from: the parts
+/// and the prop, or measured.
+#[test]
+fn json_and_explain_name_each_values_source() {
+    let mut flags = PARTS_FLAGS.to_vec();
+    flags.extend(["--format", "json", "--explain"]);
+    let printed = run(&args(&flags)).expect("an estimate");
+    let json: Value = serde_json::from_str(&printed.output).expect("JSON");
+    check!(json["sources"]["inertia"] == "parts");
+    check!(json["sources"]["yaw_torque"] == "prop_diameter");
+    check!(json["inputs"]["inertia_kgm2"].is_null());
+    check!(json["inputs"]["yaw_torque_per_thrust_m"].is_null());
+    check!(json["inputs"]["parts"]["arm_end_mass_kg"] == 0.045);
+    check!(json["inputs"]["parts"]["battery_size_m"][0] == 0.075);
+    check!(json["config"]["yaw_torque_per_diameter"] == 0.0773);
+    check!(json["config"]["least_yaw_torque_per_diameter"] == 0.043);
+    check!(json["steps"]["inertia_kgm2"][0].is_number());
+    check!(json["steps"]["heading_yaw_accel_radps2"].is_number());
+    let explanation = printed.explanation.expect("an explanation");
+    for part in [
+        "(from the parts: 4 arm ends of 0.045 kg at the motors, a 0.2 kg battery",
+        "yaw torque per thrust: 0.0773 x 0.1270 m prop = 0.0098 m (from the prop diameter)",
+        "heading: designed on the weakest yaw the prop fit allows",
+    ] {
+        check!(explanation.contains(part), "{part}: {explanation}");
+    }
+
+    let mut flags = QUAD_FLAGS.to_vec();
+    flags.extend(["--format", "json", "--explain"]);
+    let printed = run(&args(&flags)).expect("an estimate");
+    let json: Value = serde_json::from_str(&printed.output).expect("JSON");
+    check!(json["sources"]["inertia"] == "measured");
+    check!(json["sources"]["yaw_torque"] == "measured");
+    check!(json["inputs"]["parts"].is_null());
+    let explanation = printed.explanation.expect("an explanation");
+    for part in ["yaw 0.01800 kg*m^2 (measured)", "0.0160 m (measured)"] {
+        check!(explanation.contains(part), "{part}: {explanation}");
+    }
+    check!(!explanation.contains("weakest yaw"), "{explanation}");
+}
+
+/// A negative battery offset by flag reaches the estimate, which refuses it (exit 1): the flag
+/// takes a value starting with `-`.
+#[test]
+fn a_negative_battery_offset_is_refused_by_the_estimate() {
+    let mut flags = PARTS_FLAGS.to_vec();
+    flags[17] = "-0.02";
+    let failure = run(&args(&flags)).expect_err("a refusal");
+    check!(failure.status == 1);
+    check!(
+        failure.message == "no estimate: battery_offset_m must be non-negative and finite",
+        "{}",
+        failure.message
+    );
+}
+
+/// Weighed parts beside a measured inertia are checked but unused: the measured one wins.
+#[test]
+fn a_measured_inertia_wins_over_valid_parts() {
+    let flags = [&QUAD_FLAGS[..], &PARTS_FLAGS[10..]].concat();
+    let printed = run(&args(&[&flags[..], &["--format", "json"]].concat())).expect("an estimate");
+    let json: Value = serde_json::from_str(&printed.output).expect("JSON");
+    check!(json["sources"]["inertia"] == "measured");
+    check!(json["inputs"]["parts"] == Value::Null);
 }
 
 /// What leaves nothing to estimate from is a usage error (exit 2), naming why.
@@ -147,6 +291,10 @@ fn usage_errors_name_what_is_wrong() {
         "bad-inertia",
         r#"{"mass_kg": 1, "diagonal_m": 0.25, "max_thrust_n": 6, "inertia_kgm2": [0.01, 0.01]}"#,
     );
+    let bad_battery = path(
+        "bad-battery",
+        r#"{"mass_kg": 1, "diagonal_m": 0.25, "max_thrust_n": 6, "battery_size_m": [0.1, 0.03]}"#,
+    );
     let not_object = path("not-object", "[1, 2]");
     let malformed = path("malformed", "{");
     // (case, flags, part of the message)
@@ -154,9 +302,42 @@ fn usage_errors_name_what_is_wrong() {
         .to_str()
         .expect("UTF-8")
         .to_owned();
-    let no_yaw_torque = &QUAD_FLAGS[..12];
+    let no_inertia = &QUAD_FLAGS[..10];
+    let no_offset = &PARTS_FLAGS[..16];
+    let mut two_battery_sides = PARTS_FLAGS.to_vec();
+    two_battery_sides[15] = "0.075,0.035";
     let at_loop_hz = |hz| [&QUAD_FLAGS[..], &["--loop-hz", hz]].concat();
-    let cases: [(&str, Vec<&str>, &str); 14] = [
+    let beside_measured = |parts: &[&'static str]| [&QUAD_FLAGS[..], parts].concat();
+    let cases: [(&str, Vec<&str>, &str); 20] = [
+        (
+            "a refused part beside a measured inertia",
+            beside_measured(&[
+                "--arm-end-mass-kg=-5",
+                "--battery-mass-kg",
+                "0.2",
+                "--battery-size-m",
+                "0.075,0.035,0.035",
+                "--battery-offset-m",
+                "0.02",
+            ]),
+            "the weighed parts, unused beside the measured inertia_kgm2: arm_end_mass_kg must be \
+             positive",
+        ),
+        (
+            "a part missing beside a measured inertia",
+            beside_measured(&["--arm-end-mass-kg", "0.045"]),
+            "battery_mass_kg is required",
+        ),
+        (
+            "a negative battery offset beside a measured inertia",
+            [
+                &QUAD_FLAGS[..],
+                &PARTS_FLAGS[10..16],
+                &["--battery-offset-m", "-0.02"],
+            ]
+            .concat(),
+            "battery_offset_m must be non-negative",
+        ),
         (
             "a loop past 1 kHz",
             at_loop_hz("1001"),
@@ -168,15 +349,30 @@ fn usage_errors_name_what_is_wrong() {
             "1000 Hz (the board's configured gyro rate)",
         ),
         (
-            "the real Quail, its inertia unmeasured (#994)",
+            "the real Quail, its parts not weighed yet (#994)",
             vec!["--airframe", &real_quail],
-            "inertia_kgm2 is required (a flag or an --airframe key): measure it with a bifilar \
-             pendulum",
+            "the inertia is required (a flag or an --airframe key): weigh the parts and give \
+             arm_end_mass_kg",
         ),
         (
-            "no yaw torque",
-            no_yaw_torque.to_vec(),
-            "yaw_torque_per_thrust_m is required (a flag or an --airframe key): a thrust stand",
+            "no inertia or parts",
+            no_inertia.to_vec(),
+            "or a measured inertia_kgm2 (docs/tuning/copter-initial-gains.md#weighing-the-parts)",
+        ),
+        (
+            "a part missing",
+            no_offset.to_vec(),
+            "battery_offset_m is required",
+        ),
+        (
+            "two battery sides by flag",
+            two_battery_sides,
+            "--airframe battery_size_m: must be three numbers: length, width, height",
+        ),
+        (
+            "two battery sides",
+            vec!["--airframe", &bad_battery],
+            "must be three numbers: length, width, height",
         ),
         (
             "no diagonal",
@@ -195,7 +391,7 @@ fn usage_errors_name_what_is_wrong() {
                 "--inertia-kgm2",
                 "0.01,0.01",
             ],
-            "three numbers",
+            "three numbers: roll, pitch, yaw",
         ),
         (
             "no thrust",

@@ -44,6 +44,8 @@ change makes one wrong, re-measure and update it, or delete it.
 | [Quail X4's rate loop rings at 9 Hz in fast turns on rate P 1.08; P 0.756 calms it, less D makes it worse](quail-x4-rate-ringing.md) | 2026-12-25 | #979 |
 | [The eXplora's hover pitch cycles at 2.5 Hz when the drag feedforward leans on the wind estimate](explora-hover-pitch-cycle.md) | 2026-12-22–23 | #949 |
 | [The eXplora's hover moves along its belly with its pitch acceleration; its belly drag acts on the whole belly air, behind the center of mass](explora-belly-forces.md) | 2026-12-24 | #962, #966 |
+| [A prop's yaw torque per thrust is 0.0618 × its diameter at the median, 0.0430–0.0910 across props](prop-yaw-torque-per-diameter.md) | 2026-12-26 | #995 |
+| [The Quail X4's weighed-parts inertia reads 0.891 / 0.884 / 0.983 of its part-by-part sum](quail-x4-parts-inertia.md) | 2026-12-26 | #995 |
 
 ## Format
 
