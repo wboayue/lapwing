@@ -10,7 +10,7 @@ use crate::commanders::{
     DescendTouchdownConfig, FailsafeCommander, Fallback, LinkedCommander, TouchdownConfig,
     TouchdownDetector,
 };
-use crate::controllers::{InvalidConfig, check_limit};
+use crate::controllers::{InvalidConfig, Section, check_limit};
 use crate::estimation::EstimatorHealth;
 use crate::params::Params;
 use crate::{
@@ -78,10 +78,10 @@ impl EstimatorFailsafeConfig {
         check_limit("rearm_quiet_s", self.rearm_quiet_s)?;
         self.touchdown
             .validate()
-            .map_err(|e| e.in_section("touchdown"))?;
+            .map_err(|e| e.in_section(Section::Touchdown))?;
         self.descend_touchdown
             .validate()
-            .map_err(|e| e.in_section("descend_touchdown"))
+            .map_err(|e| e.in_section(Section::DescendTouchdown))
     }
 }
 

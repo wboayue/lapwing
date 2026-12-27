@@ -96,7 +96,7 @@ use crate::{
 
 use crate::controllers::gyro::GyroFilter;
 use crate::controllers::*;
-use crate::controllers::{GyroFilters, NotchConfig};
+use crate::controllers::{GyroFilters, NotchConfig, Section};
 use crate::controllers::{check_limit, check_positive};
 use crate::math::{
     assert_dt, attitude_error, pitch_limit_rad, saturate_rates, saturate_unit, thrust_curve,
@@ -196,11 +196,13 @@ impl CopterStabilizerConfig {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         self.body_rate
             .validate()
-            .map_err(|e| e.in_section("body_rate"))?;
+            .map_err(|e| e.in_section(Section::BodyRate))?;
         self.attitude
             .validate()
-            .map_err(|e| e.in_section("attitude"))?;
-        self.yaw.validate().map_err(|e| e.in_section("yaw"))?;
+            .map_err(|e| e.in_section(Section::Attitude))?;
+        self.yaw
+            .validate()
+            .map_err(|e| e.in_section(Section::Yaw))?;
         let scales = &self.full_scale_rates_radps;
         check_limit("full_scale_rates_radps.x", scales.x)?;
         check_limit("full_scale_rates_radps.y", scales.y)?;
@@ -209,7 +211,7 @@ impl CopterStabilizerConfig {
         check_limit("gyro_cutoff_hz", self.gyro_cutoff_hz)?;
         self.gyro_notch
             .validate()
-            .map_err(|e| e.in_section("gyro_notch"))
+            .map_err(|e| e.in_section(Section::GyroNotch))
     }
 
     /// The gyro filters body `axis` (0 roll, 1 pitch, 2 yaw) flies through: on roll and

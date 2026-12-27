@@ -6,8 +6,8 @@ use core::num::NonZeroUsize;
 
 use crate::controllers::GyroFilters;
 use crate::controllers::{
-    Gains, InvalidConfig, RATE_I_PER_P, YAW_RATE_I_PER_P, check, check_limit, check_positive,
-    check_unit_interval,
+    Gains, InvalidConfig, RATE_I_PER_P, Section, YAW_RATE_I_PER_P, check, check_limit,
+    check_positive, check_unit_interval,
 };
 use crate::math::lagged;
 use crate::stabilizers::copter::{CopterStabilizerConfig, TunedLoop};
@@ -301,11 +301,11 @@ impl Method {
     }
 
     /// The section of `plan` [`Autotune::new`] reports this method's errors in.
-    fn plan_section(&self) -> &'static str {
+    fn plan_section(&self) -> Section {
         match self {
-            Self::StepTest(_) => "step_test",
-            Self::Search(_) => "search",
-            Self::Design(_) => "design",
+            Self::StepTest(_) => Section::StepTest,
+            Self::Search(_) => Section::Search,
+            Self::Design(_) => Section::Design,
         }
     }
 }
@@ -1790,12 +1790,12 @@ impl<K: Side> Supervisor<K> {
             (1..=MAX_STAGES).contains(&plan.len()),
             "1 to MAX_STAGES",
         )
-        .map_err(|e| e.in_section("plan"))?;
+        .map_err(|e| e.in_section(Section::Plan))?;
         let Some(first) = plan.first() else {
             unreachable!("the plan was checked non-empty above");
         };
         // The envelope first: its limits say why a plan built from them can't fly.
-        K::validate_envelope(&envelope).map_err(|e| e.in_section("envelope"))?;
+        K::validate_envelope(&envelope).map_err(|e| e.in_section(Section::Envelope))?;
         for stage in plan {
             K::validate_method(&stage.method)?;
         }
@@ -1803,7 +1803,7 @@ impl<K: Side> Supervisor<K> {
             .iter()
             .filter_map(|stage| K::method_settle(&stage.method))
         {
-            K::check_settle(&envelope, &settle).map_err(|e| e.in_section("plan"))?;
+            K::check_settle(&envelope, &settle).map_err(|e| e.in_section(Section::Plan))?;
         }
 
         let mut stages = [None; MAX_STAGES];

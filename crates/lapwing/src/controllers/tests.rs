@@ -129,9 +129,9 @@ fn invalid_config_from_a_controller_names_no_section() {
 #[test]
 fn invalid_config_names_every_section_outermost_first() {
     let error = InvalidConfig::new("p", "non-negative and finite")
-        .in_section("identify")
-        .in_section("design")
-        .in_section("plan");
+        .in_section(Section::Identify)
+        .in_section(Section::Design)
+        .in_section(Section::Plan);
     check!(error.sections().eq(["plan", "design", "identify"]));
     check!(error.to_string() == "plan.design.identify.p must be non-negative and finite");
 }
@@ -141,19 +141,19 @@ fn invalid_configs_differing_in_an_inner_section_differ() {
     let error = |inner| {
         InvalidConfig::new("roll_gains.p", "non-negative and finite")
             .in_section(inner)
-            .in_section("hover")
+            .in_section(Section::Hover)
     };
-    check!(error("body_rate") != error("attitude"));
+    check!(error(Section::BodyRate) != error(Section::Attitude));
 }
 
-/// Past the capacity the newest section replaces the outermost, keeping the inner ones.
+/// Past the capacity the innermost section drops.
 #[test]
-fn invalid_config_past_its_capacity_keeps_the_inner_sections() {
+fn invalid_config_past_its_capacity_keeps_the_outer_sections() {
     let error = InvalidConfig::new("p", "positive and finite")
-        .in_section("a")
-        .in_section("b")
-        .in_section("c")
-        .in_section("d")
-        .in_section("e");
-    check!(error.sections().eq(["e", "c", "b", "a"]));
+        .in_section(Section::Identify)
+        .in_section(Section::Design)
+        .in_section(Section::Plan)
+        .in_section(Section::Hover)
+        .in_section(Section::Plane);
+    check!(error.sections().eq(["plane", "hover", "plan", "design"]));
 }

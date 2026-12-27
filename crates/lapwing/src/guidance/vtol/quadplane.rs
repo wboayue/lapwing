@@ -4,7 +4,7 @@ use super::{
     FallbackHold, ForwardThrust, ForwardThrustConfig, LiftTransition, LiftTransitionConfig,
     LiftTransitionStep, OffNoseSpeed, OffNoseSpeedConfig, ThrustHandoff,
 };
-use crate::controllers::InvalidConfig;
+use crate::controllers::{InvalidConfig, Section};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
 use crate::math::{DEG, bank_rad, saturate_symmetric, saturate_throttle};
@@ -46,17 +46,21 @@ impl QuadPlaneGuidanceConfig {
     /// The first part's [`InvalidConfig`], in its section (`hover`, `plane`, `transition`,
     /// `forward`, `off_nose`).
     pub fn validate(&self) -> Result<(), InvalidConfig> {
-        self.hover.validate().map_err(|e| e.in_section("hover"))?;
-        self.plane.validate().map_err(|e| e.in_section("plane"))?;
+        self.hover
+            .validate()
+            .map_err(|e| e.in_section(Section::Hover))?;
+        self.plane
+            .validate()
+            .map_err(|e| e.in_section(Section::Plane))?;
         self.transition
             .validate()
-            .map_err(|e| e.in_section("transition"))?;
+            .map_err(|e| e.in_section(Section::Transition))?;
         self.forward
             .validate()
-            .map_err(|e| e.in_section("forward"))?;
+            .map_err(|e| e.in_section(Section::Forward))?;
         self.off_nose
             .validate()
-            .map_err(|e| e.in_section("off_nose"))
+            .map_err(|e| e.in_section(Section::OffNose))
     }
 }
 

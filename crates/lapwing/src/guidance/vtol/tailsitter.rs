@@ -3,7 +3,7 @@
 use core::f32::consts::FRAC_PI_2;
 
 use super::{FallbackHold, ThrustHandoff, Transition, TransitionConfig, TransitionStep};
-use crate::controllers::InvalidConfig;
+use crate::controllers::{InvalidConfig, Section};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
 use crate::math::{bank_rad, guard_sink};
@@ -35,11 +35,15 @@ impl TailsitterGuidanceConfig {
     ///
     /// The first part's [`InvalidConfig`], in its section (`hover`, `plane`, `transition`).
     pub fn validate(&self) -> Result<(), InvalidConfig> {
-        self.hover.validate().map_err(|e| e.in_section("hover"))?;
-        self.plane.validate().map_err(|e| e.in_section("plane"))?;
+        self.hover
+            .validate()
+            .map_err(|e| e.in_section(Section::Hover))?;
+        self.plane
+            .validate()
+            .map_err(|e| e.in_section(Section::Plane))?;
         self.transition
             .validate()
-            .map_err(|e| e.in_section("transition"))
+            .map_err(|e| e.in_section(Section::Transition))
     }
 }
 

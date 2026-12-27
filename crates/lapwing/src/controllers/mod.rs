@@ -60,17 +60,16 @@ mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InvalidConfig {
-    /// The sections the error passed through, innermost first, unused slots `None`.
-    sections: [Option<&'static str>; MAX_SECTIONS],
+    /// The sections the error passed through, outermost first, unused slots `None` at the end.
+    sections: [Option<Section>; MAX_SECTIONS],
     /// The offending field, e.g. `"max_integral"`.
     pub field: &'static str,
     /// What the field must satisfy, e.g. `"non-negative and finite"`.
     pub requirement: &'static str,
 }
 
-/// How many sections an [`InvalidConfig`] keeps. The deepest chain is 3, an autotune plane
-/// design plan's `plan.design.identify`; past the capacity, a new outermost section replaces
-/// the previous outermost, keeping the inner ones that name the loop.
+/// How many sections an [`InvalidConfig`] keeps: one past the deepest chain, an autotune plane
+/// design plan's `plan.design.identify`. Past it the innermost section drops.
 const MAX_SECTIONS: usize = 4;
 
 impl InvalidConfig {
@@ -84,21 +83,16 @@ impl InvalidConfig {
 
     /// The same error, attributed to `section` of a composite config, outside the sections it
     /// already names.
-    pub(crate) fn in_section(mut self, section: &'static str) -> Self {
-        match self.sections.iter_mut().find(|slot| slot.is_none()) {
-            Some(slot) => *slot = Some(section),
-            None => {
-                let [.., outermost] = &mut self.sections;
-                *outermost = Some(section);
-            }
-        }
+    pub(crate) fn in_section(mut self, section: Section) -> Self {
+        let [outermost, middle, inner, _innermost] = self.sections;
+        self.sections = [Some(section), outermost, middle, inner];
         self
     }
 
     /// The sections of composite configs the field sits in, outermost first (`hover`, then
     /// `body_rate`); empty from a controller config itself.
     pub fn sections(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.sections.iter().rev().flatten().copied()
+        self.sections.iter().flatten().map(|section| section.name())
     }
 }
 
@@ -112,6 +106,94 @@ impl fmt::Display for InvalidConfig {
 }
 
 impl core::error::Error for InvalidConfig {}
+
+/// A composite config's part, named in an [`InvalidConfig`]'s path: the field name of that
+/// part in its parent config (`hover`, `body_rate`).
+///
+/// One byte, not a `&'static str`: with four string sections an error grows from 24 to 48 B,
+/// and moving it through every `validate` grew the ARK FPV firmware's flash by 6.7 KB, against
+/// 2.1 KB for one-byte sections (`just fw-size`, #1015).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Section {
+    Hover,
+    Plane,
+    BodyRate,
+    Attitude,
+    Yaw,
+    GyroNotch,
+    Rate,
+    Altitude,
+    Lateral,
+    AltitudeHold,
+    Ground,
+    Descend,
+    Thrust,
+    Wind,
+    Tecs,
+    Transition,
+    Forward,
+    OffNose,
+    Path,
+    Recovery,
+    Touchdown,
+    DescendTouchdown,
+    MagCalibration,
+    Imu,
+    Baro,
+    Mag,
+    Gnss,
+    Rc,
+    Plan,
+    Envelope,
+    StepTest,
+    Search,
+    Design,
+    Identify,
+    Verify,
+}
+
+impl Section {
+    /// The part's field name in its parent config.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Hover => "hover",
+            Self::Plane => "plane",
+            Self::BodyRate => "body_rate",
+            Self::Attitude => "attitude",
+            Self::Yaw => "yaw",
+            Self::GyroNotch => "gyro_notch",
+            Self::Rate => "rate",
+            Self::Altitude => "altitude",
+            Self::Lateral => "lateral",
+            Self::AltitudeHold => "altitude_hold",
+            Self::Ground => "ground",
+            Self::Descend => "descend",
+            Self::Thrust => "thrust",
+            Self::Wind => "wind",
+            Self::Tecs => "tecs",
+            Self::Transition => "transition",
+            Self::Forward => "forward",
+            Self::OffNose => "off_nose",
+            Self::Path => "path",
+            Self::Recovery => "recovery",
+            Self::Touchdown => "touchdown",
+            Self::DescendTouchdown => "descend_touchdown",
+            Self::MagCalibration => "mag_calibration",
+            Self::Imu => "imu",
+            Self::Baro => "baro",
+            Self::Mag => "mag",
+            Self::Gnss => "gnss",
+            Self::Rc => "rc",
+            Self::Plan => "plan",
+            Self::Envelope => "envelope",
+            Self::StepTest => "step_test",
+            Self::Search => "search",
+            Self::Design => "design",
+            Self::Identify => "identify",
+            Self::Verify => "verify",
+        }
+    }
+}
 
 /// `Ok` when `value` is non-negative and finite, the rule for every controller limit and gain.
 pub(crate) fn check_limit(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
