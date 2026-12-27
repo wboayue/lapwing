@@ -320,7 +320,6 @@ impl BodyRateController {
     }
 
     /// The I term of `axis` (0 roll, 1 pitch, 2 yaw): the moment the loop holds as trim.
-    #[cfg(test)]
     pub(crate) fn integral_term(&self, axis: usize) -> f32 {
         self.axes[axis].integral
     }

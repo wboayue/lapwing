@@ -51,6 +51,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
         thrust_curve_exponent: 0.5,
         gyro_cutoff_hz: 40.0,
         gyro_notch: NotchConfig::default(),
+        liftoff_yaw_limit: 0.2,
     };
     assert_eq!(airframe.stabilizer, stabilizer, "stabilizer");
 
@@ -427,6 +428,7 @@ fn titan_cobra_hover_gains_are_the_flown_set() {
         thrust_curve_exponent: 0.5,
         gyro_cutoff_hz: 40.0,
         gyro_notch: NotchConfig::default(),
+        liftoff_yaw_limit: 0.2,
     };
     assert_eq!(titan_cobra().stabilizer.hover, stabilizer);
 }

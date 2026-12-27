@@ -1094,6 +1094,92 @@ fn lifting_off_holds_the_integrals_still_in_the_moments() {
     );
 }
 
+/// Lifting off, the yaw rate loop moves the yaw moment at most `liftoff_yaw_limit` off its trim
+/// (the yaw trim plus the held yaw I term), whatever the vehicle's yaw rate or heading error: a
+/// foot the ground holds is a pivot, and the loop's answer to the turn it makes takes lift from
+/// the motor that must raise that foot (#985). A limit of 0 flies the trim alone. Roll and pitch
+/// fly as on any attitude tick, and an idle mark wins over a lifting-off one.
+#[test]
+fn a_liftoff_caps_the_yaw_moment_off_its_trim() {
+    const TRIM: f32 = 0.2;
+    const LIMIT: f32 = 0.1;
+    let setpoint = |lifting_off, idle| {
+        Setpoint::Attitude(AttitudeSetpoint {
+            roll_rad: 0.1,
+            heading_rad: 1.0,
+            thrust: 0.5,
+            lifting_off,
+            idle,
+            ..Default::default()
+        })
+    };
+    // A flight that built a yaw I term, the trim the next liftoff holds.
+    let flown = |limit| {
+        let mut config = setup_controller().config;
+        config.body_rate.yaw_trim = TRIM;
+        config.liftoff_yaw_limit = limit;
+        let mut stabilizer = CopterStabilizer::new(config);
+        // Slow enough that the moment stays clear of its clip, where the I term stops growing.
+        let yawing = Setpoint::Rate(RateSetpoint {
+            yaw_rate: 0.02,
+            thrust: 0.5,
+            ..Default::default()
+        });
+        for _ in 0..1000 {
+            stabilizer.stabilize(0.004, &yawing, &VehicleState::default());
+        }
+        stabilizer
+    };
+    let yaw_integral = flown(LIMIT).body_rate.integral_term(2);
+    check!(yaw_integral.abs() > 0.01, "built {yaw_integral}");
+    let held_trim = TRIM + yaw_integral;
+    // Capped above and below the held trim.
+    let (above, below) = (Some(held_trim + LIMIT), Some(held_trim - LIMIT));
+    // A NaN or infinite yaw rate gives the rate loop no yaw moment, 0: capped, below the trim.
+    // (case, yaw rate rad/s, lifting off, idle, limit, yaw moment; None: the flying tick's)
+    let cases = [
+        ("still", 0.0, true, false, LIMIT, above),
+        // Past the heading loop's rate toward its target, so the loop answers left.
+        ("turning right", 5.0, true, false, LIMIT, below),
+        ("turning left", -0.5, true, false, LIMIT, above),
+        ("spinning", 100.0, true, false, LIMIT, below),
+        ("NaN rate", f32::NAN, true, false, LIMIT, below),
+        ("+inf rate", f32::INFINITY, true, false, LIMIT, below),
+        ("-inf rate", f32::NEG_INFINITY, true, false, LIMIT, below),
+        ("limit 0", 0.5, true, false, 0.0, Some(held_trim)),
+        ("limit 1", 0.5, true, false, 1.0, None),
+        ("flying", 0.5, false, false, LIMIT, None),
+        ("idle and lifting off", 0.5, true, true, LIMIT, None),
+    ];
+    for (case, yaw_radps, lifting_off, idle, limit, expected) in cases {
+        let state = VehicleState {
+            angular_velocity_radps: Vec3::new(0.0, 0.0, yaw_radps),
+            ..Default::default()
+        };
+        let mut stabilizer = flown(limit);
+        let mut twin = flown(limit);
+        let moments = stabilizer
+            .stabilize(0.004, &setpoint(lifting_off, idle), &state)
+            .moments;
+        let flying = twin
+            .stabilize(0.004, &setpoint(false, idle), &state)
+            .moments;
+        let expected = expected.unwrap_or(flying.z);
+        check!(
+            (moments.z - expected).abs() < 1e-6,
+            "{case}: yaw moment {} against {expected}",
+            moments.z
+        );
+        check!(moments.xy() == flying.xy(), "{case}: {moments} vs {flying}");
+        // Lifting off or idle, the I term holds still.
+        let yaw_i_now = stabilizer.body_rate.integral_term(2);
+        check!(
+            (yaw_i_now == yaw_integral) == (lifting_off || idle),
+            "{case}: yaw I {yaw_i_now}"
+        );
+    }
+}
+
 /// Going idle snaps the heading target onto the vehicle's heading (guidance's ground idle), so
 /// a landing that touched down short of its heading target drops the heading error to zero in
 /// one tick. That drop isn't a yaw rate: the first idle tick's yaw moment is that of a
@@ -1437,5 +1523,28 @@ fn validate_checks_the_gyro_cutoff() {
             ..Default::default()
         };
         check!(config.validate().is_ok() == valid, "{cutoff_hz}");
+    }
+}
+
+/// `liftoff_yaw_limit` must be in `[0, 1]` of normalized moment: 0 flies a liftoff's trim alone,
+/// 1 leaves its yaw rate loop uncapped.
+#[test]
+fn validate_checks_the_liftoff_yaw_limit() {
+    // (limit, valid)
+    for (limit, valid) in [
+        (0.0, true),
+        (0.2, true),
+        (1.0, true),
+        (-0.01, false),
+        (1.01, false),
+        (f32::NAN, false),
+        (f32::INFINITY, false),
+        (f32::NEG_INFINITY, false),
+    ] {
+        let config = CopterStabilizerConfig {
+            liftoff_yaw_limit: limit,
+            ..Default::default()
+        };
+        check!(config.validate().is_ok() == valid, "{limit}");
     }
 }

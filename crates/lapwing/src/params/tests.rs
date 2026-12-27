@@ -74,6 +74,7 @@ fn tables_cover_every_config_field() {
                 bandwidth_hz: _,
                 attenuation_db: _,
             },
+        liftoff_yaw_limit: _,
     } = CopterStabilizerConfig::default();
     let CopterGuidanceConfig {
         altitude:
@@ -165,7 +166,7 @@ fn tables_cover_every_config_field() {
             },
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
-    check!(names::<CopterStabilizerConfig>().len() == 38);
+    check!(names::<CopterStabilizerConfig>().len() == 39);
     check!(names::<CopterGuidanceConfig>().len() == 70);
 }
 

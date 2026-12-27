@@ -53,7 +53,10 @@
 //! [`lifting_off`](Setpoint::lifting_off) setpoint holds the integrals still until the vehicle
 //! reads airborne, but leaves them in the moments: the ground still holds part of the weight,
 //! and a trim moment's I terms would wind up against it, while the trim a last flight built
-//! still flies the next liftoff.
+//! still flies the next liftoff. Lifting off, the yaw rate loop also moves the yaw moment at
+//! most [`liftoff_yaw_limit`](CopterStabilizerConfig::liftoff_yaw_limit) off its trim: a foot
+//! still on the ground is a pivot, and answering the turn it makes takes lift from the motor
+//! that must raise that foot.
 //!
 //! The rate loop's [`yaw_trim`](BodyRateControllerConfig::yaw_trim), a constant yaw moment,
 //! is left out at idle too, but not lifting off, where the props make hover thrust and the
@@ -102,10 +105,10 @@ use crate::{
 use crate::controllers::gyro::GyroFilter;
 use crate::controllers::*;
 use crate::controllers::{GyroFilters, NotchConfig};
-use crate::controllers::{check_limit, check_positive};
+use crate::controllers::{check, check_limit, check_positive};
 use crate::math::{
-    assert_dt, attitude_error, pitch_limit_rad, saturate_rates, saturate_unit, thrust_curve,
-    tilt_cosine,
+    assert_dt, attitude_error, clamp_symmetric, pitch_limit_rad, saturate_rates, saturate_unit,
+    thrust_curve, tilt_cosine,
 };
 
 mod params;
@@ -155,6 +158,15 @@ pub struct CopterStabilizerConfig {
     /// from both starts (peaks 1.052 and 1.066 against 1.05), which roll and pitch alone
     /// pass (#597).
     pub gyro_notch: NotchConfig,
+    /// Most the yaw rate loop may move the yaw moment off its trim (the
+    /// [`yaw_trim`](BodyRateControllerConfig::yaw_trim) plus the held yaw I term) while the
+    /// setpoint is [`lifting_off`](Setpoint::lifting_off), in normalized moment, in `[0, 1]`:
+    /// 0 flies the trim alone, 1 leaves the loop uncapped. A foot the ground still holds is a
+    /// pivot, and the loop's answer to the turn it makes slows the motor over that foot, the
+    /// one roll and pitch need most to lift it. Lower: more of that motor's push is left to
+    /// lift the foot, and the props' unbalanced drag on an airframe flying without its yaw trim
+    /// turns it further before it reads airborne. Defaults to [`DEFAULT_LIFTOFF_YAW_LIMIT`].
+    pub liftoff_yaw_limit: f32,
 }
 
 /// [`CopterStabilizerConfig::thrust_curve_exponent`]'s default: the square root that undoes
@@ -165,6 +177,15 @@ pub const DEFAULT_THRUST_CURVE_EXPONENT: f32 = 0.5;
 
 /// [`CopterStabilizerConfig::gyro_cutoff_hz`]'s default, in Hz.
 pub const DEFAULT_GYRO_CUTOFF_HZ: f32 = 40.0;
+
+/// [`CopterStabilizerConfig::liftoff_yaw_limit`]'s default, in normalized moment. On RealFlight's
+/// Quail X4, the four liftoffs that tipped past 10° had the yaw moment take over half the
+/// righting motor's roll and pitch push on 41–83 ticks each, against none at this limit replayed
+/// on the same ticks; uncapped, it reached 0.84–1.00 in those liftoffs and at most 0.61 in the
+/// 56 clean ones (`docs/findings/quail-x4-liftoff-corner.md`). On the sim, a QuadCopterX flying without its
+/// yaw trim turns 12.2° on its first liftoff at this limit, 9.3° uncapped, and 20.1° on the trim
+/// alone (#397's case).
+pub const DEFAULT_LIFTOFF_YAW_LIMIT: f32 = 0.2;
 
 impl Default for CopterStabilizerConfig {
     /// Untuned starting values; airframes override them with flight-checked sets.
@@ -177,6 +198,7 @@ impl Default for CopterStabilizerConfig {
             thrust_curve_exponent: DEFAULT_THRUST_CURVE_EXPONENT,
             gyro_cutoff_hz: DEFAULT_GYRO_CUTOFF_HZ,
             gyro_notch: NotchConfig::default(),
+            liftoff_yaw_limit: DEFAULT_LIFTOFF_YAW_LIMIT,
         }
     }
 }
@@ -186,7 +208,7 @@ impl CopterStabilizerConfig {
     /// [`AttitudeControllerConfig::validate`], [`YawControllerConfig::validate`]; errors carry
     /// the loop as their `section`), that each `full_scale_rates_radps` component is
     /// non-negative and finite, that `thrust_curve_exponent` is positive and finite, and that
-    /// `gyro_cutoff_hz` is non-negative and finite.
+    /// `gyro_cutoff_hz` is non-negative and finite, and that `liftoff_yaw_limit` is in `[0, 1]`.
     ///
     /// # Examples
     ///
@@ -212,6 +234,11 @@ impl CopterStabilizerConfig {
         check_limit("full_scale_rates_radps.z", scales.z)?;
         check_positive("thrust_curve_exponent", self.thrust_curve_exponent)?;
         check_limit("gyro_cutoff_hz", self.gyro_cutoff_hz)?;
+        check(
+            "liftoff_yaw_limit",
+            (0.0..=1.0).contains(&self.liftoff_yaw_limit),
+            "in [0, 1]",
+        )?;
         self.gyro_notch
             .validate()
             .map_err(|e| e.in_section("gyro_notch"))
@@ -394,6 +421,9 @@ impl Stabilizer for CopterStabilizer {
         }
 
         let output = match setpoint {
+            Setpoint::Attitude(attitude) if attitude.lifting_off && !attitude.idle => {
+                self.lift_off(dt, attitude, estimated_state)
+            }
             Setpoint::Attitude(attitude) => self.track_attitude(dt, attitude, estimated_state),
             Setpoint::Rate(rates) => {
                 // Per-component saturation: `clamp` alone passes NaN, which would zero that
@@ -521,6 +551,36 @@ impl CopterStabilizer {
         self.body_rate.restore_integral(held.body_rate);
         self.attitude.restore_integral(held.attitude);
         self.yaw.restore_integral(held.yaw);
+    }
+
+    /// Tracks a lifting-off [AttitudeSetpoint]: roll and pitch as
+    /// [`track_attitude`](Self::track_attitude) does, but the yaw rate loop moves the yaw moment
+    /// at most [`liftoff_yaw_limit`](CopterStabilizerConfig::liftoff_yaw_limit) off its trim,
+    /// the [`yaw_trim`](BodyRateControllerConfig::yaw_trim) plus the held yaw I term.
+    ///
+    /// A foot the ground still holds is a pivot: tipping about it turns the vehicle, and the yaw
+    /// loop's answer slows the motors spinning the same way as the one over that foot, the motor
+    /// roll and pitch need most to lift it. On RealFlight's Quail X4 every liftoff that tipped
+    /// past 10° had the yaw moment take over half of that motor's righting push for 41–83 ticks,
+    /// answering the pivot's turn (`docs/findings/quail-x4-liftoff-corner.md`). The trim stays
+    /// whole: the props' drag it cancels acts from the first tick of thrust. ArduCopter commands
+    /// no yaw rate on a takeoff still landed (`_AutoTakeoff::run`); this goes on to cap the
+    /// answer to the measured one.
+    fn lift_off(
+        &mut self,
+        dt: f32,
+        setpoint: &AttitudeSetpoint,
+        estimated_state: &VehicleState,
+    ) -> ControlOutput {
+        const YAW_AXIS: usize = 2;
+        // Read before the tick: the I terms hold still lifting off, so this is the trim the tick
+        // starts and ends on.
+        let trim = self.config.body_rate.yaw_trim + self.body_rate.integral_term(YAW_AXIS);
+        let mut output = self.track_attitude(dt, setpoint, estimated_state);
+        let answer = output.moments.z - trim;
+        let capped = clamp_symmetric(answer, self.config.liftoff_yaw_limit);
+        output.moments.z = clamp_symmetric(trim + capped, 1.0);
+        output
     }
 
     /// Tracks an [AttitudeSetpoint].

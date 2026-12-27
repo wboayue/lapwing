@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its integrators still (flying on them and the yaw trim, unlike idle);
   `GroundConfig::liftoff_hold` (param `GUID_GND_TKO_HLD`, `DEFAULT_LIFTOFF_HOLD`: on) turns it
   on, and `GroundConfig::liftoff_hold_max_s` (param `GUID_GND_TKO_S`,
-  `DEFAULT_LIFTOFF_HOLD_MAX_S`: 1 s) ends it on a slow climb that hasn't read airborne by then.
+  `DEFAULT_LIFTOFF_HOLD_MAX_S`: 1 s) ends it on a slow climb that hasn't read airborne by then;
+  `CopterStabilizerConfig::liftoff_yaw_limit` (param `STAB_TKO_YAW`,
+  `DEFAULT_LIFTOFF_YAW_LIMIT`: 0.2) caps the yaw moment's move off its trim while lifting off.
 - Switch params (#985): `Param::switch`, `Param::is_switch`, and `Param::check`, which refuses a
   switch's write other than 0 or 1; the blanket `Params` impl checks it.
 - Autotune's fit and design spread over ticks, for a board whose tick can't hold them whole
@@ -147,7 +149,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   back). The heading target, a leg's turn, and a yaw stick's turn wait until it reads airborne
   (or the hold's 1 s ends); the setpoint then eases from the vehicle's heading back onto the
   target, as a waypoint turn does (`heading_rate_radps`, `waypoint_yaw_accel_radps2`).
+  While lifting off, the yaw rate loop moves the yaw moment at most 0.2 off its trim (the yaw
+  trim plus the held I term): answering the turn about a foot still on the ground, it took over
+  half the righting push from the motor over that foot on every Quail X4 upset.
   `GroundConfig::liftoff_hold` (`GUID_GND_TKO_HLD`) 0 flies it as before.
+- **Breaking:** `CopterStabilizerConfig` has a `liftoff_yaw_limit` field; a struct literal that
+  names every field adds it (`DEFAULT_LIFTOFF_YAW_LIMIT`).
 - **Breaking:** `AttitudeSetpoint` has a `lifting_off` field; a struct literal that names every
   field adds it (`false`).
 - A crash check switch write other than 0 or 1 names the param (`FS_CRASH_CHECK`) in its

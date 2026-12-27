@@ -43,6 +43,7 @@ impl ParamTable for CopterStabilizerConfig {
         param!("STAB_NTCH_ATT", gyro_notch.attenuation_db),
         param!(deg "STAB_ATT_RRATE", attitude.righting_rate_radps),
         param!(deg "STAB_ATT_RERR", attitude.righting_error_rad),
+        param!("STAB_TKO_YAW", liftoff_yaw_limit),
     ];
 }
 
@@ -172,6 +173,12 @@ mod metadata {
                 )
                 .with_units("deg")
                 .at_least(0.0),
+            YAW.param(
+                "STAB_TKO_YAW",
+                "Most the yaw rate loop moves the yaw moment off its trim lifting off, in normalized moment (0: the trim alone)",
+            )
+            .at_least(0.0)
+            .at_most(1.0),
         ];
     }
 }
