@@ -69,7 +69,7 @@ pub use descend::{
 use ground::{Climb, Ground, GroundState, WaypointAim};
 pub use ground::{
     DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, DEFAULT_LIFTOFF_HOLD,
-    DEFAULT_MAX_HORIZONTAL_MPS, GroundConfig,
+    DEFAULT_LIFTOFF_HOLD_MAX_S, DEFAULT_MAX_HORIZONTAL_MPS, GroundConfig,
 };
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
@@ -1375,7 +1375,7 @@ impl CopterGuidance {
             thrust,
             transition: false,
             idle: ground.idle(),
-            lifting_off: ground.lifting_off(self.config.ground.liftoff_hold),
+            lifting_off: self.liftoff_held(ground),
         }
     }
 

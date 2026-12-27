@@ -74,6 +74,7 @@ impl ParamTable for CopterGuidanceConfig {
         param!(deg "GUID_YAW_ACC", waypoint_yaw_accel_radps2),
         param!("GUID_TILT_RAMP", tilt_ramp_share),
         param!(switch "GUID_GND_TKO_HLD", ground.liftoff_hold),
+        param!("GUID_GND_TKO_S", ground.liftoff_hold_max_s),
     ];
 }
 
@@ -483,6 +484,10 @@ mod metadata {
                     "Hold the stabilizer's integrals and the heading on the vehicle while lifting off",
                 )
                 .with_values(&[(0.0, "Off"), (1.0, "On")]),
+            LANDING
+                .param("GUID_GND_TKO_S", "Longest a liftoff holds before flying on")
+                .with_units("s")
+                .above(0.0),
         ];
     }
 }

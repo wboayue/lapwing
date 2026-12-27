@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copter guidance marks while lifting off a landed vehicle and `CopterStabilizer` reads to hold
   its integrators still (flying on them and the yaw trim, unlike idle);
   `GroundConfig::liftoff_hold` (param `GUID_GND_TKO_HLD`, `DEFAULT_LIFTOFF_HOLD`: on) turns it
-  on.
+  on, and `GroundConfig::liftoff_hold_max_s` (param `GUID_GND_TKO_S`,
+  `DEFAULT_LIFTOFF_HOLD_MAX_S`: 1 s) ends it on a slow climb that hasn't read airborne by then.
 - Switch params (#985): `Param::switch`, `Param::is_switch`, and `Param::check`, which refuses a
   switch's write other than 0 or 1; the blanket `Params` impl checks it.
 - Autotune's fit and design spread over ticks, for a board whose tick can't hold them whole

@@ -69,6 +69,7 @@
 //! | `GUID_NAV_PERIOD` | `navigation_period_s` |
 //! | `GUID_TILT_RAMP` | `tilt_ramp_share` |
 //! | `GUID_GND_TKO_HLD` | `ground.liftoff_hold` (0 off, 1 on; no other value) |
+//! | `GUID_GND_TKO_S` | `ground.liftoff_hold_max_s` |
 //! | `GUID_TILT_MAX` | `max_tilt_rad` |
 //! | `GUID_DESC_MAX` | `max_descent_mps` |
 //! | `GUID_CLIMB_MAX` | `max_climb_mps` |

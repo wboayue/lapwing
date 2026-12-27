@@ -99,6 +99,7 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             max_horizontal_mps: 1.5,
             // The core default, flown on the Quail X4 in RealFlight (#985).
             liftoff_hold: true,
+            liftoff_hold_max_s: 1.0,
         },
         // The core defaults, flown on the QuadCopterX in RealFlight (#736).
         descend: DescendConfig {

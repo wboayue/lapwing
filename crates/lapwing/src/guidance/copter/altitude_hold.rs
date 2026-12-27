@@ -184,7 +184,7 @@ impl CopterGuidance {
             thrust,
             transition: false,
             idle: ground.idle(),
-            lifting_off: ground.lifting_off(self.config.ground.liftoff_hold),
+            lifting_off: self.liftoff_held(ground),
         }
     }
 

@@ -8,11 +8,16 @@ use crate::{
 };
 
 /// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, and a
-/// landing radius or most horizontal speed that isn't positive and finite.
+/// landing radius, most horizontal speed, or liftoff hold limit that isn't positive and finite.
 #[test]
 fn config_validation() {
     let good = GroundConfig::default();
     check!(good.validate() == Ok(()));
+    let shortest_hold = GroundConfig {
+        liftoff_hold_max_s: f32::MIN_POSITIVE,
+        ..good
+    };
+    check!(shortest_hold.validate() == Ok(()));
     let rows = [
         (
             "hold_s",
@@ -63,6 +68,34 @@ fn config_validation() {
             "max_horizontal_mps",
             GroundConfig {
                 max_horizontal_mps: f32::INFINITY,
+                ..good
+            },
+        ),
+        (
+            "liftoff_hold_max_s",
+            GroundConfig {
+                liftoff_hold_max_s: 0.0,
+                ..good
+            },
+        ),
+        (
+            "liftoff_hold_max_s",
+            GroundConfig {
+                liftoff_hold_max_s: -1.0,
+                ..good
+            },
+        ),
+        (
+            "liftoff_hold_max_s",
+            GroundConfig {
+                liftoff_hold_max_s: f32::NAN,
+                ..good
+            },
+        ),
+        (
+            "liftoff_hold_max_s",
+            GroundConfig {
+                liftoff_hold_max_s: f32::INFINITY,
                 ..good
             },
         ),
@@ -914,4 +947,47 @@ fn the_liftoff_mark_ends_on_the_first_airborne_tick() {
     check!(!setpoint.lifting_off);
     check!(guidance.landed() == Some(false));
     check!((setpoint.heading_rad - 0.7).abs() < 1e-6, "{setpoint:?}");
+}
+
+/// A liftoff holds for [`liftoff_hold_max_s`](GroundConfig::liftoff_hold_max_s) at most: a
+/// vehicle still rising under the airborne climb after that flies on unmarked, guidance still
+/// reading it lifting off (landed), the setpoint easing back to the heading target. An idle
+/// starts the count again.
+#[test]
+fn a_liftoff_holds_for_at_most_its_time_limit() {
+    // (case, limit s, ticks marked)
+    let rows = [
+        ("0.355 s", 0.355, 35),
+        ("under a tick", 0.005, 0),
+        ("1.005 s", 1.005, 100),
+    ];
+    let rising = VehicleState {
+        heading_rad: 1.5,
+        ..at(0.1, 0.1)
+    };
+    for (case, max_s, marked) in rows {
+        let mut config = CopterGuidanceConfig::default();
+        config.ground.liftoff_hold_max_s = max_s;
+        let mut guidance = CopterGuidance::new(config);
+        guidance.prime(&at(0.0, 0.0));
+        let mut lifting = 0;
+        for _ in 0..marked + 20 {
+            let Setpoint::Attitude(setpoint) = guide(&mut guidance, &waypoint_at(3.0), &rising)
+            else {
+                unreachable!("attitude setpoints");
+            };
+            lifting += usize::from(setpoint.lifting_off);
+            check!(guidance.landed() == Some(true), "{case}");
+        }
+        check!(lifting == marked, "{case}");
+
+        while !guide(&mut guidance, &waypoint_at(0.0), &at(0.0, 0.0)).idle() {}
+        let Setpoint::Attitude(setpoint) = guide(&mut guidance, &waypoint_at(3.0), &rising) else {
+            unreachable!("attitude setpoints");
+        };
+        check!(
+            setpoint.lifting_off == (marked > 0),
+            "{case}: counts again after an idle"
+        );
+    }
 }

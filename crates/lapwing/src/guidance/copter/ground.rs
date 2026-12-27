@@ -44,6 +44,13 @@ pub const DEFAULT_LANDING_RADIUS_M: f32 = 1.0;
 /// (10°, 71°, 180°) (`docs/findings/quail-x4-liftoff-corner.md`).
 pub const DEFAULT_LIFTOFF_HOLD: bool = true;
 
+/// Default [`GroundConfig::liftoff_hold_max_s`]: 1 s. RealFlight's Quail X4 first moves
+/// 0.14–0.19 s after the climb starts and reads airborne by 0.40 s, and an upset's corner held
+/// for at most 0.65 s after first motion, so under 0.85 s in all
+/// (`docs/findings/quail-x4-liftoff-corner.md`); the sim's slowest waypoint liftoff, the
+/// Alia 250's, reads airborne at 0.72 s. 1 s leaves 0.15 s past the corner.
+pub const DEFAULT_LIFTOFF_HOLD_MAX_S: f32 = 1.0;
+
 /// When a vehicle held up by the ground reads as on it.
 ///
 /// # Examples
@@ -106,11 +113,19 @@ pub struct GroundConfig {
     ///
     /// [`AttitudeSetpoint::lifting_off`]: crate::AttitudeSetpoint::lifting_off
     pub liftoff_hold: bool,
+    /// Longest, in s, a liftoff holds ([`liftoff_hold`](Self::liftoff_hold)): a slow climb
+    /// that hasn't read airborne by then flies on, integrators running. A climb asked slower
+    /// than the airborne climb rate stays on the ground's margin for seconds, and held that long
+    /// the integrators can't trim the drift a trim moment builds once the vehicle is off its
+    /// feet. Higher: a slow liftoff drifts further before the trim builds; lower: a liftoff's
+    /// corner may still be on the ground when the integrators start. Positive and finite.
+    /// Defaults to [`DEFAULT_LIFTOFF_HOLD_MAX_S`].
+    pub liftoff_hold_max_s: f32,
 }
 
 impl Default for GroundConfig {
     /// The touchdown detector's defaults, a quarter of the leash, a 1 m landing radius,
-    /// 1.5 m/s across, and the liftoff hold on.
+    /// 1.5 m/s across, and the liftoff hold on for up to 1 s.
     fn default() -> Self {
         Self {
             touchdown: TouchdownConfig::default(),
@@ -118,14 +133,15 @@ impl Default for GroundConfig {
             landing_radius_m: DEFAULT_LANDING_RADIUS_M,
             max_horizontal_mps: DEFAULT_MAX_HORIZONTAL_MPS,
             liftoff_hold: DEFAULT_LIFTOFF_HOLD,
+            liftoff_hold_max_s: DEFAULT_LIFTOFF_HOLD_MAX_S,
         }
     }
 }
 
 impl GroundConfig {
     /// Checks that `touchdown` is valid ([`TouchdownConfig::validate`]),
-    /// `grounded_target_share` is in `(0, 1]`, and `landing_radius_m` and
-    /// `max_horizontal_mps` are positive and finite.
+    /// `grounded_target_share` is in `(0, 1]`, and `landing_radius_m`, `max_horizontal_mps`,
+    /// and `liftoff_hold_max_s` are positive and finite.
     ///
     /// # Errors
     ///
@@ -134,7 +150,8 @@ impl GroundConfig {
         self.touchdown.validate()?;
         check_unit_interval("grounded_target_share", self.grounded_target_share)?;
         check_positive("landing_radius_m", self.landing_radius_m)?;
-        check_positive("max_horizontal_mps", self.max_horizontal_mps)
+        check_positive("max_horizontal_mps", self.max_horizontal_mps)?;
+        check_positive("liftoff_hold_max_s", self.liftoff_hold_max_s)
     }
 }
 
@@ -161,12 +178,6 @@ impl Ground {
     /// Whether the setpoint is idle: on the ground with nothing asking it up.
     pub(super) fn idle(self) -> bool {
         self == Ground::Idle
-    }
-
-    /// Whether the setpoint is marked lifting off: lifting off, with the hold on (`hold`,
-    /// [`GroundConfig::liftoff_hold`]).
-    pub(super) fn lifting_off(self, hold: bool) -> bool {
-        hold && self == Ground::LiftingOff
     }
 }
 
@@ -209,6 +220,8 @@ pub(super) struct GroundState {
     /// The last tick lifted off ([`Ground::LiftingOff`]): waypoint flight keeps climbing
     /// toward any target above the vehicle, not only one past the ground margin.
     lifting_off: bool,
+    /// How long, in s, the vehicle has been lifting off: 0 on any other tick.
+    lifting_off_s: f32,
     /// How long, in s, the vehicle has held still against a sink, its target well below it,
     /// and not moving across: the ground holding it up.
     grounded_s: f32,
@@ -251,6 +264,7 @@ impl Default for GroundState {
             landed: None,
             ground_altitude_m: f32::NAN,
             lifting_off: false,
+            lifting_off_s: 0.0,
             grounded_s: 0.0,
             outside_hover: false,
             known_ground_m: None,
@@ -366,7 +380,23 @@ impl CopterGuidance {
     ) -> Ground {
         let ground = self.read_ground(dt, climb, estimated_state);
         self.ground.lifting_off = ground == Ground::LiftingOff;
+        self.ground.lifting_off_s = if self.ground.lifting_off {
+            self.ground.lifting_off_s + dt
+        } else {
+            0.0
+        };
         ground
+    }
+
+    /// Whether this tick's setpoint is marked lifting off: `ground` is
+    /// [`LiftingOff`](Ground::LiftingOff), with the [`liftoff_hold`](GroundConfig::liftoff_hold)
+    /// on, for up to [`liftoff_hold_max_s`](GroundConfig::liftoff_hold_max_s) of it.
+    pub(super) fn liftoff_held(&self, ground: Ground) -> bool {
+        let config = &self.config.ground;
+        // `<=` is false for NaN: a liftoff timed by an invalid limit isn't held.
+        ground == Ground::LiftingOff
+            && config.liftoff_hold
+            && self.ground.lifting_off_s <= config.liftoff_hold_max_s
     }
 
     /// A quarter of the leash by default ([`grounded_target_share`](GroundConfig::grounded_target_share)

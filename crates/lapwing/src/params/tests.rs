@@ -124,6 +124,7 @@ fn tables_cover_every_config_field() {
                 landing_radius_m: _,
                 max_horizontal_mps: _,
                 liftoff_hold: _,
+                liftoff_hold_max_s: _,
             },
         descend:
             DescendConfig {
@@ -165,7 +166,7 @@ fn tables_cover_every_config_field() {
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
     check!(names::<CopterStabilizerConfig>().len() == 38);
-    check!(names::<CopterGuidanceConfig>().len() == 69);
+    check!(names::<CopterGuidanceConfig>().len() == 70);
 }
 
 /// Fails to compile when the plane guidance config gains a field, so its param table gets
@@ -559,7 +560,7 @@ fn flight_loop_indexes_guidance_then_stabilizer() {
     let mut flight_loop = flight_loop();
     let guidance_count = names::<CopterGuidanceConfig>().len();
     check!(flight_loop.param_count() == all_names().len());
-    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_GND_TKO_HLD"));
+    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_GND_TKO_S"));
     check!(flight_loop.param_name(guidance_count) == Some("STAB_RATE_RLL_P"));
     check!(flight_loop.param_index("STAB_RATE_RLL_P") == Some(guidance_count));
     check!(flight_loop.param_name(all_names().len()) == None);
