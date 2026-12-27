@@ -712,3 +712,30 @@ fn records_a_crash_disarm() {
         }
     }
 }
+
+/// The `landed` column reads guidance's ground reading: 1 landed, 0 airborne, NaN without one,
+/// in every column set.
+#[test]
+fn records_the_ground_reading() {
+    let tailsitter = TailsitterColumns {
+        view: UnitQuaternion::identity(),
+    };
+    // (ground reading, landed)
+    let rows = [(Some(true), "1"), (Some(false), "0"), (None, "NaN")];
+    for (landed, expected) in rows {
+        let tick = RecordedTick {
+            landed,
+            ..tick(attitude_setpoint(), attitude_sticks(0.0))
+        };
+        for lines in [
+            recorded(CopterColumns, std::slice::from_ref(&tick)),
+            recorded(tailsitter, std::slice::from_ref(&tick)),
+            recorded(QuadPlaneColumns, std::slice::from_ref(&tick)),
+        ] {
+            check!(
+                field(&lines[0], &lines[1], "landed") == expected,
+                "{landed:?}"
+            );
+        }
+    }
+}
