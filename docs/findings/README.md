@@ -49,6 +49,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The Quail X4's weighed-parts inertia reads 0.891 / 0.884 / 0.983 of its part-by-part sum](quail-x4-parts-inertia.md) | 2026-12-26 | #995 |
 | [Under HIL at rate P 0.15 the least squares leaves 0.82–0.87 of the rate's change unexplained and reads 1–2 ticks for 3–4](hil-noise-dominated-windows.md) | 2026-12-26 | #306 |
 | [A quiet least-squares fit reads a short motor lag beside a drag torque as a long lag its moment weights cancel](quiet-fit-cancels-short-lag.md) | 2026-12-27 | #1039 |
+| [The least squares reads a 3-tick delay as 1 from 0.60 of the rate's change unexplained on a 3 s window, from 0.71 on an 8 s one](least-squares-short-delay-share.md) | 2026-12-27 | #1038 |
 
 ## Format
 

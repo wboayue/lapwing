@@ -33,7 +33,7 @@ designed from the fit at the start's gains.
 - The absolute residual doesn't tell them apart: 0.0118–0.0168 rad/s on both sides, all under
   the 0.017 gate.
 - Every window the least squares reads cleanly leaves at most 0.66 unexplained (28
-  windows). #529's run 33, a fit known to have picked noise, leaves 0.688, 0.062 under 0.75;
+  windows). #529's run 33, a fit known to have picked noise, leaves 0.688;
   every window read as noise at rate P 0.15 leaves at least 0.82.
 - The integrated fit reads the noisy windows' delay as their true rates do, and designs within
   0.73–1.06 against the true rates' 0.60–0.87.
@@ -41,7 +41,7 @@ designed from the fit at the start's gains.
   truth: the ringing, not only the noise, defeats the least squares there. The integrated fit
   designs 0.92 from the estimate where the least squares designed the 1.23 the run flew.
 
-**So:** a window the least squares leaves more than 0.75 of the rate's change unexplained is
+**So:** a window the least squares leaves more than 0.68 of the rate's change unexplained is
 noisy, whatever its residual (`NOISY_UNEXPLAINED_SHARE` in core's `tuning::identify`;
 [design search](../architecture/autotune-design-search.md), *Noisy windows*). The margin rests
 on one simulator's windows: a real gyro's vibration may sit elsewhere, so a real airframe's

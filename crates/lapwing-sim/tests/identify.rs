@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use assert2::check;
 use lapwing::controllers::GyroFilters;
-use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
+use lapwing::estimation::synthetic::{DEFAULT_GYRO_NOISE_RADPS, SensorModel, SensorModelConfig};
 use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use lapwing::tuning::autotune::{COPTER_IDENTIFY, COPTER_LOOP_SHAPING};
@@ -255,7 +255,7 @@ fn a_fit_on_a_slow_host_designs_a_cautious_rate_p() {
 const BOARD_SETTLE_S: f32 = 20.0;
 
 /// Angle D the board flew #306's HIL runs on, core's default then: at it all 40 fits over seeds
-/// 0–19 read 3 ticks. At core's 0.1, 38 read 2 and 2 read 1 (#1004).
+/// 0–19 read 3 ticks at 0.01 rad/s of gyro noise (#1004).
 const HIL_ANGLE_D: f32 = 1.0;
 
 /// As the board flew under `hil` (#306): core's default configs (rate P 0.15) but angle D
@@ -270,22 +270,31 @@ fn the_board_at_hils_gains_reads_the_delay_through_gyro_noise() {
     let mut stabilizer = CopterStabilizerConfig::default();
     stabilizer.attitude.roll_gains.d = HIL_ANGLE_D;
     stabilizer.attitude.pitch_gains.d = HIL_ANGLE_D;
-    check_board_reads_the_delay(stabilizer, 0..5);
+    check_board_reads_the_delay(stabilizer, DEFAULT_GYRO_NOISE_RADPS, 0..5);
 }
 
-/// The same board on core's defaults, angle D 0.1 included: seeds 4 and 16 read roll's 3 ticks
-/// as 1 (#1038).
+/// The same board on core's defaults, angle D 0.1 included, at gyro noise from 0.0035 rad/s
+/// to the default 0.01: with less angle D damping the hover, the excitation lifts the axis
+/// only a little over the noise. The least squares' 1% tie took 1 tick for 3 on 4, 4, and 2
+/// of these 40 fits at the three levels: 3 s windows leaving 0.68–0.75 of the rate's change
+/// unexplained, and at 0.01 rad/s 8 s ones leaving 0.74. A window past 0.55 is excited longer,
+/// and one past 0.68 reads noisy, so every fit reads the delay within a tick: 2 and 3 ticks are
+/// the same model on this plant, whose 3 ms lag puts a small tail on the fourth (#1038).
 #[test]
-#[ignore = "the board's rate fits read the delay short at core's angle D (#1038)"]
 fn the_board_at_its_defaults_reads_the_delay_through_gyro_noise() {
-    check_board_reads_the_delay(CopterStabilizerConfig::default(), 0..20);
+    for gyro_noise_radps in [0.0035, 0.005, DEFAULT_GYRO_NOISE_RADPS] {
+        check_board_reads_the_delay(CopterStabilizerConfig::default(), gyro_noise_radps, 0..20);
+    }
 }
 
 /// Every roll and pitch rate fit of the board-wired, RealFlight-shaped QuadCopterX on
-/// `stabilizer` reads its 3 ticks of delay within a tick, on each of `seeds`, through the
-/// synthesized sensors' default gyro noise.
-fn check_board_reads_the_delay(stabilizer: CopterStabilizerConfig, seeds: Range<u64>) {
-    let gyro_noise_radps = SensorModelConfig::default().gyro_noise_radps;
+/// `stabilizer`, its gyro reading `gyro_noise_radps` of noise (RMS), reads its 3 ticks of delay
+/// within a tick, on each of `seeds`.
+fn check_board_reads_the_delay(
+    stabilizer: CopterStabilizerConfig,
+    gyro_noise_radps: f32,
+    seeds: Range<u64>,
+) {
     let plant_ticks = 3;
     board_rate_fits(stabilizer, gyro_noise_radps, seeds, |row, model| {
         check!(
@@ -371,7 +380,7 @@ fn board_rate_fits(
         common::fly(&mut flight_loop, BOARD_SETTLE_S, |_, _| {});
         check!(flight_loop.armed(), "seed {seed}: not armed");
         for target in [TunedLoop::RollRate, TunedLoop::PitchRate] {
-            let row = format!("seed {seed} {target:?}");
+            let row = format!("{gyro_noise_radps} rad/s, seed {seed} {target:?}");
             let config = ProbeConfig::Identify(COPTER_IDENTIFY);
             let status = common::probe_on(&mut flight_loop, target, config, NOISY_TIMEOUT_S);
             let Some(ProbeStatus::Done(Measurement::Identify(model))) = status else {

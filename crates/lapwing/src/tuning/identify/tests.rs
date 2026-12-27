@@ -266,21 +266,7 @@ fn a_window_takes_the_fit_its_noise_and_saturation_call_for() {
             amplitude,
             ..CONFIG
         };
-        let mut plant = Plant::new(params, DT);
-        let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
-        let mut probe = IdentifyProbe::new(config, test_buffer());
-        let mut white = crate::SplitMix64::new(7);
-        let mut tick = 0;
-        while matches!(probe.status(), IdentifyStatus::Running { .. }) {
-            let noise_radps = gyro_noise(tick, repeating) + white_rms * white.normal();
-            let rate_radps = plant.measure() + noise_radps;
-            tick += 1;
-            let offset_rad = probe.step(DT, rate_radps, last_moment);
-            let rate_setpoint_radps = ANGLE_P * (offset_rad - angle_rad);
-            last_moment = (rate_p * (rate_setpoint_radps - rate_radps)).clamp(-1.0, 1.0);
-            plant.step(last_moment);
-            angle_rad += plant.output() * DT;
-        }
+        let mut probe = identify_through_noise(params, config, rate_p, repeating, white_rms);
         let window = &mut probe.window;
         let (samples, scratch, _) = window.split();
         let expected = match taken {
@@ -378,6 +364,135 @@ fn a_cancelled_window_that_clips_once_extended_keeps_the_least_squares() {
     check!(!recorded.is_noisy(), "{recorded:?}");
     check!(recorded.model.lag_is_cancelled(), "{recorded:?}");
     check!(status == IdentifyStatus::Done(recorded.model));
+}
+
+/// Runs a probe on `config` around `params`'s axis as [`identify_with`] does, at rate P
+/// `rate_p`, with gyro noise of the repeating sequence's amplitude and white noise's RMS (both
+/// rad/s, the white noise seeded 7). Returns the finished probe.
+fn identify_through_noise(
+    params: PlantParams,
+    config: IdentifyConfig,
+    rate_p: f32,
+    repeating: f32,
+    white_rms: f32,
+) -> IdentifyProbe {
+    let mut plant = Plant::new(params, DT);
+    let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
+    let mut probe = IdentifyProbe::new(config, test_buffer());
+    let mut white = crate::SplitMix64::new(7);
+    let mut tick = 0;
+    while matches!(probe.status(), IdentifyStatus::Running { .. }) {
+        let noise_radps = gyro_noise(tick, repeating) + white_rms * white.normal();
+        let rate_radps = plant.measure() + noise_radps;
+        tick += 1;
+        let offset_rad = probe.step(DT, rate_radps, last_moment);
+        let rate_setpoint_radps = ANGLE_P * (offset_rad - angle_rad);
+        last_moment = (rate_p * (rate_setpoint_radps - rate_radps)).clamp(-1.0, 1.0);
+        plant.step(last_moment);
+        angle_rad += plant.output() * DT;
+    }
+    probe
+}
+
+/// The fit [`classify`] takes for what the least squares leaves unexplained: (case, residual
+/// RMS in rad/s, the rate change's RMS in rad/s, the fit taken). Each share sits at least 0.03
+/// from a gate: under [`EXTEND_UNEXPLAINED_SHARE`] the least squares stands, between it and
+/// [`NOISY_UNEXPLAINED_SHARE`] the window is marginal, past it or the absolute gate noisy (at
+/// the absolute gate exactly, not).
+#[test]
+fn a_window_is_marginal_between_the_extension_and_noise_gates() {
+    #[derive(Debug, PartialEq)]
+    enum Kind {
+        Recorded,
+        Marginal,
+        Integrated,
+    }
+    let rows = [
+        ("motionless", 0.0, 0.0, Kind::Recorded),
+        ("half unexplained", 0.005, 0.01, Kind::Recorded),
+        ("0.61 unexplained", 0.0061, 0.01, Kind::Marginal),
+        ("0.65 unexplained", 0.0065, 0.01, Kind::Marginal),
+        ("0.72 unexplained", 0.0072, 0.01, Kind::Integrated),
+        ("0.80 unexplained", 0.008, 0.01, Kind::Integrated),
+        (
+            "at the absolute gate",
+            NOISY_RESIDUAL_RADPS,
+            1.0,
+            Kind::Recorded,
+        ),
+        ("past the absolute gate", 0.02, 0.1, Kind::Integrated),
+    ];
+    let mut window = Window::new(test_buffer());
+    let (samples, _, _) = window.split();
+    for (case, residual_radps, rate_change_radps, kind) in rows {
+        let recorded = RecordedFit {
+            model: RateModel::lagged_integrator(27.0, 0.03, 1, DT),
+            residual_radps,
+            rate_change_radps,
+        };
+        let taken = match classify(&samples, Some(recorded)) {
+            Ok(Fit::Recorded(_)) => Kind::Recorded,
+            Ok(Fit::Marginal(_)) => Kind::Marginal,
+            Ok(Fit::Integrated) => Kind::Integrated,
+            Err(abort) => panic!("{case}: {abort:?}"),
+        };
+        check!(taken == kind, "{case}");
+    }
+}
+
+/// A window the least squares leaves marginal at `duration_s` (the white-noise row moved past
+/// the noise in [`a_window_takes_the_fit_its_noise_and_saturation_call_for`], 0.61
+/// unexplained) goes on to the extension's length at its amplitude and ends on the least
+/// squares over the whole window; without an extension it ends at `duration_s` on the least
+/// squares there: (case, config, ticks recorded, largest offset from 0.1 s past `duration_s`).
+#[test]
+fn a_marginal_window_is_extended_then_fitted_by_least_squares() {
+    let params = single_lag(20.0, 0.03, 0.0);
+    let amplitude = 10.0 * CONFIG.amplitude;
+    let rows = [
+        (
+            "extended",
+            IdentifyConfig {
+                amplitude,
+                ..extended(2.0 * amplitude, 8.0)
+            },
+            2000,
+            2.0 * amplitude,
+        ),
+        (
+            "no extension",
+            IdentifyConfig {
+                amplitude,
+                ..CONFIG
+            },
+            750,
+            0.0,
+        ),
+    ];
+    for (case, config, ticks, peak) in rows {
+        let mut probe = identify_through_noise(params, config, RATE_P, 0.0, 0.01);
+        let status = probe.status();
+        let (window, _, _) = probe.window.split();
+        let largest = window.offsets[..window.len]
+            .iter()
+            .skip(775)
+            .map(|offset| offset.abs())
+            .fold(0.0f32, f32::max);
+        check!(
+            window.len.abs_diff(ticks) <= 1,
+            "{case}: {} ticks",
+            window.len
+        );
+        check!(
+            (largest - peak).abs() <= 0.1 * amplitude,
+            "{case}: largest offset {largest}"
+        );
+        let least_squares = fit_recorded(&window).map(|fit| fit.model);
+        check!(
+            least_squares.map(IdentifyStatus::Done) == Some(status),
+            "{case}"
+        );
+    }
 }
 
 /// A window longer than [`WINDOW_CAPACITY`] ticks records its first ones and still fits them.
@@ -780,7 +895,11 @@ fn realflight_windows<const N: usize>(fixture: &str) -> [Vec<(f32, f32)>; N] {
 
 /// The probe's fit to a recorded window, and the least squares' fit to it.
 fn fit_recorded_window(window: &[(f32, f32)]) -> (RateModel, RecordedFit) {
-    let mut probe = IdentifyProbe::new(crate::tuning::autotune::COPTER_IDENTIFY, test_buffer());
+    let config = IdentifyConfig {
+        noisy: None,
+        ..crate::tuning::autotune::COPTER_IDENTIFY
+    };
+    let mut probe = IdentifyProbe::new(config, test_buffer());
     for &(rate_radps, last_moment) in window {
         probe.step(DT, rate_radps, last_moment);
     }
