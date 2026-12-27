@@ -68,8 +68,8 @@ pub use descend::{
 };
 use ground::{Climb, Ground, GroundState, WaypointAim};
 pub use ground::{
-    DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, DEFAULT_MAX_HORIZONTAL_MPS,
-    GroundConfig,
+    DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, DEFAULT_LIFTOFF_HOLD,
+    DEFAULT_MAX_HORIZONTAL_MPS, GroundConfig,
 };
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
@@ -844,11 +844,22 @@ impl Guidance for CopterGuidance {
             // On the ground the vehicle can't turn to a heading target, and the heading loop
             // would push a yaw moment against the ground until liftoff swung it there (#443).
             // The target follows the vehicle instead, as ArduPilot resets its yaw target at
-            // ground idle (`reset_yaw_target_and_rate` in `ModeStabilize::run`) and PX4 gives
+            // ground idle (`reset_yaw_target_and_rate` in `ModeStabilize::run`), and PX4 gives
             // no yaw setpoint landed (`MulticopterPositionControl`).
             self.follow_heading(estimated_state);
             if let Setpoint::Attitude(attitude) = &mut setpoint {
                 attitude.heading_rad = self.heading;
+            }
+        } else if setpoint.lifting_off() {
+            // Lifting off, a heading loop pushing against the ground takes motor range from
+            // roll and pitch while the liftoff needs it (#985), so the setpoint flies the
+            // vehicle's own heading, as ArduCopter's takeoff commands no heading rate while
+            // still landed (`_AutoTakeoff::run`). The target stays: a wind that turns the
+            // vehicle as it leaves the ground, before it reads airborne, is turned back.
+            if let Setpoint::Attitude(attitude) = &mut setpoint
+                && estimated_state.heading_rad.is_finite()
+            {
+                attitude.heading_rad = wrap_angle(estimated_state.heading_rad);
             }
         }
         self.ground.note_idle(setpoint.idle());
@@ -943,6 +954,7 @@ impl CopterGuidance {
             thrust,
             transition: false,
             idle,
+            lifting_off: false,
         }
     }
 
@@ -1013,6 +1025,7 @@ impl CopterGuidance {
             thrust,
             transition: false,
             idle,
+            lifting_off: false,
         }
     }
 
@@ -1362,6 +1375,7 @@ impl CopterGuidance {
             thrust,
             transition: false,
             idle: ground.idle(),
+            lifting_off: ground.lifting_off(self.config.ground.liftoff_hold),
         }
     }
 

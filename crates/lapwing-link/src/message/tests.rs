@@ -52,6 +52,7 @@ fn worst_case_record() -> Record {
                 thrust: 0.4,
                 transition: false,
                 idle: false,
+                lifting_off: false,
             },
             plane: lapwing::PlaneSetpoint {
                 roll_rad: 0.1,

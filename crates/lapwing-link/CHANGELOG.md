@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `PROTOCOL_VERSION` 33 (#985): an attitude setpoint (in `Record` and a blend's
+  hover) carries core's `AttitudeSetpoint::lifting_off`.
 - **Breaking:** `PROTOCOL_VERSION` 32 (#986): `Downlink::Heartbeat::crashed` and
   `Record::crashed` carry the crash check's disarm, and `LinkPublisher` sends "Crash: disarmed"
   once as status text when it starts.

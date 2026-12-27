@@ -39,6 +39,11 @@ pub const DEFAULT_MAX_HORIZONTAL_MPS: f32 = 1.5;
 /// descent starts 3 m out and touches down 1.4 m short at 1.6 m/s across (#717).
 pub const DEFAULT_LANDING_RADIUS_M: f32 = 1.0;
 
+/// Default [`GroundConfig::liftoff_hold`]: on. Of 20 RealFlight Quail X4 liftoffs with the
+/// hold, none tilted past 10° in its first 2 s (4.2° at worst), against 3 of 20 without it
+/// (10°, 71°, 180°) (`docs/findings/quail-x4-liftoff-corner.md`).
+pub const DEFAULT_LIFTOFF_HOLD: bool = true;
+
 /// When a vehicle held up by the ground reads as on it.
 ///
 /// # Examples
@@ -83,17 +88,36 @@ pub struct GroundConfig {
     /// can idle in the air; lower: a vehicle sliding after touchdown idles later. Positive.
     /// Defaults to [`DEFAULT_MAX_HORIZONTAL_MPS`].
     pub max_horizontal_mps: f32,
+    /// Whether a liftoff holds the stabilizer's integrals still and flies the vehicle's own
+    /// heading until it reads airborne ([`AttitudeSetpoint::lifting_off`]), as ArduCopter's
+    /// takeoff and PX4's rate controller do while landed.
+    ///
+    /// Spooling up on the ground, a copter whose center of mass sits off its thrust center (a
+    /// hobby build's battery a few millimeters aft) feels a trim moment the moment the weight
+    /// comes off its gear: it tips onto one foot or corner, which the ground then holds while
+    /// the rest lifts. The integrators can't trim that moment there: the foot keeps the body
+    /// from turning the way they push, so they wind up against the ground, and the heading
+    /// loop pushes the yaw against it too, taking motor range from roll and pitch. Held, the
+    /// integrators keep the trim they hold (none after arming) and the proportional and
+    /// derivative terms right the vehicle as it leaves; the integrators build the trim once
+    /// it flies, and the heading loop turns to its target. Off, they integrate from the first
+    /// tick of the climb, and the heading loop flies the target throughout.
+    /// Defaults to [`DEFAULT_LIFTOFF_HOLD`].
+    ///
+    /// [`AttitudeSetpoint::lifting_off`]: crate::AttitudeSetpoint::lifting_off
+    pub liftoff_hold: bool,
 }
 
 impl Default for GroundConfig {
-    /// The touchdown detector's defaults, a quarter of the leash, a 1 m landing radius, and
-    /// 1.5 m/s across.
+    /// The touchdown detector's defaults, a quarter of the leash, a 1 m landing radius,
+    /// 1.5 m/s across, and the liftoff hold on.
     fn default() -> Self {
         Self {
             touchdown: TouchdownConfig::default(),
             grounded_target_share: DEFAULT_GROUNDED_TARGET_SHARE,
             landing_radius_m: DEFAULT_LANDING_RADIUS_M,
             max_horizontal_mps: DEFAULT_MAX_HORIZONTAL_MPS,
+            liftoff_hold: DEFAULT_LIFTOFF_HOLD,
         }
     }
 }
@@ -123,10 +147,13 @@ pub(super) enum Ground {
     Airborne,
     /// On the ground with nothing asking it up: the motors idle at zero thrust.
     Idle,
-    /// On the ground with a climb asked for: the altitude loop spools the motors up, and the
-    /// setpoint flies, so the yaw I term builds the trim the vehicle needs while the ground
-    /// still holds its heading. Held idle instead, QuadCopterX's yaw on the sim swung 10.8° and
-    /// 6.1° at two altitude-hold liftoffs, against 4.1° and 0.9° (#397).
+    /// On the ground with a climb asked for: the altitude loop spools the motors up. With
+    /// [`liftoff_hold`](GroundConfig::liftoff_hold) the setpoint is marked
+    /// [`lifting_off`](crate::AttitudeSetpoint::lifting_off), so the stabilizer holds the
+    /// integrals still and the setpoint flies the vehicle's heading; the trim they hold from the
+    /// last flight (and the rate loop's `yaw_trim`) carries the yaw meanwhile. Not
+    /// [`idle`](Self::idle): the stabilizer flies the integrals and the yaw trim, which a
+    /// hover-thrust liftoff needs (#397, #712).
     LiftingOff,
 }
 
@@ -134,6 +161,12 @@ impl Ground {
     /// Whether the setpoint is idle: on the ground with nothing asking it up.
     pub(super) fn idle(self) -> bool {
         self == Ground::Idle
+    }
+
+    /// Whether the setpoint is marked lifting off: lifting off, with the hold on (`hold`,
+    /// [`GroundConfig::liftoff_hold`]).
+    pub(super) fn lifting_off(self, hold: bool) -> bool {
+        hold && self == Ground::LiftingOff
     }
 }
 

@@ -154,6 +154,12 @@ about the center of mass, the frame as it flies (battery, props, camera on).
   0.5 the Alia 250's roll angle loop finds none). Measure the lag again, or lower the latency
   or raise the back-off. `no design for the Heading loop` on a slow frame with the yaw torque
   from the prop: measure the yaw torque.
+- Tips toward one side as it lifts off, a roll or pitch moment pinned while one foot stays on
+  the ground: its center of mass sits off the thrust center (the battery a few millimeters
+  out). The liftoff hold (`GUID_GND_TKO_HLD`, on) keeps the integrators from winding up against
+  the ground meanwhile; off (0), the RealFlight Quail X4 tipped onto a corner on 3 of 20
+  liftoffs ([finding](../findings/quail-x4-liftoff-corner.md)). Balance the center of mass
+  over the frame's center; the hover's motors then read even.
 - Sluggish but steady: expected. Autotune next.
 - A large copter (motor lag 0.1 s or more) gets no rate D or I and no angle D, as the
   autotune's large-copter plan tunes it; its yaw may clip

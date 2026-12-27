@@ -123,6 +123,7 @@ fn tables_cover_every_config_field() {
                 grounded_target_share: _,
                 landing_radius_m: _,
                 max_horizontal_mps: _,
+                liftoff_hold: _,
             },
         descend:
             DescendConfig {
@@ -164,7 +165,7 @@ fn tables_cover_every_config_field() {
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
     check!(names::<CopterStabilizerConfig>().len() == 38);
-    check!(names::<CopterGuidanceConfig>().len() == 68);
+    check!(names::<CopterGuidanceConfig>().len() == 69);
 }
 
 /// Fails to compile when the plane guidance config gains a field, so its param table gets
@@ -310,12 +311,16 @@ fn names_fit_mavlink_and_are_unique() {
 }
 
 /// Each param reads back what it wrote and touches no other param: a typo mapping two names
-/// to one field would fail here.
+/// to one field would fail here. A switch is flipped, its only other value.
 fn check_isolated_round_trips<C: ParamTable + Default>() {
     for (k, param) in C::PARAMS.iter().enumerate() {
         let mut config = C::default();
         let before: Vec<f32> = C::PARAMS.iter().map(|p| p.get(&config)).collect();
-        let sentinel = before[k] + 0.375;
+        let sentinel = if param.is_switch() {
+            1.0 - before[k]
+        } else {
+            before[k] + 0.375
+        };
         param.set(&mut config, sentinel);
         for (j, other) in C::PARAMS.iter().enumerate() {
             let expected = if j == k { sentinel } else { before[j] };
@@ -328,6 +333,36 @@ fn check_isolated_round_trips<C: ParamTable + Default>() {
 fn each_param_round_trips_without_touching_the_others() {
     check_isolated_round_trips::<CopterStabilizerConfig>();
     check_isolated_round_trips::<CopterGuidanceConfig>();
+}
+
+/// A switch takes 0 or 1 and refuses any other value, leaving the config unchanged: a `bool`
+/// can't store it as given.
+#[test]
+fn a_switch_takes_only_0_or_1() {
+    // (value, accepted)
+    let rows = [
+        (0.0, true),
+        (1.0, true),
+        (0.5, false),
+        (2.0, false),
+        (-1.0, false),
+        (1.0 + f32::EPSILON, false),
+        (f32::NAN, false),
+        (f32::INFINITY, false),
+        (f32::NEG_INFINITY, false),
+    ];
+    for (value, accepted) in rows {
+        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        guidance.set_param("GUID_GND_TKO_HLD", 0.0).unwrap();
+        let result = guidance.set_param("GUID_GND_TKO_HLD", value);
+        check!(result.is_ok() == accepted, "{value}: {result:?}");
+        let expected = accepted && value == 1.0;
+        check!(guidance.config().ground.liftoff_hold == expected, "{value}");
+    }
+    let refused = CopterGuidance::new(CopterGuidanceConfig::default())
+        .set_param("GUID_GND_TKO_HLD", 0.5)
+        .unwrap_err();
+    check!(refused.to_string() == "invalid param value: GUID_GND_TKO_HLD must be 0 or 1");
 }
 
 #[test]
@@ -496,9 +531,14 @@ fn successful_writes_read_back_the_value_given() {
     for i in 0..flight_loop.param_count() {
         let name = flight_loop.param_name(i).unwrap();
         // 90% of each default is in range: no default sits at a lower bound but the righting
-        // angle's, the tilt the angle caps combine to
+        // angle's, the tilt the angle caps combine to. A switch takes its other value.
         let scale = if name == "STAB_ATT_RERR" { 1.1 } else { 0.9 };
-        let value = flight_loop.param_at(i).unwrap() * scale;
+        let default = flight_loop.param_at(i).unwrap();
+        let value = if name == "GUID_GND_TKO_HLD" {
+            1.0 - default
+        } else {
+            default * scale
+        };
         flight_loop
             .set_param_at(i, value)
             .unwrap_or_else(|e| panic!("{name} = {value}: {e}"));
@@ -512,7 +552,7 @@ fn flight_loop_indexes_guidance_then_stabilizer() {
     let mut flight_loop = flight_loop();
     let guidance_count = names::<CopterGuidanceConfig>().len();
     check!(flight_loop.param_count() == all_names().len());
-    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_TILT_RAMP"));
+    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_GND_TKO_HLD"));
     check!(flight_loop.param_name(guidance_count) == Some("STAB_RATE_RLL_P"));
     check!(flight_loop.param_index("STAB_RATE_RLL_P") == Some(guidance_count));
     check!(flight_loop.param_name(all_names().len()) == None);

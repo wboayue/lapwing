@@ -170,6 +170,7 @@ fn commands_map_to_setpoints() {
                 thrust: 0.4,
                 transition: false,
                 idle: false,
+                lifting_off: false,
             }),
         ),
         (
@@ -187,6 +188,7 @@ fn commands_map_to_setpoints() {
                 thrust: 1.0,
                 transition: false,
                 idle: false,
+                lifting_off: false,
             }),
         ),
         (
@@ -218,6 +220,7 @@ fn commands_map_to_setpoints() {
                 thrust: 0.45,
                 transition: false,
                 idle: false,
+                lifting_off: false,
             }),
         ),
         (
@@ -231,6 +234,7 @@ fn commands_map_to_setpoints() {
                 thrust: crate::controllers::DEFAULT_HOVER_THRUST,
                 transition: false,
                 idle: false,
+                lifting_off: false,
             }),
         ),
     ];

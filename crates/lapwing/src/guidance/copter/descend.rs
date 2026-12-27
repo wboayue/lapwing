@@ -176,6 +176,7 @@ impl CopterGuidance {
             thrust: thrust.clamp(0.0, 1.0),
             transition: false,
             idle: false,
+            lifting_off: false,
         }
     }
 }

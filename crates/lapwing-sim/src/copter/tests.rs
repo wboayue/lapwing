@@ -499,3 +499,61 @@ fn wind_does_not_tip_a_resting_vehicle() {
     check!(state.pitch_rad.abs() < 1e-6);
     check!(state.angular_velocity_radps == Vec3::zeros());
 }
+
+/// On sloping ground a resting vehicle sits at the slope's attitude, still, idle or at part
+/// thrust; with the lift past its weight it leaves from that attitude. A non-finite slope is
+/// level.
+#[test]
+fn a_slope_holds_a_resting_vehicle_at_its_attitude() {
+    // (roll rad, pitch rad, expected roll, expected pitch)
+    let rows = [
+        (0.0, 0.1, 0.0, 0.1),
+        (-0.05, 0.0, -0.05, 0.0),
+        (0.05, -0.08, 0.05, -0.08),
+        (f32::NAN, 0.1, 0.0, 0.1),
+        (0.1, f32::INFINITY, 0.1, 0.0),
+        (f32::NEG_INFINITY, f32::NAN, 0.0, 0.0),
+    ];
+    for (roll_rad, pitch_rad, roll, pitch) in rows {
+        let airframe = airframes::quad_x();
+        let sloped = || {
+            SimCopter::new(airframe.model, &airframe.mixer)
+                .expect("valid airframe")
+                .with_ground_slope(roll_rad, pitch_rad)
+        };
+        for command in [0.0, 0.3] {
+            let mut vehicle = sloped();
+            let state = fly(&mut vehicle, &motors(command), 250);
+            check!(vehicle.on_ground(), "{roll_rad}, {pitch_rad}");
+            check!(
+                (state.roll_rad - roll).abs() < 1e-5,
+                "{roll_rad}: {}",
+                state.roll_rad
+            );
+            check!(
+                (state.pitch_rad - pitch).abs() < 1e-5,
+                "{pitch_rad}: {}",
+                state.pitch_rad
+            );
+            // Rolled and pitched at once, the contact keeps the heading of the body against
+            // its rest frame, which a level start reads 0.23° off at the steepest row.
+            check!(state.heading_rad.abs() < 0.005, "{roll_rad}, {pitch_rad}");
+            check!(state.angular_velocity_radps == Vec3::zeros());
+        }
+        // The first step off the ground starts from the slope's attitude.
+        let mut vehicle = sloped();
+        fly(&mut vehicle, &motors(0.0), 10);
+        let state = fly(&mut vehicle, &motors(1.0), 15);
+        check!(!vehicle.on_ground(), "{roll_rad}, {pitch_rad}");
+        check!(
+            (state.roll_rad - roll).abs() < 0.01,
+            "{roll_rad}: {}",
+            state.roll_rad
+        );
+        check!(
+            (state.pitch_rad - pitch).abs() < 0.01,
+            "{pitch_rad}: {}",
+            state.pitch_rad
+        );
+    }
+}

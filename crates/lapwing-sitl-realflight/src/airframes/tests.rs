@@ -97,6 +97,8 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             grounded_target_share: 0.25,
             landing_radius_m: 1.0,
             max_horizontal_mps: 1.5,
+            // The core default, flown on the Quail X4 in RealFlight (#985).
+            liftoff_hold: true,
         },
         // The core defaults, flown on the QuadCopterX in RealFlight (#736).
         descend: DescendConfig {

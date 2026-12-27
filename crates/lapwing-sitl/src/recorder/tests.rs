@@ -51,6 +51,7 @@ fn attitude_setpoint() -> Setpoint {
         thrust: 0.5,
         transition: false,
         idle: false,
+        lifting_off: false,
     })
 }
 

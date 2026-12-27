@@ -175,6 +175,7 @@ fn matches_the_hover_level_wiring() {
         thrust: 0.6,
         transition: false,
         idle: false,
+        lifting_off: false,
     });
     // RealFlight hover-level states (roll, pitch, heading, rates), a few ticks each.
     let states = [

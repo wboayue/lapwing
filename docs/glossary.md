@@ -38,6 +38,12 @@ Code comments and docs link here instead of redefining a term.
   asking it up. The setpoint is marked `idle`; the stabilizer holds its integrals and keeps
   them out of the moments, and the heading target follows the vehicle. A piloted throttle
   chopped in the air idles the same way. ArduPilot's `GROUND_IDLE` spool state.
+- **Lifting off:** a landed copter asked to climb, until guidance reads it airborne (climbing
+  past 0.2 m/s or a quarter of the leash up). With `GroundConfig::liftoff_hold` on, the
+  setpoint is marked `lifting_off`: the stabilizer holds its integrals still but flies on the
+  trim they hold, and the yaw trim, since the props make hover thrust; the setpoint's heading
+  is the vehicle's, the heading target kept for once it flies. ArduCopter's takeoff while
+  still landed.
 - **Maneuver:** a scripted sequence of body-rate segments flown by `ManeuverRunner` (a roll,
   a loop, a doublet), then a recovery to level.
 - **Path hold:** a maneuver segment's steering back onto its path (a roll's line, a loop's

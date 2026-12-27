@@ -1501,6 +1501,31 @@ impl Setpoint {
         }
     }
 
+    /// Whether guidance marked this setpoint lifting off (see
+    /// [`AttitudeSetpoint::lifting_off`]); only a copter attitude can be, or a blend's hover.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::{AttitudeSetpoint, BlendSetpoint, RateSetpoint, Setpoint};
+    ///
+    /// let lifting_off = AttitudeSetpoint { lifting_off: true, ..Default::default() };
+    /// assert!(Setpoint::Attitude(lifting_off).lifting_off());
+    /// let blend = BlendSetpoint { hover: lifting_off, ..Default::default() };
+    /// assert!(Setpoint::Blend(blend).lifting_off());
+    /// assert!(!Setpoint::Rate(RateSetpoint::default()).lifting_off());
+    /// ```
+    pub fn lifting_off(&self) -> bool {
+        match self {
+            Setpoint::Attitude(attitude) => attitude.lifting_off,
+            Setpoint::Blend(blend) => blend.hover.lifting_off,
+            Setpoint::Rate(_)
+            | Setpoint::BodyRate(_)
+            | Setpoint::PlaneRate(_)
+            | Setpoint::Plane(_) => false,
+        }
+    }
+
     /// This setpoint with its [`thrust`](Self::thrust) replaced by `thrust`, its other fields
     /// (the [`idle`](Self::idle) mark included) kept.
     ///
@@ -1659,6 +1684,15 @@ pub struct AttitudeSetpoint {
     /// nor push a trim into it, and the next liftoff starts from the trim they held. A zero
     /// `thrust` alone (the altitude loop in flight) is not idle.
     pub idle: bool,
+    /// Lifting off: guidance sets it from a climb asked of a landed vehicle until the vehicle
+    /// reads airborne, with [`liftoff_hold`](crate::guidance::copter::GroundConfig::liftoff_hold)
+    /// on ([`GroundConfig`](crate::guidance::copter::GroundConfig)), and sets the setpoint's
+    /// heading to the vehicle's meanwhile. A copter stabilizer holds its integrals still, so
+    /// they don't wind up against the ground still holding part of the weight, but flies on
+    /// the trim they hold; unlike [`idle`](Self::idle), the props are making hover thrust, so
+    /// the rate loop's [`yaw_trim`](crate::controllers::BodyRateControllerConfig::yaw_trim)
+    /// stays in too.
+    pub lifting_off: bool,
 }
 
 /// Body-rate target for the [`Stabilizer`]; see [`Setpoint`].

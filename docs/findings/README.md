@@ -47,6 +47,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [A prop's yaw torque per thrust is 0.0618 × its diameter at the median, 0.0430–0.0910 across props](prop-yaw-torque-per-diameter.md) | 2026-12-26 | #995 |
 | [The Quail X4's weighed-parts inertia reads 0.891 / 0.884 / 0.983 of its part-by-part sum](quail-x4-parts-inertia.md) | 2026-12-26 | #995 |
 | [Under HIL at rate P 0.15 the least squares leaves 0.82–0.87 of the rate's change unexplained and reads 1–2 ticks for 3–4](hil-noise-dominated-windows.md) | 2026-12-26 | #306 |
+| [The Quail X4 tips onto a corner at liftoff when its integrators run on the ground; held until airborne, it doesn't](quail-x4-liftoff-corner.md) | 2026-12-26 | #985 |
 
 ## Format
 

@@ -73,6 +73,7 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_LAT_BJERK", lateral.max_brake_jerk_mps3),
         param!(deg "GUID_YAW_ACC", waypoint_yaw_accel_radps2),
         param!("GUID_TILT_RAMP", tilt_ramp_share),
+        param!(switch "GUID_GND_TKO_HLD", ground.liftoff_hold),
     ];
 }
 
@@ -476,6 +477,12 @@ mod metadata {
                 )
                 .at_least(0.0)
                 .at_most(1.0),
+            LANDING
+                .param(
+                    "GUID_GND_TKO_HLD",
+                    "Hold the stabilizer's integrals and the heading on the vehicle while lifting off",
+                )
+                .with_values(&[(0.0, "Off"), (1.0, "On")]),
         ];
     }
 }

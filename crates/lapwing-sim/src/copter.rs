@@ -74,6 +74,9 @@ struct Multirotor {
     alpha: f32,
     /// Total thrust over the last step, in N.
     thrust_n: f32,
+    /// The attitude the ground holds the resting body at, relative to level with its heading
+    /// kept: identity on level ground.
+    ground_rest: UnitQuaternion<f32>,
 }
 
 impl SimCopter {
@@ -101,6 +104,7 @@ impl SimCopter {
                 model,
                 alpha: 0.0,
                 thrust_n: 0.0,
+                ground_rest: UnitQuaternion::identity(),
             },
         })
     }
@@ -109,6 +113,40 @@ impl SimCopter {
     /// (upside down, as a crash leaves it).
     pub fn with_start(mut self, start: Start) -> Self {
         self.lockstep.place(&start);
+        self
+    }
+
+    /// This vehicle on ground sloping under it: resting, it sits rolled `roll_rad` (right side
+    /// down positive) and pitched `pitch_rad` (nose up positive) from level, its heading
+    /// kept, and lifts off from there. NaN or infinite angles mean level ground.
+    ///
+    /// The ground holding a body off the attitude its setpoint asks, as a slope does, is where
+    /// a stabilizer's integrators wind up before liftoff (#985).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use lapwing::StateSource;
+    /// use lapwing_sim::{SimCopter, airframes};
+    ///
+    /// let airframe = airframes::quad_x();
+    /// let mut vehicle = SimCopter::new(airframe.model, &airframe.mixer)
+    ///     .expect("valid airframe")
+    ///     .with_ground_slope(0.0, 0.1);
+    /// let state = vehicle.state(Duration::from_millis(4));
+    /// assert!((state.pitch_rad - 0.1).abs() < 1e-5);
+    /// ```
+    pub fn with_ground_slope(mut self, roll_rad: f32, pitch_rad: f32) -> Self {
+        let finite = |angle_rad: f32| {
+            if angle_rad.is_finite() {
+                angle_rad
+            } else {
+                0.0
+            }
+        };
+        self.dynamics.ground_rest =
+            UnitQuaternion::from_euler_angles(finite(roll_rad), finite(pitch_rad), 0.0);
         self
     }
 
@@ -160,7 +198,7 @@ impl Dynamics for Multirotor {
         Ground {
             mass_kg: self.model.mass_kg,
             friction: self.model.ground_friction,
-            rest: UnitQuaternion::identity(),
+            rest: self.ground_rest,
         }
     }
 

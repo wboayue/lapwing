@@ -305,6 +305,7 @@ fn non_finite_attitude_quaternion_yields_zero_moments() {
         heading_rad: 1.0,
         transition: false,
         idle: false,
+        lifting_off: false,
     });
     for [w, x, y, z] in cases {
         let state = VehicleState {
@@ -605,8 +606,8 @@ fn prime_clears_integrals_and_derivative_history() {
 
 /// The yaw trim is config, not loop state: priming (arming) zeroes the I terms and keeps it,
 /// so the first tick after arming already holds it (#712). At rest on every setpoint kind with
-/// nothing to correct, the yaw moment is the trim in flight and 0 at ground idle, with the
-/// roll and pitch moments those of an untrimmed stabilizer.
+/// nothing to correct, the yaw moment is the trim in flight and lifting off (hover thrust, #985)
+/// and 0 at ground idle, with the roll and pitch moments those of an untrimmed stabilizer.
 #[test]
 fn the_yaw_trim_holds_from_arming_and_is_off_at_idle() {
     const TRIM: f32 = 0.43;
@@ -641,6 +642,15 @@ fn the_yaw_trim_holds_from_arming_and_is_off_at_idle() {
     let cases = [
         ("attitude", attitude(false), TRIM),
         ("attitude idle", attitude(true), 0.0),
+        (
+            "attitude lifting off",
+            Setpoint::Attitude(AttitudeSetpoint {
+                thrust: 0.5,
+                lifting_off: true,
+                ..Default::default()
+            }),
+            TRIM,
+        ),
         ("rate", rate(false), TRIM),
         ("rate idle", rate(true), 0.0),
         ("body rate", body_rate(false), TRIM),
@@ -827,8 +837,8 @@ fn reports_the_angle_loop_clipped_at_the_cap_in_force() {
 
 /// Resting 3° off level (the yaw rate loop on a steady 0.1 rad/s too), a flying setpoint lets
 /// the I terms build the moments up over time, even at zero thrust (the altitude loop shedding a
-/// climb, #326); an idle one (ground idle, whatever its thrust) keeps them out, so the moments
-/// stay at what P alone gives.
+/// climb, #326); an idle or lifting-off one (whatever its thrust) keeps them out, so the moments
+/// stay at what P alone gives (#985).
 #[test]
 fn idle_setpoint_keeps_the_integrals_from_winding_up() {
     let resting = VehicleState {
@@ -858,8 +868,21 @@ fn idle_setpoint_keeps_the_integrals_from_winding_up() {
             ..Default::default()
         })
     };
+    let lifting_off = |thrust| {
+        Setpoint::Attitude(AttitudeSetpoint {
+            thrust,
+            lifting_off: true,
+            ..Default::default()
+        })
+    };
     // (setpoint, moment axis, integrals build)
     let cases = [
+        (lifting_off(0.5), 1, false),
+        (lifting_off(0.0), 1, false),
+        (lifting_off(1.0), 1, false),
+        (lifting_off(f32::NAN), 1, false),
+        (lifting_off(f32::INFINITY), 1, false),
+        (lifting_off(f32::NEG_INFINITY), 1, false),
         (attitude(0.5, false), 1, true),
         (attitude(0.0, false), 1, true),
         (attitude(f32::NAN, false), 1, true),
@@ -967,6 +990,65 @@ fn idle_holds_the_integrals_out_of_the_moments() {
             "{case}: {resumed} after the idle, {flying_moment} before"
         );
     }
+}
+
+/// Lifting off holds the integrals a flight built still but flies on them: resting 3° nose up,
+/// where integrating would wind the pitch trim further, every lifting-off tick gives the same
+/// moments, carrying the trim (unlike a stabilizer with no integrals), the integrals come back
+/// unchanged, and the next flying tick picks the trim up where it left off (#397, #985).
+#[test]
+fn lifting_off_holds_the_integrals_still_in_the_moments() {
+    let resting = VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(0.0, 3.0_f32.to_radians(), 0.0),
+        ..Default::default()
+    };
+    let setpoint = |lifting_off| {
+        Setpoint::Attitude(AttitudeSetpoint {
+            thrust: 0.5,
+            lifting_off,
+            ..Default::default()
+        })
+    };
+    let (flying, lifting_off) = (setpoint(false), setpoint(true));
+    let integrals = |stabilizer: &CopterStabilizer| {
+        let attitude = stabilizer.attitude.integral();
+        [
+            stabilizer.body_rate.integral_term(0),
+            stabilizer.body_rate.integral_term(1),
+            stabilizer.body_rate.integral_term(2),
+            attitude.x,
+            attitude.y,
+            stabilizer.yaw.integral(),
+        ]
+    };
+    let mut stabilizer = setup_controller();
+    stabilizer.prime(&resting);
+    for _ in 0..500 {
+        stabilizer.stabilize(0.004, &flying, &resting);
+    }
+    let flying_moment = stabilizer.stabilize(0.004, &flying, &resting).moments.y;
+    let built = integrals(&stabilizer);
+    check!(built[1].abs() > 0.01, "built {built:?}");
+
+    let mut fresh = setup_controller();
+    fresh.prime(&resting);
+    let first = stabilizer.stabilize(0.004, &lifting_off, &resting).moments;
+    let untrimmed = fresh.stabilize(0.004, &lifting_off, &resting).moments;
+    check!(
+        (first.y - untrimmed.y).abs() > 0.01,
+        "{first} vs {untrimmed}"
+    );
+    for _ in 0..500 {
+        let held = stabilizer.stabilize(0.004, &lifting_off, &resting).moments;
+        assert!((held - first).amax() < 1e-6, "{held} vs {first}");
+    }
+    check!(integrals(&stabilizer) == built);
+
+    let resumed = stabilizer.stabilize(0.004, &flying, &resting).moments.y;
+    check!(
+        (resumed - flying_moment).abs() < 0.01,
+        "{resumed} after the liftoff, {flying_moment} before"
+    );
 }
 
 /// Going idle snaps the heading target onto the vehicle's heading (guidance's ground idle), so
@@ -1157,6 +1239,7 @@ fn transition_ramps_fly_pitch_past_the_tilt_limit() {
             thrust: 0.5,
             transition,
             idle: false,
+            lifting_off: false,
         });
         let mut stabilizer = setup_controller();
         let output = stabilizer.stabilize(0.004, &setpoint, &state);
@@ -1193,6 +1276,7 @@ fn limit_setpoint_gives_the_attitude_it_flies() {
             thrust: 0.6,
             transition,
             idle: true,
+            lifting_off: false,
         };
         let Setpoint::Attitude(flown) = stabilizer.limit_setpoint(&Setpoint::Attitude(asked))
         else {

@@ -674,3 +674,244 @@ fn an_idle_heading_follows_the_vehicle() {
         check!(setpoint.heading_rad == -2.0, "{input:?}");
     }
 }
+
+/// How a climb from the ground marks its setpoints, tick by tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Liftoff {
+    idle: bool,
+    lifting_off: bool,
+    /// The setpoint's heading, in rad.
+    heading_rad: f32,
+    /// Whether guidance still reads the vehicle landed.
+    landed: Option<bool>,
+}
+
+/// Guidance armed on the ground at 0 m facing 0.7 rad, its liftoff hold `hold`, flying `input`
+/// for a tick at rest there, turned to −2 rad, then a tick from the vehicle `state`.
+fn liftoff_tick(hold: bool, input: &ControlInput, state: &VehicleState) -> Liftoff {
+    let mut config = CopterGuidanceConfig::default();
+    config.ground.liftoff_hold = hold;
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
+    let resting = VehicleState {
+        heading_rad: -2.0,
+        ..at(0.0, 0.0)
+    };
+    guide(&mut guidance, input, &resting);
+    let Setpoint::Attitude(setpoint) = guide(&mut guidance, input, state) else {
+        unreachable!("attitude setpoints");
+    };
+    Liftoff {
+        idle: setpoint.idle,
+        lifting_off: setpoint.lifting_off,
+        heading_rad: setpoint.heading_rad,
+        landed: guidance.landed(),
+    }
+}
+
+/// A climb asked of a landed vehicle marks its setpoint lifting off, not idle, with the hold on,
+/// until the vehicle reads airborne (#985): the heading target follows the vehicle meanwhile, a
+/// waypoint's or a yaw stick's alike, and on the target for an unknown heading. Off, the
+/// setpoint flies the heading target. An unknown climb doesn't lift it off, so the mark stays; an unknown height idles, and idle and land
+/// never carry the mark.
+#[test]
+fn a_liftoff_is_marked_until_airborne() {
+    let climb_stick = ControlInput::AltitudeHold(AltitudeHoldCommand {
+        climb: 1.0,
+        yaw: 1.0,
+        ..Default::default()
+    });
+    let turned = |altitude_m: f32, climb_mps: f32| VehicleState {
+        heading_rad: -2.0,
+        ..at(altitude_m, climb_mps)
+    };
+    let lifting = Liftoff {
+        idle: false,
+        lifting_off: true,
+        heading_rad: -2.0,
+        landed: Some(true),
+    };
+    let airborne = Liftoff {
+        lifting_off: false,
+        landed: Some(false),
+        ..lifting
+    };
+    // (case, hold, input, state, expected; a heading of NaN: anything but the vehicle's)
+    let rows = [
+        (
+            "waypoint",
+            true,
+            waypoint_at(3.0),
+            turned(0.0, 0.0),
+            lifting,
+        ),
+        ("climb stick", true, climb_stick, turned(0.0, 0.0), lifting),
+        (
+            "rising, under the airborne climb",
+            true,
+            waypoint_at(3.0),
+            turned(0.1, 0.2),
+            lifting,
+        ),
+        (
+            "past the airborne climb",
+            true,
+            waypoint_at(3.0),
+            turned(0.0, 0.21),
+            airborne,
+        ),
+        (
+            "past the ground margin",
+            true,
+            waypoint_at(3.0),
+            turned(0.26, 0.0),
+            airborne,
+        ),
+        (
+            "NaN climb",
+            true,
+            waypoint_at(3.0),
+            turned(0.0, f32::NAN),
+            lifting,
+        ),
+        (
+            "+inf climb",
+            true,
+            waypoint_at(3.0),
+            turned(0.0, f32::INFINITY),
+            airborne,
+        ),
+        (
+            "-inf climb",
+            true,
+            waypoint_at(3.0),
+            turned(0.0, f32::NEG_INFINITY),
+            lifting,
+        ),
+        (
+            "NaN height: idles",
+            true,
+            waypoint_at(3.0),
+            turned(f32::NAN, 0.0),
+            Liftoff {
+                idle: true,
+                lifting_off: false,
+                ..lifting
+            },
+        ),
+        (
+            "+inf height",
+            true,
+            climb_stick,
+            turned(f32::INFINITY, 0.0),
+            airborne,
+        ),
+        (
+            "NaN heading: flies the target",
+            true,
+            waypoint_at(3.0),
+            VehicleState {
+                heading_rad: f32::NAN,
+                ..at(0.0, 0.0)
+            },
+            Liftoff {
+                heading_rad: 0.7,
+                ..lifting
+            },
+        ),
+        (
+            "+inf heading: flies the target",
+            true,
+            waypoint_at(3.0),
+            VehicleState {
+                heading_rad: f32::INFINITY,
+                ..at(0.0, 0.0)
+            },
+            Liftoff {
+                heading_rad: 0.7,
+                ..lifting
+            },
+        ),
+        (
+            "hold off: flies the target",
+            false,
+            waypoint_at(3.0),
+            turned(0.0, 0.0),
+            Liftoff {
+                lifting_off: false,
+                heading_rad: f32::NAN,
+                ..lifting
+            },
+        ),
+        (
+            "idle",
+            true,
+            waypoint_at(0.0),
+            turned(0.0, 0.0),
+            Liftoff {
+                idle: true,
+                lifting_off: false,
+                ..lifting
+            },
+        ),
+        (
+            "land",
+            true,
+            land(),
+            turned(0.0, 0.0),
+            Liftoff {
+                idle: true,
+                lifting_off: false,
+                ..lifting
+            },
+        ),
+    ];
+    for (case, hold, input, state, expected) in rows {
+        let got = liftoff_tick(hold, &input, &state);
+        check!(got.idle == expected.idle, "{case}: {got:?}");
+        check!(got.lifting_off == expected.lifting_off, "{case}: {got:?}");
+        check!(got.landed == expected.landed, "{case}: {got:?}");
+        if expected.heading_rad.is_nan() {
+            check!(got.heading_rad != state.heading_rad, "{case}: {got:?}");
+        } else if expected.lifting_off || expected.idle {
+            check!(
+                (got.heading_rad - expected.heading_rad).abs() < 1e-6,
+                "{case}: {got:?}"
+            );
+        }
+    }
+}
+
+/// Lifting off holds the mark tick after tick, the setpoint's heading on the vehicle as it
+/// turns, and drops it on the first tick airborne, the setpoint then back on the heading target
+/// it armed with: a turn the ground let the vehicle make is turned back.
+#[test]
+fn the_liftoff_mark_ends_on_the_first_airborne_tick() {
+    let mut guidance = armed_on_ground();
+    let climb = waypoint_at(3.0);
+    for tick in 0..50 {
+        let heading_rad = 0.7 + 0.01 * tick as f32;
+        let state = VehicleState {
+            heading_rad,
+            ..at(0.0, 0.0)
+        };
+        let Setpoint::Attitude(setpoint) = guide(&mut guidance, &climb, &state) else {
+            unreachable!("attitude setpoints");
+        };
+        check!(setpoint.lifting_off, "tick {tick}");
+        check!(
+            (setpoint.heading_rad - heading_rad).abs() < 1e-6,
+            "tick {tick}: {setpoint:?}"
+        );
+    }
+    let off = VehicleState {
+        heading_rad: 1.5,
+        ..at(0.3, 0.5)
+    };
+    let Setpoint::Attitude(setpoint) = guide(&mut guidance, &climb, &off) else {
+        unreachable!("attitude setpoints");
+    };
+    check!(!setpoint.lifting_off);
+    check!(guidance.landed() == Some(false));
+    check!((setpoint.heading_rad - 0.7).abs() < 1e-6, "{setpoint:?}");
+}

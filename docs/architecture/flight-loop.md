@@ -323,10 +323,35 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   since a target at or just under the ground holds 78–92% of hover thrust; aiming below
   from the start of the leg, which met the ground 28 m short of a 50 m leg at 11 m/s; and
   aiming deeper, which touched down at 1.3–1.9 m/s with the leash as the depth
-  ([#717](https://github.com/wboayue/lapwing/issues/717)). Spooling up for a liftoff
-  flies, not idle: the yaw I term builds the trim against the ground still holding the
-  heading. Rejected: clearing the integrals at idle restarts QuadCopterX's yaw trim at every
-  liftoff (on the sim's second altitude-hold hop, a 4.6° heading swing against 1.0°, liftoff
+  ([#717](https://github.com/wboayue/lapwing/issues/717)). Spooling up for a liftoff, until
+  guidance reads the vehicle airborne, the setpoint is marked `lifting_off`
+  (`GroundConfig::liftoff_hold`, on): the stabilizer holds its integrals still but flies on
+  the trim they hold, and on the yaw trim, since the props make hover thrust; the setpoint's
+  heading is the vehicle's, the heading target kept for once it flies. ArduCopter's takeoff resets its rate I terms and commands no
+  heading rate while still landed (`_AutoTakeoff::run`), and PX4 holds its rate integral while
+  landed (`MulticopterRateControl::Run`). A center of mass off the thrust center, likely on a
+  hobby build, tips a liftoff toward one side as the weight comes off; flying the liftoff with
+  the integrators running, the RealFlight Quail X4 tipped onto a corner of its box that the
+  ground held, its moments pinned, on 3 of 20 liftoffs, against 0 of 20 held
+  ([finding](../findings/quail-x4-liftoff-corner.md)). The sim's ground holds a resting copter
+  level and has no feet to tip onto, so there the hold moves a liftoff's peak tilt by under
+  0.3° with the center of mass up to 20 mm off or off a 5° slope; what it shows is the
+  heading: lifting off toward a leg 30 m across, the heading loop running pushes a yaw moment
+  of 0.017–0.58 into the ground, held none. Rejected: a thrust ramp through liftoff, as both
+  autopilots ramp (`TKOFF_SLEW_TIME`, `MPC_TKO_RAMP_T`), which upset 1 of 20 over 1 s, and 1
+  of 20 with the hold and smoothed ground rates; smoothing RealFlight's ground rates alone, 1
+  of 20; moving the heading target with the vehicle, as idle does, which kept the 0.9–1.1°
+  turn a 3–5 m/s wind along a tailsitter's span gives it as it leaves the ground, against
+  0.03° turned back; and clearing the integrals while lifting off, as ArduCopter's takeoff
+  does, which drops
+  a second liftoff's yaw trim (the sim's QuadCopterX yaw swings 5.2° on its second
+  altitude-hold liftoff, against 0.9° held still).
+  Held still, the integrators build no trim against the ground, so a yaw trim moment the
+  airframe's `yaw_trim` leaves out swings a first liftoff after arming further: on the sim's
+  QuadCopterX yaw with no `yaw_trim`, 6.4° against 4.1° with the integrators running, and
+  with it 1.0° either way; a second liftoff, flying the trim the last flight built, swings 0.9°
+  either way ([#397](https://github.com/wboayue/lapwing/issues/397)). Rejected: clearing
+  the integrals at idle restarts QuadCopterX's yaw trim at every liftoff (on the sim's second altitude-hold hop, a 4.6° heading swing against 1.0°, liftoff
   read at 5 cm); decaying them, as ArduPilot's piloted modes do
   (`reset_rate_controller_I_terms_smoothly`), swings 4.5°; and
   dropping the moments at idle, as ArduPilot's `GROUND_IDLE` mixes none, would also cut

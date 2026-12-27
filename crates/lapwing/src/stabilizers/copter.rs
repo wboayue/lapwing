@@ -49,10 +49,15 @@
 //! and would wind up against the resting attitude, and liftoff starts from the trim they hold.
 //! The heading loop also drops its previous error, so the idle heading target snapping onto
 //! the vehicle's heading kicks no yaw. Zero thrust alone does neither: in the air it is the
-//! altitude loop shedding a climb, and the I terms hold the trim.
+//! altitude loop shedding a climb, and the I terms hold the trim. A
+//! [`lifting_off`](Setpoint::lifting_off) setpoint holds the integrals still until the vehicle
+//! reads airborne, but leaves them in the moments: the ground still holds part of the weight,
+//! and a trim moment's I terms would wind up against it, while the trim a last flight built
+//! still flies the next liftoff.
 //!
 //! The rate loop's [`yaw_trim`](BodyRateControllerConfig::yaw_trim), a constant yaw moment,
-//! is left out at idle too. The integrals start from zero at arming
+//! is left out at idle too, but not lifting off, where the props make hover thrust and the
+//! drag the trim cancels. The integrals start from zero at arming
 //! ([`prime`](Stabilizer::prime)); the yaw trim doesn't, so the first liftoff after arming
 //! starts from it (#712).
 //!
@@ -273,8 +278,8 @@ pub struct CopterStabilizer {
     gyro_filters: [GyroFilter; 3],
 }
 
-/// The integrals held out of a ground-idle tick: body-rate per axis (normalized moment),
-/// attitude roll and pitch (rad·s), and yaw (rad·s).
+/// The integrals held through a ground-idle or lifting-off tick: body-rate per axis (normalized
+/// moment), attitude roll and pitch (rad·s), and yaw (rad·s).
 #[derive(Clone, Copy, Debug)]
 struct HeldIntegrals {
     body_rate: Vec3,
@@ -366,8 +371,20 @@ impl Stabilizer for CopterStabilizer {
         // tick and put back after it, so the moments are the P and D terms alone and liftoff
         // starts from the trim the last flight built up (#397). PX4 holds its rate integrator
         // while landed (`MulticopterRateControl::Run`), and ArduPilot holds its I terms on the
-        // motor limit flags its ground idle sets (`AC_PID::update_i`).
-        let held = setpoint.idle().then(|| self.take_integrals());
+        // motor limit flags its ground idle sets (`AC_PID::update_i`). Lifting off, the ground
+        // still holds part of the weight and can hold a foot down: integrating against it, a
+        // trim moment's I terms wind up and tip the vehicle onto that foot (#985). Lifting off,
+        // the I terms stay in the moments but hold still, so a second liftoff flies on the
+        // trim the first built (#397). PX4's hold above covers liftoff too; ArduCopter resets
+        // its rate I terms on a takeoff still landed (`_AutoTakeoff::run`'s
+        // `reset_rate_controller_I_terms`), the same on a first liftoff, where they are zero.
+        let held = if setpoint.idle() {
+            Some(self.take_integrals())
+        } else if setpoint.lifting_off() {
+            Some(self.copy_integrals())
+        } else {
+            None
+        };
         // Idle's heading target is the vehicle's heading: the heading error drops to zero in
         // one tick when a landing touches down short of its heading target, and read as a rate
         // it would kick a full yaw moment (#443). Without the previous error, the D term
@@ -490,7 +507,16 @@ impl CopterStabilizer {
         }
     }
 
-    /// Puts back the integrals [`take_integrals`](Self::take_integrals) returned.
+    /// The integrals as they stand, left in the loops: put back after a tick, they hold still
+    /// through it.
+    fn copy_integrals(&mut self) -> HeldIntegrals {
+        let held = self.take_integrals();
+        self.restore_integrals(held);
+        held
+    }
+
+    /// Puts back the integrals [`take_integrals`](Self::take_integrals) or
+    /// [`copy_integrals`](Self::copy_integrals) returned.
     fn restore_integrals(&mut self, held: HeldIntegrals) {
         self.body_rate.restore_integral(held.body_rate);
         self.attitude.restore_integral(held.attitude);

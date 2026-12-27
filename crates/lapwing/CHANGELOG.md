@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The liftoff hold (#985): `AttitudeSetpoint::lifting_off` and `Setpoint::lifting_off`, which
+  copter guidance marks while lifting off a landed vehicle and `CopterStabilizer` reads to hold
+  its integrators still (flying on them and the yaw trim, unlike idle);
+  `GroundConfig::liftoff_hold` (param `GUID_GND_TKO_HLD`, `DEFAULT_LIFTOFF_HOLD`: on) turns it
+  on.
 - Switch params (#985): `Param::switch`, `Param::is_switch`, and `Param::check`, which refuses a
   switch's write other than 0 or 1; the blanket `Params` impl checks it.
 - Autotune's fit and design spread over ticks, for a board whose tick can't hold them whole
@@ -133,6 +138,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and, still noisy, takes the integrated fit. Under HIL on core's defaults (rate P 0.15) the
   least squares read 1–2 ticks for a true 3–4 and designed rate P 0.87–2.95, against
   0.60–0.87 from the true rates (part of #306).
+- **Breaking (behavior):** every copter (and a tailsitter's or quadplane's hover) lifts off with
+  the stabilizer's integrators held still and the setpoint on the vehicle's heading, until
+  guidance reads it airborne (#985): a trim moment from a center of mass off the thrust center
+  tipped the RealFlight Quail X4 onto a corner at liftoff on 3 of 20 runs, against 0 of 20
+  held. The heading target and a yaw stick's turn fly once it reads airborne.
+  `GroundConfig::liftoff_hold` (`GUID_GND_TKO_HLD`) 0 flies it as before.
+- **Breaking:** `AttitudeSetpoint` has a `lifting_off` field; a struct literal that names every
+  field adds it (`false`).
 - A crash check switch write other than 0 or 1 names the param (`FS_CRASH_CHECK`) in its
   `InvalidConfig`, not the field.
 - **Breaking:** `IdentifyConfig` has a `fit_rows_per_tick` field and `DesignPlan` a
