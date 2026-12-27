@@ -305,7 +305,11 @@ its props near idle braking a fast climb it keeps its attitude, where RealFlight
 90° ([#958](https://github.com/wboayue/lapwing/issues/958)). At a lateral leg's start, unshaped,
 its least motor fell to 0.12–0.16, where RealFlight's reached 0 on the same gains
 ([#970](https://github.com/wboayue/lapwing/issues/970)): the sim's motors dip less than
-RealFlight's for the same moments, so a motor band passing here doesn't show one kept off 0 there.
+RealFlight's for the same moments, so a motor band passing here doesn't show one kept off 0 there
+(a prop that slows no faster than it coasts is left out,
+[#1033](https://github.com/wboayue/lapwing/issues/1033)). Its hover doesn't drift against the
+next leg as RealFlight's does (a few mm/s on every Quail X4 figure-eight), so its figure-eight
+doesn't start a leg against a drift; the waypoint tests set one ([#970](https://github.com/wboayue/lapwing/issues/970)).
 
 The multirotors' yaw torque per thrust (0.016 m on a 5-inch prop, 0.126 per meter of
 diameter) is about twice what UIUC's static prop tests give, 0.0618 at the median
