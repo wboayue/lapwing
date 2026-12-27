@@ -49,11 +49,22 @@ const NOISY_RESIDUAL_RADPS: f32 = 0.017;
 /// fit, every delay leaves about the same residual, and the tie rule takes the shortest, which
 /// designs too hot a loop. That residual can sit under the absolute gate. The windows the least
 /// squares reads cleanly leave 0.35–0.66 unexplained (RealFlight's QuadCopterX and eXplora in
-/// SITL, HIL's true rates and its estimate at rate P 0.94, 28 windows), and a RealFlight roll
-/// fit known to have picked noise 0.688 (#529), 0.062 under the gate; the HIL windows it read
-/// as noise, at rate P 0.15 through the board's estimate, 0.82–0.87 (8 windows, 1–2 ticks for a
-/// true 3–4) (`docs/findings/hil-noise-dominated-windows.md`).
-const NOISY_UNEXPLAINED_SHARE: f32 = 0.75;
+/// SITL, HIL's true rates and its estimate at rate P 0.94, 28 windows), 0.02 under the gate, and
+/// a RealFlight roll fit known to have picked noise 0.688 (#529); the HIL windows it read as
+/// noise, at rate P 0.15 through the board's estimate, 0.82–0.87 (8 windows, 1–2 ticks for a
+/// true 3–4) (`docs/findings/hil-noise-dominated-windows.md`). On the sim, an extended window
+/// read a 3-tick delay as 1 from 0.711 unexplained up, 0.03 over the gate
+/// (`docs/findings/least-squares-short-delay-share.md`).
+const NOISY_UNEXPLAINED_SHARE: f32 = 0.68;
+
+/// Share of the rate's change per tick past which a window that isn't noisy is still excited
+/// longer when the probe can extend it ([`IdentifyConfig::noisy`]), then fitted as it reads at
+/// the end: a window the excitation lifts only a little over the gyro noise can leave the 1%
+/// tie to a delay too short. On the sim, 3 s windows read a 3-tick delay as 1 from 0.599
+/// unexplained up, and none of the 189 under 0.60 did (#1038,
+/// `docs/findings/least-squares-short-delay-share.md`). RealFlight's QuadCopterX windows leave
+/// 0.35–0.44 and stop at 3 s; its eXplora roll window leaves 0.60 and is extended.
+const EXTEND_UNEXPLAINED_SHARE: f32 = 0.55;
 
 /// Share of the moment weights left at the fitted lag's pole ([`RateModel::lag_is_cancelled`])
 /// under which a quiet window's lag counts as unmeasured, cancelled by a zero of its own
@@ -130,10 +141,11 @@ pub struct IdentifyConfig {
     /// becomes a pulse that decays, so the setpoint offset averages near zero. Positive and
     /// finite.
     pub washout_tc_s: f32,
-    /// How an [`IdentifyProbe`] goes on exciting a window that reads noisy at `duration_s`, or
-    /// whose fitted lag its own moment weights cancel; `None` takes such a window's integrated
-    /// fit on the window as it stands. A
-    /// [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe) doesn't extend.
+    /// How an [`IdentifyProbe`] goes on exciting a window that reads noisy, or close to it
+    /// ([`IdentifyProbe`] says when), at `duration_s`, or whose fitted lag its own moment
+    /// weights cancel; `None` fits such a window as it stands (a noisy or cancelled one by the
+    /// integrated fit). A [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe) doesn't
+    /// extend.
     pub noisy: Option<IdentifyExtension>,
     /// Rows of the window the integrated fit works through per [`IdentifyProbe::step`] once
     /// the excitation ends, the probe running meanwhile; `None` fits it on the tick the
@@ -396,10 +408,12 @@ pub enum IdentifyStatus {
 /// In closed loop, though, the gyro noise is in the measured rate, and the moment carries the
 /// controller's answer to it, so that fit reads the noise as part of the airframe. When it
 /// leaves more than 0.017 rad/s of the rate's change per tick unexplained (RMS), or more than
-/// three quarters of it (the excitation moving the axis less than the noise does: every delay
-/// then fits about as well, and the shortest wins), the window is noisy: the probe goes on
-/// exciting it to the config's [`noisy`](IdentifyConfig::noisy) length and amplitude, and
-/// classifies it again at the end. If it's still noisy, it fits it another way. It filters the
+/// 0.68 of it (the excitation moving the axis less than the noise does: every delay then fits
+/// about as well, and the shortest wins), the window is noisy: the probe goes on exciting it to
+/// the config's [`noisy`](IdentifyConfig::noisy) length and amplitude, and classifies it again
+/// at the end. A window that leaves more than 0.55 of it, the excitation barely lifting the axis
+/// over the noise, is excited longer the same way before the least squares is trusted with
+/// it. If it's still noisy at the end, the probe fits it another way. It filters the
 /// recorded moment through each lag on a grid and each delay, half ticks included, and fits the
 /// rate to it (a gain and a constant for the trim), with both sides integrated: the measured
 /// rate only the target, so the noise in it doesn't bend the airframe's terms, and the
@@ -474,8 +488,8 @@ impl IdentifyProbe {
     /// Advances the probe by `dt` seconds with the axis's body rate this tick (rad/s) and its
     /// moment command on the last tick, and returns the offset to add to the loop's setpoint
     /// (0 once the excitation has ended). Fits the model when the excitation ends, past the
-    /// config's `duration_s` when the window reads noisy there: a quiet window on that tick,
-    /// a noisy one over the ticks its [`fit_rows_per_tick`](IdentifyConfig::fit_rows_per_tick)
+    /// config's `duration_s` when the window reads noisy or close to it there: a quiet window
+    /// on that tick, a noisy one over the ticks its [`fit_rows_per_tick`](IdentifyConfig::fit_rows_per_tick)
     /// take, the probe running until it's fitted.
     ///
     /// # Panics
@@ -498,8 +512,9 @@ impl IdentifyProbe {
             return offset;
         }
         let fit = self.window.classify();
-        // A noisy window takes the extension, once, before it's fitted.
-        if let (Some(noisy), Ok(Fit::Integrated)) = (self.noisy.take(), fit) {
+        // A noisy or marginal window takes the extension, once, before it's fitted.
+        let excite_longer = matches!(fit, Ok(Fit::Integrated | Fit::Marginal(_)));
+        if let (Some(noisy), true) = (self.noisy.take(), excite_longer) {
             self.duration_s = noisy.duration_s;
             self.sweep.amplitude = noisy.amplitude;
             if elapsed_s < self.duration_s {
@@ -507,7 +522,9 @@ impl IdentifyProbe {
             }
         }
         match fit {
-            Ok(Fit::Recorded(model)) => self.status = IdentifyStatus::Done(model),
+            Ok(Fit::Recorded(model) | Fit::Marginal(model)) => {
+                self.status = IdentifyStatus::Done(model);
+            }
             Err(abort) => self.status = IdentifyStatus::Aborted(abort),
             Ok(Fit::Integrated) => {
                 self.window.start_integrated();
@@ -716,7 +733,7 @@ impl FitScratch {
 #[cfg(test)]
 fn fit_window(window: &mut Window) -> Result<RateModel, IdentifyAbort> {
     match window.classify()? {
-        Fit::Recorded(model) => Ok(model),
+        Fit::Recorded(model) | Fit::Marginal(model) => Ok(model),
         Fit::Integrated => {
             window.start_integrated();
             window
@@ -732,12 +749,17 @@ fn fit_window(window: &mut Window) -> Result<RateModel, IdentifyAbort> {
 enum Fit {
     /// Quiet: the least squares' model.
     Recorded(RateModel),
+    /// Quiet, but close enough to noisy that the least squares may read the delay short: its
+    /// model, which a window the probe can still extend is excited longer before it trusts
+    /// ([`EXTEND_UNEXPLAINED_SHARE`]).
+    Marginal(RateModel),
     /// Noisy: the integrated fit ([`IntegratedFit`]).
     Integrated,
 }
 
-/// By least squares on the recorded moments (`recorded`, from [`DelayFits`]), unless that fit
-/// leaves more than [`NOISY_RESIDUAL_RADPS`] unexplained, or more than
+/// By least squares on the recorded moments (`recorded`, from [`DelayFits`]), marginal when
+/// that fit leaves more than [`EXTEND_UNEXPLAINED_SHARE`] of the rate's change unexplained,
+/// unless it leaves more than [`NOISY_RESIDUAL_RADPS`], or more than
 /// [`NOISY_UNEXPLAINED_SHARE`] of the rate's change, when the integrated fit fits it instead,
 /// or the window aborts as saturated if more than [`SATURATED_SHARE`] of its moments sit at
 /// the rate loop's limit. A quiet window whose fitted lag its own moment weights cancel
@@ -763,6 +785,9 @@ fn classify(window: &Samples, recorded: Option<RecordedFit>) -> Result<Fit, Iden
     // the fit's reach, ringing at ±1) the integrated fit ends the same after 5 s more of it.
     if !clips && recorded.model.lag_is_cancelled() {
         return Ok(Fit::Integrated);
+    }
+    if recorded.leaves_unexplained(EXTEND_UNEXPLAINED_SHARE) {
+        return Ok(Fit::Marginal(recorded.model));
     }
     Ok(Fit::Recorded(recorded.model))
 }
@@ -1297,7 +1322,12 @@ impl RecordedFit {
     /// unexplained, or more than [`NOISY_UNEXPLAINED_SHARE`] of the rate's change.
     fn is_noisy(&self) -> bool {
         self.residual_radps > NOISY_RESIDUAL_RADPS
-            || self.residual_radps > NOISY_UNEXPLAINED_SHARE * self.rate_change_radps
+            || self.leaves_unexplained(NOISY_UNEXPLAINED_SHARE)
+    }
+
+    /// Whether the least squares leaves more than `share` of the rate's change unexplained.
+    fn leaves_unexplained(&self, share: f32) -> bool {
+        self.residual_radps > share * self.rate_change_radps
     }
 }
 

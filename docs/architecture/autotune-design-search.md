@@ -58,7 +58,7 @@ each loop from its design, so the search starts near its answer.
   rate's own noise (the RMS of its second difference) read a clean `racer` at 1.75× its
   gains, ringing, as 0.074 against RealFlight's 0.020 at most.
 
-  A window is noisy too when the least squares leaves more than 0.75 of the rate's change per
+  A window is noisy too when the least squares leaves more than 0.68 of the rate's change per
   tick (its RMS about the mean) unexplained, whatever the residual: the excitation then moves
   the axis less than the gyro noise does, every delay fits about as well, and the 1% tie takes
   the shortest. Under HIL on core's defaults (rate P 0.15), through the board's estimate with
@@ -67,8 +67,9 @@ each loop from its design, so the search starts near its answer.
   a true 3–4 and designed rate P 0.87–2.95, against 0.60–0.87 from the same windows' true
   rates. Every window the least squares reads cleanly leaves 0.35–0.66 (28: RealFlight's
   QuadCopterX and eXplora, the HIL windows' true rates, and their estimate at rate P 0.94),
-  and #529's run 33, a fit known to have picked noise, 0.688, 0.062 under the gate
-  ([finding](../findings/hil-noise-dominated-windows.md)). The absolute residual doesn't tell
+  and #529's run 33, a fit known to have picked noise, 0.688
+  ([finding](../findings/hil-noise-dominated-windows.md)); on the sim an extended window read a
+  3-tick delay as 1 from 0.711 up (below). The absolute residual doesn't tell
   the two apart (0.0118–0.0168 on both sides), and the absolute gate stays beside the share,
   so a window noisy before stays noisy.
 
@@ -78,7 +79,8 @@ each loop from its design, so the search starts near its answer.
   RealFlight's fits (3 ticks of delay, a 3 ms lag), against 2 and 0 on the absolute gate
   alone, and the 3-tick plant's rate fits read 1 tick on none of 40 against 18 of 53,
   designing rate P 0.83–1.04 against 0.37–1.75. Between 0.6 and 0.8 the share completes 8–10 and
-  7–9: 0.75 comes from the recorded windows, not the sim. What it leaves fails mostly in the pitch
+  7–9: the gate comes from the recorded windows and the sim's delay reads (below), not the
+  autotune's completes. What it leaves fails mostly in the pitch
   angle stage (`NotSettled`), as the absolute gate alone does at 0.02 rad/s, where every fit is
   integrated: the angle D. At core's default 0.1 the autotune completes all 10 on both plants
   at 0.01 and 0.02 rad/s ([#1004](https://github.com/wboayue/lapwing/issues/1004)).
@@ -131,6 +133,35 @@ each loop from its design, so the search starts near its answer.
   design hold, 0.1 rad/s (0: it catches the ringing designs, not the misread); and a seventh
   least-squares term for the slow torque (offline only, 3.9–6.8 ms, but a 7×7 solve at each
   delay on the board).
+
+  A window that isn't noisy but leaves more than 0.55 of the change unexplained is excited to
+  the noisy length too, then fitted as it reads at the end: the excitation lifts the axis only a
+  little over the noise there, and the 1% tie can still take a delay too short. On the sim with
+  the board's wiring at core's defaults (angle D 0.1, less damping in the hover, so a quieter
+  excitation), on QuadCopterX shaped as RealFlight's fits, 3 s windows read the 3-tick delay
+  as 1 from 0.60 unexplained up (1% of them at 0.60–0.65, 31% at 0.72–0.75), and 8 s windows
+  from 0.71 up ([finding](../findings/least-squares-short-delay-share.md)). Over 40 seeds, roll
+  and pitch, the delay read (ticks:fits) and, at 0.0035 and 0.005 rad/s, the rate P designed:
+
+  | gates | 0.0035 rad/s | 0.005 | 0.01 | short reads, 0.002–0.02 rad/s, angle D 0.1 / 1.0 / 0 |
+  |---|---|---|---|---|
+  | noisy past 0.75 | 1:5 2:71 3:4; P 0.70–1.11 | 1:13 2:54 3:13; P 0.74–1.32 | 1:3 2:77 | 60 / 0 / 96 of 1,040 |
+  | extended past 0.55, noisy past 0.68 | 2:18 3:62; P 0.78–0.86 | 2:60 3:20; P 0.78–0.89 | 3:77 4:3 (integrated) | 0 / 0 / 0 |
+
+  From core's defaults the autotune still completes 30 of 30 at 0.003–0.03 rad/s on both
+  plants. On the 3-tick plant at 0.01 rad/s its fits turn integrated and its final rate P is
+  0.87–1.30 against 0.85–1.05. On the sim QuadCopterX (1 tick, 20 ms motors) it is 1.83–2.70
+  at 0.01 rad/s against 0.75–2.70, its fits integrated; at 0.003–0.005 rad/s the least squares
+  reads its lag as 2–3 ticks of delay with either gate, and the final rate P is 0.75–0.84 on
+  both, against 2.70 without noise. Rejected, over 20 seeds at 0.003–0.01 rad/s, angle D 0.1 and 0 (short reads of
+  320 at each D): noisy past 0.70 alone (5, 6: 3 s windows under it still read 1); extended
+  past 0.55 alone (3, 3: 8 s windows at 0.71–0.75 read 1); a gate of 0.65 for the extended
+  window only (23, 43); extended past 0.60 or 0.65, noisy past 0.70 (0 and 1, 1 and 2); noisy
+  past 0.72 (0, 1); the least residual outright, no tie (3, 8); the longest tied delay (2, 2,
+  and up to 16 of 40 read 4); noisy past 0.65 or 0.66, which calls the HIL estimate's clean
+  windows (0.59–0.66) noisy; and every window integrated (none short, but it changes the
+  noise-free path, above). Past 0.55, noisy past 0.70 reads none short either; 0.68 keeps
+  0.03 under the 8 s windows' 0.711 and 0.02 over the recorded clean windows' 0.66.
 
   A noisy window goes on to 8 s at twice the amplitude (`IdentifyConfig::noisy`,
   1.4 rad/s for the copter) and is classified again; still noisy, it takes the integrated fit

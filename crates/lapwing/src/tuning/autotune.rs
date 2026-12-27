@@ -317,8 +317,9 @@ impl Method {
 ///
 /// A window that reads noisy at 3 s goes on to 8 s at 1.4 rad/s: under the sim's gyro noise
 /// the 10 ms delay read 3–4 ticks on every copter, 5 seeds, where 3 s read up to 8 at
-/// 0.7 rad/s and 5 at 1.4, and 8 s up to 5 at 0.7 (#603). Quiet windows, RealFlight's among
-/// them, stop at 3 s.
+/// 0.7 rad/s and 5 at 1.4, and 8 s up to 5 at 0.7 (#603). So does one close to noisy
+/// (RealFlight's eXplora roll window among them, #1038); quiet windows, RealFlight's
+/// QuadCopterX among them, stop at 3 s.
 pub const COPTER_IDENTIFY: IdentifyConfig = IdentifyConfig {
     amplitude: 0.7,
     duration_s: 3.0,
