@@ -5,7 +5,8 @@
 //! reports out. The run completes from the hold, the reports arrive in order, the hold keeps the
 //! copter's height on the tuned gains until the pilot's sticks take over, and a stop puts the
 //! start gains back, after the run or when the pilot's sticks take over mid-run. A link lost
-//! mid-run reverts the run, and the link failsafe's hold keeps the copter's height.
+//! mid-run reverts the run, and the link failsafe's hold keeps the copter's height, then lands
+//! it if the link stays lost.
 
 mod common;
 

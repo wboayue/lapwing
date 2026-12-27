@@ -1,7 +1,7 @@
 //! Flies the Alia 250 in X-Plane from the native link (`lapwing-link`, UDP), as a
 //! companion computer would: the link's commands fly it, and a failsafe holds position when
-//! the link goes quiet (or finishes a land it was flying), handing control back once it has
-//! been back for a second. It flies the quadplane controllers of [`airframes::alia250`] in
+//! the link goes quiet (or finishes a land it was flying), lands if it stays quiet
+//! (`FS_LAND_AFTER`), and hands control back once the link has been back for a second. It flies the quadplane controllers of [`airframes::alia250`] in
 //! the copter regime: the bridge asks for no other yet (#333).
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
@@ -108,7 +108,8 @@ fn main() {
     // Ctrl-C stops the loop cleanly (XPlaneVehicle hands control back on drop).
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
 
-    let mut failsafe = None;
+    // The failsafe state last logged, and whether its fallback was landing.
+    let mut failsafe = (None, false);
     let mut crashed = false;
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     runner.run_on_sim_clock(
@@ -135,23 +136,27 @@ fn main() {
                 Ok(_) => {}
                 Err(e) => warn!("link receive failed: {e}"),
             }
-            // Log each handover (lifecycle events), not every tick.
+            // Log each handover and the hold turning into a land (lifecycle events), not every
+            // tick.
             let state = flight_loop.commander().failsafe();
-            if state != failsafe {
-                match state {
-                    Some(FailsafeState::Fallback)
-                        if flight_loop.commander().inner().fallback().is_landing() =>
-                    {
-                        info!("link quiet: landing");
+            let landing = state != Some(FailsafeState::Primary)
+                && flight_loop.commander().inner().fallback().is_landing();
+            if (state, landing) != failsafe {
+                match (state, landing) {
+                    (Some(FailsafeState::Fallback), true) => info!("link quiet: landing"),
+                    (Some(FailsafeState::Fallback), false) => {
+                        info!("link quiet: holding position");
                     }
-                    Some(FailsafeState::Fallback) => info!("link quiet: holding position"),
-                    Some(FailsafeState::AwaitingSticks) => {
+                    (Some(FailsafeState::AwaitingSticks), true) => {
+                        info!("link back: landing until the sticks move");
+                    }
+                    (Some(FailsafeState::AwaitingSticks), false) => {
                         info!("link back: holding until the sticks move");
                     }
-                    Some(FailsafeState::Primary) => info!("link back: flying from the link"),
+                    (Some(FailsafeState::Primary), _) => info!("link back: flying from the link"),
                     _ => {}
                 }
-                failsafe = state;
+                failsafe = (state, landing);
             }
         },
     );

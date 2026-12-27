@@ -2,7 +2,8 @@
 //! UDP), as `copter-companion-realflight` flies the quad: the link's commands fly it, its regime
 //! requests (`Control::Regime`, e.g. QGC's transition button through the bridge) transition it
 //! between hover and plane, and a failsafe holds position in hover when the link goes quiet,
-//! handing control back once it has been back for a second.
+//! lands if it stays quiet (`FS_LAND_AFTER`), and hands control back once the link has been
+//! back for a second.
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`; the pipeline is
 //! `tailsitter-manual-realflight`'s ([`airframes::explora_vtol`]), so asking for plane starts
@@ -144,7 +145,8 @@ fn main() {
     // Ctrl-C stops the loop cleanly (RealFlightVehicle re-enables RC control on drop).
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
 
-    let mut failsafe = None;
+    // The failsafe state last logged, and whether its fallback was landing.
+    let mut failsafe = (None, false);
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let stats = runner.run_on_sim_clock(
         &mut flight_loop,
@@ -158,23 +160,27 @@ fn main() {
                 Ok(_) => {}
                 Err(e) => warn!("link receive failed: {e}"),
             }
-            // Log each handover (lifecycle events), not every tick.
+            // Log each handover and the hold turning into a land (lifecycle events), not every
+            // tick.
             let state = flight_loop.commander().failsafe();
-            if state != failsafe {
-                match state {
-                    Some(FailsafeState::Fallback)
-                        if flight_loop.commander().fallback().is_landing() =>
-                    {
-                        info!("link quiet: landing");
+            let landing = state != Some(FailsafeState::Primary)
+                && flight_loop.commander().fallback().is_landing();
+            if (state, landing) != failsafe {
+                match (state, landing) {
+                    (Some(FailsafeState::Fallback), true) => info!("link quiet: landing"),
+                    (Some(FailsafeState::Fallback), false) => {
+                        info!("link quiet: holding position");
                     }
-                    Some(FailsafeState::Fallback) => info!("link quiet: holding position"),
-                    Some(FailsafeState::AwaitingSticks) => {
+                    (Some(FailsafeState::AwaitingSticks), true) => {
+                        info!("link back: landing until the sticks move");
+                    }
+                    (Some(FailsafeState::AwaitingSticks), false) => {
                         info!("link back: holding until the sticks move");
                     }
-                    Some(FailsafeState::Primary) => info!("link back: flying from the link"),
+                    (Some(FailsafeState::Primary), _) => info!("link back: flying from the link"),
                     _ => {}
                 }
-                failsafe = state;
+                failsafe = (state, landing);
             }
         },
     );

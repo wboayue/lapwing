@@ -1,7 +1,7 @@
 //! Flies a quadcopter in RealFlight from the native link (`lapwing-link`, UDP), as a
 //! companion computer would: the link's commands fly it, and a failsafe holds position when the
-//! link goes quiet (or finishes a land it was flying), handing control back once it has been
-//! back for a second.
+//! link goes quiet (or finishes a land it was flying), lands if it stays quiet (`FS_LAND_AFTER`),
+//! and hands control back once the link has been back for a second.
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
 //! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. An
@@ -20,7 +20,7 @@
 //! `MAV_CMD_DO_AUTOTUNE_ENABLE` or `link_pilot --autotune`): the copter design search, flown
 //! from an `AutotuneHold` where the quad was, since a ground station's sticks hold no height.
 //! The roll or pitch stick takes over and reverts the run; a disarm before completion, a lost
-//! link (the link failsafe's hold flies), and the estimator failsafe's land or descend, which
+//! link (the link failsafe's hold flies, and lands if the link stays lost), and the estimator failsafe's land or descend, which
 //! judges the hold, revert it too. On completion the tuned gains fly and print for pasting
 //! into the airframe; a stop afterwards, in the air or landed, puts the start gains back. Each
 //! step goes down the link as an `AutotuneReport`.
@@ -391,7 +391,8 @@ fn main() {
     let plan = StagePlan::copter_design_search();
     let mut tune = Autotune::new(&plan, Envelope::default()).expect("valid autotune plan");
 
-    let mut failsafe = None;
+    // The failsafe state last logged, and whether its fallback was landing.
+    let mut failsafe = (None, false);
     let mut timing = HostTiming::default();
     let runner = RealTimeRunner::new(LOOP_HZ).expect("valid loop frequency");
     let mut estimator_ready = false;
@@ -495,29 +496,33 @@ fn main() {
                 warn!("autotune: report queue full, dropped {}", served.dropped);
             }
 
-            // Log each handover (lifecycle events), not every tick.
+            // Log each handover and the hold turning into a land (lifecycle events), not every
+            // tick.
             let state = flight_loop.commander().failsafe();
-            if state != failsafe {
-                match state {
-                    Some(FailsafeState::Fallback)
-                        if flight_loop
-                            .commander()
-                            .inner()
-                            .inner()
-                            .inner()
-                            .fallback()
-                            .is_landing() =>
-                    {
-                        info!("link quiet: landing");
+            let landing = state != Some(FailsafeState::Primary)
+                && flight_loop
+                    .commander()
+                    .inner()
+                    .inner()
+                    .inner()
+                    .fallback()
+                    .is_landing();
+            if (state, landing) != failsafe {
+                match (state, landing) {
+                    (Some(FailsafeState::Fallback), true) => info!("link quiet: landing"),
+                    (Some(FailsafeState::Fallback), false) => {
+                        info!("link quiet: holding position");
                     }
-                    Some(FailsafeState::Fallback) => info!("link quiet: holding position"),
-                    Some(FailsafeState::AwaitingSticks) => {
+                    (Some(FailsafeState::AwaitingSticks), true) => {
+                        info!("link back: landing until the sticks move");
+                    }
+                    (Some(FailsafeState::AwaitingSticks), false) => {
                         info!("link back: holding until the sticks move");
                     }
-                    Some(FailsafeState::Primary) => info!("link back: flying from the link"),
+                    (Some(FailsafeState::Primary), _) => info!("link back: flying from the link"),
                     _ => {}
                 }
-                failsafe = state;
+                failsafe = (state, landing);
             }
         },
     );

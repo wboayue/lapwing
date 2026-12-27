@@ -19,7 +19,8 @@
 //! completion; a stop from the bridge (`MAV_CMD_DO_AUTOTUNE_ENABLE` param1 0) reverts them.
 //!
 //! Stopping it (Ctrl-C) plays a companion that died: it just goes quiet, without disarming, so
-//! the flight controller's failsafe holds position. Started again, it takes the vehicle's
+//! the flight controller's failsafe holds position, then lands after `FS_LAND_AFTER` (10 s) if
+//! it stays quiet. Started again, it takes the vehicle's
 //! position at that moment as home and flies the script from there.
 //!
 //! With `--flip-degps` it flies no leg north either: after the hover it flips (the [`flip`]

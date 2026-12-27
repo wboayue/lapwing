@@ -142,8 +142,9 @@ cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- flig
 # pulse per axis and sign; logs the lift rotors' push-back and a verdict per pulse, lands ahead
 cargo run -p lapwing-sitl-realflight --example surface-probe-realflight -- --record probe.csv
 
-# Flown from the native link, holding position when it goes quiet; link_pilot plays the companion
-# (in place of the bridge). Stop the pilot mid-flight and the quad holds. Or: just fly-companion, just link-pilot
+# Flown from the native link, holding position when it goes quiet and landing if it stays quiet
+# (FS_LAND_AFTER, 10 s); link_pilot plays the companion (in place of the bridge). Stop the pilot
+# mid-flight and the quad holds, then lands. Or: just fly-companion, just link-pilot
 cargo run -p lapwing-sitl-realflight --example copter-companion-realflight
 cargo run --bin link_pilot
 # The same on the reference estimator, flown from QGC's virtual joystick through the bridge; a hold
