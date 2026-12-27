@@ -25,6 +25,9 @@ Merge only when told to. Squash vs rebase, and the `main` ruleset, are in AGENTS
    `git range-diff <verified-base>..<verified-sha> $(git merge-base origin/main <head-sha>)..<head-sha>`:
    every commit must show `=`. If `main` was merged into the branch,
    `git show --remerge-diff --format= <merge-sha>` must also print nothing.
+   - `gh pr view <n> --json closingIssuesReferences -q '[.closingIssuesReferences[].number]'`
+     lists exactly the issues the PR finishes: "closes #n" anywhere in the body links it,
+     prose included (#983 closed #306 early). Reword the body before merging if it lists more.
    - Dependabot PR: skip this step if both hold.
      - `gh pr view <n> --json author,files -q '.author.login, .files[].path'` prints only
        `app/dependabot` and `Cargo.lock` paths.

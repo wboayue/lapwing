@@ -17,6 +17,12 @@ For flights through the companion link (QGC, `link_pilot`, offboard MAVLink).
   round trips in `hil-N.summary.json`; compare against `fly-companion --estimator fusion-nav`
   on the same script with `estimator_stats`. The board is one agent's at a time: reflash the
   default build after, and say so.
+  For the board's timings after a run (`fc-diag stages`, `health`), keep the host up past the
+  landing: give its `watch_run` a `--disarm-grace-s` longer than the read (900). Once
+  `link_pilot` prints "autotune ended", SIGTERM it (it keeps running and holds the companion
+  port), start `lapwing-pilot` (UDP default, to the host), read `just fc-diag stages --json`,
+  then stop the pilot and SIGTERM the host. `watch_run` sleeps the whole grace and doesn't
+  see the host exit, so stop it too.
 - **Rate-stream cut (flip):** a body-rate flip cut mid-maneuver, the hold righting it (#892,
   `docs/findings/quadcopterx-fall-rights.md`). QuadCopterX, no one at the sticks or QGC. Build
   release first (`--example copter-companion-realflight`, `--bin link_pilot --bin watch_run
