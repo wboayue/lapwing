@@ -7,11 +7,15 @@ mod common;
 
 use assert2::check;
 use lapwing::controllers::GyroFilters;
-use lapwing::stabilizers::copter::TunedLoop;
+use lapwing::estimation::fusion_nav::{FusionNav, FusionNavConfig};
+use lapwing::estimation::synthetic::{DEFAULT_BARO_NOISE_M, SensorModel, SensorModelConfig};
+use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use lapwing::tuning::autotune::{COPTER_IDENTIFY, COPTER_LOOP_SHAPING};
 use lapwing::tuning::{
     Measurement, ProbeConfig, ProbeStatus, RateModel, design_angle_p, design_rate,
 };
+use lapwing::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{Perturbations, Wind};
 
@@ -238,6 +242,93 @@ fn a_fit_on_a_slow_host_designs_a_cautious_rate_p() {
             check!(
                 slow_p >= (1.0 - SLOW_HOST_P_SHARE) * nominal_p,
                 "{row}: {slow_p} against {nominal_p}"
+            );
+        }
+    }
+}
+
+/// Actuator delay of the plant shaped as RealFlight's QuadCopterX fits read it, in s: with the
+/// one-tick hold, 3 ticks, as its least-squares fits read (3–4 ticks, #306).
+const REALFLIGHT_DELAY_S: f32 = 0.008;
+
+/// That plant's motor lag, in s: RealFlight's QuadCopterX fits read 0–3 ms (#306).
+const REALFLIGHT_MOTOR_LAG_S: f32 = 0.003;
+
+/// Disarmed until the estimate has had a position for a second (`FusionNav` trusts its tilt
+/// only after holding it 0.5 s, `DEFAULT_TILT_HOLD_S`), then the hover point.
+struct ArmThenHover {
+    hover: common::Hover,
+    positioned_s: Option<f32>,
+}
+
+impl Commander for ArmThenHover {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        if let Some(seconds) = self.positioned_s.as_mut() {
+            *seconds += dt;
+        } else if state.position_m.xy().iter().all(|m| m.is_finite()) {
+            self.positioned_s = Some(0.0);
+        }
+        let mut command = self.hover.next_command(dt, state);
+        command.arm = self.positioned_s.is_some_and(|s| s >= 1.0);
+        command
+    }
+}
+
+/// Seconds the board-wired copter flies before its first probe: alignment, arming, the climb,
+/// and the hover settling.
+const BOARD_SETTLE_S: f32 = 20.0;
+
+/// As the board flies under `hil` (#306): core's default configs (rate P 0.15), on the
+/// `FusionNav` estimate from synthesized sensors with their default 0.01 rad/s of gyro noise,
+/// on QuadCopterX shaped as RealFlight's fits (3 ticks of delay). At that start the
+/// excitation moves the axis less than the noise does: the least squares leaves most of the
+/// rate's change unexplained and read every one of these fits as 1 tick. Such a window reads
+/// noisy, so every roll and pitch rate fit reads the plant's delay within a tick, over seeds
+/// 0–4.
+#[test]
+fn the_board_at_its_defaults_reads_the_delay_through_gyro_noise() {
+    let mut airframe = airframes::quadcopter_x();
+    airframe.stabilizer = CopterStabilizerConfig::default();
+    airframe.guidance = CopterGuidanceConfig::default();
+    airframe.model.motor_time_constant_s = REALFLIGHT_MOTOR_LAG_S;
+    let mut plant = Plant::clean(airframe);
+    plant.perturbations.actuator_delay_s = REALFLIGHT_DELAY_S;
+    let plant_ticks = 3;
+    for seed in 0..5 {
+        let estimator = FusionNav::new(FusionNavConfig {
+            baro_noise_m: DEFAULT_BARO_NOISE_M,
+            ..FusionNavConfig::default()
+        });
+        let sensors = SensorModel::new(SensorModelConfig {
+            seed,
+            ..SensorModelConfig::default()
+        });
+        let commander = ArmThenHover {
+            hover: common::hover_follower(),
+            positioned_s: None,
+        };
+        let mut flight_loop = FlightLoop::new(
+            commander,
+            Sensed::new(plant.vehicle(), sensors, estimator, FlyOn::Estimate),
+            CopterGuidance::new(airframe.guidance),
+            CopterStabilizer::new(airframe.stabilizer),
+            airframe.mixer,
+            (),
+        );
+        flight_loop.prime();
+        common::fly(&mut flight_loop, BOARD_SETTLE_S, |_, _| {});
+        check!(flight_loop.armed(), "seed {seed}: not armed");
+        for target in [TunedLoop::RollRate, TunedLoop::PitchRate] {
+            let row = format!("seed {seed} {target:?}");
+            let config = ProbeConfig::Identify(COPTER_IDENTIFY);
+            let status = common::probe_on(&mut flight_loop, target, config, NOISY_TIMEOUT_S);
+            let Some(ProbeStatus::Done(Measurement::Identify(model))) = status else {
+                check!(false, "{row}: {status:?}");
+                continue;
+            };
+            check!(
+                model.delay_ticks.abs_diff(plant_ticks) <= 1,
+                "{row}: {model:?}"
             );
         }
     }
