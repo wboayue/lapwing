@@ -726,7 +726,7 @@ fn each_param_reads_and_writes_its_field() {
 fn rejects_bad_writes_and_keeps_the_config() {
     let not_a_switch = ParamError::Invalid(InvalidConfig {
         section: None,
-        field: "enabled",
+        field: "FS_CRASH_CHECK",
         requirement: "0 or 1",
     });
     let bad_time = ParamError::Invalid(InvalidConfig {

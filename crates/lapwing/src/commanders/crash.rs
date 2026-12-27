@@ -529,7 +529,7 @@ impl<C: Commander> Params for CrashDisarm<C> {
                 if !value.is_finite() {
                     return Err(ParamError::NotFinite);
                 }
-                params::check_switch(param.name(), value).map_err(ParamError::Invalid)?;
+                param.check(value).map_err(ParamError::Invalid)?;
                 let mut config = *self.config();
                 param.set(&mut config, value);
                 self.set_config(config).map_err(ParamError::Invalid)

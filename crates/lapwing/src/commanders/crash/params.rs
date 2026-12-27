@@ -1,19 +1,12 @@
 //! [`CrashCheckConfig`]'s params; the names and units are tabled in [`crate::params`].
 
 use super::CrashCheckConfig;
-use crate::controllers::{InvalidConfig, check};
 use crate::params::{Param, ParamTable, param};
-
-/// The param switching the check on (1) or off (0), ArduCopter's name.
-const SWITCH: &str = "FS_CRASH_CHECK";
 
 impl ParamTable for CrashCheckConfig {
     const PARAMS: &'static [Param<Self>] = &[
-        Param::new(
-            SWITCH,
-            |c| if c.enabled { 1.0 } else { 0.0 },
-            |c, v| c.enabled = v != 0.0,
-        ),
+        // Switches the check on (1) or off (0), ArduCopter's name.
+        param!(switch "FS_CRASH_CHECK", enabled),
         param!(deg "FS_CRASH_ANGLE", max_tilt_error_rad),
         param!(deg "FS_CRASH_LEAN", min_lean_rad),
         param!("FS_CRASH_ACCEL", max_accel_mps2),
@@ -22,15 +15,6 @@ impl ParamTable for CrashCheckConfig {
         param!("FS_CRASH_TIME", trigger_s),
         param!("FS_CRASH_QUIET", rearm_quiet_s),
     ];
-}
-
-/// `Ok` unless `name` is the switch and `value` isn't 0 or 1: a bool field can't store any
-/// other value as given, which the params contract requires.
-pub(super) fn check_switch(name: &str, value: f32) -> Result<(), InvalidConfig> {
-    if name != SWITCH {
-        return Ok(());
-    }
-    check("enabled", value == 0.0 || value == 1.0, "0 or 1")
 }
 
 #[cfg(feature = "param-metadata")]
