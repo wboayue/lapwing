@@ -45,11 +45,11 @@ pub const DEFAULT_LANDING_RADIUS_M: f32 = 1.0;
 /// hold's eases back to the target once airborne (`docs/findings/quail-x4-liftoff-corner.md`).
 pub const DEFAULT_LIFTOFF_HOLD: bool = true;
 
-/// Default [`GroundConfig::liftoff_hold_max_s`]: 1 s. RealFlight's Quail X4 first moves
-/// 0.14–0.19 s after arming into a climb and reads airborne by 0.40 s, and an upset's corner held
-/// for at most 0.65 s after first motion, so under 0.85 s in all
-/// (`docs/findings/quail-x4-liftoff-corner.md`); the sim's slowest waypoint liftoff, the
-/// Alia 250's, reads airborne at 0.72 s. 1 s leaves 0.15 s past the corner.
+/// Default [`GroundConfig::liftoff_hold_max_s`]: 1 s, past every waypoint liftoff's airborne
+/// reading, so it binds only a slow climb: RealFlight's Quail X4 reads airborne 0.24–0.43 s
+/// after arming into a climb (`docs/findings/quail-x4-liftoff-corner.md`), the sim's slowest,
+/// the Alia 250, at 0.72 s. On a slow climb (stick 0.21) the sim's QuadCopterX 12 mm aft drifts
+/// 7.9 m by 10 s held 1 s, against 14.3 m held until airborne and 5.9 m unheld (#985).
 pub const DEFAULT_LIFTOFF_HOLD_MAX_S: f32 = 1.0;
 
 /// When a vehicle held up by the ground reads as on it.
@@ -118,8 +118,9 @@ pub struct GroundConfig {
     /// that hasn't read airborne by then flies on, integrators running. A climb asked slower
     /// than the airborne climb rate stays on the ground's margin for seconds, and held that long
     /// the integrators can't trim the drift a trim moment builds once the vehicle is off its
-    /// feet. Higher: a slow liftoff drifts further before the trim builds; lower: a liftoff's
-    /// corner may still be on the ground when the integrators start. Positive and finite.
+    /// feet. Higher: a slow liftoff drifts further before the trim builds; lower, under a
+    /// liftoff's airborne reading: its integrators run while the ground still holds it.
+    /// Positive and finite.
     /// Defaults to [`DEFAULT_LIFTOFF_HOLD_MAX_S`].
     pub liftoff_hold_max_s: f32,
 }

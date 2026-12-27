@@ -5,8 +5,9 @@ quail-x4 flights/figure_eight.csv --end land`, each run cut by `watch_run` at 12
 captures by `channel-sweep-realflight --script`. **Data:** #985.
 
 **The upset.** On some liftoffs the Quail X4 leaves the ground rotating about one bottom corner
-of its fuselage box, which stays on the ground for 0.4–0.65 s while the center of mass rises
-6–15 cm. The roll and pitch moments pin at ±1 against the rotation and don't stop it until the
+of its fuselage box, which stays on the ground until 0.32–0.53 s after arming (0.16–0.37 s
+past first motion, on the nine upsets without the thrust ramp; the box's lowest corner clearing 5 mm for 10 ticks) while the center of
+mass rises. The roll and pitch moments pin at ±1 against the rotation and don't stop it until the
 corner lets go; once free, the vehicle recovers as a free quad on its gains does. It peaked at
 51° and 71° tilt in the first 2 s on two of nine earlier runs.
 
@@ -52,9 +53,13 @@ ticks: `main`'s three upsets hold 214 of its 266, and without them its 17 clean 
 **So:** while lifting off, core's copter guidance marks the setpoint `lifting_off` and the
 stabilizer holds its integrators still (flying on the trim they hold, none after arming) and
 flies the vehicle's own heading, until it reads airborne or 1 s has passed
-(`GroundConfig::liftoff_hold`, on by default for every copter; `liftoff_hold_max_s`). The 1 s
-covers this corner: first motion 0.14–0.19 s after arming, airborne read by 0.40 s,
-and the corner held at most 0.65 s past first motion, under 0.85 s in all. A trim moment from a
+(`GroundConfig::liftoff_hold`, on by default for every copter; `liftoff_hold_max_s`). On these
+flights the airborne reading ends it, not the 1 s: the vehicle first moves 0.144–0.240 s after
+arming and reads airborne 0.24–0.43 s after (a climb past 0.2 m/s or 0.25 m up, from the
+recorded altitude), on every run without the thrust ramp, upsets included (arms 4 and 5 move
+0.95 s in). An upset's corner lets go 0.04–0.14 s after
+that reading, so its integrators run again with the corner still down, as arm 3's did; the
+recorder's `landed` and `lifting_off` columns show when the mark drops. A trim moment from a
 center of mass off the thrust center tips any liftoff toward one side; held, the integrators
 can't wind up against the ground holding that side down. A thrust ramp (arm 4) made it no
 better. `lapwing-sim`'s ground has no contact points, so it can't reproduce the corner (its

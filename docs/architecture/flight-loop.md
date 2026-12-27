@@ -338,9 +338,11 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   (3 s). Here the airborne climb (0.2 m/s) is fixed, so a climb stick asking less stays under
   it for seconds (stick 0.21: 8 s), and held that long the integrators can't trim a center of
   mass's moment once the vehicle is off its feet: the sim's QuadCopterX 12 mm aft drifts
-  14.3 m by 10 s held until airborne, 7.9 m held 1 s, 5.9 m unheld. 1 s covers the corner the
-  hold is for, under 0.85 s after arming on RealFlight's Quail X4
-  ([finding](../findings/quail-x4-liftoff-corner.md)); 0.75 s drifts 7.4 m, 2 s 9.4 m. A center of mass off the thrust center, likely on a
+  14.3 m by 10 s held until airborne, 7.9 m held 1 s, 5.9 m unheld; 0.75 s drifts 7.4 m, 2 s
+  9.4 m. 1 s is past every waypoint liftoff's airborne reading (RealFlight's Quail X4 0.24–0.43 s
+  after arming, the sim's Alia 250 0.72 s), so it binds only a slow climb; on the Quail X4 the
+  airborne reading ends the hold 0.04–0.14 s before an upset's corner lets go
+  ([finding](../findings/quail-x4-liftoff-corner.md)). A center of mass off the thrust center, likely on a
   hobby build, tips a liftoff toward one side as the weight comes off; flying the liftoff with
   the integrators running, the RealFlight Quail X4 tipped onto a corner of its box that the
   ground held, its moments pinned, on 3 of 20 liftoffs, against 0 of 20 with them held (on a
