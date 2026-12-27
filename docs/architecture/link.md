@@ -457,7 +457,7 @@ vehicle, it lands. The rules:
   (level where it is, without a horizontal position); the land disarms on touchdown (below). A
   vehicle armed on the ground stays armed: its land never descends, so it never reads as touched
   down, where ArduPilot disarms a landed vehicle on any failsafe
-  (`Copter::should_disarm_on_failsafe`).
+  (`Copter::should_disarm_on_failsafe`; [#1047](https://github.com/wboayue/lapwing/issues/1047)).
   With the 1 s `timeout_s` the descent starts 11 s after the last message. Both upstream stacks
   end a lost ground link in a land or return too, after a wait: ArduPilot Copter after
   `FS_GCS_TIMEOUT` (5 s) takes the `FS_GCS_ENABLE` action (`Copter::failsafe_gcs_on_event`;
@@ -473,7 +473,7 @@ vehicle, it lands. The rules:
   (`AutotuneHold` flies its own hold on a live link, and would land every run), the failsafe
   rewriting the fallback's input into a land (wrong for a fallback that isn't a waypoint hold),
   and a return to home first (no trusted home reaches the commander: `HomeTracker` lives in
-  the link's publisher).
+  the link's publisher; [#1048](https://github.com/wboayue/lapwing/issues/1048)).
 * **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
   `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`, `FS_REARM_QUIET`, `FS_LAND_AFTER`). `FailsafeCommander` serves
   them through `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists

@@ -7,7 +7,7 @@
 //! enough. A fallback that has flown an armed vehicle for long enough lands it, so a link lost for
 //! good in flight ends on the ground, disarmed, rather than in a hold that lasts until the
 //! battery runs out. A vehicle armed on the ground stays armed: its land never descends, so it
-//! never reads as touched down.
+//! never reads as touched down. TODO(#1047): disarm it once it is known to be on the ground.
 
 use crate::Configurable;
 use crate::commanders::{ArmHold, DEFAULT_REARM_QUIET_S, TouchdownConfig, TouchdownDetector};
