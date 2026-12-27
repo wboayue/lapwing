@@ -5,7 +5,9 @@
 //! reports how long ago it last heard the link ([`LinkedCommander`]); when that exceeds a
 //! timeout, a [`Fallback`] such as [`HoldCommander`] flies until the link has been back long
 //! enough. A fallback that has flown an armed vehicle for long enough lands it, so a link lost for
-//! good ends on the ground, disarmed, rather than in a hold that lasts until the battery runs out.
+//! good in flight ends on the ground, disarmed, rather than in a hold that lasts until the
+//! battery runs out. A vehicle armed on the ground stays armed: its land never descends, so it
+//! never reads as touched down.
 
 use crate::Configurable;
 use crate::commanders::{ArmHold, DEFAULT_REARM_QUIET_S, TouchdownConfig, TouchdownDetector};
@@ -526,7 +528,7 @@ pub const DEFAULT_HOLD_SPEED_MPS: f32 = 2.0;
 /// land](Self::is_landing) at the same position instead, as PX4 does when the link drops
 /// mid-land; the [`FailsafeCommander`] disarms on touchdown. [Told to land](Fallback::land)
 /// (the failsafe's [`land_after_s`](FailsafeConfig::land_after_s) has passed), it lands at its
-/// hold point, keeping its arm state: a link lost for good ends on the ground.
+/// hold point, keeping its arm state: a link lost for good in flight ends on the ground.
 ///
 /// The altitude and the horizontal position latch apart, each where the vehicle was when engaged,
 /// or at its first finite value after. Until then the waypoint has NaN there (the input policy):
