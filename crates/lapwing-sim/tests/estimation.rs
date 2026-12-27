@@ -1720,12 +1720,13 @@ struct Recovery {
 
 /// The QuadCopterX as the board flies it (its configs on `FusionNav`'s estimate of synthesized
 /// readings at `gyro_noise_radps`), hovering on GNSS 10 s after arming, when its estimate is
-/// knocked `knock_deg` off about body x (`roll`) or y, then watched for `watch_s`.
+/// knocked `knock_deg` off about `axis` (a body unit vector: x rolls it right, y pitches it nose
+/// up), then watched for `watch_s`.
 fn knocked_board_hover(
     seed: u64,
     gyro_noise_radps: f32,
     knock_deg: f32,
-    roll: bool,
+    axis: Vec3,
     watch_s: f32,
 ) -> Recovery {
     /// Armed hover before the knock, in s: the climb to the hover point and its settling.
@@ -1776,7 +1777,6 @@ fn knocked_board_hover(
     }
     assert!(armed_s >= SETTLE_S, "seed {seed}: never armed");
 
-    let axis = if roll { Vec3::x() } else { Vec3::y() };
     extra_radps.set(axis * (knock_deg.to_radians() / KNOCK_S));
     common::fly(&mut flight_loop, KNOCK_S, |_, _| {});
     extra_radps.set(Vec3::zeros());
@@ -1799,45 +1799,52 @@ fn knocked_board_hover(
 /// The board's estimate sheds a 5° or an 8° tilt error in hover, on GNSS, as fast as PX4's EKF2
 /// does at its defaults. In flight the accelerometer reads the thrust along body z whatever the
 /// lean, so neither filter can see a tilt error directly: each learns it from the velocity it
-/// drifts off the receiver's. Per seed, the knock is about roll on even seeds and pitch on odd.
+/// drifts off the receiver's. The hover carries a standing estimate error of a few tenths of a
+/// degree, which a knock adds to or takes from, so each direction is a row of its own.
 #[test]
 fn sheds_a_tilt_error_in_hover_as_fast_as_ekf2() {
     /// EKF2's time for a tilt error to fall from 5° and from 8° under 1° in hover, in s. PX4
-    /// states none; this is a steady-state Kalman model of EKF2's tilt, velocity and position at
-    /// its defaults (`Ekf::predictCovariance` with `EKF2_GYR_NOISE` 0.015 rad/s and
-    /// `EKF2_ACC_NOISE` 0.35 m/s² per `EKF2_PREDICT_US` 10 ms step; `EKF2_GPS_V_NOISE` 0.3 m/s,
-    /// `EKF2_GPS_P_NOISE` 0.5 m, at 5 Hz). ArduPilot's EKF3 at its defaults (`EK3_GYRO_P_NSE`,
-    /// `EK3_ACC_P_NSE`, `EK3_VELNE_M_NSE`, `EK3_POSNE_M_NSE`) models at 6.6 and 7.4 s. The model
-    /// propagates the mean error, so it is held against the median over seeds; it reads
-    /// `FusionNav` 5–15% faster than flown here, so the band isn't tightened for that (#1016).
+    /// states none; these come from a steady-state Kalman model of EKF2's tilt, velocity and
+    /// position at its defaults (`EKF2_GYR_NOISE`, `EKF2_ACC_NOISE`, `EKF2_GPS_V_NOISE`,
+    /// `EKF2_GPS_P_NOISE`); ArduPilot's EKF3 at its defaults models at 6.6 and 7.4 s. The model
+    /// propagates the mean error, so each direction's median over seeds is held to it. It reads
+    /// `FusionNav` faster than flown here, so the band isn't tightened for that
+    /// (`docs/findings/fusion-nav-tilt-recovery.md`).
     const EKF2_5DEG_S: f32 = 6.8;
     const EKF2_8DEG_S: f32 = 7.6;
     /// Seeds a row: an odd count, so the median is one run's.
-    const SEEDS: u64 = 5;
+    const SEEDS: u64 = 7;
 
+    let directions = [
+        ("right roll", Vec3::x()),
+        ("left roll", -Vec3::x()),
+        ("nose-up pitch", Vec3::y()),
+        ("nose-down pitch", -Vec3::y()),
+    ];
     for (knock_deg, band_s) in [(5.0, EKF2_5DEG_S), (8.0, EKF2_8DEG_S)] {
         // The HIL host's synthesized gyro, and three times it.
         for gyro_noise_radps in [0.01, 0.03] {
-            let mut times_s = Vec::new();
-            for seed in 0..SEEDS {
-                let recovery =
-                    knocked_board_hover(seed, gyro_noise_radps, knock_deg, seed % 2 == 0, 15.0);
-                let row = format!("{knock_deg}° at {gyro_noise_radps} rad/s, seed {seed}");
-                // The knock landed within a degree of what it was meant to: the hover's own
-                // tilt error at 0.03 rad/s peaks at 1.05°.
-                check!(
-                    (recovery.knocked_deg - knock_deg).abs() < 1.0,
-                    "{row}: {recovery:?}"
-                );
-                check!(recovery.healthy, "{row}: {recovery:?}");
-                times_s.push(recovery.under_1deg_s.unwrap_or(f32::INFINITY));
+            for (direction, axis) in directions {
+                let what = format!("{knock_deg}° {direction} at {gyro_noise_radps} rad/s");
+                let mut times_s = Vec::new();
+                for seed in 0..SEEDS {
+                    let recovery =
+                        knocked_board_hover(seed, gyro_noise_radps, knock_deg, axis, 15.0);
+                    let row = format!("{what}, seed {seed}");
+                    // The knock landed within 1.5° of what it was meant to: the hover's standing
+                    // error (about 0.35°) adds or takes away, and at 0.03 rad/s its noise peaks
+                    // at 1.05°.
+                    check!(
+                        (recovery.knocked_deg - knock_deg).abs() < 1.5,
+                        "{row}: {recovery:?}"
+                    );
+                    check!(recovery.healthy, "{row}: {recovery:?}");
+                    times_s.push(recovery.under_1deg_s.unwrap_or(f32::INFINITY));
+                }
+                times_s.sort_by(f32::total_cmp);
+                let median_s = times_s[times_s.len() / 2];
+                check!(median_s < band_s, "{what}: under 1° after {times_s:?} s");
             }
-            times_s.sort_by(f32::total_cmp);
-            let median_s = times_s[times_s.len() / 2];
-            check!(
-                median_s < band_s,
-                "{knock_deg}° at {gyro_noise_radps} rad/s: under 1° after {times_s:?} s"
-            );
         }
     }
 }
