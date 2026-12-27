@@ -72,8 +72,8 @@ impl Default for LinkPublisherConfig {
 /// [`failsafe`](lapwing::TelemetryRecord::failsafe)), and `true` otherwise. Each change
 /// of failsafe state, and the fallback turning from a hold to a land, is announced once as
 /// [`Downlink::Status`] text for the pilot ("Link quiet: holding position", "Link quiet:
-/// landing", "Link back: move the sticks to take control", "Link back: landing; move the sticks
-/// to take control", "Flying from the link"),
+/// landing", "Link back: move the sticks to take control", "Link back: landing; move sticks to
+/// take control", "Flying from the link"),
 /// and each new [`ModeRefusal`] in the record's [`flight_mode`](TelemetryRecord::flight_mode)
 /// the same way ("Transition refused: too low"), except `Unsupported`, the airframe's own. The
 /// heartbeat's `crashed` follows the record's [`crashed`](TelemetryRecord::crashed), and a crash
@@ -374,7 +374,7 @@ fn failsafe_status(state: FailsafeState, mode: ControlMode) -> Option<StatusText
         FailsafeState::Fallback if fallback_lands(Some(state), mode) => "Link quiet: landing",
         FailsafeState::Fallback => "Link quiet: holding position",
         FailsafeState::AwaitingSticks if fallback_lands(Some(state), mode) => {
-            "Link back: landing; move the sticks to take control"
+            "Link back: landing; move sticks to take control"
         }
         FailsafeState::AwaitingSticks => "Link back: move the sticks to take control",
         FailsafeState::Primary => "Flying from the link",

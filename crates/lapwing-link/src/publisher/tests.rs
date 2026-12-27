@@ -480,7 +480,7 @@ fn failed_sends_are_counted_not_returned() {
 fn announces_each_failsafe_change_once() {
     use FailsafeState::{AwaitingSticks, Fallback, Primary};
     const AWAITING: &str = "Link back: move the sticks to take control";
-    const LANDING_AWAITING: &str = "Link back: landing; move the sticks to take control";
+    const LANDING_AWAITING: &str = "Link back: landing; move sticks to take control";
     let (sticks, land, descend) = (
         ControlInput::default(),
         ControlInput::Land(Default::default()),
@@ -516,6 +516,11 @@ fn announces_each_failsafe_change_once() {
     let loopback = Loopback::<64>::new();
     let (fc, mut companion) = loopback.split();
     let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
+    // MAVLink's `STATUSTEXT.text` holds 50 characters: a longer text reaches QGC cut short.
+    const MAVLINK_STATUSTEXT_LEN: usize = 50;
+    for text in ticks.iter().filter_map(|(_, _, text)| *text) {
+        check!(text.len() <= MAVLINK_STATUSTEXT_LEN, "{text}");
+    }
     for (i, (failsafe, input, expected)) in ticks.into_iter().enumerate() {
         let mut record = tick(MS(4), false);
         record.failsafe = failsafe;
