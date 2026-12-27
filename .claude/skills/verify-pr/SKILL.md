@@ -56,7 +56,7 @@ only.
    sharing one target dir fail to compile doctests).
    `cargo mutants` replaces function bodies and operators and deletes match arms and struct
    fields, but never a statement: in a High file, delete each changed assignment, reset, or
-   clear by hand and run the tests step 3's run uses. An "equivalent" claim names every path
+   clear by hand and run the same tests as the mutants run. An "equivalent" claim names every path
    back to the state, param writes included.
 4. **Numbers:** rerun the sim measurements behind a tuned value or band. For a flight, recompute
    the figures from the recorder CSV. Evidence the builder didn't supply is a finding. A follow-up

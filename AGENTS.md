@@ -352,8 +352,9 @@ file takes the level of its row; a new file takes its module's.
 - **High:** every branch the PR adds or changes is covered, and no mutant of a changed line
   survives (`cargo mutants --in-diff`). An uncovered branch or surviving mutant that no test can
   reach (an equivalent mutant, a numeric guard) is named in the PR with why; an equivalent
-  mutant goes in `.cargo/mutants.toml`'s `exclude_re` with a comment. Each per-tick input has
-  robustness rows: NaN, ±inf, its range's ends, and zero where it divides (input policy).
+  mutant goes in `.cargo/mutants.toml`'s `exclude_re` with a comment. `cargo mutants` never
+  deletes a statement, so each changed assignment, reset, or clear is also deleted by hand and
+  fails a test. Each per-tick input has robustness rows: NaN, ±inf, its range's ends, and zero where it divides (input policy).
 - **Medium:** 90%+ lines; the verifier reports branch gaps and survivors, the builder decides.
 - **Low:** the coverage target above.
 

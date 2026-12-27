@@ -26,7 +26,8 @@ on Opus. Main spawns you with `model: opus`, and hands you the plan when it has 
    main checkout.
 3. Implement with tests; show each guarding test fails with the fix reverted (AGENTS.md,
    **Testing**). Mutants per the file's criticality level: `CARGO_TARGET_DIR` unset, and
-   `--test-package <crate>` for any crate but core and sim (AGENTS.md, **Commands**).
+   `--test-package <crate>` for any crate but core and sim (AGENTS.md, **Commands**); in a High
+   file, also delete each changed assignment, reset, or clear by hand and confirm a test fails.
 4. Run the **Pre-PR checklist**. Commit with the maintainer's identity
    (`-c user.email=wil@wsblabs.com -c user.name="Wil Boayue"`), no Claude attribution.
 5. Push and open the PR with `gh pr create --body-file`: summary, scenario and repro, numbers
