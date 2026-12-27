@@ -22,8 +22,8 @@
 //! The roll or pitch stick takes over and reverts the run; a disarm before completion, a lost
 //! link (the link failsafe's hold flies), and the estimator failsafe's land or descend, which
 //! judges the hold, revert it too. On completion the tuned gains fly and print for pasting
-//! into the airframe; a stop afterwards, in the air or landed, puts the start gains back. Each step goes down the link
-//! as an `AutotuneReport`.
+//! into the airframe; a stop afterwards, in the air or landed, puts the start gains back. Each
+//! step goes down the link as an `AutotuneReport`.
 //!
 //! `--record <csv>` writes every tick's telemetry (sitl's `CopterColumns` and `EstimationColumns`).
 //!
