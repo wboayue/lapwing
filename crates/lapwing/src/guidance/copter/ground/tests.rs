@@ -1109,7 +1109,10 @@ fn a_liftoff_holds_for_at_most_its_time_limit() {
         }
         check!(lifting == marked, "{case}");
 
-        while !guide(&mut guidance, &waypoint_at(0.0), &at(0.0, 0.0)).idle() {}
+        check!(
+            idles_within(&mut guidance, &waypoint_at(0.0), &at(0.0, 0.0)),
+            "{case}: idles"
+        );
         let Setpoint::Attitude(setpoint) = guide(&mut guidance, &waypoint_at(3.0), &rising) else {
             unreachable!("attitude setpoints");
         };
@@ -1118,6 +1121,13 @@ fn a_liftoff_holds_for_at_most_its_time_limit() {
             "{case}: counts again after an idle"
         );
     }
+}
+
+/// Whether guidance reaches ground idle on `input` from `state` within 10 s, so a mutant that
+/// never idles fails the test instead of hanging it.
+fn idles_within(guidance: &mut CopterGuidance, input: &ControlInput, state: &VehicleState) -> bool {
+    const IDLE_TICKS: usize = (10.0 / DT) as usize;
+    (0..IDLE_TICKS).any(|_| guide(guidance, input, state).idle())
 }
 
 /// A liftoff leaves nothing of its heading behind: the heading target doesn't move while the
@@ -1162,7 +1172,11 @@ fn a_liftoff_leaves_no_heading_behind() {
     // in the air fly the target the idle left, the vehicle's heading.
     let mut guidance = armed_on_ground();
     guide(&mut guidance, &waypoint_at(3.0), &facing(1.5, 0.0, 0.0));
-    while !guide(&mut guidance, &waypoint_at(0.0), &facing(1.5, 0.0, 0.0)).idle() {}
+    check!(idles_within(
+        &mut guidance,
+        &waypoint_at(0.0),
+        &facing(1.5, 0.0, 0.0)
+    ));
     let heading_rad = heading_of(guide(&mut guidance, &sticks, &facing(1.5, 3.0, 0.0)));
     check!((heading_rad - 1.5).abs() < 1e-3, "idle: {heading_rad}");
 
