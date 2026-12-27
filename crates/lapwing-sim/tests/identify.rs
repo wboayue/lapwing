@@ -5,6 +5,8 @@
 
 mod common;
 
+use std::ops::Range;
+
 use assert2::check;
 use lapwing::controllers::GyroFilters;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
@@ -272,16 +274,31 @@ const HIL_ANGLE_D: f32 = 1.0;
 /// over seeds 0–4.
 #[test]
 fn the_board_at_hils_gains_reads_the_delay_through_gyro_noise() {
+    let mut stabilizer = CopterStabilizerConfig::default();
+    stabilizer.attitude.roll_gains.d = HIL_ANGLE_D;
+    stabilizer.attitude.pitch_gains.d = HIL_ANGLE_D;
+    check_board_reads_the_delay(stabilizer, 0..5);
+}
+
+/// The same board on core's defaults, angle D 0.1 included: seeds 4 and 16 read roll's 3 ticks
+/// as 1 (#1038).
+#[test]
+#[ignore = "the board's rate fits read the delay short at core's angle D (#1038)"]
+fn the_board_at_its_defaults_reads_the_delay_through_gyro_noise() {
+    check_board_reads_the_delay(CopterStabilizerConfig::default(), 0..20);
+}
+
+/// Every roll and pitch rate fit of the board-wired, RealFlight-shaped QuadCopterX on
+/// `stabilizer` reads its 3 ticks of delay within a tick, on each of `seeds`.
+fn check_board_reads_the_delay(stabilizer: CopterStabilizerConfig, seeds: Range<u64>) {
     let mut airframe = airframes::quadcopter_x();
-    airframe.stabilizer = CopterStabilizerConfig::default();
-    airframe.stabilizer.attitude.roll_gains.d = HIL_ANGLE_D;
-    airframe.stabilizer.attitude.pitch_gains.d = HIL_ANGLE_D;
+    airframe.stabilizer = stabilizer;
     airframe.guidance = CopterGuidanceConfig::default();
     airframe.model.motor_time_constant_s = REALFLIGHT_MOTOR_LAG_S;
     let mut plant = Plant::clean(airframe);
     plant.perturbations.actuator_delay_s = REALFLIGHT_DELAY_S;
     let plant_ticks = 3;
-    for seed in 0..5 {
+    for seed in seeds {
         let estimator = board::estimator();
         let sensors = SensorModel::new(SensorModelConfig {
             seed,
