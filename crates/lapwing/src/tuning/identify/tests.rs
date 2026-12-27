@@ -352,6 +352,21 @@ fn the_streamed_least_squares_equals_the_batch_fit() {
     }
 }
 
+/// The rate's change the share gate measures against is its RMS about its mean: a rate that
+/// climbs 0.01 rad/s a tick, ±0.001 rad/s from tick to tick, changes by 0.01 ± 0.002, so
+/// 0.002 about the mean (a climb alone would read 0).
+#[test]
+fn the_rate_change_is_measured_about_its_mean() {
+    let mut fits = DelayFits::new();
+    for tick in 0..400 {
+        let wobble_radps = if tick % 2 == 0 { 0.001 } else { -0.001 };
+        let rate_radps = 0.01 * tick as f32 + wobble_radps;
+        fits.record(rate_radps, 0.1);
+    }
+    let change_radps = fits.rate_change_radps(fits.rows as f32);
+    approx::assert_relative_eq!(change_radps, 0.002, max_relative = 0.01);
+}
+
 /// The recorded fit's tick is the window's mean tick summed over its rows and divided back,
 /// as a sum of each row's tick, rounding and all: its model is the one at that tick, not at
 /// the mean tick itself.
