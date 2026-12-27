@@ -1,7 +1,7 @@
 use crate::Vec3;
 
 use super::derivative::DerivativeState;
-use super::{Gains, InvalidConfig, check};
+use super::{Gains, InvalidConfig, check, check_gains};
 use crate::math::{assert_dt, clamp_symmetric};
 
 /// Default proportional gain, in normalized moment per rad/s of rate error.
@@ -97,7 +97,8 @@ impl Default for BodyRateControllerConfig {
 }
 
 impl BodyRateControllerConfig {
-    /// Checks the config: `max_integral` and `yaw_max_integral` must be in `[0, 1]`, and
+    /// Checks the config: each axis's gains must be non-negative and finite,
+    /// `max_integral` and `yaw_max_integral` in `[0, 1]`, and
     /// `yaw_trim` in `[-1, 1]`. The output clips at ±1, so a larger limit would only leave the
     /// I term free to wind up; rejecting it also catches a value saved under the old unit, rad
     /// of error (1 and 5 by default).
@@ -116,6 +117,18 @@ impl BodyRateControllerConfig {
     /// assert!(trim.validate().is_ok());
     /// ```
     pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check_gains(
+            ["roll_gains.p", "roll_gains.i", "roll_gains.d"],
+            self.roll_gains,
+        )?;
+        check_gains(
+            ["pitch_gains.p", "pitch_gains.i", "pitch_gains.d"],
+            self.pitch_gains,
+        )?;
+        check_gains(
+            ["yaw_gains.p", "yaw_gains.i", "yaw_gains.d"],
+            self.yaw_gains,
+        )?;
         check_moment_limit("max_integral", self.max_integral)?;
         check_moment_limit("yaw_max_integral", self.yaw_max_integral)?;
         check(

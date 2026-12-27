@@ -461,6 +461,56 @@ fn validate_rejects_a_non_positive_or_non_finite_thrust_curve_exponent() {
     }
 }
 
+/// Every gain refuses a negative or non-finite value: on a config, `validate` names the gain's
+/// loop and field; as a param write, the write is refused and the param reads back the gain
+/// held, which a ground station's echo shows (#1010). Zero, the term off, stays valid.
+#[test]
+fn refuses_a_negative_or_non_finite_gain_and_keeps_the_held_one() {
+    use crate::params::{ParamTable, Params};
+
+    // (param, section, field)
+    let gains = [
+        ("STAB_RATE_RLL_P", "body_rate", "roll_gains.p"),
+        ("STAB_RATE_RLL_I", "body_rate", "roll_gains.i"),
+        ("STAB_RATE_RLL_D", "body_rate", "roll_gains.d"),
+        ("STAB_RATE_PIT_P", "body_rate", "pitch_gains.p"),
+        ("STAB_RATE_PIT_I", "body_rate", "pitch_gains.i"),
+        ("STAB_RATE_PIT_D", "body_rate", "pitch_gains.d"),
+        ("STAB_RATE_YAW_P", "body_rate", "yaw_gains.p"),
+        ("STAB_RATE_YAW_I", "body_rate", "yaw_gains.i"),
+        ("STAB_RATE_YAW_D", "body_rate", "yaw_gains.d"),
+        ("STAB_ATT_RLL_P", "attitude", "roll_gains.p"),
+        ("STAB_ATT_RLL_I", "attitude", "roll_gains.i"),
+        ("STAB_ATT_RLL_D", "attitude", "roll_gains.d"),
+        ("STAB_ATT_PIT_P", "attitude", "pitch_gains.p"),
+        ("STAB_ATT_PIT_I", "attitude", "pitch_gains.i"),
+        ("STAB_ATT_PIT_D", "attitude", "pitch_gains.d"),
+        ("STAB_YAW_P", "yaw", "gains.p"),
+        ("STAB_YAW_I", "yaw", "gains.i"),
+        ("STAB_YAW_D", "yaw", "gains.d"),
+    ];
+    let bad_values = [-1.0, -1e-3, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    for (name, section, field) in gains {
+        let param = CopterStabilizerConfig::PARAMS
+            .iter()
+            .find(|p| p.name() == name)
+            .expect("a stabilizer param");
+        for bad in bad_values {
+            let mut config = CopterStabilizerConfig::default();
+            param.set(&mut config, bad);
+            let error = config.validate().map_err(|e| (e.section, e.field));
+            check!(error == Err((Some(section), field)), "{name} = {bad}");
+
+            let mut stabilizer = setup_controller();
+            let held = stabilizer.param(name);
+            check!(stabilizer.set_param(name, bad).is_err(), "{name} = {bad}");
+            check!(stabilizer.param(name) == held, "{name} = {bad}");
+        }
+        let mut stabilizer = setup_controller();
+        check!(stabilizer.set_param(name, 0.0).is_ok(), "{name} = 0");
+    }
+}
+
 /// A controller config error names the loop it came from.
 #[test]
 fn validate_reports_the_loop_of_a_controller_error() {

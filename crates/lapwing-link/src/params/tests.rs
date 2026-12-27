@@ -108,6 +108,7 @@ fn listing_streams_every_param_in_index_order_as_replies_drain() {
 #[test]
 fn writes_echo_the_value_sent_or_the_current_value() {
     let default_imax = stabilizer().param("STAB_RATE_IMAX").expect("exists");
+    let default_rate_p = stabilizer().param("STAB_RATE_RLL_P").expect("exists");
     // (case, request, echoed value: None = no reply)
     let cases = [
         (
@@ -119,6 +120,11 @@ fn writes_echo_the_value_sent_or_the_current_value() {
             "rejected value echoes the current value",
             set("STAB_RATE_IMAX", -1.0),
             Some(default_imax),
+        ),
+        (
+            "negative gain echoes the current gain",
+            set("STAB_RATE_RLL_P", -1.0),
+            Some(default_rate_p),
         ),
         (
             "non-finite value echoes the current value",

@@ -82,13 +82,23 @@ impl fmt::Display for InvalidConfig {
 
 impl core::error::Error for InvalidConfig {}
 
-/// `Ok` when `value` is non-negative and finite, the rule for every controller limit.
+/// `Ok` when `value` is non-negative and finite, the rule for every controller limit and gain.
 pub(crate) fn check_limit(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
     check(
         field,
         value >= 0.0 && value.is_finite(),
         "non-negative and finite",
     )
+}
+
+/// `Ok` when each of `gains`' terms is non-negative and finite ([`check_limit`]), `fields`
+/// naming the P, I, and D terms in errors. A negative gain turns its term's feedback positive:
+/// the loop pushes further the way the error already points, and the vehicle flips (#1010).
+pub(crate) fn check_gains(fields: [&'static str; 3], gains: Gains) -> Result<(), InvalidConfig> {
+    let [p_field, i_field, d_field] = fields;
+    check_limit(p_field, gains.p)?;
+    check_limit(i_field, gains.i)?;
+    check_limit(d_field, gains.d)
 }
 
 /// `Ok` when `value` is positive and finite.

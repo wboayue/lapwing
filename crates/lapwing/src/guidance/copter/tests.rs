@@ -3765,6 +3765,44 @@ fn rejects_thrust_limits_out_of_range() {
     }
 }
 
+/// Every altitude and lateral velocity gain refuses a negative or non-finite value: on a
+/// config, `validate` names the gain's loop and field; as a param write, the write is refused
+/// and the param reads back the gain held (#1010). Zero, the term off, stays valid.
+#[test]
+fn refuses_a_negative_or_non_finite_gain_and_keeps_the_held_one() {
+    use crate::params::{ParamTable, Params};
+
+    // (param, section, field)
+    let gains = [
+        ("GUID_ALT_P", "altitude", "gains.p"),
+        ("GUID_ALT_I", "altitude", "gains.i"),
+        ("GUID_ALT_D", "altitude", "gains.d"),
+        ("GUID_LAT_VEL_P", "lateral", "velocity.p"),
+        ("GUID_LAT_VEL_I", "lateral", "velocity.i"),
+        ("GUID_LAT_VEL_D", "lateral", "velocity.d"),
+    ];
+    let bad_values = [-1.0, -1e-3, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    for (name, section, field) in gains {
+        let param = CopterGuidanceConfig::PARAMS
+            .iter()
+            .find(|p| p.name() == name)
+            .expect("a guidance param");
+        for bad in bad_values {
+            let mut config = CopterGuidanceConfig::default();
+            param.set(&mut config, bad);
+            let error = config.validate().map_err(|e| (e.section, e.field));
+            assert!(error == Err((Some(section), field)), "{name} = {bad}");
+
+            let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+            let held = guidance.param(name);
+            assert!(guidance.set_param(name, bad).is_err(), "{name} = {bad}");
+            assert!(guidance.param(name) == held, "{name} = {bad}");
+        }
+        let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+        assert!(guidance.set_param(name, 0.0).is_ok(), "{name} = 0");
+    }
+}
+
 /// With `max_accel_mps2` set, a primed hover starting a leg asks for the tilt of the shaped
 /// acceleration, not of the leg's whole speed: the velocity target starts at the vehicle's.
 #[test]

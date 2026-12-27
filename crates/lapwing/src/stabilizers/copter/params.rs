@@ -60,15 +60,15 @@ mod metadata {
 
     impl ParamMetadata for CopterStabilizerConfig {
         const METADATA: &'static [ParamMeta] = &[
-            RATE.param("STAB_RATE_RLL_P", "Roll rate loop proportional gain"),
-            RATE.param("STAB_RATE_RLL_I", "Roll rate loop integral gain"),
-            RATE.param("STAB_RATE_RLL_D", "Roll rate loop derivative gain"),
-            RATE.param("STAB_RATE_PIT_P", "Pitch rate loop proportional gain"),
-            RATE.param("STAB_RATE_PIT_I", "Pitch rate loop integral gain"),
-            RATE.param("STAB_RATE_PIT_D", "Pitch rate loop derivative gain"),
-            RATE.param("STAB_RATE_YAW_P", "Yaw rate loop proportional gain"),
-            RATE.param("STAB_RATE_YAW_I", "Yaw rate loop integral gain"),
-            RATE.param("STAB_RATE_YAW_D", "Yaw rate loop derivative gain"),
+            RATE.param("STAB_RATE_RLL_P", "Roll rate loop proportional gain").at_least(0.0),
+            RATE.param("STAB_RATE_RLL_I", "Roll rate loop integral gain").at_least(0.0),
+            RATE.param("STAB_RATE_RLL_D", "Roll rate loop derivative gain").at_least(0.0),
+            RATE.param("STAB_RATE_PIT_P", "Pitch rate loop proportional gain").at_least(0.0),
+            RATE.param("STAB_RATE_PIT_I", "Pitch rate loop integral gain").at_least(0.0),
+            RATE.param("STAB_RATE_PIT_D", "Pitch rate loop derivative gain").at_least(0.0),
+            RATE.param("STAB_RATE_YAW_P", "Yaw rate loop proportional gain").at_least(0.0),
+            RATE.param("STAB_RATE_YAW_I", "Yaw rate loop integral gain").at_least(0.0),
+            RATE.param("STAB_RATE_YAW_D", "Yaw rate loop derivative gain").at_least(0.0),
             RATE.param(
                 "STAB_RATE_IMAX",
                 "Roll and pitch rate loop integral limit, each, in normalized moment",
@@ -87,12 +87,12 @@ mod metadata {
             )
             .at_least(-1.0)
             .at_most(1.0),
-            ATTITUDE.param("STAB_ATT_RLL_P", "Roll angle loop proportional gain"),
-            ATTITUDE.param("STAB_ATT_RLL_I", "Roll angle loop integral gain"),
-            ATTITUDE.param("STAB_ATT_RLL_D", "Roll angle loop derivative gain"),
-            ATTITUDE.param("STAB_ATT_PIT_P", "Pitch angle loop proportional gain"),
-            ATTITUDE.param("STAB_ATT_PIT_I", "Pitch angle loop integral gain"),
-            ATTITUDE.param("STAB_ATT_PIT_D", "Pitch angle loop derivative gain"),
+            ATTITUDE.param("STAB_ATT_RLL_P", "Roll angle loop proportional gain").at_least(0.0),
+            ATTITUDE.param("STAB_ATT_RLL_I", "Roll angle loop integral gain").at_least(0.0),
+            ATTITUDE.param("STAB_ATT_RLL_D", "Roll angle loop derivative gain").at_least(0.0),
+            ATTITUDE.param("STAB_ATT_PIT_P", "Pitch angle loop proportional gain").at_least(0.0),
+            ATTITUDE.param("STAB_ATT_PIT_I", "Pitch angle loop integral gain").at_least(0.0),
+            ATTITUDE.param("STAB_ATT_PIT_D", "Pitch angle loop derivative gain").at_least(0.0),
             ATTITUDE
                 .param("STAB_ATT_AMAX_X", "Largest roll angle; with _Y, at most STAB_ATT_RERR combined (raise it first)")
                 .with_units("deg")
@@ -119,9 +119,9 @@ mod metadata {
                 )
                 .with_units("deg/s")
                 .at_least(0.0),
-            YAW.param("STAB_YAW_P", "Heading-hold loop proportional gain"),
-            YAW.param("STAB_YAW_I", "Heading-hold loop integral gain"),
-            YAW.param("STAB_YAW_D", "Heading-hold loop derivative gain"),
+            YAW.param("STAB_YAW_P", "Heading-hold loop proportional gain").at_least(0.0),
+            YAW.param("STAB_YAW_I", "Heading-hold loop integral gain").at_least(0.0),
+            YAW.param("STAB_YAW_D", "Heading-hold loop derivative gain").at_least(0.0),
             YAW.param("STAB_YAW_IMAX", "Heading-hold loop integral limit")
                 .with_units("rad*s")
                 .at_least(0.0),

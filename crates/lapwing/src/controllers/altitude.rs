@@ -2,7 +2,8 @@ use nalgebra::UnitQuaternion;
 
 use crate::GRAVITY;
 use crate::controllers::{
-    Gains, InvalidConfig, check_limit, check_positive, check_unit_interval, rescale_integral,
+    Gains, InvalidConfig, check_gains, check_limit, check_positive, check_unit_interval,
+    rescale_integral,
 };
 use crate::math::{assert_dt, clamp_symmetric, tilt_boost};
 
@@ -53,7 +54,8 @@ impl Default for AltitudeControllerConfig {
 }
 
 impl AltitudeControllerConfig {
-    /// Checks the config: `max_integral` must be non-negative and finite, `hover_thrust` in
+    /// Checks the config: `gains` and `max_integral` must be non-negative and finite,
+    /// `hover_thrust` in
     /// `(0, 1]`, and `integration_band_m` positive and finite.
     ///
     /// # Examples
@@ -66,6 +68,7 @@ impl AltitudeControllerConfig {
     /// assert!(bad.validate().is_err());
     /// ```
     pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check_gains(["gains.p", "gains.i", "gains.d"], self.gains)?;
         check_limit("max_integral", self.max_integral)?;
         check_unit_interval("hover_thrust", self.hover_thrust)?;
         check_positive("integration_band_m", self.integration_band_m)

@@ -93,9 +93,9 @@ mod metadata {
 
     impl ParamMetadata for CopterGuidanceConfig {
         const METADATA: &'static [ParamMeta] = &[
-            ALTITUDE.param("GUID_ALT_P", "Altitude loop proportional gain"),
-            ALTITUDE.param("GUID_ALT_I", "Altitude loop integral gain"),
-            ALTITUDE.param("GUID_ALT_D", "Altitude loop derivative gain"),
+            ALTITUDE.param("GUID_ALT_P", "Altitude loop proportional gain").at_least(0.0),
+            ALTITUDE.param("GUID_ALT_I", "Altitude loop integral gain").at_least(0.0),
+            ALTITUDE.param("GUID_ALT_D", "Altitude loop derivative gain").at_least(0.0),
             ALTITUDE
                 .param("GUID_ALT_IMAX", "Altitude loop integral limit")
                 .with_units("m*s")
@@ -108,9 +108,9 @@ mod metadata {
                 .param("GUID_LAT_POS_P", "Position error to velocity gain")
                 .with_units("1/s")
                 .at_least(0.0),
-            LATERAL.param("GUID_LAT_VEL_P", "Velocity loop proportional gain"),
-            LATERAL.param("GUID_LAT_VEL_I", "Velocity loop integral gain"),
-            LATERAL.param("GUID_LAT_VEL_D", "Velocity loop derivative gain"),
+            LATERAL.param("GUID_LAT_VEL_P", "Velocity loop proportional gain").at_least(0.0),
+            LATERAL.param("GUID_LAT_VEL_I", "Velocity loop integral gain").at_least(0.0),
+            LATERAL.param("GUID_LAT_VEL_D", "Velocity loop derivative gain").at_least(0.0),
             LATERAL
                 .param("GUID_LAT_IMAX", "Velocity loop integral limit, per axis")
                 .with_units("m")

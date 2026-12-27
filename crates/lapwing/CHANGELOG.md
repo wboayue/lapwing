@@ -291,6 +291,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   barometer's reference with the height it adopts, and the altitude read NaN, with `vertical`
   still true, until the next barometer reading read a new one: a few ticks, or up to
   `baro_timeout_s` (5 s) with the barometer silent at the adoption (#951).
+- The copter's PID gains must be non-negative and finite (#1010): `BodyRateControllerConfig`,
+  `AttitudeControllerConfig`, `YawControllerConfig`, `AltitudeControllerConfig`, and
+  `LateralControllerConfig`'s `velocity` refuse a negative term in `validate`, so the
+  `STAB_RATE_*`, `STAB_ATT_*`, `STAB_YAW_*`, `GUID_ALT_*`, and `GUID_LAT_VEL_*` P, I, and D
+  params refuse one on set and keep the gain held, and their metadata ranges start at 0. A
+  negative gain was accepted (`STAB_RATE_RLL_P = -1` over the link) and flew as positive
+  feedback.
 
 ## [0.5.0] - 2026-12-15
 
