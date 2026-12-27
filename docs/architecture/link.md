@@ -219,8 +219,12 @@ A ground station starts and stops an autotune (`Uplink::Autotune`) and follows i
 (`Downlink::Autotune`); the run itself stays on the flight controller. Its host drives the
 supervisor between ticks with `autotune::serve`, which maps requests and reports onto core's
 `tuning::autotune::held`: a start engages an `AutotuneHold` where the vehicle is, a stop or
-the pilot's sticks mid-run revert the run, and each step goes down as an `AutotuneReport`. So a link lost mid-run changes nothing the run needs: the failsafe holds,
-and a disarm reverts. The ARK FPV serves it in its flight task after each poll, and its reports
+the pilot's sticks mid-run revert the run, and each step goes down as an `AutotuneReport`. A
+link lost mid-run ends the run: with the link gone nothing can stop it, so the hold lets go of
+the link failsafe's fallback, the run reverts to its start gains, and the fallback's hold keeps
+the vehicle where it was, as on any link loss. ArduPilot does the same: a radio or ground
+station failsafe changes mode, and leaving AUTOTUNE (`ModeAutoTune::exit`) restores the
+original gains (`AC_AutoTune::stop`). A disarm reverts too. The ARK FPV serves it in its flight task after each poll, and its reports
 reach the on-board flight log while armed, as every downlink frame does. An agent starts and
 stops a run through the pilot's HTTP server (`POST /autotune/start`, `POST /autotune/stop`,
 answered with the report that answers the request), as a ground station does with the command.

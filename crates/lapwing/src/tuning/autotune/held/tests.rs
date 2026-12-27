@@ -12,16 +12,20 @@ use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use crate::testing::NullVehicle;
 use crate::tuning::autotune::{AutotuneAbort, AutotuneStatus, Envelope, StagePlan};
 use crate::tuning::probe::test_buffer;
-use crate::{AttitudeCommand, Command, ControlInput, VehicleState};
+use crate::{AttitudeCommand, Command, ControlInput, FailsafeState, VehicleState};
 
 const DT: f32 = 0.004;
 
-/// Flies whatever its cell holds.
-struct Sticks(Rc<Cell<Command>>);
+/// Flies whatever its cell holds, reporting the failsafe state it is set to.
+struct Sticks(Rc<Cell<Command>>, Option<FailsafeState>);
 
 impl Commander for Sticks {
     fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
         self.0.get()
+    }
+
+    fn failsafe(&self) -> Option<FailsafeState> {
+        self.1
     }
 }
 
@@ -49,8 +53,11 @@ fn sticks(armed: bool, roll: f32) -> Command {
 /// A copter at 10 m flying the sticks in the returned cell, one tick flown, and a supervisor.
 fn hovering(armed: bool) -> (TestLoop, Rc<Cell<Command>>, Autotune) {
     let command = Rc::new(Cell::new(sticks(armed, 0.0)));
-    let hold = AutotuneHold::new(Sticks(Rc::clone(&command)), AutotuneHoldConfig::default())
-        .expect("valid");
+    let hold = AutotuneHold::new(
+        Sticks(Rc::clone(&command), None),
+        AutotuneHoldConfig::default(),
+    )
+    .expect("valid");
     let state = VehicleState {
         position_m: [0.0, 0.0, 10.0].into(),
         ..Default::default()
@@ -116,6 +123,22 @@ fn a_take_over_mid_run_reverts() {
     let step = step(&mut autotune, &mut flight_loop, DT);
     check!(step.reverted);
     check!(step.event.is_none());
+    check!(autotune.status() == AutotuneStatus::Reverted);
+    check!(!flight_loop.commander().is_engaged());
+}
+
+/// A link lost mid-run ends the hold for the link failsafe's fallback, and the run reverts to
+/// its start gains (#1001).
+#[test]
+fn a_link_lost_mid_run_reverts() {
+    let (mut flight_loop, _, mut autotune) = hovering(true);
+    assert!(start(&mut autotune, &mut flight_loop).is_ok());
+    check!(!step(&mut autotune, &mut flight_loop, DT).reverted);
+
+    flight_loop.commander_mut().inner_mut().1 = Some(FailsafeState::Fallback);
+    tick(&mut flight_loop);
+    let step = step(&mut autotune, &mut flight_loop, DT);
+    check!(step.reverted);
     check!(autotune.status() == AutotuneStatus::Reverted);
     check!(!flight_loop.commander().is_engaged());
 }

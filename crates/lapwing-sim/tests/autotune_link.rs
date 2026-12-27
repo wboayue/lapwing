@@ -4,7 +4,8 @@
 //! supervisor as a flight controller does: requests in, `AutotuneHold` engaged for the run,
 //! reports out. The run completes from the hold, the reports arrive in order, the hold keeps the
 //! copter's height on the tuned gains until the pilot's sticks take over, and a stop puts the
-//! start gains back, after the run or when the pilot's sticks take over mid-run.
+//! start gains back, after the run or when the pilot's sticks take over mid-run. A link lost
+//! mid-run reverts the run, and the link failsafe's hold keeps the copter's height.
 
 mod common;
 
@@ -16,7 +17,10 @@ use lapwing::commanders::{
 };
 use lapwing::stabilizers::copter::TunedLoop;
 use lapwing::tuning::autotune::{Autotune, Envelope, StagePlan};
-use lapwing::{AttitudeCommand, Command, Configurable, ControlInput, Vec3, WaypointCommand};
+use lapwing::{
+    AttitudeCommand, Command, Commander as _, Configurable, ControlInput, FailsafeState, Vec3,
+    WaypointCommand,
+};
 use lapwing_link::autotune::{self, AutotuneProgress, AutotuneReport, AutotuneRequest};
 use lapwing_link::commander::LinkCommander;
 use lapwing_link::fc::{FcLink, FcLinkConfig, FcPoller};
@@ -74,6 +78,8 @@ struct Flight {
     reports: Vec<AutotuneReport>,
     /// The sticks the companion streams, once it flies them.
     sticks: Option<Command>,
+    /// Whether the companion has gone silent: no heartbeat, no sticks.
+    silent: bool,
 }
 
 impl Flight {
@@ -106,6 +112,7 @@ impl Flight {
             buf: [0; MAX_FRAME_LEN],
             reports: Vec::new(),
             sticks: None,
+            silent: false,
         }
     }
 
@@ -117,13 +124,15 @@ impl Flight {
 
     /// One tick: the companion's heartbeat, the loop, then the host's work between ticks.
     fn tick(&mut self) {
-        if self
-            .ticks
-            .is_multiple_of(common::ticks(HEARTBEAT.as_secs_f32()))
+        if !self.silent
+            && self
+                .ticks
+                .is_multiple_of(common::ticks(HEARTBEAT.as_secs_f32()))
         {
             self.send(Uplink::Control(Control::Heartbeat));
         }
         if let Some(sticks) = self.sticks
+            && !self.silent
             && self
                 .ticks
                 .is_multiple_of(common::ticks(STICKS_PERIOD.as_secs_f32()))
@@ -317,5 +326,52 @@ fn the_pilots_sticks_end_a_link_started_autotune() {
     );
     check!(!flight.autotune.is_running());
     check!(!flight.flight_loop.commander().is_engaged());
+    check!(*flight.flight_loop.stabilizer().config() == start_gains);
+}
+
+/// How long the test flies the link failsafe's hold after the run ends, in s: the sticks'
+/// throttle alone would sink the vehicle well past [`MAX_HEIGHT_CHANGE_M`] in it, where the
+/// hold moved it 0.015 m.
+const LINK_HOLD_S: f32 = 5.0;
+
+/// A link lost mid-run ends the run with nobody left to stop it: the start gains come back and
+/// the link failsafe's hold keeps the copter where it was, with no sticks; the link's return
+/// leaves it holding until the sticks move (#1001).
+#[test]
+fn a_link_lost_mid_run_ends_the_autotune_and_holds() {
+    let mut flight = Flight::new();
+    flight.take_off();
+    let start_gains = *flight.flight_loop.stabilizer().config();
+    flight.send(Uplink::Autotune(AutotuneRequest::Start));
+    flight.fly(20.0);
+    assert!(flight.autotune.is_running());
+    assert!(flight.flight_loop.commander().is_engaged());
+
+    flight.silent = true;
+    // The link failsafe's 1 s timeout (`DEFAULT_FAILSAFE_TIMEOUT_S`), and a margin.
+    flight.fly(1.2);
+    let progress: Vec<_> = flight.reports.iter().map(|r| r.progress).collect();
+    check!(
+        progress.last() == Some(&AutotuneProgress::Reverted),
+        "{progress:?}"
+    );
+    check!(!flight.autotune.is_running());
+    check!(!flight.flight_loop.commander().is_engaged());
+    check!(*flight.flight_loop.stabilizer().config() == start_gains);
+    check!(flight.flight_loop.commander().failsafe() == Some(FailsafeState::Fallback));
+
+    let held_m = flight.flight_loop.state().position_m;
+    let mut moved_m: f32 = 0.0;
+    for _ in 0..common::ticks(LINK_HOLD_S) {
+        flight.tick();
+        moved_m = moved_m.max((flight.flight_loop.state().position_m.z - held_m.z).abs());
+    }
+    check!(moved_m < MAX_HEIGHT_CHANGE_M);
+
+    // The link is back with the same sticks: the hold stays, on the start gains.
+    flight.silent = false;
+    flight.fly(2.0);
+    check!(flight.flight_loop.commander().failsafe() == Some(FailsafeState::AwaitingSticks));
+    check!(flight.flight_loop.armed());
     check!(*flight.flight_loop.stabilizer().config() == start_gains);
 }

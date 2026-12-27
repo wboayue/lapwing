@@ -250,10 +250,22 @@ feedback and a search from the start gains were rejected (see the [design search
 * **Started from a ground station:** a run needs the vehicle still, which a ground station's
   sticks don't give: QGC's virtual joystick flies attitude and throttle and holds no height.
   `commanders::AutotuneHold` wraps the commander that flies and, while engaged, holds where the
-  run started, as ArduPilot's AUTOTUNE mode holds. A disarm, a land, or a roll or pitch stick
-  past 0.05 hands back (PX4's override, `McAutotuneAttitudeControl::updateStateMachine`), and
+  run started, as ArduPilot's AUTOTUNE mode holds. A disarm, a land, a roll or pitch stick
+  past 0.05 (PX4's override, `McAutotuneAttitudeControl::updateStateMachine`), or a lost link
+  (the link failsafe's fallback flying, [link.md](link.md#autotune-over-the-link)) hands back, and
   the host reverts a run still in progress (`Supervisor::revert`, the start's config, as a
   disarm before completion does); `tuning::autotune::held` couples the two for any trigger.
+  The hold tells the commander under it what it flies (`Commander::flown_instead`), so the
+  `EstimatorFailsafe` there judges the hold rather than the pilot's sticks: a hold on a lost
+  position lands, on a lost height descends, and that land or descend ends the hold and the
+  run. The sticks under a hold never flew and may rest at zero throttle, so such a land or
+  descend ends only once they move. ArduPilot's AUTOTUNE flies on level instead when it loses
+  its position (`AC_AutoTune::get_poshold_attitude_rad`; `ModeAutoTune::requires_position` is
+  false, so `Copter::failsafe_ekf_event` only reports); the hold here always flies a position,
+  and the estimator failsafe's response to a position flown without one is a land. Rejected:
+  nesting the estimator failsafe outside the hold, which then misses the failsafe's land and
+  the outer disarms and stays engaged across them, and the host handing the hold's input in
+  each tick, which a host that forgets it compiles without.
   A run that completes or fails keeps the hold engaged until the pilot takes over or a stop,
   as ArduPilot's AUTOTUNE mode holds until a mode change: handing back at the end would put
   the copter on a throttle that may not hold its height. Completion keeps the tuned gains, as both upstreams do by default (PX4's

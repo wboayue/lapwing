@@ -4,8 +4,8 @@
 //!
 //! - [`start`] starts the run and engages the hold where the vehicle is.
 //! - [`stop`] releases the hold and reverts the run.
-//! - [`step`], between ticks, reverts the run when the pilot took over from the hold mid-run,
-//!   then advances it.
+//! - [`step`], between ticks, reverts the run when the hold let go mid-run (the pilot took
+//!   over, an estimator failsafe's land or descend, or the link was lost), then advances it.
 //!
 //! The hold stays engaged once a run completes or fails, flying the gains it ended on, until
 //! the pilot takes over (a roll or pitch stick, a land, a disarm) or a [`stop`]. ArduPilot's

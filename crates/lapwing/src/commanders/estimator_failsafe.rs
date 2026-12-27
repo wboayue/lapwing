@@ -6,11 +6,11 @@
 //! and losing the height descends it on its climb rate, as PX4's `Descend` does.
 
 use crate::commanders::{
-    ArmBlocker, ArmBlockers, ArmHold, DEFAULT_REARM_QUIET_S, DescendTouchdown,
-    DescendTouchdownConfig, FailsafeCommander, Fallback, LinkedCommander, TouchdownConfig,
-    TouchdownDetector,
+    ArmBlocker, ArmBlockers, ArmHold, DEFAULT_REARM_QUIET_S, DEFAULT_TAKEOVER_STICK_DELTA,
+    DescendTouchdown, DescendTouchdownConfig, FailsafeCommander, Fallback, LinkedCommander,
+    TouchdownConfig, TouchdownDetector, failsafe::sticks_moved,
 };
-use crate::controllers::{InvalidConfig, Section, check_limit};
+use crate::controllers::{InvalidConfig, Section, check_limit, check_positive};
 use crate::estimation::EstimatorHealth;
 use crate::params::Params;
 use crate::{
@@ -46,6 +46,13 @@ pub struct EstimatorFailsafeConfig {
     /// operator waits longer to arm again. Must be non-negative and finite. Defaults to
     /// [`DEFAULT_REARM_QUIET_S`].
     pub rearm_quiet_s: f32,
+    /// How far a stick axis (normalized) must move from where it was when a land or descend
+    /// started under an outer hold ([`Commander::flown_instead`]) before the pilot's sticks
+    /// take the vehicle back from it. Under a hold the sticks never flew: they may rest at zero
+    /// throttle, and handing the vehicle to them would drop it. Lower: a lighter touch takes
+    /// over, and stick noise can too. Must be positive and finite. Defaults to
+    /// [`DEFAULT_TAKEOVER_STICK_DELTA`].
+    pub takeover_stick_delta: f32,
 }
 
 impl Default for EstimatorFailsafeConfig {
@@ -61,6 +68,7 @@ impl Default for EstimatorFailsafeConfig {
             touchdown: TouchdownConfig::default(),
             descend_touchdown: DescendTouchdownConfig::default(),
             rearm_quiet_s: DEFAULT_REARM_QUIET_S,
+            takeover_stick_delta: DEFAULT_TAKEOVER_STICK_DELTA,
         }
     }
 }
@@ -76,6 +84,7 @@ impl EstimatorFailsafeConfig {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_limit("lost_for_s", self.lost_for_s)?;
         check_limit("rearm_quiet_s", self.rearm_quiet_s)?;
+        check_positive("takeover_stick_delta", self.takeover_stick_delta)?;
         self.touchdown
             .validate()
             .map_err(|e| e.in_section(Section::Touchdown))?;
@@ -131,6 +140,14 @@ impl EstimatorFailsafeConfig {
 ///   that keeps repeating its arm request (`link_pilot`'s, a mission's while it arms) never
 ///   re-arms the landed vehicle: ArduPilot's land mode refuses arming
 ///   (`ModeLand::allows_arming`), so a new arm there needs a mode change, a deliberate act.
+/// - **Under an outer hold** (an [`AutotuneHold`](crate::commanders::AutotuneHold) around
+///   it, which tells it what it flies through [`Commander::flown_instead`]), the loss is judged
+///   on the hold's input, not the inner commander's: a position hold on a lost position lands,
+///   and on a lost height descends, as the inner commander's own waypoint would. The hold then
+///   lets go of the land or descend it sees. The pilot's sticks never flew under the hold, so
+///   they may rest at zero throttle: such a reaction ends only once a stick axis moves
+///   [`takeover_stick_delta`](EstimatorFailsafeConfig::takeover_stick_delta) from where it was
+///   when the reaction started (or the input changes kind), in a flight the estimate can fly.
 /// - **A descend the inner commander asks for** ([`ControlInput::Descend`], on any health) is
 ///   flown as the reaction's: it gets the thrust cuts and disarms on touchdown, since nothing
 ///   else reads touchdown without a height.
@@ -185,6 +202,13 @@ pub struct EstimatorFailsafe<C> {
     lost_s: f32,
     /// What it flies in place of the inner commander, if anything.
     reaction: Option<Reaction>,
+    /// What an outer commander flies in place of this one's command on the coming tick
+    /// ([`Commander::flown_instead`]), taken by that tick.
+    held: Option<ControlInput>,
+    /// The pilot's input when the reaction started under an outer hold: the reaction ends only
+    /// once the sticks move away from it. `None` for a reaction started on the pilot's own
+    /// input, which ends on the input kind alone.
+    takeover_reference: Option<ControlInput>,
     /// Holds the vehicle disarmed until the inner commander's arm request has stayed dropped:
     /// for no time after a refused arm request, for
     /// [`EstimatorFailsafeConfig::rearm_quiet_s`] after a touchdown.
@@ -246,6 +270,8 @@ impl<C: Commander> EstimatorFailsafe<C> {
             health: EstimatorHealth::default(),
             lost_s: 0.0,
             reaction: None,
+            held: None,
+            takeover_reference: None,
             hold: ArmHold::default(),
             last: Command::default(),
             touchdown,
@@ -338,11 +364,13 @@ impl<C: Commander> EstimatorFailsafe<C> {
         matches!(self.inner.failsafe(), None | Some(FailsafeState::Primary))
     }
 
-    /// `command`, with the arm gate and any reaction applied, before touchdown.
-    fn gate(&mut self, dt: f32, command: Command) -> Command {
+    /// `command`, with the arm gate and any reaction applied, before touchdown. `held` is what
+    /// an outer hold flies in place of `command`'s input this tick, if anything: the loss is
+    /// judged on it.
+    fn gate(&mut self, dt: f32, command: Command, held: Option<ControlInput>) -> Command {
         if !command.arm {
             // A disarm from the inner commander is honored at once, and ends any reaction.
-            self.reaction = None;
+            self.end_reaction();
             self.lost_s = 0.0;
             self.hold.update(dt, false);
             return command;
@@ -360,9 +388,10 @@ impl<C: Commander> EstimatorFailsafe<C> {
         if let Some(reaction) = self.reaction
             && self.pilot_flies()
             && !reaction.holds_against(&command.input)
+            && self.moved_off_reference(&command.input)
         {
             // The pilot took over in a flight the estimate can fly.
-            self.reaction = None;
+            self.end_reaction();
         }
         if self.reaction.is_none() && matches!(command.input, ControlInput::Descend(_)) {
             // A descend the inner commander asks for is flown as the reaction is: its thrust
@@ -370,13 +399,19 @@ impl<C: Commander> EstimatorFailsafe<C> {
             self.reaction = Some(Reaction::Descend);
         }
         if self.reaction != Some(Reaction::Descend) && self.last.arm {
-            let flown = self.reaction.map_or(command.input, Reaction::input);
+            let judged = held.unwrap_or(command.input);
+            let flown = self.reaction.map_or(judged, Reaction::input);
             self.lost_s = if self.needs_what_is_lost(&flown) {
                 self.lost_s + dt
             } else {
                 0.0
             };
             if self.lost_s >= self.config.lost_for_s {
+                if self.reaction.is_none() {
+                    // Under a hold the pilot's sticks never flew; a land turning into a
+                    // descend keeps the reference it started with.
+                    self.takeover_reference = held.map(|_| command.input);
+                }
                 // A lost height comes first: a land would fly it.
                 self.reaction = Some(if self.health.vertical {
                     Reaction::Land
@@ -393,6 +428,20 @@ impl<C: Commander> EstimatorFailsafe<C> {
             },
             None => command,
         }
+    }
+
+    /// Whether the pilot's `input` moved away from the `takeover_reference` a reaction under a
+    /// hold started with; always, for one started on the pilot's own input.
+    fn moved_off_reference(&self, input: &ControlInput) -> bool {
+        self.takeover_reference.is_none_or(|reference| {
+            sticks_moved(&reference, input, self.config.takeover_stick_delta)
+        })
+    }
+
+    /// Ends any reaction, and its take-over reference with it.
+    fn end_reaction(&mut self) {
+        self.reaction = None;
+        self.takeover_reference = None;
     }
 
     /// `command`, with a descend's thrust cuts, and disarmed once the land or descend it flies
@@ -419,7 +468,7 @@ impl<C: Commander> EstimatorFailsafe<C> {
         if !touched_down {
             return command;
         }
-        self.reaction = None;
+        self.end_reaction();
         self.lost_s = 0.0;
         self.hold.start(self.config.rearm_quiet_s);
         Command {
@@ -495,8 +544,9 @@ impl<P: LinkedCommander, F: Fallback> EstimatorFailsafe<FailsafeCommander<P, F>>
 
 impl<C: Commander> Commander for EstimatorFailsafe<C> {
     fn next_command(&mut self, dt: f32, current_state: &VehicleState) -> Command {
+        let held = self.held.take();
         let command = self.inner.next_command(dt, current_state);
-        let command = self.gate(dt, command);
+        let command = self.gate(dt, command, held);
         let command = self.disarm_on_touchdown(dt, current_state, command);
         self.last = command;
         command
@@ -516,6 +566,12 @@ impl<C: Commander> Commander for EstimatorFailsafe<C> {
 
     fn params_mut(&mut self) -> Option<&mut dyn Params> {
         self.inner.params_mut()
+    }
+
+    /// Judges `input` on the coming tick, in place of the inner commander's (see the type). Not
+    /// forwarded: what flies is this commander's to judge.
+    fn flown_instead(&mut self, input: ControlInput) {
+        self.held = Some(input);
     }
 }
 

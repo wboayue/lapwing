@@ -32,7 +32,8 @@ pub use estimator_failsafe::{DEFAULT_LOST_FOR_S, EstimatorFailsafe, EstimatorFai
 #[doc(inline)]
 pub use failsafe::{
     DEFAULT_FAILSAFE_TIMEOUT_S, DEFAULT_HOLD_SPEED_MPS, DEFAULT_RATE_STREAM_TIMEOUT_S,
-    FailsafeCommander, FailsafeConfig, Fallback, HoldCommander, LinkedCommander,
+    DEFAULT_TAKEOVER_STICK_DELTA, FailsafeCommander, FailsafeConfig, Fallback, HoldCommander,
+    LinkedCommander,
 };
 #[doc(inline)]
 pub use maneuver::{Maneuver, ManeuverConfig, ManeuverRunner};

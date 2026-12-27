@@ -66,6 +66,12 @@ pub const DEFAULT_FAILSAFE_TIMEOUT_S: f32 = 1.0;
 /// a stream must send faster than 5 Hz, and 10 Hz leaves room for jitter.
 pub const DEFAULT_RATE_STREAM_TIMEOUT_S: f32 = 0.2;
 
+/// [`FailsafeConfig::takeover_stick_delta`]'s and
+/// [`EstimatorFailsafeConfig::takeover_stick_delta`](super::EstimatorFailsafeConfig::takeover_stick_delta)'s
+/// default, normalized to full stick: a tenth of the stick's travel, clear of a joystick's
+/// resting noise.
+pub const DEFAULT_TAKEOVER_STICK_DELTA: f32 = 0.1;
+
 /// When a [`FailsafeCommander`] falls back, and when it returns.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FailsafeConfig {
@@ -107,7 +113,7 @@ impl Default for FailsafeConfig {
             timeout_s: DEFAULT_FAILSAFE_TIMEOUT_S,
             rate_stream_timeout_s: DEFAULT_RATE_STREAM_TIMEOUT_S,
             recover_after_s: 1.0,
-            takeover_stick_delta: 0.1,
+            takeover_stick_delta: DEFAULT_TAKEOVER_STICK_DELTA,
             touchdown: TouchdownConfig::default(),
             rearm_quiet_s: DEFAULT_REARM_QUIET_S,
         }
@@ -433,7 +439,7 @@ impl<P, F> Configurable for FailsafeCommander<P, F> {
 
 /// Whether the sticks in `now` moved more than `delta` on any axis from `reference`; a change of
 /// kind (attitude, rate, altitude hold) counts. A NaN axis never counts as moved.
-fn sticks_moved(reference: &ControlInput, now: &ControlInput, delta: f32) -> bool {
+pub(super) fn sticks_moved(reference: &ControlInput, now: &ControlInput, delta: f32) -> bool {
     let moved = |a: f32, b: f32| (a - b).abs() > delta;
     match (reference, now) {
         (ControlInput::Attitude(a), ControlInput::Attitude(b)) => {

@@ -22,7 +22,7 @@ wait for the tick); the motors are placeholders
 
 | Component | Now | Replaced by ([`maiden-hover` milestone](https://github.com/wboayue/lapwing/milestone/11)) |
 |---|---|---|
-| Commander | `AutotuneHold` around a `CrashDisarm` around an `EstimatorFailsafe` around a `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise, armed only on an estimate that supports it, landing on a lost position and descending on a lost height, and disarmed after 2 s upside down on the ground (the [crash check](../../docs/architecture/flight-loop.md#crash-check)); an [autotune](#autotune) flies from the hold. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
+| Commander | `AutotuneHold` around a `CrashDisarm` around an `EstimatorFailsafe` around a `FailsafeCommander`: the link's commands (`LinkCommander`) while fresh, core's `HoldCommander` otherwise, armed only on an estimate that supports it, landing on a lost position and descending on a lost height, and disarmed after 2 s upside down on the ground (the [crash check](../../docs/architecture/flight-loop.md#crash-check)); an [autotune](#autotune) flies from the hold, which the `EstimatorFailsafe` judges and a lost link ends. Without `link-native`, the stub `HoldCommander`: zero throttle, level, disarmed (armed with `bench-armed`) | receiver input as the fallback ([#134](https://github.com/wboayue/lapwing/issues/134)) |
 | State source | `Fused<BoardSensors, FusionNav>`: the board estimator (core's `fusion-nav`) on the IMU (SPI1), barometer (I2C2), magnetometer (I2C4), and GNSS (USART1) | all of them checked together ([#133](https://github.com/wboayue/lapwing/issues/133)) |
 | Actuator | `NullActuator`: discards motor commands | ESC output (PWM/DShot) |
 | Telemetry | `LinkPublisher` over USB: heartbeat 5 Hz, state and output 50 Hz, record 10 Hz; armed, every frame also to the [microSD card's flight log](#flight-log-on-the-microsd-card), a record every tick. Without `link-native`, `()` | |
@@ -286,7 +286,9 @@ an `AutotuneHold` where the vehicle is, within `Envelope::default`
 ([design](../../docs/architecture/autotune.md#autotune)). The link starts and stops it
 (`Uplink::Autotune`): QGC's `MAV_CMD_DO_AUTOTUNE_ENABLE` through the pilot, `just fc-diag autotune
 start` or `stop` through the pilot, or `link_pilot --autotune` under HIL. A start is refused
-disarmed; a stop, a disarm, or the sticks taking over put back the gains the run started from.
+disarmed; a stop, a disarm, the sticks taking over, a lost link (the link failsafe's hold then
+flies), or the estimator failsafe's land or descend (on a lost position or height under the
+hold) put back the gains the run started from.
 Each step goes down the link as an `AutotuneReport`, which the pilot shows in QGC's messages,
 and, armed, into the [flight log](#flight-log-on-the-microsd-card); a probe's measurements stay
 on the board. Tuned gains fly until reboot: `just fc-diag params-save` keeps them.

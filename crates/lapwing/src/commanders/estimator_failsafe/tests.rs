@@ -478,6 +478,316 @@ fn a_loss_shorter_than_the_limit_lands_nothing() {
     check!(!failsafe.is_landing());
 }
 
+/// The loss counts from the first tick flown armed, not the tick the vehicle arms on.
+#[test]
+fn the_loss_counts_from_the_first_tick_flown_armed() {
+    let (mut failsafe, script) = failsafe_over(waypoint());
+    let config = EstimatorFailsafeConfig {
+        // Three 0.1 s ticks, clear of rounding.
+        lost_for_s: 0.25,
+        ..Default::default()
+    };
+    failsafe.config = config;
+    script.arm.set(false);
+    let no_position = losing(|h| h.horizontal = false);
+    run(&mut failsafe, no_position, &hovering(), 1);
+    script.arm.set(true);
+    run(&mut failsafe, no_position, &hovering(), 3);
+    check!(!failsafe.is_landing(), "the arming tick counted");
+    run(&mut failsafe, no_position, &hovering(), 1);
+    check!(failsafe.is_landing());
+}
+
+/// Runs `ticks` ticks on `health` in `state`, an outer hold flying `held` in place of the inner
+/// commander's input on each, returning the last command.
+fn run_held(
+    failsafe: &mut EstimatorFailsafe<Scripted>,
+    health: EstimatorHealth,
+    state: &VehicleState,
+    ticks: usize,
+    held: ControlInput,
+) -> Command {
+    failsafe.set_health(health);
+    let mut command = Command::default();
+    for _ in 0..ticks {
+        failsafe.flown_instead(held);
+        command = failsafe.next_command(DT, state);
+    }
+    command
+}
+
+/// The pilot's sticks under an autotune's hold: centered, at zero throttle, as a companion's
+/// arm service streams them.
+fn resting_sticks() -> ControlInput {
+    ControlInput::Attitude(AttitudeCommand::default())
+}
+
+/// An autotune hold's waypoint at (3, 4), 10 m.
+fn position_hold() -> ControlInput {
+    ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::new(3.0, 4.0),
+        altitude_m: 10.0,
+        ..Default::default()
+    })
+}
+
+/// The hold's input is judged, not the inner commander's: a hold on a lost position lands, on
+/// a lost height descends (#1001).
+#[test]
+fn judges_what_an_outer_hold_flies() {
+    let hold_at_no_position = ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::repeat(f32::NAN),
+        altitude_m: 10.0,
+        ..Default::default()
+    });
+    // (what, what the hold flies, health, what flies after the loss)
+    let rows = [
+        (
+            "position",
+            position_hold(),
+            losing(|h| h.horizontal = false),
+            land_level(),
+        ),
+        (
+            "height",
+            position_hold(),
+            losing(|h| h.vertical = false),
+            descend(),
+        ),
+        (
+            "height and position",
+            position_hold(),
+            losing(|h| (h.vertical, h.horizontal) = (false, false)),
+            descend(),
+        ),
+        ("nothing", position_hold(), TRUSTED, resting_sticks()),
+        (
+            "tilt",
+            position_hold(),
+            losing(|h| h.tilt = false),
+            resting_sticks(),
+        ),
+        (
+            "heading",
+            position_hold(),
+            losing(|h| h.heading = false),
+            resting_sticks(),
+        ),
+        (
+            "position, a hold at none",
+            hold_at_no_position,
+            losing(|h| h.horizontal = false),
+            resting_sticks(),
+        ),
+        (
+            "height, a hold at no position",
+            hold_at_no_position,
+            losing(|h| h.vertical = false),
+            descend(),
+        ),
+    ];
+    for (what, held, health, expected) in rows {
+        let (mut failsafe, _) = failsafe_over(resting_sticks());
+        run_held(&mut failsafe, TRUSTED, &hovering(), 1, held);
+        let command = run_held(&mut failsafe, health, &hovering(), LOST_TICKS - 2, held);
+        check!(
+            command.input == resting_sticks(),
+            "{what}: before the loss has lasted"
+        );
+        let command = run_held(&mut failsafe, health, &hovering(), 2, held);
+        check!(command.arm, "{what}");
+        // Debug, since NaN never equals itself.
+        check!(
+            format!("{:?}", command.input) == format!("{expected:?}"),
+            "{what}"
+        );
+    }
+}
+
+/// An outer hold's input counts for the tick it was told for only: once the hold stops
+/// telling (it let go), the inner commander's input is judged again.
+#[test]
+fn the_held_input_counts_for_one_tick() {
+    let (mut failsafe, _) = failsafe_over(resting_sticks());
+    let no_position = losing(|h| h.horizontal = false);
+    run_held(&mut failsafe, no_position, &hovering(), 1, position_hold());
+    let command = run(&mut failsafe, no_position, &hovering(), LOST_TICKS);
+    check!(!failsafe.is_landing());
+    check!(command.input == resting_sticks());
+}
+
+/// A land or descend started under a hold, the pilot's sticks resting at zero throttle.
+fn reacting_under_a_hold(descends: bool) -> (EstimatorFailsafe<Scripted>, Rc<Script>) {
+    let (mut failsafe, script) = failsafe_over(resting_sticks());
+    let (health, state) = if descends {
+        (losing(|h| h.vertical = false), falling())
+    } else {
+        (losing(|h| h.horizontal = false), hovering())
+    };
+    run_held(&mut failsafe, TRUSTED, &hovering(), 1, position_hold());
+    run_held(&mut failsafe, health, &state, LOST_TICKS, position_hold());
+    assert!(failsafe.is_landing() != descends && failsafe.is_descending() == descends);
+    (failsafe, script)
+}
+
+/// The sticks under a hold never flew, so handing the vehicle back to them as they rest would
+/// drop it: a reaction under a hold ends only once they move, into a flight the estimate can
+/// fly.
+#[test]
+fn a_reaction_under_a_hold_ends_only_on_moved_sticks() {
+    let attitude = |throttle, roll| {
+        ControlInput::Attitude(AttitudeCommand {
+            throttle,
+            roll,
+            ..Default::default()
+        })
+    };
+    let primary = Some(FailsafeState::Primary);
+    // (what, descends, who flies, the pilot's input, ends the reaction)
+    let rows = [
+        (
+            "land, sticks resting",
+            false,
+            primary,
+            resting_sticks(),
+            false,
+        ),
+        (
+            "land, throttle up",
+            false,
+            primary,
+            attitude(0.2, 0.0),
+            true,
+        ),
+        (
+            "land, roll under the delta",
+            false,
+            primary,
+            attitude(0.0, 0.05),
+            false,
+        ),
+        (
+            "land, roll NaN",
+            false,
+            primary,
+            attitude(0.0, f32::NAN),
+            false,
+        ),
+        (
+            "land, roll inf",
+            false,
+            primary,
+            attitude(0.0, f32::INFINITY),
+            true,
+        ),
+        (
+            "land, roll -inf",
+            false,
+            primary,
+            attitude(0.0, f32::NEG_INFINITY),
+            true,
+        ),
+        ("land, an altitude hold", false, primary, hover(), true),
+        (
+            "land, a waypoint to a position",
+            false,
+            primary,
+            waypoint(),
+            false,
+        ),
+        (
+            "land, the fallback flies",
+            false,
+            Some(FailsafeState::Fallback),
+            attitude(0.2, 0.0),
+            false,
+        ),
+        (
+            "descend, sticks resting",
+            true,
+            primary,
+            resting_sticks(),
+            false,
+        ),
+        (
+            "descend, throttle up",
+            true,
+            primary,
+            attitude(0.2, 0.0),
+            true,
+        ),
+        ("descend, an altitude hold", true, primary, hover(), false),
+    ];
+    for (what, descends, flying, input, ends) in rows {
+        let (mut failsafe, script) = reacting_under_a_hold(descends);
+        let (health, state) = if descends {
+            (losing(|h| h.vertical = false), falling())
+        } else {
+            (losing(|h| h.horizontal = false), hovering())
+        };
+        script.flying.set(flying);
+        script.input.set(input);
+        let command = run(&mut failsafe, health, &state, 3);
+        check!(command.arm, "{what}");
+        let reacting = failsafe.is_landing() || failsafe.is_descending();
+        check!(reacting == !ends, "{what}");
+        let flies = match (ends, descends) {
+            (true, _) => input,
+            (false, false) => land_level(),
+            (false, true) => descend(),
+        };
+        check!(
+            format!("{:?}", command.input) == format!("{flies:?}"),
+            "{what}"
+        );
+    }
+}
+
+/// However a reaction under a hold ends, its stick reference goes with it: a later reaction on
+/// the pilot's own input ends on the input kind alone.
+#[test]
+fn a_reaction_under_a_hold_leaves_no_stick_reference_once_ended() {
+    let end_by_disarm = |failsafe: &mut EstimatorFailsafe<Scripted>, script: &Script| {
+        script.arm.set(false);
+        run(failsafe, losing(|h| h.horizontal = false), &hovering(), 1);
+        script.arm.set(true);
+    };
+    let end_by_touchdown = |failsafe: &mut EstimatorFailsafe<Scripted>, script: &Script| {
+        let descending = VehicleState {
+            velocity_mps: Vec3::new(0.0, 0.0, -0.7),
+            ..hovering()
+        };
+        run(failsafe, TRUSTED, &descending, 10);
+        assert!(!run(failsafe, TRUSTED, &hovering(), 20).arm, "touched down");
+        script.arm.set(false);
+        run(failsafe, TRUSTED, &hovering(), QUIET_TICKS);
+        script.arm.set(true);
+    };
+    let end_by_take_over = |failsafe: &mut EstimatorFailsafe<Scripted>, script: &Script| {
+        script.input.set(hover());
+        run(failsafe, losing(|h| h.horizontal = false), &hovering(), 1);
+    };
+    type End = fn(&mut EstimatorFailsafe<Scripted>, &Script);
+    let rows: [(&str, End); 3] = [
+        ("a disarm", end_by_disarm),
+        ("a touchdown", end_by_touchdown),
+        ("a take-over", end_by_take_over),
+    ];
+    for (what, end) in rows {
+        let (mut failsafe, script) = reacting_under_a_hold(false);
+        end(&mut failsafe, &script);
+        check!(!failsafe.is_landing(), "{what}");
+        // The pilot's own descend, then the sticks as they rested under the hold.
+        script.input.set(descend());
+        run(&mut failsafe, TRUSTED, &falling(), 1);
+        assert!(failsafe.is_descending(), "{what}");
+        script.input.set(resting_sticks());
+        let command = run(&mut failsafe, TRUSTED, &falling(), 1);
+        check!(!failsafe.is_descending(), "{what}");
+        check!(command.input == resting_sticks(), "{what}");
+    }
+}
+
 #[test]
 fn the_land_runs_to_touchdown_then_holds_disarmed_until_the_request_drops() {
     let (mut failsafe, script) = failsafe_over(waypoint());
@@ -861,10 +1171,19 @@ fn rejects_an_invalid_config() {
         rearm_quiet_s,
         ..Default::default()
     };
+    let stick_delta = |takeover_stick_delta| EstimatorFailsafeConfig {
+        takeover_stick_delta,
+        ..Default::default()
+    };
+    check!(
+        stick_delta(0.0).validate().is_err(),
+        "takeover_stick_delta 0"
+    );
     for value in [-1.0, f32::NAN, f32::INFINITY] {
         for (field, config) in [
             ("lost_for_s", lost_for(value)),
             ("rearm_quiet_s", rearm_quiet(value)),
+            ("takeover_stick_delta", stick_delta(value)),
         ] {
             check!(config.validate().is_err(), "{field} {value}");
             let (failsafe, script) = failsafe_over(hover());
