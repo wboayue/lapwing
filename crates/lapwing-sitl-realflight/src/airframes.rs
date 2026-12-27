@@ -190,8 +190,10 @@ pub fn quail_x4() -> CopterAirframe {
         i: 0.54,
         d: 0.0981,
     };
+    // Angle D 1.0: the one these rate gains and angle P flew with in RealFlight (#956, #979).
     let angle_roll_pitch = Gains {
         p: 9.0,
+        d: 1.0,
         ..defaults.attitude.roll_gains
     };
     let quadcopter_x = quadcopter_x();

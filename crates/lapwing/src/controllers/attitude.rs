@@ -73,14 +73,24 @@ const RIGHTING_COSINE_TOLERANCE: f32 = 1e-5;
 /// and pitch caps combine to, so a full diagonal stick reaches it but doesn't pass it (#892).
 pub const DEFAULT_RIGHTING_ERROR_RAD: f32 = 60.0_f32.to_radians();
 
+/// Default roll and pitch angle D, in (rad/s) per (rad/s) of angle error change. The D term
+/// acts on the tick-to-tick change of the attitude estimate, so it passes gyro noise straight
+/// to the rate setpoint, past the gyro's low-pass. Higher: damps an angle step more, and the
+/// autotune's angle stages settle less often through gyro noise. On `lapwing-sim` with the
+/// board's wiring at 0.02 rad/s of gyro noise, the autotune completes 23 and 25 of 30 seeds at
+/// 1.0 and all 30 at 0.5 and below; QuadCopterX and the Titan Cobra fly 0.1 in RealFlight
+/// (#1004). PX4's and ArduPilot's angle loops carry no D (`MC_ROLL_P`, `ATC_ANG_RLL_P`).
+pub const DEFAULT_ANGLE_D: f32 = 0.1;
+
 impl Default for AttitudeControllerConfig {
-    /// Untuned starting values (45° tilt, 2 rad/s rate cap); airframes override them with
-    /// flight-checked sets. Righting at 220°/s past a 60° tilt error.
+    /// Untuned starting values (45° tilt, 2 rad/s rate cap, angle D [`DEFAULT_ANGLE_D`]);
+    /// airframes override them with flight-checked sets. Righting at 220°/s past a 60° tilt
+    /// error.
     fn default() -> Self {
         let gains = Gains {
             p: 3.0,
             i: 0.001,
-            d: 1.0,
+            d: DEFAULT_ANGLE_D,
         };
         Self {
             roll_gains: gains,

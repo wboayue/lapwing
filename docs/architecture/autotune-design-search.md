@@ -72,15 +72,16 @@ each loop from its design, so the search starts near its answer.
   the two apart (0.0118–0.0168 on both sides), and the absolute gate stays beside the share,
   so a window noisy before stays noisy.
 
-  On the sim flown as the board flies HIL (core's defaults on the `FusionNav` estimate, the
-  fit and design spread at 1,400 rows a tick), over 10 seeds at 0.01 rad/s of gyro noise, the
+  On the sim flown as the board flew HIL (core's defaults, angle D 1.0, on the `FusionNav`
+  estimate, the fit and design spread at 1,400 rows a tick), over 10 seeds at 0.01 rad/s of gyro noise, the
   share completes the autotune 9 and 7 times on the sim QuadCopterX and on it shaped as
   RealFlight's fits (3 ticks of delay, a 3 ms lag), against 2 and 0 on the absolute gate
   alone, and the 3-tick plant's rate fits read 1 tick on none of 40 against 18 of 53,
   designing rate P 0.83–1.04 against 0.37–1.75. Between 0.6 and 0.8 the share completes 8–10 and
   7–9: 0.75 comes from the recorded windows, not the sim. What it leaves fails mostly in the pitch
   angle stage (`NotSettled`), as the absolute gate alone does at 0.02 rad/s, where every fit is
-  integrated: core's angle D 1.0 ([#1004](https://github.com/wboayue/lapwing/issues/1004)).
+  integrated: the angle D. At core's default 0.1 the autotune completes all 10 on both plants
+  at 0.01 and 0.02 rad/s ([#1004](https://github.com/wboayue/lapwing/issues/1004)).
   Rejected there (completes of 10 on the two plants): noisy when 4 or more delays tie (3,
   0); the least residual outright, no tie (3, 3); noisy when the least squares reads 1 tick
   and no lag (9, 9, but it catches only those: 21 of 40 fits still read 2 ticks for 3); every
