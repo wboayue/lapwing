@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   companion relayed, the board restarted at start and disarmed at stop (`just fly-hil`). After
   the restart it sets `airframes::quadcopter_x`'s params on the board, each echo checked and a
   refused one a panic naming it, and records them in `.meta.json` (#306); `--gyro-noise-radps`
-  sets the synthesized gyro's noise (#306).
+  sets the synthesized gyro's noise (#306). Each frame tells the board the time RealFlight flew
+  since the last frame's state, late frames included (`hil::FrameClock`, #1009).
 - `airframes::explora_tune_hold` (#759): the eXplora's plane tune hold, its thrust trim scaled
   to the square-root thrust curve, which `plane-autotune-realflight` flies.
 

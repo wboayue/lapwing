@@ -209,6 +209,10 @@ impl RealTimeRunner {
     /// simulator's time. A resync doesn't restart the measure: on a host steadily too slow for
     /// the loop's rate, the runner resyncs every few tenths of a second while the simulator
     /// steps the same each tick; a stall's simulator time spreads over the next second's ticks.
+    /// A loop flown on the truth doesn't mind. One flown on an estimate (`Sensed` with
+    /// `FlyOn::Estimate`) integrates its gyro over each tick's `dt`, so a stall's turn goes
+    /// missing from its attitude until the estimator corrects it: a HIL host times each frame
+    /// instead ([`hil::FrameClock`](crate::hil::FrameClock), #1009).
     ///
     /// Pacing, the measured `elapsed`, and the slow-host watch stay on the host's clock;
     /// [`RunStats::loop_time`] sums the `dt`s given.

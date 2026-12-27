@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `hil::FrameClock` (#1009): a HIL frame's `dt`, the simulator time between the state it
+  carries and the last frame's (the host's clock between the reads, times the simulator's speed
+  against it over 10 s), held to the board's step bounds.
+- `runner::SimClock::with_window_s` (#1009): the ratio measured over a longer window, for a
+  simulator clock too coarse for a second's.
 - `hil::copter_params` (#306): the params that turn a board on core's default copter guidance
   and stabilizer into a simulated airframe, as `ParamChange`s, for a HIL host to set.
 - `estimation::EstimationFeed` (#243): records an estimate beside the truth from outside the

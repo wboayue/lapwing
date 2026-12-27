@@ -13,9 +13,9 @@ mod tests;
 /// 1.3 times the loop's pace, with windows from 0.5 to 2 s alike (#874).
 const WINDOW_S: f64 = 1.0;
 
-/// Below this span of loop time (after starting, a pause, or a jump), the ratio reads 1: a few
-/// ticks with one long simulator step among them would read far off.
-const MIN_SPAN_S: f64 = 0.5;
+/// Below this share of the window spanned (after starting, a pause, or a jump), the ratio reads
+/// 1: a few ticks with one long simulator step among them would read far off.
+const MIN_SPAN_SHARE: f64 = 0.5;
 
 /// A simulator-time step between two readings past this, or backward, is a reset, a
 /// relocation, or a restart, not time passing: the window starts over.
@@ -39,10 +39,11 @@ const MAX_RATIO: f32 = 5.0;
 /// far the simulator moved over the last second of loop time; the runner multiplies the
 /// nominal `dt` by it ([`RealTimeRunner::run_on_sim_clock`](super::RealTimeRunner::run_on_sim_clock)).
 ///
-/// It reads 1 (the nominal `dt`) until the window spans half a second: after starting, after a
-/// reading with no simulator time (paused, silent: the clock stood still, so a window across
-/// it would read near 0), and after a jump in simulator time (backward, or more than 1 s
-/// forward). It stays within [0.5, 5].
+/// It reads 1 (the nominal `dt`) until the window spans half its length (half a second): after
+/// starting, after a reading with no simulator time (paused, silent: the clock stood still, so a
+/// window across it would read near 0), and after a jump in simulator time (backward, or more
+/// than 1 s forward). It stays within [0.5, 5]. [`with_window_s`](Self::with_window_s) measures
+/// over a longer span, for a simulator clock too coarse for a second's.
 ///
 /// Simulator times are `f32`, as both simulators report them: after 18 hours, a step of
 /// 8 ms moves a 1 s window's ratio under 1%.
@@ -64,6 +65,8 @@ const MAX_RATIO: f32 = 5.0;
 pub struct SimClock {
     /// (simulator time in s, loop time in s), oldest first.
     readings: VecDeque<(f32, f64)>,
+    /// The trailing span of loop time measured over, in s.
+    window_s: f64,
 }
 
 impl Default for SimClock {
@@ -73,10 +76,26 @@ impl Default for SimClock {
 }
 
 impl SimClock {
-    /// A clock reading 1.
+    /// A clock reading 1, measuring over the last second of loop time.
     pub fn new() -> Self {
+        Self::with_window_s(WINDOW_S)
+    }
+
+    /// A clock reading 1, measuring over the last `window_s` of loop time, and reading 1 until
+    /// its readings span half that. Longer reads a coarse simulator clock closer (an `f32` time
+    /// steps 62.5 ms past 6 days) and follows a change of pace later.
+    ///
+    /// # Panics
+    ///
+    /// If `window_s` isn't positive and finite.
+    pub fn with_window_s(window_s: f64) -> Self {
+        assert!(
+            window_s.is_finite() && window_s > 0.0,
+            "SimClock window must be positive, got {window_s}"
+        );
         SimClock {
             readings: VecDeque::new(),
+            window_s,
         }
     }
 
@@ -97,7 +116,7 @@ impl SimClock {
         while self
             .readings
             .front()
-            .is_some_and(|&(_, at_s)| loop_time_s - at_s > WINDOW_S)
+            .is_some_and(|&(_, at_s)| loop_time_s - at_s > self.window_s)
         {
             self.readings.pop_front();
         }
@@ -117,7 +136,7 @@ impl SimClock {
             return 1.0;
         };
         let loop_span_s = last_at_s - first_at_s;
-        if loop_span_s < MIN_SPAN_S {
+        if loop_span_s < self.window_s * MIN_SPAN_SHARE {
             return 1.0;
         }
         let sim_span_s = f64::from(last_s - first_s);

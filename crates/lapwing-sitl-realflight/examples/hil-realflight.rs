@@ -13,9 +13,10 @@
 //! board has answered the last, on a 250 Hz grid, the board's own rate (`HilPacer`): a
 //! RealFlight that keeps up runs the board at its real rate, a slower one runs it slower. A
 //! frame whose answer doesn't come within 100 ms (lost, or the board restarting) is followed by
-//! a new one, never sent again. Each frame's `dt` follows RealFlight's physics clock, as the
-//! SITL examples' ticks do (`SimClock`). Idle, it waits on the board's queue rather than spinning
-//! a core beside RealFlight.
+//! a new one, never sent again. Each frame's `dt` is the time RealFlight flew since the last
+//! frame's state (`hil::FrameClock`: the host's clock between the two exchanges, times
+//! RealFlight's speed against it over 10 s), so a late frame tells the board its whole turn
+//! (#1009). Idle, it waits on the board's queue rather than spinning a core beside RealFlight.
 //!
 //! It restarts the board before the first frame, so each run's estimator starts fresh, and
 //! disarms it on Ctrl-C: a `hil` board steps only on frames, so between hosts it keeps its
@@ -79,9 +80,8 @@ use lapwing_link::{
 };
 use lapwing_sitl::ShutdownSignal;
 use lapwing_sitl::estimation::EstimationFeed;
-use lapwing_sitl::hil;
+use lapwing_sitl::hil::{self, FrameClock};
 use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, ParamChange, RunMeta, SimTimeColumns};
-use lapwing_sitl::runner::SimClock;
 use lapwing_sitl::sidecar;
 use lapwing_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use lapwing_sitl_realflight::{
@@ -222,7 +222,7 @@ fn fly<V: Vehicle>(
 
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
     let mut pacer = HilPacer::new(PERIOD, ANSWER_TIMEOUT);
-    let mut sim_clock = SimClock::new();
+    let mut frame_clock = FrameClock::new(PERIOD);
     let mut counts = Counts::default();
     let mut buf = [0u8; MAX_FRAME_LEN];
     let mut out = [0u8; MAX_FRAME_LEN];
@@ -231,6 +231,10 @@ fn fly<V: Vehicle>(
     // The truth of the frame the board just answered, and RealFlight's time then, for its record.
     let mut answered_truth: Option<(VehicleState, f32)> = None;
     let start = Instant::now();
+    // When the vehicle's state was last read from the simulator (the exchange the board's answer
+    // makes, or the priming one before the loop), on the host's clock since `start`: the next
+    // frame carries that state.
+    let mut state_read_at = Duration::ZERO;
     info!(
         "HIL: board on {}, companion link {} -> {}",
         args.board, args.link_bind, args.link_peer
@@ -254,6 +258,7 @@ fn fly<V: Vehicle>(
             match &message {
                 Downlink::Actuators(answer) => {
                     if plant.actuate(answer) {
+                        state_read_at = start.elapsed();
                         pacer.answered();
                         counts.answered += 1;
                         counts
@@ -318,10 +323,10 @@ fn fly<V: Vehicle>(
                      `hil` build (just fw-flash hil)?"
                 );
             }
-            // The loop's own time: a tick per frame sent before this one.
-            let loop_time_s = f64::from(pacer.sent() - 1) * PERIOD.as_secs_f64();
-            sim_clock.observe(sim_time_s(plant.vehicle()), loop_time_s);
-            let dt = PERIOD.mul_f64(f64::from(sim_clock.ratio()));
+            // The time RealFlight flew between this frame's state and the last's, not the
+            // grid's: RealFlight runs on while a frame is late, and the board integrates its
+            // gyro over the `dt` it's told (#1009). Never zero: `read` takes that for a prime.
+            let dt = frame_clock.dt(state_read_at, sim_time_s(plant.vehicle()));
             let frame = plant.read(dt);
             relay(
                 &mut board_tx,

@@ -120,3 +120,52 @@ fn a_step_up_to_a_second_is_time_passing() {
     clock.observe(Some(1001.25), 0.6);
     check!(clock.ratio() == 1.0);
 }
+
+/// A longer window reads a coarse simulator clock closer: RealFlight's `f32` time 6.8 days up
+/// steps 62.5 ms, so a second's window reads its real time off by up to 6%, ten seconds' by
+/// under 0.7%. Each row's worst ratio over 30 s of ticks at real time.
+#[test]
+fn a_longer_window_reads_a_coarse_clock_closer() {
+    // (window in s, most the ratio may stray from 1)
+    let rows = [(1.0, 0.07), (10.0, 0.007)];
+    for (window_s, bound) in rows {
+        let mut clock = SimClock::with_window_s(window_s);
+        let mut worst = 0.0_f32;
+        let mut strays_past_1_pct = false;
+        for i in 0..7_500 {
+            let loop_s = PERIOD_S * f64::from(i);
+            clock.observe(Some((590_000.0 + loop_s) as f32), loop_s);
+            if loop_s > window_s {
+                let off = (clock.ratio() - 1.0).abs();
+                worst = worst.max(off);
+                strays_past_1_pct |= off > 0.01;
+            }
+        }
+        check!(worst <= bound, "window {window_s} s: off by {worst}");
+        // The second's window does stray: the longer one is what reads it.
+        check!(strays_past_1_pct == (window_s < 5.0), "window {window_s} s");
+    }
+}
+
+/// A longer window forgets only readings older than itself, and reads 1 until it spans half.
+#[test]
+fn a_longer_window_reads_one_until_half_spanned() {
+    // (ticks 4 ms apart, expected): 1,249 ticks span 4.992 s, 1,251 span 5.0 s.
+    let rows = [(1_249, 1.0), (1_252, 1.3), (5_000, 1.3)];
+    for (count, expected) in rows {
+        let mut clock = SimClock::with_window_s(10.0);
+        feed(&mut clock, 0.0, 1000.0, 1.3, count);
+        assert_relative_eq!(clock.ratio(), expected, max_relative = 1e-3);
+    }
+
+    let mut clock = SimClock::with_window_s(10.0);
+    feed(&mut clock, 0.0, 1000.0, 1.0, 2_500);
+    feed(&mut clock, 10.0, 1010.0, 1.3, 2_501);
+    assert_relative_eq!(clock.ratio(), 1.3, max_relative = 1e-3);
+}
+
+#[test]
+#[should_panic(expected = "SimClock window must be positive")]
+fn refuses_a_window_that_isnt_positive() {
+    let _ = SimClock::with_window_s(0.0);
+}
