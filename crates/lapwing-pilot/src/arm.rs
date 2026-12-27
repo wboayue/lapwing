@@ -229,7 +229,7 @@ const TAKEN_OVER: &str = "a ground station or a mission took control";
 ///   ground station takes control ([`ArmSwitch::release`]), or another service does
 ///   ([`Service::control_lost`]: a mission started). An arm request while it holds restarts
 ///   the hold. Stopping the pilot ends it too: the flight controller's link failsafe holds the
-///   vehicle, still armed.
+///   vehicle, still armed, and lands it if the pilot stays stopped (`FS_LAND_AFTER`).
 /// - **Disarm:** refused ([`Flying`](ArmOutcome::Flying)) while the heartbeat reads the
 ///   vehicle in the air (`landed` false), as ArduCopter's `AP_Arming_Copter::disarm` and PX4's
 ///   `Commander::disarm` refuse a ground station's disarm in flight unless forced. Only
