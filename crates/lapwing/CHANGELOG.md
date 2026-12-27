@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its hold, and `EstimatorFailsafe` judges it. `EstimatorFailsafeConfig::takeover_stick_delta`
   (how far a stick moves before it ends a land or descend started under a hold) and
   `commanders::DEFAULT_TAKEOVER_STICK_DELTA` (0.1, also `FailsafeConfig`'s default).
-- Switch params (#985): `Param::switch`, `Param::is_switch`, and `Param::check`, which refuses a
-  switch's write other than 0 or 1; the blanket `Params` impl checks it.
+- Switch params (#985): `Param::switch` and `Param::is_switch`; and `Param::write`, which writes
+  a finite value and refuses a switch's other than 0 or 1, the blanket `Params` impl and
+  `CrashDisarm` writing through it.
 - Autotune's fit and design spread over ticks, for a board whose tick can't hold them whole
   (part of #306): `IdentifyConfig::fit_rows_per_tick` (rows of a noisy window's integrated fit
   per `IdentifyProbe::step`, the probe running until it's fitted), `DesignPlan::walks_per_update`
