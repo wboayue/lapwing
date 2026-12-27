@@ -479,6 +479,8 @@ fn failed_sends_are_counted_not_returned() {
 #[test]
 fn announces_each_failsafe_change_once() {
     use FailsafeState::{AwaitingSticks, Fallback, Primary};
+    const AWAITING: &str = "Link back: move the sticks to take control";
+    const LANDING_AWAITING: &str = "Link back: landing; move the sticks to take control";
     let (sticks, land, descend) = (
         ControlInput::default(),
         ControlInput::Land(Default::default()),
@@ -504,12 +506,10 @@ fn announces_each_failsafe_change_once() {
         (Some(Fallback), land, Some("Link quiet: landing")), // the link stayed lost (#1034)
         (Some(Fallback), descend, None),                     // still coming down: once
         (Some(Fallback), land, None),
-        (
-            Some(AwaitingSticks),
-            land,
-            Some("Link back: move the sticks to take control"),
-        ),
-        (Some(AwaitingSticks), sticks, None), // landing matters only while the fallback flies
+        (Some(AwaitingSticks), land, Some(LANDING_AWAITING)),
+        (Some(AwaitingSticks), sticks, Some(AWAITING)),
+        (Some(AwaitingSticks), land, Some(LANDING_AWAITING)), // the land starts while it waits
+        (Some(AwaitingSticks), descend, None),
         (Some(Fallback), sticks, Some("Link quiet: holding position")),
         (None, sticks, None), // no failsafe: nothing to announce
     ];
