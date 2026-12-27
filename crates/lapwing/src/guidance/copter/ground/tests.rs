@@ -1118,3 +1118,75 @@ fn a_liftoff_holds_for_at_most_its_time_limit() {
         );
     }
 }
+
+/// A liftoff leaves nothing of its heading behind: the heading target doesn't move while the
+/// liftoff flies the vehicle's heading (a yaw stick's turn waits), and an idle, a prime, or an
+/// unknown heading mid-liftoff forgets the vehicle's offset off the target, so later flight
+/// doesn't ease a stale one in.
+#[test]
+fn a_liftoff_leaves_no_heading_behind() {
+    let facing = |heading_rad: f32, altitude_m: f32, climb_mps: f32| VehicleState {
+        heading_rad,
+        ..at(altitude_m, climb_mps)
+    };
+    let heading_of = |setpoint: Setpoint| match setpoint {
+        Setpoint::Attitude(attitude) => attitude.heading_rad,
+        _ => f32::NAN,
+    };
+    let sticks = ControlInput::Attitude(AttitudeCommand {
+        throttle: 0.5,
+        ..Default::default()
+    });
+    let climb = |yaw: f32| {
+        ControlInput::AltitudeHold(AltitudeHoldCommand {
+            climb: 1.0,
+            yaw,
+            ..Default::default()
+        })
+    };
+
+    // A yaw stick held through the liftoff: the target stays at 0.7 rad, so once airborne,
+    // the stick released and any ease done, the setpoint is back on it.
+    let mut guidance = armed_on_ground();
+    for _ in 0..20 {
+        guide(&mut guidance, &climb(1.0), &facing(0.7, 0.0, 0.0));
+    }
+    let mut heading_rad = f32::NAN;
+    for _ in 0..300 {
+        heading_rad = heading_of(guide(&mut guidance, &climb(0.0), &facing(0.7, 0.3, 0.5)));
+    }
+    check!((heading_rad - 0.7).abs() < 1e-3, "yaw stick: {heading_rad}");
+
+    // Lifted off facing 1.5 rad, 0.8 rad right of the 0.7 rad target, then idle: sticks
+    // in the air fly the target the idle left, the vehicle's heading.
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &waypoint_at(3.0), &facing(1.5, 0.0, 0.0));
+    while !guide(&mut guidance, &waypoint_at(0.0), &facing(1.5, 0.0, 0.0)).idle() {}
+    let heading_rad = heading_of(guide(&mut guidance, &sticks, &facing(1.5, 3.0, 0.0)));
+    check!((heading_rad - 1.5).abs() < 1e-3, "idle: {heading_rad}");
+
+    // The same liftoff, then primed again facing 1.5 rad.
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &waypoint_at(3.0), &facing(1.5, 0.0, 0.0));
+    guidance.prime(&facing(1.5, 0.0, 0.0));
+    let heading_rad = heading_of(guide(&mut guidance, &sticks, &facing(1.5, 3.0, 0.0)));
+    check!((heading_rad - 1.5).abs() < 1e-3, "prime: {heading_rad}");
+
+    // The same liftoff, then a tick with an unknown heading: airborne, the target alone.
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &waypoint_at(3.0), &facing(1.5, 0.0, 0.0));
+    guide(
+        &mut guidance,
+        &waypoint_at(3.0),
+        &facing(f32::NAN, 0.0, 0.0),
+    );
+    let heading_rad = heading_of(guide(
+        &mut guidance,
+        &waypoint_at(3.0),
+        &facing(1.5, 0.3, 0.5),
+    ));
+    check!(
+        (heading_rad - 0.7).abs() < 1e-3,
+        "unknown heading: {heading_rad}"
+    );
+}
