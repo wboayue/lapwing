@@ -3,7 +3,7 @@ use core::f32::consts::{FRAC_PI_4, PI};
 use crate::Vec2;
 
 use super::derivative::DerivativeState;
-use super::{Gains, InvalidConfig, check, check_limit, rescale_integral};
+use super::{Gains, InvalidConfig, check, check_gains, check_limit, rescale_integral};
 use crate::math::{assert_dt, clamp_symmetric, clamp_symmetric_each, saturate_symmetric};
 
 /// Configures the attitude controller for a vehicle.
@@ -95,7 +95,7 @@ impl Default for AttitudeControllerConfig {
 }
 
 impl AttitudeControllerConfig {
-    /// Checks the config: `max_angles_rad`, `max_rate_radps`, `max_integral`,
+    /// Checks the config: each axis's gains, `max_angles_rad`, `max_rate_radps`, `max_integral`,
     /// `righting_rate_radps`, and `righting_error_rad` must be non-negative and finite, and
     /// `righting_error_rad` at least the tilt `max_angles_rad` combine to.
     ///
@@ -113,6 +113,14 @@ impl AttitudeControllerConfig {
     /// assert!(bad.validate().is_err());
     /// ```
     pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check_gains(
+            ["roll_gains.p", "roll_gains.i", "roll_gains.d"],
+            self.roll_gains,
+        )?;
+        check_gains(
+            ["pitch_gains.p", "pitch_gains.i", "pitch_gains.d"],
+            self.pitch_gains,
+        )?;
         check_limit("max_angles_rad.x", self.max_angles_rad.x)?;
         check_limit("max_angles_rad.y", self.max_angles_rad.y)?;
         check_limit("max_rate_radps.x", self.max_rate_radps.x)?;

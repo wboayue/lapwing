@@ -1,5 +1,5 @@
 use crate::controllers::derivative::DerivativeState;
-use crate::controllers::{Gains, InvalidConfig, check_limit, rescale_integral};
+use crate::controllers::{Gains, InvalidConfig, check_gains, check_limit, rescale_integral};
 use crate::math::{assert_dt, clamp_symmetric, wrap_angle};
 
 /// Configures the yaw controller with PID gains and operational limits.
@@ -44,7 +44,8 @@ impl Default for YawControllerConfig {
 }
 
 impl YawControllerConfig {
-    /// Checks the config: `max_integral` and `max_rate_radps` must be non-negative and finite.
+    /// Checks the config: `gains`, `max_integral`, and `max_rate_radps` must be non-negative and
+    /// finite.
     ///
     /// # Examples
     ///
@@ -56,6 +57,7 @@ impl YawControllerConfig {
     /// assert!(bad.validate().is_err());
     /// ```
     pub fn validate(&self) -> Result<(), InvalidConfig> {
+        check_gains(["gains.p", "gains.i", "gains.d"], self.gains)?;
         check_limit("max_integral", self.max_integral)?;
         check_limit("max_rate_radps", self.max_rate_radps)
     }

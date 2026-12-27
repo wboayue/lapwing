@@ -2,7 +2,7 @@ use crate::Vec2;
 
 use super::derivative::DerivativeState;
 use crate::controllers::{
-    Gains, InvalidConfig, check_limit, check_unit_interval, rescale_integral,
+    Gains, InvalidConfig, check_gains, check_limit, check_unit_interval, rescale_integral,
 };
 use crate::math::{
     all_finite, assert_dt, cap_magnitude, clamp_symmetric_each, shaped_closing_speed,
@@ -97,7 +97,7 @@ impl Default for LateralControllerConfig {
 }
 
 impl LateralControllerConfig {
-    /// Checks the config: `position_p`, `max_integral`, `max_accel_mps2`, `brake_mps2`,
+    /// Checks the config: `position_p`, the `velocity` gains, `max_integral`, `max_accel_mps2`, `brake_mps2`,
     /// `max_jerk_mps3`, and `max_brake_jerk_mps3` must be non-negative and finite, and
     /// `braking_share` in `(0, 1]`.
     ///
@@ -112,6 +112,7 @@ impl LateralControllerConfig {
     /// ```
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_limit("position_p", self.position_p)?;
+        check_gains(["velocity.p", "velocity.i", "velocity.d"], self.velocity)?;
         check_limit("max_integral", self.max_integral)?;
         check_limit("max_accel_mps2", self.max_accel_mps2)?;
         check_limit("brake_mps2", self.brake_mps2)?;

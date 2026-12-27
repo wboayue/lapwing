@@ -41,6 +41,39 @@ fn check_positive_accepts_only_positive_finite_values() {
 }
 
 #[test]
+fn check_gains_refuses_a_negative_or_non_finite_term_and_names_it() {
+    const FIELDS: [&str; 3] = ["gains.p", "gains.i", "gains.d"];
+    let valid = Gains {
+        p: 0.5,
+        i: 0.1,
+        d: 0.01,
+    };
+    // (case, gains, offending field: None = valid)
+    let mut cases = vec![
+        ("tuned", valid, None),
+        ("all zero", Gains::default(), None),
+        (
+            "large",
+            Gains {
+                p: 1e6,
+                i: 1e6,
+                d: 1e6,
+            },
+            None,
+        ),
+    ];
+    for bad in [-1.0, -1e-6, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        cases.push(("bad p", Gains { p: bad, ..valid }, Some("gains.p")));
+        cases.push(("bad i", Gains { i: bad, ..valid }, Some("gains.i")));
+        cases.push(("bad d", Gains { d: bad, ..valid }, Some("gains.d")));
+    }
+    for (case, gains, field) in cases {
+        let result = check_gains(FIELDS, gains).map_err(|e| e.field);
+        assert_eq!(result, field.map_or(Ok(()), Err), "{case}: {gains:?}");
+    }
+}
+
+#[test]
 fn check_unit_interval_accepts_only_values_in_zero_one() {
     // (value, ok)
     let cases = [

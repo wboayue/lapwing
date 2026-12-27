@@ -22,7 +22,13 @@ nothing can run them out of tick order: what callers need between ticks it forwa
 contract:
 
 * **Valid on entry.** Each config has `validate()` (composites tag errors with the loop, e.g.
-  `body_rate.max_integral`); `new` and `set_config` enforce it.
+  `body_rate.max_integral`); `new` and `set_config` enforce it. Every PID gain must be
+  non-negative and finite: a negative one is positive feedback, and the vehicle flips (#1010).
+  Gains have no upper bound: ArduPilot's `ATC_RAT_RLL_P` range (0.01–0.5) is a ground-station
+  hint its `GCS_MAVLINK::handle_param_set` doesn't enforce (it refuses only NaN and ±inf), the
+  Quail X4's rate P, 0.756 (RealFlight's `airframes::quail_x4`), sits past it, and a stable
+  ceiling is a property of each airframe, which autotune's search bounds and design margins
+  already hold.
 * **Bad config still never panics the tick.** Limits go through `math::clamp_symmetric`, under
   which a negative or NaN limit acts as 0 instead of panicking like `f32::clamp`.
 * **Tolerate change between ticks.** The integral is re-clamped to the current `max_integral`
