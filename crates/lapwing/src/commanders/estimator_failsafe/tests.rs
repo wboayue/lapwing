@@ -743,6 +743,20 @@ fn a_reaction_under_a_hold_ends_only_on_moved_sticks() {
     }
 }
 
+/// A land under a hold that loses the height too turns into a descend that keeps the stick
+/// reference it started with, so the resting sticks still don't end it.
+#[test]
+fn a_land_under_a_hold_that_turns_into_a_descend_stays_on_resting_sticks() {
+    let (mut failsafe, _) = reacting_under_a_hold(false);
+    let neither = losing(|h| (h.vertical, h.horizontal) = (false, false));
+    run(&mut failsafe, neither, &falling(), LOST_TICKS + 1);
+    assert!(failsafe.is_descending());
+    let command = run(&mut failsafe, neither, &falling(), 5);
+    check!(failsafe.is_descending());
+    check!(command.arm);
+    check!(matches!(command.input, ControlInput::Descend(_)));
+}
+
 /// However a reaction under a hold ends, its stick reference goes with it: a later reaction on
 /// the pilot's own input ends on the input kind alone.
 #[test]
