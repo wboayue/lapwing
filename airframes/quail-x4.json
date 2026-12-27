@@ -1,9 +1,17 @@
 {
-  "description": "Quail X4, the printed 500 mm X quad (github.com/wboayue/quail-x4-model): mass and diagonal from its RealFlight .RFX, thrust-to-weight 2.96 and thrust exponent 1.50 from RealFlight's hover and liftoff windows, motor lag 0.06 s from their spin-up (docs/findings/quail-x4-thrust.md, #956); 10-inch props, from which the yaw torque comes. Its parts aren't weighed yet (#994), so initial_gains refuses this file until they, or a measured inertia, are added.",
+  "description": "Quail X4, the printed 500 mm X quad (github.com/wboayue/quail-x4-model): mass and diagonal from its RealFlight .RFX, thrust-to-weight 2.96 and thrust exponent 1.50 from RealFlight's hover and liftoff windows, motor lag 0.06 s from their spin-up (docs/findings/quail-x4-thrust.md, #956); 10-inch props, from which the yaw torque comes. The parts are computed from the model's component masses, not weighed yet (docs/findings/quail-x4-parts-inertia.md, #994): an arm end of motor, prop and mount, and the battery 31 mm below the arms.",
   "mass_kg": 1.473,
   "diagonal_m": 0.5,
   "thrust_to_weight": 2.96,
   "thrust_exponent": 1.5,
   "motor_time_constant_s": 0.06,
-  "prop_diameter_m": 0.254
+  "prop_diameter_m": 0.254,
+  "arm_end_mass_kg": 0.1195,
+  "battery_mass_kg": 0.54,
+  "battery_size_m": [
+    0.15,
+    0.048,
+    0.038
+  ],
+  "battery_offset_m": 0.031
 }

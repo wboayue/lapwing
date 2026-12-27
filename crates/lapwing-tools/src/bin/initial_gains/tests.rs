@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use assert2::{assert, check};
+use assert2::check;
 
 use super::*;
 
@@ -298,17 +298,13 @@ fn usage_errors_name_what_is_wrong() {
     let not_object = path("not-object", "[1, 2]");
     let malformed = path("malformed", "{");
     // (case, flags, part of the message)
-    let real_quail = repo("airframes/quail-x4.json")
-        .to_str()
-        .expect("UTF-8")
-        .to_owned();
     let no_inertia = &QUAD_FLAGS[..10];
     let no_offset = &PARTS_FLAGS[..16];
     let mut two_battery_sides = PARTS_FLAGS.to_vec();
     two_battery_sides[15] = "0.075,0.035";
     let at_loop_hz = |hz| [&QUAD_FLAGS[..], &["--loop-hz", hz]].concat();
     let beside_measured = |parts: &[&'static str]| [&QUAD_FLAGS[..], parts].concat();
-    let cases: [(&str, Vec<&str>, &str); 20] = [
+    let cases: [(&str, Vec<&str>, &str); 19] = [
         (
             "a refused part beside a measured inertia",
             beside_measured(&[
@@ -347,12 +343,6 @@ fn usage_errors_name_what_is_wrong() {
             "a 1e30 Hz loop",
             at_loop_hz("1e30"),
             "1000 Hz (the board's configured gyro rate)",
-        ),
-        (
-            "the real Quail, its parts not weighed yet (#994)",
-            vec!["--airframe", &real_quail],
-            "the inertia is required (a flag or an --airframe key): weigh the parts and give \
-             arm_end_mass_kg",
         ),
         (
             "no inertia or parts",
@@ -545,25 +535,30 @@ fn params_are_stabilizer_params_and_the_hover_thrust() {
     check!(value("GUID_ALT_HOVER") == estimate.hover_thrust);
 }
 
-/// The golden params the bridge's route test posts (`airframes/test/sim-quail-x4.params.json`)
-/// are what `--format params` prints for the test-only `airframes/test/sim-quail-x4.json`.
-/// Regenerate with `cargo run --bin initial_gains -- --airframe
-/// airframes/test/sim-quail-x4.json --format params > airframes/test/sim-quail-x4.params.json`.
+/// Each golden params file is what `--format params` prints for its airframe: the real Quail's
+/// computed parts (`airframes/quail-x4.json`), and the test-only sim inertia
+/// (`airframes/test/sim-quail-x4.json`) the bridge's route test posts. Regenerate one with
+/// `cargo run --bin initial_gains -- --airframe <airframe>.json --format params >
+/// <airframe>.params.json`.
 #[test]
-fn the_golden_params_are_quails_estimate() {
-    let path = repo(SIM_QUAIL);
-    let printed = run(&args(&[
-        "--airframe",
-        path.to_str().expect("UTF-8"),
-        "--format",
-        "params",
-    ]))
-    .expect("an estimate");
-    let golden =
-        fs::read_to_string(repo("airframes/test/sim-quail-x4.params.json")).expect("golden");
-    let golden: Value = serde_json::from_str(&golden).expect("JSON");
-    let printed: Value = serde_json::from_str(&printed.output).expect("JSON");
-    assert!(printed == golden);
+fn the_golden_params_are_each_airframes_estimate() {
+    for (airframe, golden) in [
+        ("airframes/quail-x4.json", "airframes/quail-x4.params.json"),
+        (SIM_QUAIL, "airframes/test/sim-quail-x4.params.json"),
+    ] {
+        let path = repo(airframe);
+        let printed = run(&args(&[
+            "--airframe",
+            path.to_str().expect("UTF-8"),
+            "--format",
+            "params",
+        ]))
+        .expect("an estimate");
+        let golden: Value =
+            serde_json::from_str(&fs::read_to_string(repo(golden)).expect("golden")).expect("JSON");
+        let printed: Value = serde_json::from_str(&printed.output).expect("JSON");
+        check!(printed == golden, "{airframe}");
+    }
 }
 
 /// `--format json` parses and carries the inputs, the steps, and the gains.

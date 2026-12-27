@@ -291,6 +291,12 @@ between 1 and 5–8 m, as RealFlight's does, but about 10° earlier
 through their center of mass.
 
 `quail_x4()`'s inertia, damping and drag aren't measured: they are `quadcopter_x()`'s scaled.
+Its inertia (0.0283 kg·m² roll and pitch, 0.0566 yaw) is 1.6×, 1.5×, and 1.8× the Quail's
+34-part sum (0.0175, 0.0187, 0.0315) and its yaw torque (0.032 m) 1.6× the 10-inch prop's
+0.0196 m from the prop fit
+([finding](../../docs/findings/quail-x4-parts-inertia.md),
+[#994](https://github.com/wboayue/lapwing/issues/994)); a pendulum on the built Quail decides
+which holds.
 Rate P near its sim autotune's (2.55; 2.70 flown) wobbles in a RealFlight hover at 4–5 Hz,
 where RealFlight flies P 1.08, which misses this model's step spec (rise 212 ms, final 0.91). It has
 no transport delay, where RealFlight's fits read 40 ms, and its design search, which passes here,

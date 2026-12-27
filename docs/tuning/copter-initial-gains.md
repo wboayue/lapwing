@@ -9,7 +9,7 @@ evidence: [architecture](../architecture/autotune.md#initial-gains).
 
 1. Measure the inputs (below) with a scale and a ruler, weighing the parts for the inertia,
    and write them to an airframe file, e.g. [`airframes/quail-x4.json`](../../airframes/quail-x4.json).
-   That file still lacks the Quail's parts, so the tool refuses it until they're weighed
+   Its parts are computed from the model until the Quail is weighed
    ([#994](https://github.com/wboayue/lapwing/issues/994)).
 2. Print the estimate and read its steps:
    `cargo run --bin initial_gains -- --airframe airframes/<name>.json --explain`.
@@ -159,19 +159,26 @@ about the center of mass, the frame as it flies (battery, props, camera on).
   autotune's large-copter plan tunes it; its yaw may clip
   ([#980](https://github.com/wboayue/lapwing/issues/980)).
 
-## Worked example: Quail X4 on the sim's inertia
+## Worked example: Quail X4
 
-The real Quail X4's parts await weighing
-([#994](https://github.com/wboayue/lapwing/issues/994)).
-[`airframes/test/sim-quail-x4.json`](../../airframes/test/sim-quail-x4.json) is a test input:
-the Quail's bench inputs from `airframes/quail-x4.json` (1.473 kg, 500 mm, thrust-to-weight
-2.96, thrust exponent 1.5, 60 ms motor lag, 10-inch props) plus the sim model's inertia (0.0283
-kg·m² roll and pitch, 0.0566 yaw) and yaw torque (0.032 m). Those two aren't measurements.
-`--explain` reads:
+[`airframes/quail-x4.json`](../../airframes/quail-x4.json) holds the Quail's bench inputs
+(1.473 kg, 500 mm, thrust-to-weight 2.96, thrust exponent 1.5, 60 ms motor lag, 10-inch props)
+and its parts, computed from `quail-x4-model`'s component masses until the build is weighed
+([finding](../findings/quail-x4-parts-inertia.md),
+[#994](https://github.com/wboayue/lapwing/issues/994)): a 0.1195 kg arm end and a 0.54 kg
+battery, 150 × 48 × 38 mm, 31 mm below the arms. `--explain` reads:
 - hover command 0.485 and hover thrust 0.396;
-- 27.9 rad/s² per unit roll moment and 6.31 of yaw;
+- inertia 0.0156 kg·m² roll, 0.0165 pitch, 0.0310 yaw from the parts; yaw torque 0.0196 m from
+  the prop;
+- 50.5 rad/s² per unit roll moment, 47.8 of pitch, and 7.07 of yaw;
 - five ticks of delay and a 42 Hz gyro low-pass;
-- rate P 0.696, I 0.139, D 0.0417; yaw rate P 0.925; angle P 9.0; heading P 2.68.
+- rate P 0.384 roll and 0.406 pitch, I 0.0768 and 0.0812, D 0.0230 and 0.0244; yaw rate P
+  0.825; angle P 9.0; heading P 1.60, designed on the weakest yaw, 3.94 rad/s².
 
-Its golden params are
-[`airframes/test/sim-quail-x4.params.json`](../../airframes/test/sim-quail-x4.params.json).
+Its golden params are [`airframes/quail-x4.params.json`](../../airframes/quail-x4.params.json).
+
+[`airframes/test/sim-quail-x4.json`](../../airframes/test/sim-quail-x4.json) is a test input:
+the same bench inputs with the sim model's inertia (0.0283 kg·m² roll and pitch, 0.0566 yaw) and
+yaw torque (0.032 m), which aren't measurements. It gives rate P 0.696, yaw rate P 0.925, and
+heading P 2.68
+([golden params](../../airframes/test/sim-quail-x4.params.json)).
