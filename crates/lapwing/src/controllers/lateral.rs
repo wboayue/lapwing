@@ -489,11 +489,12 @@ pub const DEFAULT_MAX_JERK_MPS3: f32 = 5.0;
 /// a waypoint switch here asks for its reversal unplanned.
 pub const DEFAULT_MAX_BRAKE_JERK_MPS3: f32 = 40.0;
 
-/// Default [`LateralControllerConfig::brake_min_speed_mps`]: 0.5 m/s, about 50 times the
-/// drift RealFlight's Quail X4 hovered at before each figure-eight's first leg (0.006–0.008 m/s
-/// against it, on all 7 runs, so that leg leaned 20° in 0.09 s instead of 0.7 s). On the sim, a
-/// leg started against a drift under it carries at most 0.08 m farther, and a stop from 1 m/s
-/// counts as braking (#970).
+/// Default [`LateralControllerConfig::brake_min_speed_mps`]: 0.5 m/s, 62–83 times the drift
+/// RealFlight's Quail X4 hovered at before its figure-eight's first leg (0.006–0.008 m/s
+/// against it on each of 6 recorded runs, so that leg leaned 20° in 0.09 s instead of 0.7 s).
+/// On the sim, a leg started against a drift under it carries at most 0.11 m farther than
+/// braking would, and one against 0.65 m/s brakes; at 1 m/s that leg carries 0.3–0.4 m against
+/// 0.2 m (#970).
 pub const DEFAULT_BRAKE_MIN_SPEED_MPS: f32 = 0.5;
 
 /// Whether `requested_mps2` grows the acceleration from `last_mps2` while speeding the vehicle
@@ -1497,6 +1498,8 @@ mod tests {
                 Vec2::new(0.01, 0.0),
                 grown,
             ),
+            ("minimum off, still", 0.0, Vec2::zeros(), grown),
+            ("minimum off, across", 0.0, Vec2::new(0.0, 0.5), grown),
             (
                 "minimum negative, against",
                 -1.0,

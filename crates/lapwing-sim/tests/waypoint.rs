@@ -750,18 +750,20 @@ const LEG_START_TILT_RAD: f32 = 20.0_f32.to_radians();
 
 /// Least time a leg's start may take to lean to [`LEG_START_TILT_RAD`], in seconds: 3.57 m/s²
 /// at ArduPilot's horizontal jerk (`PSC_NE_JERK`, 5 m/s³) takes 0.71 s, less about 10% for the
-/// tilt ramped over the 20 ms navigation period. Measured 0.74–0.77 s; at the braking jerk,
-/// 0.11 s (#970).
+/// tilt ramped over the 20 ms navigation period. Measured 0.73–0.77 s; at the braking jerk,
+/// 0.09–0.10 s (#970).
 const LEG_START_MIN_TO_TILT_S: f32 = 0.65;
 
-/// A drift [`DriftThenLeg`] starts its leg against, in m/s: slower than the least speed that
-/// counts as braking, and 20 times the 0.006–0.008 m/s RealFlight's Quail X4 hovered at
-/// against its figure-eight's first leg (#970).
-const SLOW_DRIFT_MPS: f32 = 0.2;
+/// Drifts [`DriftThenLeg`] starts its leg against, in m/s, each slower than the least speed
+/// that counts as braking (0.18–0.36 m/s against the leg at its start): 25 and 50 times the
+/// 0.006–0.008 m/s RealFlight's Quail X4 hovered at against its figure-eight's first leg
+/// (#970), the faster one past 0.25 m/s, which would brake.
+const SLOW_DRIFTS_MPS: [f32; 2] = [0.2, 0.4];
 
 /// A leg started against a slow drift leans over at the jerk limit, as from rest: a hover's
 /// drift is no stop to brake from. Treating any speed against the leg as braking, both
-/// airframes leaned 20° in 0.09–0.11 s (#970), as RealFlight's Quail X4 did on every figure-eight.
+/// airframes leaned 20° in 0.09–0.10 s, as RealFlight's Quail X4 did on every figure-eight
+/// (#970).
 #[test]
 fn a_leg_started_against_a_slow_drift_leans_over_at_the_jerk_limit() {
     for (name, airframe, allowed_dip) in [
@@ -772,23 +774,27 @@ fn a_leg_started_against_a_slow_drift_leans_over_at_the_jerk_limit() {
         ),
         ("quail_x4", airframes::quail_x4(), QUAIL_X4_LEG_START_DIP),
     ] {
-        let (to_tilt_s, _, dip) = fly_drift_then_leg(airframe, SLOW_DRIFT_MPS);
-        let to_tilt_s = to_tilt_s.expect("leaned to 20°");
-        check!(
-            to_tilt_s >= LEG_START_MIN_TO_TILT_S,
-            "{name}: 20° in {to_tilt_s} s"
-        );
-        check!(dip < allowed_dip, "{name}: dipped {dip} under hover");
+        for drift_mps in SLOW_DRIFTS_MPS {
+            let (to_tilt_s, _, dip) = fly_drift_then_leg(airframe, drift_mps);
+            let to_tilt_s = to_tilt_s.expect("leaned to 20°");
+            check!(
+                to_tilt_s >= LEG_START_MIN_TO_TILT_S,
+                "{name} at {drift_mps} m/s: 20° in {to_tilt_s} s"
+            );
+            check!(
+                dip < allowed_dip,
+                "{name} at {drift_mps} m/s: dipped {dip} under hover"
+            );
+        }
     }
 }
 
-/// A drift [`DriftThenLeg`] starts its leg against, in m/s: three times the least speed that
-/// counts as braking.
-const FAST_DRIFT_MPS: f32 = 1.5;
-
-/// Most a leg started against [`FAST_DRIFT_MPS`] may carry on past where it started, in m:
-/// measured 0.48–0.53 m braking at the braking jerk, 1.2× margin.
-const FAST_DRIFT_MAX_CARRY_M: f32 = 0.65;
+/// Drifts [`DriftThenLeg`] starts its leg against, in m/s, each faster than the least speed
+/// that counts as braking (0.65–0.68 and 1.29–1.34 m/s against the leg at its start), and the
+/// most the vehicle may carry on past where it started, in m: measured 0.18–0.20 and
+/// 0.48–0.53 m braking at the braking jerk, 1.2× margin. Leaning over at the jerk limit
+/// instead, the slower drift carried 0.30–0.39 m (#970).
+const FAST_DRIFTS: [(f32, f32); 2] = [(0.75, 0.25), (1.5, 0.65)];
 
 /// A leg started against a faster drift brakes it promptly, at the braking jerk limit: the
 /// least speed that counts as braking stays well under a real stop's.
@@ -798,11 +804,13 @@ fn a_leg_started_against_a_fast_drift_brakes_promptly() {
         ("quadcopter_x", airframes::quadcopter_x()),
         ("quail_x4", airframes::quail_x4()),
     ] {
-        let (_, carry_m, _) = fly_drift_then_leg(airframe, FAST_DRIFT_MPS);
-        check!(
-            carry_m < FAST_DRIFT_MAX_CARRY_M,
-            "{name}: carried {carry_m} m"
-        );
+        for (drift_mps, max_carry_m) in FAST_DRIFTS {
+            let (_, carry_m, _) = fly_drift_then_leg(airframe, drift_mps);
+            check!(
+                carry_m < max_carry_m,
+                "{name} at {drift_mps} m/s: carried {carry_m} m"
+            );
+        }
     }
 }
 
