@@ -46,9 +46,10 @@
 //! `--bench` flies a vehicle at rest instead of RealFlight: the link and the board's timing
 //! alone, such as the round trip, with no simulator running.
 //!
-//! `--gyro-noise-radps <rms>` sets the synthesized gyro's white noise (default
-//! `SensorModelConfig::default()`'s, 0.01 rad/s): a larger one makes the autotune's fits read
-//! noisy, for timing the board's slower fit.
+//! `--gyro-noise-radps <rms>` sets the host's synthesized gyro white noise (default
+//! `SensorModelConfig::default()`'s, 0.01 rad/s); the board's `FusionNav` keeps its default gyro
+//! noise assumption. A larger one makes the autotune's fits read noisy, for timing the board's
+//! slower fit.
 //!
 //! Ctrl-C stops it (the board disarmed, RealFlight given its RC back). Reflash the default firmware after
 //! (`just fw-flash`): a `hil` board never flies its own sensors.
@@ -125,7 +126,8 @@ struct Args {
     /// timing alone, e.g. the round trip.
     #[arg(long)]
     bench: bool,
-    /// RMS white noise of the synthesized gyro, in rad/s.
+    /// RMS white noise of the host's synthesized gyro, in rad/s; the board's estimator keeps its
+    /// default gyro noise assumption.
     #[arg(long, default_value_t = SensorModelConfig::default().gyro_noise_radps)]
     gyro_noise_radps: f32,
 }

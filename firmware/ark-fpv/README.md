@@ -271,10 +271,10 @@ data) and 82.3 KB of RAM: `cargo size --release --no-default-features --features
 An autotune under `hil` flies RealFlight's QuadCopterX from the board, starting from the
 airframe's gains the host set: `just link-pilot --autotune` (UDP, to the host) arms it, climbs,
 starts the run, prints each report, and lands once it ends. `just fly-hil --gyro-noise-radps
-<rms>` sets the synthesized gyro's noise (0.01 rad/s by default): a larger one makes the
-autotune's fits read noisy, for a run on the board's slower integrated fit. HIL paces ticks by
-the host's frames, so it counts no overruns: a slow tick shows as a long round trip in the
-`--record` summary, not as a stall.
+<rms>` sets the host's synthesized gyro noise (0.01 rad/s by default); the board's `FusionNav`
+keeps its default gyro noise assumption. A larger one makes the autotune's fits read noisy, for
+a run on the board's slower integrated fit. HIL paces ticks by the host's frames, so it counts
+no overruns: a slow tick shows as a long round trip in the `--record` summary, not as a stall.
 
 
 ## Autotune
