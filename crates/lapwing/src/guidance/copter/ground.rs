@@ -40,12 +40,13 @@ pub const DEFAULT_MAX_HORIZONTAL_MPS: f32 = 1.5;
 pub const DEFAULT_LANDING_RADIUS_M: f32 = 1.0;
 
 /// Default [`GroundConfig::liftoff_hold`]: on. Of 20 RealFlight Quail X4 liftoffs with the
-/// hold, none tilted past 10° in its first 2 s (4.2° at worst), against 3 of 20 without it
-/// (10°, 71°, 180°) (`docs/findings/quail-x4-liftoff-corner.md`).
+/// integrators held, none tilted past 10° in its first 2 s (4.2° at worst), against 3 of 20
+/// with them running (10°, 71°, 180°); those flights' heading followed the vehicle, where this
+/// hold's eases back to the target once airborne (`docs/findings/quail-x4-liftoff-corner.md`).
 pub const DEFAULT_LIFTOFF_HOLD: bool = true;
 
 /// Default [`GroundConfig::liftoff_hold_max_s`]: 1 s. RealFlight's Quail X4 first moves
-/// 0.14–0.19 s after the climb starts and reads airborne by 0.40 s, and an upset's corner held
+/// 0.14–0.19 s after arming into a climb and reads airborne by 0.40 s, and an upset's corner held
 /// for at most 0.65 s after first motion, so under 0.85 s in all
 /// (`docs/findings/quail-x4-liftoff-corner.md`); the sim's slowest waypoint liftoff, the
 /// Alia 250's, reads airborne at 0.72 s. 1 s leaves 0.15 s past the corner.

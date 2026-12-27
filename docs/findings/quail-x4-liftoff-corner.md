@@ -23,14 +23,20 @@ Pinned ticks: ticks with a roll or pitch moment at ±1 in the 0.4 s after first 
 | 5 | 2, 3, and 4 together | 1 of 20 (49.8°, 1.34 s in, late in the ramp) | 49.8, 2.7, 2.5 | 0.7 | 5.0 |
 
 ¹ Arm 3 marked the liftoff idle: its integrators stayed at zero (as held still on a first
-liftoff), the yaw rate loop's derivative restarted each tick, and the yaw trim (0 on the Quail
-X4) was left out. Core's `lifting_off` mark differs from it only in the yaw derivative.
+liftoff), the yaw rate loop's derivative restarted each tick, the yaw trim (0 on the Quail X4)
+was left out, and the heading target followed the vehicle, so the setpoint flew on from
+wherever the vehicle left the ground. Core's `lifting_off` mark flies a different heading:
+the target and a leg's turn wait where they were, and once airborne the setpoint eases from
+the vehicle's heading back onto the target; it also ends after 1 s. These 20 runs back the
+integrators held, not core's mark; core's has yet to fly them (#985).
 
 `main` also flew 20 runs in a batch of its own before the rounds (0 of 20 over 10°, 3.4° at
 worst) and 10 runs alternated with build 9a7fe41340 (2 of 10: 74.1°, 53.1°; 9a7fe41340 0 of 10
 there and 1 of 10, 37.1°, in a batch of its own): 5 of 50 on `main` in all, so 0 of 20 by
-chance is about 1 in 8 at that rate. The pinned ticks, a third of `main`'s, don't rest on the
-rare upsets.
+chance is about 1 in 8 at that rate (pooling `main`'s 50 with arm 3's 20, 0 of 20 against 5 of
+50 comes about 1 in 6, Fisher's exact test 0.175). The evidence is that count, not the pinned
+ticks: `main`'s three upsets hold 214 of its 266, and without them its 17 clean runs average
+3.1 pinned ticks against arm 3's 4.2, both medians 2.
 
 **Open loop, no controller** (5 runs each, all four motors at 0.3 for 1 s, then stepped):
 
@@ -45,7 +51,10 @@ rare upsets.
 
 **So:** while lifting off, core's copter guidance marks the setpoint `lifting_off` and the
 stabilizer holds its integrators still (flying on the trim they hold, none after arming) and
-flies the vehicle's own heading, until it reads airborne (`GroundConfig::liftoff_hold`, on by default for every copter). A trim moment from a
+flies the vehicle's own heading, until it reads airborne or 1 s has passed
+(`GroundConfig::liftoff_hold`, on by default for every copter; `liftoff_hold_max_s`). The 1 s
+covers this corner: first motion 0.14–0.19 s after arming, airborne read by 0.40 s,
+and the corner held at most 0.65 s past first motion, under 0.85 s in all. A trim moment from a
 center of mass off the thrust center tips any liftoff toward one side; held, the integrators
 can't wind up against the ground holding that side down. A thrust ramp (arm 4) made it no
 better. `lapwing-sim`'s ground has no contact points, so it can't reproduce the corner (its

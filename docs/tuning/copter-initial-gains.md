@@ -157,7 +157,8 @@ about the center of mass, the frame as it flies (battery, props, camera on).
 - Tips toward one side as it lifts off, a roll or pitch moment pinned while one foot stays on
   the ground: its center of mass sits off the thrust center (the battery a few millimeters
   out). The liftoff hold (`GUID_GND_TKO_HLD`, on) keeps the integrators from winding up against
-  the ground meanwhile; off (0), the RealFlight Quail X4 tipped onto a corner on 3 of 20
+  the ground meanwhile, for up to `GUID_GND_TKO_S` (1 s; longer drifts a slow climb further
+  before the integrators trim it); off (0), the RealFlight Quail X4 tipped onto a corner on 3 of 20
   liftoffs ([finding](../findings/quail-x4-liftoff-corner.md)). Balance the center of mass
   over the frame's center; the hover's motors then read even.
 - Sluggish but steady: expected. Autotune next.

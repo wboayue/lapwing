@@ -1,7 +1,7 @@
 //! Liftoff with the liftoff hold on the sim's copters (#985): from a landed vehicle asked up
-//! until it reads airborne, guidance marks the setpoint lifting off, so the stabilizer holds
-//! its integrals still and the setpoint's heading stays on the vehicle's; then the vehicle flies
-//! as before.
+//! until it reads airborne, for at most 1 s, guidance marks the setpoint lifting off, so the
+//! stabilizer holds its integrals still and the setpoint's heading stays on the vehicle's; then
+//! the setpoint eases back to the heading target and the vehicle flies as before.
 //!
 //! The sim's ground holds a resting copter level and has no feet, so it can't tip one onto a
 //! corner the way RealFlight's Quail X4 tipped with its integrators running (the sim README's

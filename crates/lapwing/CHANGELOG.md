@@ -143,7 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the stabilizer's integrators held still and the setpoint on the vehicle's heading, until
   guidance reads it airborne (#985): a trim moment from a center of mass off the thrust center
   tipped the RealFlight Quail X4 onto a corner at liftoff on 3 of 20 runs, against 0 of 20
-  held. The heading target, a leg's turn, and a yaw stick's turn wait until it reads airborne
+  with the integrators held (a build whose heading followed the vehicle instead of easing
+  back). The heading target, a leg's turn, and a yaw stick's turn wait until it reads airborne
   (or the hold's 1 s ends); the setpoint then eases from the vehicle's heading back onto the
   target, as a waypoint turn does (`heading_rate_radps`, `waypoint_yaw_accel_radps2`).
   `GroundConfig::liftoff_hold` (`GUID_GND_TKO_HLD`) 0 flies it as before.
