@@ -4,7 +4,9 @@
 
 mod common;
 
+use std::cell::Cell;
 use std::f32::consts::SQRT_2;
+use std::rc::Rc;
 use std::time::Duration;
 
 use assert2::check;
@@ -14,10 +16,12 @@ use lapwing::commanders::{
     RouteEnd, WaypointFollower,
 };
 use lapwing::estimation::complementary::{ComplementaryFilter, DEFAULT_ALIGN_S};
-use lapwing::estimation::fusion_nav::{DEFAULT_GNSS_REJECTION_TIMEOUT_S, FusionNav};
+use lapwing::estimation::fusion_nav::{
+    DEFAULT_GNSS_REJECTION_TIMEOUT_S, FusionNav, FusionNavConfig,
+};
 use lapwing::estimation::synthetic::{
-    DEFAULT_GNSS_HORIZONTAL_ERROR_M, GnssFault, GnssFaultKind, GnssFaults, GnssModelConfig,
-    SensorModel, SensorModelConfig,
+    DEFAULT_BARO_NOISE_M, DEFAULT_GNSS_HORIZONTAL_ERROR_M, GnssFault, GnssFaultKind, GnssFaults,
+    GnssModelConfig, SensorModel, SensorModelConfig,
 };
 use lapwing::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use lapwing::guidance::copter::{CopterGuidance, DEFAULT_DESCEND_SPEED_MPS};
@@ -1673,6 +1677,174 @@ fn a_short_glitch_mid_leg_is_flown_through() {
             check!(flown.flagged_s.is_none(), "{row}");
             check!(flown.landing_s.is_none(), "{row}");
             check!(flown.from_end_m < NOISY_TRUTH_M, "{row}");
+        }
+    }
+}
+
+/// An estimator whose gyro reads `extra_radps` more than the sensors do: a tilt error injected
+/// into the estimate while the vehicle flies on.
+struct Knocked<E> {
+    inner: E,
+    extra_radps: Rc<Cell<Vec3>>,
+}
+
+impl<E: Estimator> Estimator for Knocked<E> {
+    fn estimate(&mut self, dt: Duration, frame: &SensorFrame) -> VehicleState {
+        let mut frame = *frame;
+        if let Some(imu) = frame.imu.as_mut() {
+            imu.gyro_radps += self.extra_radps.get();
+        }
+        self.inner.estimate(dt, &frame)
+    }
+
+    fn health(&self) -> EstimatorHealth {
+        self.inner.health()
+    }
+}
+
+/// How long the knock lasts, in s: a gyro lie of `knock / KNOCK_S` over it tilts the estimate
+/// by `knock`, as #1009's late frames did over 0.1–0.3 s.
+const KNOCK_S: f32 = 0.1;
+
+/// How a tilt error injected into the board's estimate in hover came off.
+#[derive(Debug)]
+struct Recovery {
+    /// The estimate's tilt error as the knock ended, in degrees.
+    knocked_deg: f32,
+    /// Time from the knock's end to the first tick under 1° of tilt error, in s; `None` if it
+    /// stayed over through the watch.
+    under_1deg_s: Option<f32>,
+    /// Whether the estimator called its tilt and its horizontal estimate healthy throughout.
+    healthy: bool,
+}
+
+/// The QuadCopterX as the board flies it (its configs on `FusionNav`'s estimate of synthesized
+/// readings at `gyro_noise_radps`), hovering on GNSS 10 s after arming, when its estimate is
+/// knocked `knock_deg` off about `axis` (a body unit vector: x rolls it right, y pitches it nose
+/// up), then watched for `watch_s`.
+fn knocked_board_hover(
+    seed: u64,
+    gyro_noise_radps: f32,
+    knock_deg: f32,
+    axis: Vec3,
+    watch_s: f32,
+) -> Recovery {
+    /// Armed hover before the knock, in s: the climb to the hover point and its settling.
+    const SETTLE_S: f32 = 10.0;
+
+    let plant = common::yaw::yaw_trimmed(airframes::quadcopter_x());
+    let mut stabilizer = plant.airframe.stabilizer;
+    stabilizer.body_rate.yaw_trim = common::yaw::QUADCOPTER_X_YAW_TRIM;
+    let sensors = SensorModel::new(SensorModelConfig {
+        gyro_noise_radps,
+        seed,
+        ..SensorModelConfig::default()
+    });
+    let extra_radps = Rc::new(Cell::new(Vec3::zeros()));
+    let estimator = Knocked {
+        // The board's estimator under `hil`: told the synthesized barometer's noise.
+        inner: FusionNav::new(FusionNavConfig {
+            baro_noise_m: DEFAULT_BARO_NOISE_M,
+            ..FusionNavConfig::default()
+        }),
+        extra_radps: Rc::clone(&extra_radps),
+    };
+    let mut flight_loop = FlightLoop::new(
+        common::ArmThenHover::default(),
+        Sensed::new(plant.vehicle(), sensors, estimator, FlyOn::Estimate),
+        CopterGuidance::new(plant.airframe.guidance),
+        CopterStabilizer::new(stabilizer),
+        plant.airframe.mixer,
+        (),
+    );
+    flight_loop.prime();
+    let tilt_error_deg = |flight_loop: &FlightLoop<_, Sensed<SimCopter, _>, _, _, _, _>| {
+        tilt_between_deg(
+            &flight_loop.state().attitude,
+            &flight_loop.vehicle().truth().attitude,
+        )
+    };
+
+    let mut armed_s = 0.0;
+    for _ in 0..ticks(60.0) {
+        flight_loop.step(TICK);
+        if flight_loop.armed() {
+            armed_s += TICK.as_secs_f32();
+        }
+        if armed_s >= SETTLE_S {
+            break;
+        }
+    }
+    assert!(armed_s >= SETTLE_S, "seed {seed}: never armed");
+
+    extra_radps.set(axis * (knock_deg.to_radians() / KNOCK_S));
+    common::fly(&mut flight_loop, KNOCK_S, |_, _| {});
+    extra_radps.set(Vec3::zeros());
+
+    let mut recovery = Recovery {
+        knocked_deg: tilt_error_deg(&flight_loop),
+        under_1deg_s: None,
+        healthy: true,
+    };
+    common::fly(&mut flight_loop, watch_s, |flight_loop, t| {
+        let health = flight_loop.vehicle().estimator().health();
+        recovery.healthy &= health.tilt && health.horizontal;
+        if recovery.under_1deg_s.is_none() && tilt_error_deg(flight_loop) < 1.0 {
+            recovery.under_1deg_s = Some(t);
+        }
+    });
+    recovery
+}
+
+/// The board's estimate sheds a 5° or an 8° tilt error in hover, on GNSS, as fast as PX4's EKF2
+/// does at its defaults. In flight the accelerometer reads the thrust along body z whatever the
+/// lean, so neither filter can see a tilt error directly: each learns it from the velocity it
+/// drifts off the receiver's. The hover carries a standing estimate error of a few tenths of a
+/// degree, which a knock adds to or takes from, so each direction is a row of its own.
+#[test]
+fn sheds_a_tilt_error_in_hover_as_fast_as_ekf2() {
+    /// EKF2's time for a tilt error to fall from 5° and from 8° under 1° in hover, in s. PX4
+    /// states none; these come from a steady-state Kalman model of EKF2's tilt, velocity and
+    /// position at its defaults (`EKF2_GYR_NOISE`, `EKF2_ACC_NOISE`, `EKF2_GPS_V_NOISE`,
+    /// `EKF2_GPS_P_NOISE`); ArduPilot's EKF3 at its defaults models at 6.6 and 7.4 s. The model
+    /// propagates the mean error, so each direction's median over seeds is held to it. It reads
+    /// `FusionNav` faster than flown here, so the band isn't tightened for that
+    /// (`docs/findings/fusion-nav-tilt-recovery.md`).
+    const EKF2_5DEG_S: f32 = 6.8;
+    const EKF2_8DEG_S: f32 = 7.6;
+    /// Seeds a row: an odd count, so the median is one run's.
+    const SEEDS: u64 = 7;
+
+    let directions = [
+        ("right roll", Vec3::x()),
+        ("left roll", -Vec3::x()),
+        ("nose-up pitch", Vec3::y()),
+        ("nose-down pitch", -Vec3::y()),
+    ];
+    for (knock_deg, band_s) in [(5.0, EKF2_5DEG_S), (8.0, EKF2_8DEG_S)] {
+        // The HIL host's synthesized gyro, and three times it.
+        for gyro_noise_radps in [0.01, 0.03] {
+            for (direction, axis) in directions {
+                let what = format!("{knock_deg}° {direction} at {gyro_noise_radps} rad/s");
+                let mut times_s = Vec::new();
+                for seed in 0..SEEDS {
+                    let recovery =
+                        knocked_board_hover(seed, gyro_noise_radps, knock_deg, axis, 15.0);
+                    let row = format!("{what}, seed {seed}");
+                    // The knock landed within 1.5° of what it was meant to: the hover's standing
+                    // error (about 0.35°) adds or takes away, and at 0.03 rad/s its noise peaks
+                    // at 1.05°.
+                    check!(
+                        (recovery.knocked_deg - knock_deg).abs() < 1.5,
+                        "{row}: {recovery:?}"
+                    );
+                    check!(recovery.healthy, "{row}: {recovery:?}");
+                    times_s.push(recovery.under_1deg_s.unwrap_or(f32::INFINITY));
+                }
+                times_s.sort_by(f32::total_cmp);
+                let median_s = times_s[times_s.len() / 2];
+                check!(median_s < band_s, "{what}: under 1° after {times_s:?} s");
+            }
         }
     }
 }

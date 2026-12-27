@@ -267,6 +267,37 @@ impl Commander for ThenFly {
     }
 }
 
+/// Disarmed until the estimate has had a horizontal position for a second (`FusionNav` trusts
+/// its tilt only after holding it 0.5 s, `DEFAULT_TILT_HOLD_S`), then the hover point: the
+/// board's wiring, flown on `FusionNav`'s estimate.
+pub struct ArmThenHover {
+    hover: Hover,
+    positioned_s: Option<f32>,
+}
+
+impl Default for ArmThenHover {
+    /// On [`hover_follower`]'s point.
+    fn default() -> Self {
+        Self {
+            hover: hover_follower(),
+            positioned_s: None,
+        }
+    }
+}
+
+impl Commander for ArmThenHover {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        if let Some(seconds) = self.positioned_s.as_mut() {
+            *seconds += dt;
+        } else if state.position_m.xy().iter().all(|m| m.is_finite()) {
+            self.positioned_s = Some(0.0);
+        }
+        let mut command = self.hover.next_command(dt, state);
+        command.arm = self.positioned_s.is_some_and(|s| s >= 1.0);
+        command
+    }
+}
+
 /// `plant` taken off and settled for [`HOVER_SETTLE_S`] on [`hover_follower`]'s point.
 pub fn hover(plant: &Plant) -> SimLoop<Hover> {
     hover_for(plant, HOVER_SETTLE_S)

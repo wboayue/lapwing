@@ -335,6 +335,12 @@ copter on `FusionNav` waits for its estimated climb rate to stay inside the touc
 band: at 0.06 m/s, 2 failsafe lands from 5 m in 100 seeds wait past 1.5 s (1.86 s at worst),
 and from about 0.07 m/s the waits grow to seconds ([#937](https://github.com/wboayue/lapwing/issues/937)).
 
+Core's synthetic accelerometer is white noise, with no vibration, so an estimator setting that
+trades tilt against vibration goes unjudged here: halving `FusionNav`'s accelerometer noise
+sheds a tilt error 0.8–1.6 s sooner on the sim, where fusion-nav's replay of a real airframe
+vibrating on the ground peaked its tilt 1.5° higher
+([finding](../../docs/findings/fusion-nav-tilt-recovery.md)).
+
 The motors take their geometry from the mixer's own rows (each row's roll and pitch factors
 place its thrust, its yaw factor sets its reaction torque), so the sim flies a mixer table as
 written and can't catch a sign or layout wrong for the real airframe; the presets' unit tests
