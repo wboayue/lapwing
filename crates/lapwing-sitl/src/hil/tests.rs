@@ -128,8 +128,8 @@ fn a_frame_tells_the_time_the_simulator_flew() {
     // (name, the simulator's speed against the host's clock)
     let rows = [
         ("real time", 1.0),
-        ("RealFlight's measured speed (#1009)", 0.997),
-        ("slowed by load", 0.8),
+        ("a little slow", 0.997),
+        ("slowed by host load", 0.8),
     ];
     for (name, speed) in rows {
         let mut clock = FrameClock::new(PERIOD);
@@ -185,4 +185,22 @@ fn a_frame_without_simulator_time_tells_the_hosts_held_to_the_boards_bounds() {
     let mut clock = FrameClock::new(PERIOD);
     let _ = clock.dt(ms(1_000), None);
     check!(clock.dt(ms(990), None) == MIN_STEP_DT);
+}
+
+/// A frame with no new state (a lost answer, a failed exchange: the simulator time `None`)
+/// keeps the speed measured: the next new state's frame tells all the time since the last at
+/// that speed, not the host's time.
+#[test]
+fn a_frame_with_no_new_state_keeps_the_speed() {
+    let mut clock = FrameClock::new(PERIOD);
+    let gaps_ms = vec![4.0; 3_000];
+    let _ = frames(&mut clock, 0.8, &gaps_ms);
+    let last_read = Duration::from_millis(12_000);
+
+    check!(clock.dt(last_read, None) == MIN_STEP_DT);
+    let next_read = last_read + Duration::from_millis(17);
+    let sim_time_s = (UPTIME_S + next_read.as_secs_f64() * 0.8) as f32;
+    let told_ms = clock.dt(next_read, Some(sim_time_s)).as_secs_f64() * 1e3;
+    let within = CLOCK_STEP_S / (10.0 * 0.8);
+    check!((told_ms - 13.6).abs() <= within * 13.6, "told {told_ms} ms");
 }

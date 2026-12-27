@@ -122,8 +122,9 @@ fn a_step_up_to_a_second_is_time_passing() {
 }
 
 /// A longer window reads a coarse simulator clock closer: RealFlight's `f32` time 6.8 days up
-/// steps 62.5 ms, so a second's window reads its real time off by up to 6%, ten seconds' by
-/// under 0.7%. Each row's worst ratio over 30 s of ticks at real time.
+/// steps 62.5 ms, so on even ticks a second's window reads its real time off by up to 6%, ten
+/// seconds' by under 0.7% (uneven ticks and a longer uptime widen both: past 2^21 s the clock
+/// steps 250 ms). Each row's worst ratio over 30 s of ticks at real time.
 #[test]
 fn a_longer_window_reads_a_coarse_clock_closer() {
     // (window in s, most the ratio may stray from 1)

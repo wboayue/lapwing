@@ -88,6 +88,21 @@ impl SimClock {
     /// # Panics
     ///
     /// If `window_s` isn't positive and finite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing_sitl::runner::SimClock;
+    ///
+    /// // A simulator 6.8 days up, its `f32` time in 62.5 ms steps, at real time, read every
+    /// // 4 ms for 20 s: a 10 s window reads it within 0.7%.
+    /// let mut clock = SimClock::with_window_s(10.0);
+    /// for tick in 0..5_000 {
+    ///     let loop_s = 0.004 * f64::from(tick);
+    ///     clock.observe(Some((590_000.0 + loop_s) as f32), loop_s);
+    /// }
+    /// assert!((clock.ratio() - 1.0).abs() < 0.007);
+    /// ```
     pub fn with_window_s(window_s: f64) -> Self {
         assert!(
             window_s.is_finite() && window_s > 0.0,
