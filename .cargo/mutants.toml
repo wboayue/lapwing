@@ -25,6 +25,10 @@ exclude_re = [
     'attitude\.rs:.*replace < with <= in AttitudeControllerConfig::steepest_tilt_cosine',
     # A dt of exactly 0 adds nothing to the quiet, counted or not.
     'arm_hold\.rs:.*replace > with >= in ArmHold::update',
+    # A dt of exactly 0 adds nothing to the time the fallback has flown, counted or not.
+    'failsafe\.rs:.*replace > with >= in .*land_a_long_fallback',
+    # The default body does nothing, so it already is `()`.
+    'replace Fallback::land with \(\)',
     # A dt of exactly 0 moves neither the acceleration filter nor the crash count, valid or not.
     'crash\.rs:.*replace > with >= in CrashDetector::update',
     # No param of the VTOL composites' parts is disarmed only, so forwarding the question and

@@ -500,6 +500,17 @@ fn announces_each_failsafe_change_once() {
         (Some(Primary), land, Some("Flying from the link")),
         (Some(Fallback), descend, Some("Link quiet: landing")), // a lost height's descend
         (Some(Primary), sticks, Some("Flying from the link")),
+        (Some(Fallback), sticks, Some("Link quiet: holding position")),
+        (Some(Fallback), land, Some("Link quiet: landing")), // the link stayed lost (#1034)
+        (Some(Fallback), descend, None),                     // still coming down: once
+        (Some(Fallback), land, None),
+        (
+            Some(AwaitingSticks),
+            land,
+            Some("Link back: move the sticks to take control"),
+        ),
+        (Some(AwaitingSticks), sticks, None), // landing matters only while the fallback flies
+        (Some(Fallback), sticks, Some("Link quiet: holding position")),
         (None, sticks, None), // no failsafe: nothing to announce
     ];
     let loopback = Loopback::<64>::new();

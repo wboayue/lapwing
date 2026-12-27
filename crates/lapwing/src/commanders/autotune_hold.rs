@@ -67,7 +67,8 @@ impl AutotuneHoldConfig {
 /// - moves a roll or pitch stick past [`AutotuneHoldConfig::override_stick`] (PX4's rule),
 ///   measured from center;
 /// - reports its link failsafe's fallback flying ([`FailsafeState::Fallback`]): with the link
-///   gone, nothing can stop the run, so it ends and the fallback's own hold flies, as
+///   gone, nothing can stop the run, so it ends and the fallback's own hold flies (landing if
+///   the link stays lost, [`FailsafeConfig::land_after_s`](super::FailsafeConfig::land_after_s)), as
 ///   ArduPilot's AUTOTUNE ends when a radio or ground station failsafe changes mode
 ///   (`ModeAutoTune::exit`). Once the link is back ([`FailsafeState::AwaitingSticks`]) the hold
 ///   stays.

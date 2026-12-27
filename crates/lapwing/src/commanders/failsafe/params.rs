@@ -12,6 +12,7 @@ impl ParamTable for FailsafeConfig {
         param!("FS_TD_SPD", touchdown.stopped_mps),
         param!("FS_TD_HOLD", touchdown.hold_s),
         param!("FS_REARM_QUIET", rearm_quiet_s),
+        param!("FS_LAND_AFTER", land_after_s),
     ];
 }
 
@@ -71,6 +72,12 @@ mod metadata {
                 )
                 .with_units("s")
                 .at_least(0.0),
+            LINK.param(
+                "FS_LAND_AFTER",
+                "Time the hold flies armed before it lands; 0 never lands",
+            )
+            .with_units("s")
+            .at_least(0.0),
         ];
     }
 }

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `copter-companion-xplane` lands a vehicle whose link stays lost
+  10 s into the failsafe's hold, and disarms it on touchdown (core's `FS_LAND_AFTER`, #1034).
 - **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` disarm a
   crashed copter after 2 s upside down, `crash check: disarmed` in the log (#986).
 

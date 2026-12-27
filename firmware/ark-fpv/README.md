@@ -95,7 +95,8 @@ just pilot --link serial:/dev/cu.usbmodem14101:921600   # macOS: ls /dev/cu.usbm
 
 The baud rate is ignored. The board boots into its failsafe hold (disarmed) and takes the
 companion's commands once its frames have flowed for a second; when they stop for a second it holds
-again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`. The pilot passes
+again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`; armed, it lands after
+10 s of the hold (`FS_LAND_AFTER`) and disarms on touchdown. The pilot passes
 the bridge's heartbeats, which it sends only while a ground station is connected ([bridge
 README](../../crates/lapwing-bridge/README.md)): the board holds until a ground station (QGC)
 connects, however long the pilot has run, and takes commands a second after
@@ -287,7 +288,7 @@ an `AutotuneHold` where the vehicle is, within `Envelope::default`
 (`Uplink::Autotune`): QGC's `MAV_CMD_DO_AUTOTUNE_ENABLE` through the pilot, `just fc-diag autotune
 start` or `stop` through the pilot, or `link_pilot --autotune` under HIL. A start is refused
 disarmed; a stop, a disarm, the sticks taking over, a lost link (the link failsafe's hold then
-flies), or the estimator failsafe's land or descend (on a lost position or height under the
+flies, and lands if the link stays lost), or the estimator failsafe's land or descend (on a lost position or height under the
 hold) put back the gains the run started from.
 Each step goes down the link as an `AutotuneReport`, which the pilot shows in QGC's messages,
 and, armed, into the [flight log](#flight-log-on-the-microsd-card); a probe's measurements stay

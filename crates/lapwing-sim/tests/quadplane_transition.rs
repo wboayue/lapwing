@@ -360,7 +360,11 @@ fn link_loss_mid_transition_returns_to_a_hover() {
         commander: forward(&airframe),
         elapsed_s: 0.0,
     };
-    let config = FailsafeConfig::default();
+    // The hold alone, past the land a link lost for good ends in.
+    let config = FailsafeConfig {
+        land_after_s: 0.0,
+        ..FailsafeConfig::default()
+    };
     let commander = FailsafeCommander::new(link, HoldCommander::default(), config)
         .expect("valid failsafe config");
     let mut flight_loop = quadplane_loop(&plant, commander);

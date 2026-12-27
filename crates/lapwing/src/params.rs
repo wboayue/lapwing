@@ -191,6 +191,7 @@
 //! | `FS_TD_SPD` | `touchdown.stopped_mps` (m/s) |
 //! | `FS_TD_HOLD` | `touchdown.hold_s` (s) |
 //! | `FS_REARM_QUIET` | `rearm_quiet_s` (s) |
+//! | `FS_LAND_AFTER` | `land_after_s` (s) |
 //!
 //! # Crash check ([`CrashCheckConfig`](crate::commanders::CrashCheckConfig))
 //!

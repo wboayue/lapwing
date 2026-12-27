@@ -222,7 +222,7 @@ supervisor between ticks with `autotune::serve`, which maps requests and reports
 the pilot's sticks mid-run revert the run, and each step goes down as an `AutotuneReport`. A
 link lost mid-run ends the run: with the link gone nothing can stop it, so the hold lets go of
 the link failsafe's fallback, the run reverts to its start gains, and the fallback's hold keeps
-the vehicle where it was, as on any link loss. ArduPilot does the same: a radio or ground
+the vehicle where it was, then lands it if the link stays lost, as on any link loss. ArduPilot does the same: a radio or ground
 station failsafe changes mode, and leaving AUTOTUNE (`ModeAutoTune::exit`) restores the
 original gains (`AC_AutoTune::stop`). A disarm reverts too. The ARK FPV serves it in its flight task after each poll, and its reports
 reach the on-board flight log while armed, as every downlink frame does. An agent starts and
@@ -377,7 +377,8 @@ stateDiagram-v2
     AwaitingSticks --> Fallback: stale
 ```
 
-The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
+The fallback flies in `Fallback` and `AwaitingSticks`; after `land_after_s` of it over an armed
+vehicle, it lands. The rules:
 
 * The primary is a `LinkedCommander`, which reports `since_update_s`: time since its last valid
   message, measured on the flight controller from the `dt` it is given, so no clock sync with
@@ -390,8 +391,7 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   the last command flown; `HoldCommander` latches that position and arm state, or, if that
   command was an armed land, finishes the land at the same position (as PX4 does). It latches the
   altitude apart from the horizontal position, so a vehicle without one holds its height and
-  drifts with the wind; landing there instead is
-  [#421](https://github.com/wboayue/lapwing/issues/421).
+  drifts with the wind until the hold lands it (below).
 * **Body-rate streams fall back sooner**, after `rate_stream_timeout_s` (0.2 s): an
   `AbsoluteRate` stream that stops keeps turning the vehicle at its last rates until the
   fallback flies, where a stopped attitude stream holds an attitude and a waypoint a position.
@@ -451,12 +451,31 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
     raised at any error (every large stick input turns at 220°/s).
   - Leveling in the 0.2 s gap before the hold: on the unfitted sim it lost more at every rate
     (22.8, 13.7, 19.2 m against 20.2, 10.1, 14.7 m for the hold at 0.2 s).
+* **Lands a link lost for good:** once the fallback has flown an armed vehicle for
+  `land_after_s` (10 s, `FS_LAND_AFTER`; 0 never lands), counted from when it took over, the
+  failsafe tells it to land (`Fallback::land`), and `HoldCommander` lands at its hold point
+  (level where it is, without a horizontal position); the land disarms on touchdown (below).
+  With the 1 s `timeout_s` the descent starts 11 s after the last message. Both upstream stacks
+  end a lost ground link in a land or return too, after a wait: ArduPilot Copter after
+  `FS_GCS_TIMEOUT` (5 s) takes the `FS_GCS_ENABLE` action (`Copter::failsafe_gcs_on_event`;
+  its land pauses 4 s before descending), PX4 after `COM_DL_LOSS_T` (10 s, the default here)
+  takes `NAV_DLL_ACT`'s, holding `COM_FAIL_ACT_T` (5 s) first. The time keeps counting while
+  the link is back but waits for sticks to move, so a forgotten joystick can't keep the vehicle
+  up. A link back mid-land takes the vehicle back as from the hold, a waypoint at once, sticks
+  once they move: the primary's command is the operator's act. ArduPilot and PX4 instead keep
+  the land until a mode change (`Copter::failsafe_gcs_off_event` only announces; PX4's
+  `NAV_DLL_ACT` actions clear on a mode change or disarm, not on the link's return), a mode
+  change this layer has no equivalent of. Rejected: the timer in `HoldCommander`
+  (`AutotuneHold` flies its own hold on a live link, and would land every run), the failsafe
+  rewriting the fallback's input into a land (wrong for a fallback that isn't a waypoint hold),
+  and a return to home first (no trusted home reaches the commander: `HomeTracker` lives in
+  the link's publisher).
 * **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
-  `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`, `FS_REARM_QUIET`). `FailsafeCommander` serves
+  `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`, `FS_REARM_QUIET`, `FS_LAND_AFTER`). `FailsafeCommander` serves
   them through `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists
   them after its guidance's and stabilizer's.
 * **Returns** only after the primary has been fresh for `recover_after_s` without a break, and
-  the fallback allows it (`can_release`: a landing must finish).
+  the fallback allows it (`can_release`; `HoldCommander` always does, mid-land included).
 * **Arming:** the fallback may keep the vehicle armed or disarm it but never arms it; a fresh
   primary's disarm is always honored, even during recovery. At the handover back, the primary's
   latched arm is synced to the vehicle's (`LinkedCommander::sync_arm`), so an arm request made
@@ -474,8 +493,8 @@ The fallback flies in `Fallback` and `AwaitingSticks`. The rules:
   [#134](https://github.com/wboayue/lapwing/issues/134)).
 * The state reaches telemetry through `Commander::failsafe` → `TelemetryRecord::failsafe`
   (`Primary`, `Fallback`, or `AwaitingSticks`); the link heartbeat's `link_ok` is `false` while
-  the fallback flies, and each change is announced once as status text, which the bridge shows
-  in QGC (`STATUSTEXT`).
+  the fallback flies, and each change, and the fallback's hold turning into a land, is announced
+  once as status text, which the bridge shows in QGC (`STATUSTEXT`).
 * **Landing:** while an armed `ControlInput::Land` flies, from the primary or the fallback, the
   failsafe watches it with a `TouchdownDetector` and, on touchdown, disarms and syncs the
   primary's arm. The detector lives here, not in the primary, because the primary runs every
