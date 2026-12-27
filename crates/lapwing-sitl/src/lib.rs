@@ -47,6 +47,7 @@ pub mod cli;
 pub mod commanders;
 pub mod diagnostics;
 pub mod estimation;
+pub mod hil;
 pub mod recorder;
 pub mod runner;
 pub mod shutdown;

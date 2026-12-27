@@ -260,14 +260,21 @@ frame's `dt`: the host's frames clock it, at up to 250 Hz. The board's sensor dr
 so its CPU and bus load stay as in flight, but their readings go unused; its `FusionNav` is told
 the simulated barometer's noise. It sends a full record every tick, beside each tick's answer.
 Between hosts it doesn't step, so it sends nothing (no heartbeat, no diagnostics replies) and
-keeps its estimate: the host restarts the board at start and disarms it when it stops. It
+keeps its estimate: the host restarts the board at start and disarms it when it stops. The
+board builds core's default guidance and stabilizer and keeps no params, so after the restart
+the host sets the QuadCopterX's (`airframes::quadcopter_x`'s, where they differ from core's),
+each echoed before the first frame. Every field the airframe changes has a param, and its mixer
+is the board's `TableMixer::quad_x`, so the board flies the airframe the host simulates. It
 keeps no flight log (`fc-diag log` reads `unsupported`). The build is 345.4 KB of flash (text +
 data) and 82.3 KB of RAM: `cargo size --release --no-default-features --features hil` here.
 
-An autotune under `hil` flies RealFlight's QuadCopterX from the board: `just link-pilot
---autotune` (UDP, to the host) arms it, climbs, starts the run, prints each report, and lands
-once it ends. HIL paces ticks by the host's frames, so it counts no overruns: a slow tick shows as
-a long round trip in the `--record` summary, not as a stall.
+An autotune under `hil` flies RealFlight's QuadCopterX from the board, starting from the
+airframe's gains the host set: `just link-pilot --autotune` (UDP, to the host) arms it, climbs,
+starts the run, prints each report, and lands once it ends. `just fly-hil --gyro-noise-radps
+<rms>` sets the synthesized gyro's noise (0.01 rad/s by default): a larger one makes the
+autotune's fits read noisy, for a run on the board's slower integrated fit. HIL paces ticks by
+the host's frames, so it counts no overruns: a slow tick shows as a long round trip in the
+`--record` summary, not as a stall.
 
 
 ## Autotune

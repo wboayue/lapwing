@@ -55,7 +55,8 @@ pub struct ParamChange {
     /// The param's name.
     pub name: String,
     /// Its value before the change: the airframe's, after any example flags that build the
-    /// config (`--rate-p-scale`, recorded in [`RunMeta::args`]).
+    /// config (`--rate-p-scale`, recorded in [`RunMeta::args`]); core's default for a HIL
+    /// board, which builds core's configs ([`crate::hil::copter_params`]).
     pub default: f32,
     /// The value flown.
     pub value: f32,

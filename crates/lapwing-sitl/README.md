@@ -79,6 +79,8 @@ diagnostics::serve(&mut poller, || {
 });
 ```
 
+The `hil` module holds the host side of hardware in the loop: `hil::copter_params` gives the params that turn a board built on core's default copter guidance and stabilizer into the airframe the host simulates (each differing param, core's default beside the airframe's value), which a HIL host sets over the link before the first frame and records in `RunMeta::params`.
+
 Wiring: [`copter-companion-realflight`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-sitl-realflight/examples/copter-companion-realflight.rs); `fc_diag` reads the answers through the bridge.
 
 ### Running the Loop

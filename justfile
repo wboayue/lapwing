@@ -182,7 +182,7 @@ fly-quadplane-auto *ARGS:
 fly-companion *ARGS:
     cargo run -p lapwing-sitl-realflight --example copter-companion-realflight -- {{ARGS}}
 
-# Hardware in the loop: the ARK FPV flashed with `just fw-flash hil` flies a QuadCopterX in RealFlight (--board <port>; --bench: no RealFlight); drive it with `just link-pilot` or `just pilot` + QGC
+# Hardware in the loop: the ARK FPV flashed with `just fw-flash hil` flies a QuadCopterX in RealFlight (--board <port>; --bench: no RealFlight; --gyro-noise-radps <rms>), set to the airframe's params first; drive it with `just link-pilot` or `just pilot` + QGC
 fly-hil *ARGS:
     cargo run --release -p lapwing-sitl-realflight --example hil-realflight -- {{ARGS}}
 

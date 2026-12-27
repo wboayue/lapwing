@@ -23,7 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--gnss-loss-at-s` starts, a receiver stuck on its last solution or jumped 50 m east as well
   as one that loses its fix (the default).
 - `hil-realflight` example (#243): QuadCopterX flown by a board's `hil` firmware over USB, the
-  companion relayed, the board restarted at start and disarmed at stop (`just fly-hil`).
+  companion relayed, the board restarted at start and disarmed at stop (`just fly-hil`). After
+  the restart it sets `airframes::quadcopter_x`'s params on the board, each echo checked and a
+  refused one a panic naming it, and records them in `.meta.json` (#306); `--gyro-noise-radps`
+  sets the synthesized gyro's noise (#306).
 - `airframes::explora_tune_hold` (#759): the eXplora's plane tune hold, its thrust trim scaled
   to the square-root thrust curve, which `plane-autotune-realflight` flies.
 

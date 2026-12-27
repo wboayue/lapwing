@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `hil::copter_params` (#306): the params that turn a board on core's default copter guidance
+  and stabilizer into a simulated airframe, as `ParamChange`s, for a HIL host to set.
 - `estimation::EstimationFeed` (#243): records an estimate beside the truth from outside the
   vehicle (a HIL host).
 - `diagnostics::answer` replies to the param store's requests (#148): no store, and a save or

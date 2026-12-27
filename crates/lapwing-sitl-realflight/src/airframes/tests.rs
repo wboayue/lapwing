@@ -172,6 +172,36 @@ fn quadcopter_x_holds_zero_yaw_rate_against_the_hover_imbalance() {
     }
 }
 
+/// A HIL board (`hil` firmware) builds core's default guidance and stabilizer and the
+/// `quad_x` mixer: the params `hil-realflight` sends it, set in its order, fly the QuadCopterX
+/// the host simulates, with no config field left behind a missing param.
+#[test]
+fn quadcopter_x_reaches_a_default_board_through_its_params() {
+    use lapwing::Configurable;
+    use lapwing::guidance::copter::CopterGuidance;
+    use lapwing::params::Params;
+    use lapwing::stabilizers::copter::CopterStabilizer;
+
+    let airframe = quadcopter_x();
+    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    let mut stabilizer = CopterStabilizer::new(CopterStabilizerConfig::default());
+
+    let changes = lapwing_sitl::hil::copter_params(airframe.guidance, airframe.stabilizer);
+    check!(!changes.is_empty());
+    for change in &changes {
+        let set = if guidance.param_index(&change.name).is_some() {
+            guidance.set_param(&change.name, change.value)
+        } else {
+            stabilizer.set_param(&change.name, change.value)
+        };
+        check!(set == Ok(()), "{}", change.name);
+    }
+
+    check!(*guidance.config() == airframe.guidance);
+    check!(*stabilizer.config() == airframe.stabilizer);
+    check!(airframe.mixer == TableMixer::quad_x());
+}
+
 #[test]
 fn explora_vtol_maps_two_motors_and_two_elevons_validly() {
     let mapping = explora_vtol().mapping;
