@@ -72,7 +72,8 @@ impl Default for LinkPublisherConfig {
 /// [`failsafe`](lapwing::TelemetryRecord::failsafe)), and `true` otherwise. Each change
 /// of failsafe state, and the fallback turning from a hold to a land, is announced once as
 /// [`Downlink::Status`] text for the pilot ("Link quiet: holding position", "Link quiet:
-/// landing", "Link back: move the sticks to take control", "Flying from the link"),
+/// landing", "Link back: move the sticks to take control", "Link back: landing; move the sticks
+/// to take control", "Flying from the link"),
 /// and each new [`ModeRefusal`] in the record's [`flight_mode`](TelemetryRecord::flight_mode)
 /// the same way ("Transition refused: too low"), except `Unsupported`, the airframe's own. The
 /// heartbeat's `crashed` follows the record's [`crashed`](TelemetryRecord::crashed), and a crash
@@ -111,8 +112,8 @@ pub struct LinkPublisher<'a, T, L = NoLog> {
     send_errors: u32,
     /// The failsafe state last announced, to send [`Downlink::Status`] when it changes.
     failsafe: Option<FailsafeState>,
-    /// Whether the fallback landed when last announced, to send [`Downlink::Status`] when its
-    /// hold turns into a land.
+    /// Whether the fallback was landing when last announced, to send [`Downlink::Status`] when
+    /// its hold turns into a land.
     fallback_lands: bool,
     /// The mode refusal last seen, to send [`Downlink::Status`] when a new one appears.
     refusal: Option<ModeRefusal>,
@@ -372,6 +373,9 @@ fn failsafe_status(state: FailsafeState, mode: ControlMode) -> Option<StatusText
     let text = match state {
         FailsafeState::Fallback if fallback_lands(Some(state), mode) => "Link quiet: landing",
         FailsafeState::Fallback => "Link quiet: holding position",
+        FailsafeState::AwaitingSticks if fallback_lands(Some(state), mode) => {
+            "Link back: landing; move the sticks to take control"
+        }
         FailsafeState::AwaitingSticks => "Link back: move the sticks to take control",
         FailsafeState::Primary => "Flying from the link",
         // `FailsafeState` is non-exhaustive: a new state announces nothing until mapped here.
@@ -381,11 +385,14 @@ fn failsafe_status(state: FailsafeState, mode: ControlMode) -> Option<StatusText
     StatusText::try_from(text).ok()
 }
 
-/// Whether the failsafe in `state` flies its fallback, and the fallback comes down in `mode`. A
-/// descend comes down without a height: the ground station shows it as a land.
+/// Whether the failsafe in `state` flies its fallback (the link quiet, or back but waiting for
+/// the sticks to move), and the fallback comes down in `mode`. A descend comes down without a
+/// height: the ground station shows it as a land.
 fn fallback_lands(state: Option<FailsafeState>, mode: ControlMode) -> bool {
-    state == Some(FailsafeState::Fallback)
-        && matches!(mode, ControlMode::Land | ControlMode::Descend)
+    matches!(
+        state,
+        Some(FailsafeState::Fallback | FailsafeState::AwaitingSticks)
+    ) && matches!(mode, ControlMode::Land | ControlMode::Descend)
 }
 
 /// What a ground station tells the pilot when the crash check disarms the vehicle
