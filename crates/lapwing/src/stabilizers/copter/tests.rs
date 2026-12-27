@@ -992,6 +992,49 @@ fn idle_holds_the_integrals_out_of_the_moments() {
     }
 }
 
+/// A setpoint reads lifting off from a copter attitude's mark or a blend's hover; no other
+/// setpoint carries one.
+#[test]
+fn a_setpoint_is_lifting_off_from_its_attitude_or_a_blends_hover() {
+    let lifting = AttitudeSetpoint {
+        lifting_off: true,
+        ..Default::default()
+    };
+    // (case, setpoint, lifting off)
+    let rows = [
+        ("attitude", Setpoint::Attitude(lifting), true),
+        (
+            "attitude unmarked",
+            Setpoint::Attitude(AttitudeSetpoint::default()),
+            false,
+        ),
+        (
+            "blend hover",
+            Setpoint::Blend(crate::BlendSetpoint {
+                hover: lifting,
+                ..Default::default()
+            }),
+            true,
+        ),
+        ("blend unmarked", Setpoint::Blend(Default::default()), false),
+        ("rate", Setpoint::Rate(RateSetpoint::default()), false),
+        (
+            "body rate",
+            Setpoint::BodyRate(BodyRateSetpoint::default()),
+            false,
+        ),
+        ("plane", Setpoint::Plane(Default::default()), false),
+        (
+            "plane rate",
+            Setpoint::PlaneRate(BodyRateSetpoint::default()),
+            false,
+        ),
+    ];
+    for (case, setpoint, expected) in rows {
+        check!(setpoint.lifting_off() == expected, "{case}");
+    }
+}
+
 /// Lifting off holds the integrals a flight built still but flies on them: resting 3° nose up,
 /// where integrating would wind the pitch trim further, every lifting-off tick gives the same
 /// moments, carrying the trim (unlike a stabilizer with no integrals), the integrals come back
