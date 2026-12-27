@@ -22,10 +22,10 @@ designed from the fit at the start's gains.
 | estimate, roll angle designs (rate P 0.94) | 3 | 0.0143–0.0168 | 0.59–0.66 | 1–2 | 3–4; 0.67–1.12 | — |
 | the same 11 windows' true rates | 11 | 0.0015–0.0104 | 0.40–0.55 | 1–3 | 3–4; 0.60–0.99 (rate P 0.15: 0.60–0.87) | — |
 | run 1's pitch rate window that designed the P it flew: estimate, truth (ringing pitch, 5.5 ms ticks) | 1 | 0.0145, 0.0062 | 0.90, 0.85 | 7, 3 | 2; 1.23, 0.98 | 4; 0.92, 0.86 |
-| RealFlight QuadCopterX SITL autotunes (#983's flight check) | 8 | 0.0035–0.0055 | 0.35–0.44 | 1–2 | 3–6; 0.65–0.84 | — |
+| RealFlight QuadCopterX SITL autotunes (#983's flight check) | 8 | 0.0034–0.0055 | 0.35–0.44 | 1–2 | 3–6; 0.65–0.84 | — |
 | RealFlight QuadCopterX, SITL (#585's fixture) | 4 | 0.0030–0.0054 | 0.35–0.43 | 1–2 | — | — |
 | RealFlight eXplora roll, pitch (#539's fixture) | 2 | 0.0045, 0.0018 | 0.60, 0.37 | 2, 3 | — | — |
-| RealFlight QuadCopterX roll, #529's run 33 (a known noise pick) | 1 | 0.0116 | 0.68 | 3 | — | — |
+| RealFlight QuadCopterX roll, #529's run 33 (a known noise pick) | 1 | 0.0117 | 0.688 | 3 | — | — |
 
 - At rate P 0.15 the excitation moves the axis less than the noise does: the estimate's
   windows leave 0.82–0.87 of the rate's change unexplained, every delay fits about as well,
