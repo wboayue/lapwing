@@ -492,7 +492,7 @@ pub const DEFAULT_MAX_BRAKE_JERK_MPS3: f32 = 40.0;
 /// Default [`LateralControllerConfig::brake_min_speed_mps`]: 0.5 m/s, 62–83 times the drift
 /// RealFlight's Quail X4 hovered at before its figure-eight's first leg (0.006–0.008 m/s
 /// against it on each of 6 recorded runs, so that leg leaned 20° in 0.09 s instead of 0.7 s).
-/// On the sim, a leg started against a drift under it carries at most 0.11 m farther than
+/// On the sim, a leg started against a drift under it carries at most 0.13 m farther than
 /// braking would, and one against 0.65 m/s brakes; at 1 m/s that leg carries 0.3–0.4 m against
 /// 0.2 m (#970).
 pub const DEFAULT_BRAKE_MIN_SPEED_MPS: f32 = 0.5;
