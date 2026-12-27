@@ -41,7 +41,8 @@ Code comments and docs link here instead of redefining a term.
 - **Lifting off:** a landed copter asked to climb, until guidance reads it airborne (climbing
   past 0.2 m/s or a quarter of the leash up). With `GroundConfig::liftoff_hold` on, the
   setpoint is marked `lifting_off`, for up to `liftoff_hold_max_s` (1 s): the stabilizer holds its integrals still but flies on the
-  trim they hold, and the yaw trim, since the props make hover thrust; the setpoint's heading
+  trim they hold, and the yaw trim, since the props make hover thrust, the yaw rate loop moving
+  the yaw moment at most `liftoff_yaw_limit` (0.2) off that trim; the setpoint's heading
   is the vehicle's, the heading target kept for once it flies and eased back onto then. ArduCopter's takeoff while
   still landed.
 - **Maneuver:** a scripted sequence of body-rate segments flown by `ManeuverRunner` (a roll,

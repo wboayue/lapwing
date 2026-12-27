@@ -331,7 +331,14 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   a leg's turn wait where they were. Once the mark ends the setpoint eases from the vehicle's
   heading back onto the target, as a turn to a waypoint's heading does (`heading_rate_radps`,
   `waypoint_yaw_accel_radps2`); a leg that yields its heading, rate sticks, or an absolute
-  attitude drop what's left. ArduCopter's takeoff resets its rate I terms and commands no
+  attitude drop what's left. While marked, the yaw rate loop moves the yaw moment at most
+  `liftoff_yaw_limit` (0.2) off its trim (`yaw_trim` plus the held I term): a foot still on the
+  ground is a pivot, and the loop's answer to the turn about it slows the motor over that foot,
+  the one roll and pitch need most to lift it. On every RealFlight Quail X4 upset, the build
+  with the integrators held among them, the uncapped yaw moment took over half that motor's
+  righting push for 41–83 ticks, reaching 0.84–1.00 against 0.61 at most on 56 clean liftoffs;
+  replayed on the same ticks, 0.2 leaves no such tick, 0.4 leaves 58
+  ([finding](../findings/quail-x4-liftoff-corner.md)). ArduCopter's takeoff resets its rate I terms and commands no
   heading rate while still landed (`_AutoTakeoff::run`), and PX4 holds its rate integral while
   landed (`MulticopterRateControl::Run`). Neither ends it on a clock: ArduCopter on throttle,
   acceleration, or a climb of a tenth of its top climb rate, PX4's ramp over `MPC_TKO_RAMP_T`
@@ -367,9 +374,12 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   its second altitude-hold liftoff, against 0.9° held still).
   Held still, the integrators build no trim against the ground, so a yaw trim moment the
   airframe's `yaw_trim` leaves out swings a first liftoff after arming further, the setpoint
-  easing from where the trim moment turned the vehicle: on the sim's QuadCopterX yaw with no
-  `yaw_trim`, 9.3° against 4.1° with the integrators running, and with it 1.0° either way; a
-  second liftoff, flying the trim the last flight built, swings 0.9° either way ([#397](https://github.com/wboayue/lapwing/issues/397)). Rejected: clearing
+  easing from where the trim moment turned the vehicle, and the capped yaw rate loop stops less
+  of that turn: on the sim's QuadCopterX yaw with no `yaw_trim`, 12.2° against 4.1° with the
+  integrators running (9.3° held with the loop uncapped, 15.5° capped at 0.1, 20.1° on the trim
+  alone), and with it 1.0° either way (1.2° on the trim alone); a second liftoff, flying the
+  trim the last flight built, swings 0.9° either way. A tailsitter's 3–5 m/s crosswind turns it
+  0.9–1.1° while lifting off at 0.2 or uncapped, 1.2–1.4° on the trim alone ([#397](https://github.com/wboayue/lapwing/issues/397)). Rejected: clearing
   the integrals at idle restarts QuadCopterX's yaw trim at every liftoff (on the sim's second altitude-hold hop, a 4.6° heading swing against 1.0°, liftoff
   read at 5 cm); decaying them, as ArduPilot's piloted modes do
   (`reset_rate_controller_I_terms_smoothly`), swings 4.5°; and

@@ -159,7 +159,11 @@ about the center of mass, the frame as it flies (battery, props, camera on).
   out). The liftoff hold (`GUID_GND_TKO_HLD`, on) keeps the integrators from winding up against
   the ground meanwhile, for up to `GUID_GND_TKO_S` (1 s; longer drifts a slow climb further
   before the integrators trim it); off (0), the RealFlight Quail X4 tipped onto a corner on 3 of 20
-  liftoffs ([finding](../findings/quail-x4-liftoff-corner.md)). Balance the center of mass
+  liftoffs ([finding](../findings/quail-x4-liftoff-corner.md)). Meanwhile the yaw rate loop
+  moves the yaw moment at most `STAB_TKO_YAW` (0.2) off its trim, so answering the turn about
+  that foot doesn't take the lift its motor needs; lower it if the yaw moment still climbs as
+  the foot holds, raise it if a frame without its yaw trim turns far before it reads airborne.
+  Balance the center of mass
   over the frame's center; the hover's motors then read even.
 - Sluggish but steady: expected. Autotune next.
 - A large copter (motor lag 0.1 s or more) gets no rate D or I and no angle D, as the

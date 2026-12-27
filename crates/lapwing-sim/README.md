@@ -316,8 +316,11 @@ Landing levels the body (or turns it onto its back, past 90°) instantly rather 
 tip-over, and the ground has no contact points, so the sim doesn't reproduce a liftoff upset: a
 copter with a motor at 10% or 30% of its thrust, or a center of mass 20 mm off, sits level until
 it lifts off whole, where RealFlight's Quail X4 tipped onto a corner of its box that the ground
-held while its integrators wound up against it, on 3 of 20 liftoffs with them running
-([quail-x4-liftoff-corner](../../docs/findings/quail-x4-liftoff-corner.md)). A slope is the one
+held while its integrators wound up against it, on 3 of 20 liftoffs with them running, and
+its yaw rate loop, answering the turn about that corner, slowed the corner's motor
+([quail-x4-liftoff-corner](../../docs/findings/quail-x4-liftoff-corner.md)); the sim's ground
+holds a resting copter's heading, so it shows `liftoff_yaw_limit`'s cost (a first liftoff's
+turn on an airframe without its yaw trim) but not what it guards. A slope is the one
 way the sim's ground holds a copter off its setpoint until liftoff (`with_ground_slope`). A vehicle on the ground
 reads no contact vibration, where RealFlight's is dense
 ([realflight-ground-acceleration](../../docs/findings/realflight-ground-acceleration.md)): unit

@@ -1,4 +1,4 @@
-# The Quail X4 tips onto a corner at liftoff when its integrators run on the ground; held until airborne, it doesn't
+# The Quail X4 tips onto a corner at liftoff when its integrators run on the ground, and the yaw loop answering the pivot takes that corner's motor
 
 **Measured:** 2026-12-26, RealFlight, Quail X4, Eli Field, `copter-auto-realflight --airframe
 quail-x4 flights/figure_eight.csv --end land`, each run cut by `watch_run` at 12 s; open-loop
@@ -50,10 +50,42 @@ ticks: `main`'s three upsets hold 214 of its 266, and without them its 17 clean 
   ground doesn't hold the rear right corner on its own: the corner held only under the
   controller's history.
 
+**Core's mark, flown** (2026-12-27, 20 full figure-eights on PR #1006's 8955420a, the yaw rate
+loop uncapped): 1 of 20 over 10° (21.0°, run 13), the rest 6.4° at worst, all landed. The mark
+ended on the airborne reading 0.32–0.42 s after arming on every run; the 1 s never bound.
+
+**The yaw moment takes the righting motor.** On the quad X mixer (thrust factor 0.9, yaw ratio
+2.5) a roll or pitch moment of 1 moves each motor 0.1 and a yaw moment of 1 moves it 0.25. Per
+tick in the 0.6 s after arming, take the motor roll and pitch push up hardest (the one over the
+held corner) and the share of that push the yaw term takes back; ticks counted where the push is
+0.1 or more:
+
+| Arm | Upsets | Peak \|yaw moment\|, upsets | Peak, clean runs | Ticks yaw takes over half the push: upsets / clean |
+|---|---|---|---|---|
+| `main` | 3 of 20 | 0.95, 0.84, 1.00 | 0.47 | 141 (41, 42, 58) / 7 |
+| arm 3 | 0 of 20 | | 0.41 | 0 / 15 |
+| 8955420a | 1 of 20 | 1.00 | 0.61 | 83 / 55 |
+
+In run 13 the yaw moment climbs to 0.5–0.7 while the roll and pitch moments sit at −1 (from
+0.30 s, still marked) and to 0.94 just after the mark ends; the rear right corner stays down
+until 0.46 s, its motor at 0.48–0.55 while the motors beside it run 0.67–0.71. The yaw rate it
+answers, −20 to −33°/s, is the vehicle turning about the held corner; the Quail X4's hover asks
+no yaw moment (median 0.00 from 3 s to 8 s). Arm 3 ran the same yaw rate loop: its idle mark
+restarted the heading loop's derivative (the Quail X4's is P only) and dropped the yaw trim
+(0), and its integrators were zero either way, so its yaw path matched 8955420a's; its runs
+simply turned less on the ground (0.41 at most). Replayed open loop on the same ticks, a cap of
+0.2 on the yaw moment's move off its trim leaves no tick where yaw takes over half the push in
+any of the 60 runs; a cap of 0.4 leaves 58 of the upsets' and 61 of the clean runs'.
+
+The corner clears after the mark ends on 4 of the 20 runs, by 0.024–0.100 s, the four with the
+most tilt (6.4°, 6.2°, 2.9°, 21.0°); on the other 16 it clears up to 0.032 s before.
+
 **So:** while lifting off, core's copter guidance marks the setpoint `lifting_off` and the
 stabilizer holds its integrators still (flying on the trim they hold, none after arming) and
 flies the vehicle's own heading, until it reads airborne or 1 s has passed
-(`GroundConfig::liftoff_hold`, on by default for every copter; `liftoff_hold_max_s`). On these
+(`GroundConfig::liftoff_hold`, on by default for every copter; `liftoff_hold_max_s`), and
+the stabilizer caps the yaw moment's move off its trim at `liftoff_yaw_limit` (0.2) while the
+mark lasts. On these
 flights the airborne reading ends it, not the 1 s: the vehicle first moves 0.144–0.240 s after
 arming and reads airborne 0.24–0.43 s after (a climb past 0.2 m/s or 0.25 m up, from the
 recorded altitude), on every run without the thrust ramp, upsets included (arms 4 and 5 move
