@@ -30,10 +30,11 @@ const LAG_SHARE: f32 = 0.05;
 const TIMEOUT_S: f32 = 5.0;
 
 /// (set, delays it may fit, in ticks): the actuator delay's ticks plus the zero-order hold's
-/// one; 25 ms is 6.25 ticks, so 6 or 7.
+/// one; 25 ms is 6.25 ticks, so 6 or 7, and 10 ms 2.5, so 2 or 3 (`heavy_quad`'s low-start
+/// roll fit reads 2 at angle D 0.1, every other row 3, #1004).
 const SETS: [(Set, &[usize]); 3] = [
     (Set::Clean, &[1]),
-    (Set::Delay10Ms, &[3]),
+    (Set::Delay10Ms, &[2, 3]),
     (Set::Delay25Ms, &[6, 7]),
 ];
 
@@ -258,17 +259,23 @@ const REALFLIGHT_MOTOR_LAG_S: f32 = 0.003;
 /// and the hover settling.
 const BOARD_SETTLE_S: f32 = 20.0;
 
-/// As the board flies under `hil` (#306): core's default configs (rate P 0.15), on the
-/// `FusionNav` estimate from synthesized sensors with their default 0.01 rad/s of gyro noise,
-/// on QuadCopterX shaped as RealFlight's fits (3 ticks of delay). At that start the
-/// excitation moves the axis less than the noise does: the least squares leaves most of the
-/// rate's change unexplained and read every one of these fits as 1 tick. Such a window reads
-/// noisy, so every roll and pitch rate fit reads the plant's delay within a tick, over seeds
-/// 0–4.
+/// Angle D the board flew #306's HIL runs on, core's default then: at it all 40 fits over seeds
+/// 0–19 read 3 ticks. At core's 0.1, 38 read 2 and 2 read 1 (#1004).
+const HIL_ANGLE_D: f32 = 1.0;
+
+/// As the board flew under `hil` (#306): core's default configs (rate P 0.15) but angle D
+/// [`HIL_ANGLE_D`], on the `FusionNav` estimate from synthesized sensors with their default
+/// 0.01 rad/s of gyro noise, on QuadCopterX shaped as RealFlight's fits (3 ticks of delay). At
+/// that start the excitation moves the axis less than the noise does: the least squares leaves
+/// most of the rate's change unexplained and read every one of these fits as 1 tick. Such a
+/// window reads noisy, so every roll and pitch rate fit reads the plant's delay within a tick,
+/// over seeds 0–4.
 #[test]
-fn the_board_at_its_defaults_reads_the_delay_through_gyro_noise() {
+fn the_board_at_hils_gains_reads_the_delay_through_gyro_noise() {
     let mut airframe = airframes::quadcopter_x();
     airframe.stabilizer = CopterStabilizerConfig::default();
+    airframe.stabilizer.attitude.roll_gains.d = HIL_ANGLE_D;
+    airframe.stabilizer.attitude.pitch_gains.d = HIL_ANGLE_D;
     airframe.guidance = CopterGuidanceConfig::default();
     airframe.model.motor_time_constant_s = REALFLIGHT_MOTOR_LAG_S;
     let mut plant = Plant::clean(airframe);

@@ -409,7 +409,7 @@ pub fn quail_x4() -> Airframe {
         ground_friction: 0.5,
         max_step_s: 0.001,
     };
-    build(
+    let mut airframe = build(
         model,
         10.0 * METERS_PER_INCH,
         Tune {
@@ -421,8 +421,16 @@ pub fn quail_x4() -> Airframe {
             yaw_rate_p: YAW_RATE_P,
             heading_p: HEADING_P,
         },
-    )
+    );
+    // The angle D the autotune designed this angle P around and RealFlight's Quail X4 flies
+    // (#956, #979).
+    airframe.stabilizer.attitude.roll_gains.d = QUAIL_X4_ANGLE_D;
+    airframe.stabilizer.attitude.pitch_gains.d = QUAIL_X4_ANGLE_D;
+    airframe
 }
+
+/// [`quail_x4`]'s roll and pitch angle D.
+const QUAIL_X4_ANGLE_D: f32 = 1.0;
 
 /// How many times its ring model's roll inertia [`quadcopter_x`]'s fitted one is: RealFlight's
 /// quads turn slower per unit of moment than the ring model has them.
@@ -544,8 +552,8 @@ pub fn alia250_hover() -> Airframe {
     );
     // No yaw rate I: on this slow axis it overshoots the heading steps by 25–50%.
     airframe.stabilizer.body_rate.yaw_gains.i = 0.0;
-    // The autotune ran on angle loops without D (core's default angle D 1.0 holds a 5° step
-    // to three quarters of it after 2.5 s).
+    // The autotune ran on angle loops without D (an angle D of 1.0 holds a 5° step to three
+    // quarters of it after 2.5 s).
     airframe.stabilizer.attitude.roll_gains.d = 0.0;
     airframe.stabilizer.attitude.pitch_gains.d = 0.0;
     // A slower lateral loop for the slower tilt: on core's defaults the position loop sways

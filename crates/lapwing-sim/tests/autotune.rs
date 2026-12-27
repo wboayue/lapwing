@@ -96,17 +96,24 @@ const MISREAD_DELAY_S: f32 = 0.05;
 
 /// The rate margin the misread is designed to, in degrees: with the gyro low-pass modeled and
 /// D on the measured rate, the copter's 65° holds even on the misread; 30° is the widest that
-/// rings (#373).
+/// rings (#373), at [`MISREAD_ANGLE_D`].
 const MISREAD_MARGIN_DEG: f32 = 30.0;
+
+/// Angle D of the loop the misread rate loop rides in: its damping makes the 30° design ring.
+/// At core's default 0.1 the 30° design holds, and 5° is the widest that rings (#1004).
+const MISREAD_ANGLE_D: f32 = 1.0;
 
 /// A rate design that rings doesn't hold the settle, goes back, and its loop is fitted again;
 /// the third fails the stage and the loop flies its start. A delay the fit can't model stands
 /// in for RealFlight's fits that misread the axis (#518).
 #[test]
 fn a_design_that_rings_goes_back_to_its_start() {
+    let mut airframe = airframes::quad_x();
+    airframe.stabilizer.attitude.roll_gains.d = MISREAD_ANGLE_D;
+    airframe.stabilizer.attitude.pitch_gains.d = MISREAD_ANGLE_D;
     let plant = Plant {
         perturbations: common::robustness::delay(MISREAD_DELAY_S),
-        ..Plant::clean(airframes::quad_x())
+        ..Plant::clean(airframe)
     };
     let plan = [StagePlan {
         target: TunedLoop::RollRate,

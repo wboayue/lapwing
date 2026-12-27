@@ -71,14 +71,14 @@ fn copter_params_name_only_what_the_airframe_changes() {
             },
             stabilizer: {
                 let mut config = stabilizer;
-                config.attitude.roll_gains.d = 0.1;
+                config.attitude.roll_gains.d = 0.2;
                 config.body_rate.yaw_trim = 0.43;
                 config
             },
             expected: vec![
                 change("GUID_ALT_HOVER", guidance.altitude.hover_thrust, 0.453),
                 change("STAB_RATE_TRIM_Z", stabilizer.body_rate.yaw_trim, 0.43),
-                change("STAB_ATT_RLL_D", stabilizer.attitude.roll_gains.d, 0.1),
+                change("STAB_ATT_RLL_D", stabilizer.attitude.roll_gains.d, 0.2),
             ],
         },
     ];

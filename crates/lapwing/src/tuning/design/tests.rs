@@ -326,8 +326,7 @@ fn angle_p_stays_in_range_and_falls_with_a_slower_rate_loop() {
         config.angle_p_min * config.angle_back_off,
         config.angle_p_max * config.angle_back_off,
     );
-    // Angle P alone: core's default angle D (1.0) adds enough lead to keep the margin even
-    // at the range's top over these rate loops.
+    // Angle P alone: any angle D adds lead, so without it the range's top is hardest to reach.
     let angle = Gains {
         p: 3.0,
         i: 0.0,

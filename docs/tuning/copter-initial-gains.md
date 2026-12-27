@@ -173,7 +173,7 @@ battery, 150 × 48 × 38 mm, 31 mm below the arms. `--explain` reads:
 - 50.5 rad/s² per unit roll moment, 47.8 of pitch, and 7.07 of yaw;
 - five ticks of delay and a 42 Hz gyro low-pass;
 - rate P 0.384 roll and 0.406 pitch, I 0.0768 and 0.0812, D 0.0230 and 0.0244; yaw rate P
-  0.825; angle P 9.0; heading P 1.60, designed on the weakest yaw, 3.94 rad/s².
+  0.825; angle P 4.90 around core's angle D 0.1; heading P 1.60, designed on the weakest yaw, 3.94 rad/s².
 
 Its golden params are [`airframes/quail-x4.params.json`](../../airframes/quail-x4.params.json).
 
