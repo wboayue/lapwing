@@ -161,8 +161,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and, still noisy, takes the integrated fit. Under HIL on core's defaults (rate P 0.15) the
   least squares read 1–2 ticks for a true 3–4 and designed rate P 0.87–2.95, against
   0.60–0.87 from the true rates (part of #306).
-- A crash check switch write other than 0 or 1 names the param (`FS_CRASH_CHECK`) in its
-  `InvalidConfig`, not the field.
 - **Breaking:** `IdentifyConfig` has a `fit_rows_per_tick` field and `DesignPlan` a
   `walks_per_update` field; a struct literal that names every field adds them (`None` fits and
   designs as before). `IdentifyStatus::Running` and `Progress::Identify` have a `fitting`
