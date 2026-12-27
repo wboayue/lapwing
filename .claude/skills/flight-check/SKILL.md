@@ -78,8 +78,9 @@ Read the file for the simulator before a run:
    `signaled`, `after_s`, `max_height_m`, the limit's numbers; `watch_run`'s rustdoc has the
    table).
    If it ends `signaled: true` but no `run-N.summary.json` appears and the example still runs
-   (`pgrep -fl <example>`), `$!` was a subshell: SIGTERM the example's own pid, and next time
-   put only the binary before the `&`.
+   (`pgrep -fl <example>`), `$!` was most likely a subshell (its pid differs from pgrep's):
+   SIGTERM the example's own pid, and its summary then appears. Background only the binary
+   next time (step 2).
 4. **Stop with SIGTERM** (or Ctrl-C), never a kill: `ShutdownSignal` lets the vehicle hand
    control back. `--record` columns are in `lapwing_sitl::recorder` (e.g.
    `TailsitterColumns`). On stopping, the example writes the run summary beside the CSV,
