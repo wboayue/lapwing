@@ -166,8 +166,9 @@ cargo run --bin link_pilot -- --autotune
 # example above. The board is restarted first, then set to quadcopter_x's params (the board
 # builds core's defaults; its mixer is already quad_x), and disarmed on stop: a refused or
 # unanswered param stops the host naming it. --record writes the board's records beside the
-# truth, summary.json the round trips, meta.json the params set. --gyro-noise-radps sets the
-# gyro's noise (0.01). --bench flies a vehicle at rest, no RealFlight. Or: just fly-hil
+# truth, summary.json the round trips, meta.json the params set. Each frame tells the board the
+# time RealFlight flew since the last (hil::FrameClock), late frames included. --gyro-noise-radps
+# sets the gyro's noise (0.01). --bench flies a vehicle at rest, no RealFlight. Or: just fly-hil
 cargo run --release -p lapwing-sitl-realflight --example hil-realflight -- --board /dev/cu.usbmodem2101 --record hil.csv
 
 # The eXplora flown from the native link, transitions included: with the bridge as a tailsitter,

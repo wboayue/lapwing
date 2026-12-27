@@ -185,8 +185,13 @@ which the host applies to the simulator. Sensor-level, as PX4's `HIL_SENSOR` and
   keeps the sensor frames to itself. It sends a frame on each answer but on a 4 ms grid
   (`HilPacer`), so the board runs at its real rate when RealFlight keeps up, and a new frame
   after 100 ms without one; a board that answers none in 2 s isn't running the `hil` build, and
-  the host stops. Its `dt` comes from RealFlight's physics clock
-  (`SimClock`), as SITL's does. It idles blocked on the board's queue (`SerialRx::wait`), not
+  the host stops. Each frame's `dt` is the time RealFlight flew since the last frame's state:
+  the host's clock between the two exchanges, times RealFlight's speed against it over 10 s
+  (`lapwing_sitl::hil::FrameClock`). RealFlight flies on while a frame is late, and the board
+  integrates its gyro over the `dt` it's told: frames told the 4 ms grid while 0.5% of them flew
+  16–29 ms, in bursts, leaned the estimate up to 8° off the truth and failed an autotune
+  `NotSettled` (#1009). SITL's runner spreads a stall's time over the next second's ticks
+  instead (`SimClock`), harmless on the truth it flies. It idles blocked on the board's queue (`SerialRx::wait`), not
   in a busy loop: a host spinning a core beside RealFlight's VM slowed RealFlight every ~9 s,
   and the estimate's tilt error grew to 20° in those stretches (#243).
 * **Each run starts on a restarted board.** A `hil` board steps only on frames, so between
