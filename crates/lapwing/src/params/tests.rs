@@ -804,3 +804,85 @@ impl Params for NoArm {
         Ok(())
     }
 }
+
+/// The crash check's switch is the one switch among the tables: no other param refuses
+/// values other than 0 or 1.
+#[test]
+fn only_the_crash_check_switch_reads_as_a_switch() {
+    fn switches<C: ParamTable>() -> Vec<&'static str> {
+        C::PARAMS
+            .iter()
+            .filter(|param| param.is_switch())
+            .map(Param::name)
+            .collect()
+    }
+    let all: Vec<_> = [
+        switches::<CopterStabilizerConfig>(),
+        switches::<CopterGuidanceConfig>(),
+        switches::<FailsafeConfig>(),
+        switches::<CrashCheckConfig>(),
+        switches::<PlaneGuidanceConfig>(),
+        switches::<crate::stabilizers::plane::PlaneStabilizerConfig>(),
+        switches::<crate::guidance::vtol::TransitionConfig>(),
+        switches::<LiftTransitionConfig>(),
+        switches::<OffNoseSpeedConfig>(),
+        switches::<crate::guidance::vtol::ForwardThrustConfig>(),
+        switches::<crate::estimation::mount::MountConfig>(),
+    ]
+    .concat();
+    check!(all == ["FS_CRASH_CHECK"]);
+}
+
+/// A switch over a `bool` field, `TEST_SWITCH`.
+#[derive(Clone, Copy, Default)]
+struct SwitchConfig {
+    on: bool,
+}
+
+impl ParamTable for SwitchConfig {
+    const PARAMS: &'static [Param<Self>] = &[param!(switch "TEST_SWITCH", on)];
+}
+
+/// A component holding a [`SwitchConfig`], validating nothing: only the switch check refuses.
+struct Switched(SwitchConfig);
+
+impl Configurable for Switched {
+    type Config = SwitchConfig;
+    fn config(&self) -> &SwitchConfig {
+        &self.0
+    }
+    fn set_config(&mut self, config: SwitchConfig) -> Result<(), InvalidConfig> {
+        self.0 = config;
+        Ok(())
+    }
+}
+
+/// Through the blanket `Params` impl, a switch takes 0 or 1 and refuses any other value,
+/// leaving the config unchanged: a `bool` can't store it as given.
+#[test]
+fn a_switch_takes_only_0_or_1() {
+    // (value, accepted)
+    let rows = [
+        (0.0, true),
+        (1.0, true),
+        (0.5, false),
+        (2.0, false),
+        (-1.0, false),
+        (1.0 + f32::EPSILON, false),
+        (f32::NAN, false),
+        (f32::INFINITY, false),
+        (f32::NEG_INFINITY, false),
+    ];
+    for (value, accepted) in rows {
+        let mut switched = Switched(SwitchConfig { on: false });
+        let result = switched.set_param("TEST_SWITCH", value);
+        check!(result.is_ok() == accepted, "{value}: {result:?}");
+        let expected = accepted && value == 1.0;
+        check!(switched.config().on == expected, "{value}");
+        check!(switched.param("TEST_SWITCH") == Some(f32::from(u8::from(expected))));
+    }
+    let refused = Switched(SwitchConfig::default())
+        .set_param("TEST_SWITCH", 0.5)
+        .unwrap_err();
+    check!(refused.to_string() == "invalid param value: TEST_SWITCH must be 0 or 1");
+}

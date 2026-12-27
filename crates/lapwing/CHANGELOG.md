@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its hold, and `EstimatorFailsafe` judges it. `EstimatorFailsafeConfig::takeover_stick_delta`
   (how far a stick moves before it ends a land or descend started under a hold) and
   `commanders::DEFAULT_TAKEOVER_STICK_DELTA` (0.1, also `FailsafeConfig`'s default).
+- Switch params (#985): `Param::switch`, `Param::is_switch`, and `Param::check`, which refuses a
+  switch's write other than 0 or 1; the blanket `Params` impl checks it.
 - Autotune's fit and design spread over ticks, for a board whose tick can't hold them whole
   (part of #306): `IdentifyConfig::fit_rows_per_tick` (rows of a noisy window's integrated fit
   per `IdentifyProbe::step`, the probe running until it's fitted), `DesignPlan::walks_per_update`
@@ -158,6 +160,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and, still noisy, takes the integrated fit. Under HIL on core's defaults (rate P 0.15) the
   least squares read 1–2 ticks for a true 3–4 and designed rate P 0.87–2.95, against
   0.60–0.87 from the true rates (part of #306).
+- A crash check switch write other than 0 or 1 names the param (`FS_CRASH_CHECK`) in its
+  `InvalidConfig`, not the field.
 - **Breaking:** `IdentifyConfig` has a `fit_rows_per_tick` field and `DesignPlan` a
   `walks_per_update` field; a struct literal that names every field adds them (`None` fits and
   designs as before). `IdentifyStatus::Running` and `Progress::Identify` have a `fitting`
