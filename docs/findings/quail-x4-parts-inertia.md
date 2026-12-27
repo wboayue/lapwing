@@ -36,6 +36,21 @@ mount 0.0415.
 extent. The `initial_gains` sim test flies every sim copter at D's shares, the low end of the
 band, and at its true inertia.
 
+**In [`airframes/quail-x4.json`](../../airframes/quail-x4.json):** set D, computed, not weighed
+([#994](https://github.com/wboayue/lapwing/issues/994)):
+
+| Part | Key | Value | Source |
+|---|---|---|---|
+| Arm end (motor + prop + mount) | `arm_end_mass_kg` | 0.1195 kg | computed: motor and prop 0.078, mount 0.0415 |
+| Battery | `battery_mass_kg` | 0.54 kg | computed |
+| Battery size | `battery_size_m` | 0.150 × 0.048 × 0.038 m | computed |
+| Battery below the arms | `battery_offset_m` | 0.031 m | computed |
+
+`initial_gains` reads them as roll 0.01563, pitch 0.01653, yaw 0.03099 kg·m², and the yaw torque
+from the 10-inch prop as 0.0773 × 0.254 m = 0.0196 m. The sim `quail_x4`'s inertia (0.0283,
+0.0283, 0.0566) is 1.6×, 1.5×, and 1.8× the sum, and its yaw torque (0.032 m) 1.6× the prop
+fit's: both are `quadcopter_x()`'s scaled, not the Quail's.
+
 <details><summary>The sum and the models (<code>python3 -I quail_inertia.py &lt;quail-x4-model checkout&gt;</code>)</summary>
 
 ```python
