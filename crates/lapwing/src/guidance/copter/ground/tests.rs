@@ -1,6 +1,7 @@
 use assert2::check;
 
 use super::*;
+use crate::Configurable;
 use crate::guidance::copter::CopterGuidanceConfig;
 use crate::{
     AbsoluteAttitudeCommand, AltitudeHoldCommand, AttitudeCommand, ControlInput, FlightRegime,
@@ -1189,4 +1190,42 @@ fn a_liftoff_leaves_no_heading_behind() {
         (heading_rad - 0.7).abs() < 1e-3,
         "unknown heading: {heading_rad}"
     );
+}
+
+/// A param write mid-liftoff can bring the mark back without an idle: the hold turned off,
+/// then on again. The returning liftoff's ease starts from rest, not at the rate the earlier
+/// ease had built (#985).
+#[test]
+fn a_liftoff_marked_again_by_a_param_write_eases_from_rest() {
+    let config = CopterGuidanceConfig::default();
+    let mut off = config;
+    off.ground.liftoff_hold = false;
+    let facing = |heading_rad: f32, altitude_m: f32, climb_mps: f32| VehicleState {
+        heading_rad,
+        ..at(altitude_m, climb_mps)
+    };
+    let heading_of = |setpoint: Setpoint| match setpoint {
+        Setpoint::Attitude(attitude) => attitude.heading_rad,
+        _ => f32::NAN,
+    };
+    let mut guidance = armed_on_ground();
+    let rising = facing(1.5, 0.0, 0.0);
+    for _ in 0..5 {
+        check!(guide(&mut guidance, &waypoint_at(3.0), &rising).lifting_off());
+    }
+    // Hold off: still lifting off, the setpoint easing from 1.5 rad toward the target.
+    guidance.set_config(off).expect("valid");
+    for _ in 0..40 {
+        check!(!guide(&mut guidance, &waypoint_at(3.0), &rising).lifting_off());
+    }
+    guidance.set_config(config).expect("valid");
+    check!(guide(&mut guidance, &waypoint_at(3.0), &rising).lifting_off());
+    let first_rad = heading_of(guide(
+        &mut guidance,
+        &waypoint_at(3.0),
+        &facing(1.5, 0.3, 0.5),
+    ));
+    let step_rad = (1.5 - first_rad).abs();
+    let from_rest_rad = config.waypoint_yaw_accel_radps2 * DT * DT + 1e-5;
+    check!(step_rad <= from_rest_rad, "{step_rad}");
 }
