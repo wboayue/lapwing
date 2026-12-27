@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use assert2::check;
+use assert2::{assert, check};
 
 use super::*;
 
@@ -542,6 +542,7 @@ fn params_are_stabilizer_params_and_the_hover_thrust() {
 /// <airframe>.params.json`.
 #[test]
 fn the_golden_params_are_each_airframes_estimate() {
+    let mut stale = Vec::new();
     for (airframe, golden) in [
         ("airframes/quail-x4.json", "airframes/quail-x4.params.json"),
         (SIM_QUAIL, "airframes/test/sim-quail-x4.params.json"),
@@ -557,8 +558,11 @@ fn the_golden_params_are_each_airframes_estimate() {
         let golden: Value =
             serde_json::from_str(&fs::read_to_string(repo(golden)).expect("golden")).expect("JSON");
         let printed: Value = serde_json::from_str(&printed.output).expect("JSON");
-        check!(printed == golden, "{airframe}");
+        if printed != golden {
+            stale.push(airframe);
+        }
     }
+    assert!(stale.is_empty(), "golden params out of date for {stale:?}");
 }
 
 /// `--format json` parses and carries the inputs, the steps, and the gains.
