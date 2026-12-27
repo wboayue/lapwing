@@ -713,3 +713,43 @@ fn records_a_crash_disarm() {
         }
     }
 }
+
+/// The `landed` column reads guidance's ground reading (1 landed, 0 airborne, NaN without one),
+/// and `lifting_off` 1 on a setpoint marked lifting off, in every column set (#985).
+#[test]
+fn records_the_ground_reading_and_the_liftoff_hold() {
+    let tailsitter = TailsitterColumns {
+        view: UnitQuaternion::identity(),
+    };
+    let lifting = Setpoint::Attitude(AttitudeSetpoint {
+        lifting_off: true,
+        ..AttitudeSetpoint::default()
+    });
+    // (ground reading, setpoint, landed, lifting_off)
+    let rows = [
+        (Some(true), lifting, "1", "1"),
+        (Some(true), attitude_setpoint(), "1", "0"),
+        (Some(false), attitude_setpoint(), "0", "0"),
+        (None, attitude_setpoint(), "NaN", "0"),
+    ];
+    for (landed, setpoint, expected_landed, expected_lifting) in rows {
+        let tick = RecordedTick {
+            landed,
+            ..tick(setpoint, attitude_sticks(0.0))
+        };
+        for lines in [
+            recorded(CopterColumns, std::slice::from_ref(&tick)),
+            recorded(tailsitter, std::slice::from_ref(&tick)),
+            recorded(QuadPlaneColumns, std::slice::from_ref(&tick)),
+        ] {
+            check!(
+                field(&lines[0], &lines[1], "landed") == expected_landed,
+                "{landed:?}"
+            );
+            check!(
+                field(&lines[0], &lines[1], "lifting_off") == expected_lifting,
+                "{setpoint:?}"
+            );
+        }
+    }
+}

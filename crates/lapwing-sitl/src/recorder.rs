@@ -64,7 +64,7 @@ use lapwing::{
 /// assert_eq!(
 ///     csv,
 ///     b"wall_s,elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,\
-///       sat_mixer_thrust,sat_mixer_moments,dt_s,crashed,altitude,thrust\n"
+///       sat_mixer_thrust,sat_mixer_moments,dt_s,crashed,landed,lifting_off,altitude,thrust\n"
 /// );
 /// ```
 pub trait Columns {
@@ -99,6 +99,10 @@ pub trait Columns {
 ///   simulator's clock under `RealTimeRunner::run_on_sim_clock`.
 /// - `crashed`: 1 once the commander's crash check disarmed the vehicle, until it next arms
 ///   ([`TelemetryRecord::crashed`]); 0 otherwise.
+/// - `landed`: 1 while guidance reads the vehicle on the ground, 0 airborne
+///   ([`TelemetryRecord::landed`]); NaN for guidance without a ground reading.
+/// - `lifting_off`: 1 on a setpoint marked lifting off ([`Setpoint::lifting_off`]: the
+///   stabilizer holding its integrators still), 0 otherwise.
 ///
 /// A failed write loses diagnostics, not flight: it is ignored, never panics, and later ticks
 /// still try to write. Rows are buffered by `W` and flushed when it drops.
@@ -214,7 +218,7 @@ impl<C: Columns, W: Write> TelemetryPublisher for CsvRecorder<C, W> {
 }
 
 /// The loop fields [`CsvRecorder`] writes after `wall_s`, before a [`Columns`] set's.
-const LOOP_HEADER: &str = "elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,sat_mixer_thrust,sat_mixer_moments,dt_s,crashed";
+const LOOP_HEADER: &str = "elapsed_s,failsafe,sat_tilt,sat_thrust,sat_moment_x,sat_moment_y,sat_moment_z,sat_mixer_thrust,sat_mixer_moments,dt_s,crashed,landed,lifting_off";
 
 /// Writes [`LOOP_HEADER`]'s fields, each followed by a comma.
 fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
@@ -230,7 +234,7 @@ fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Resu
     } = record.saturation;
     write!(
         out,
-        "{:.5},{},{},{},{},{},{},{},{},{:.5},{},",
+        "{:.5},{},{},{},{},{},{},{},{},{:.5},{},{},{},",
         record.elapsed.as_secs_f32(),
         failsafe_code(record.failsafe),
         u8::from(tilt),
@@ -242,7 +246,14 @@ fn write_loop_fields(out: &mut impl Write, record: &TelemetryRecord) -> io::Resu
         u8::from(mixer_moments),
         record.dt.as_secs_f32(),
         u8::from(record.crashed),
+        landed_code(record.landed),
+        u8::from(record.setpoint.lifting_off()),
     )
+}
+
+/// A ground reading as a number: 1 landed, 0 airborne; NaN without one.
+fn landed_code(landed: Option<bool>) -> f32 {
+    landed.map_or(f32::NAN, |landed| f32::from(u8::from(landed)))
 }
 
 /// A failsafe state as a number: 0 primary, 1 fallback, 2 awaiting sticks, 9 other; NaN without
