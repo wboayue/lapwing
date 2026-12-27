@@ -12,13 +12,13 @@
   ([finding](../../../docs/findings/heading-decides-roll-cycle.md)).
 - The same settings can hand a back transition over climbing or sinking
   ([finding](../../../docs/findings/back-transition-handover-varies.md)): fly several runs and
-  compare runs with a matched handover. A behavior that shows in only some runs needs 3 or more
-  per arm.
-- A failure that shows in only some runs (a liftoff upset) needs the builds alternated run by
-  run, not flown as separate batches: #985's `main` read 0 of 20 alone and 2 of 10 alternated.
-  Size the batch from the baseline rate before flying: at 5 in 50, a clean streak of 10 happens
-  by chance about 35% of the time, 20 about 12%, 40 about 1%. A check of the first seconds only
-  cuts each run with `watch_run --timeout-s 12`: about 15 s a run against 2 min for a full one.
+  compare runs with a matched handover, 3 or more per arm.
+- A rare failure (a liftoff upset) needs the builds alternated run by run, not flown as separate
+  batches: batches differ by chance and drift (#985: `main` read 0 of 20 alone and 2 of 10
+  alternated, another build 1 of 10 alone and 0 of 10 alternated). Size the batch from the
+  baseline rate before flying: at 5 in 50, a clean streak of 10 happens by chance about 35% of
+  the time, 20 about 12%, 40 about 1.5%. A check of the first seconds only cuts each run with
+  `watch_run --timeout-s 12`.
 - `--end land` starts the landing inside the follower's 0.8 m altitude acceptance, so a dip
   below the last waypoint shows only with `--end hold` (#403).
 
