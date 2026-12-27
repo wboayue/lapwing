@@ -45,13 +45,14 @@ const NOISY_RESIDUAL_RADPS: f32 = 0.017;
 
 /// Share of the rate's change per tick (RMS about its mean) the least squares may leave
 /// unexplained before the window counts as noisy, beside [`NOISY_RESIDUAL_RADPS`]: when the
-/// excitation moves the axis less than the gyro noise does, the least squares has only noise
-/// to fit, every delay leaves about the same residual, and the tie rule takes the shortest,
-/// which designs too hot a loop. That residual can sit under the absolute gate. RealFlight's
-/// windows the least squares reads well leave 0.35–0.68 unexplained (QuadCopterX, eXplora,
-/// and HIL's true rates, 26 windows); the HIL windows it read as noise, at rate P 0.15
-/// through the board's estimate, 0.82–0.87 (8 windows, 1–2 ticks for a true 3–4)
-/// (`docs/findings/hil-noise-dominated-windows.md`).
+/// excitation moves the axis less than the gyro noise does, the least squares has only noise to
+/// fit, every delay leaves about the same residual, and the tie rule takes the shortest, which
+/// designs too hot a loop. That residual can sit under the absolute gate. The windows the least
+/// squares reads cleanly leave 0.35–0.66 unexplained (RealFlight's QuadCopterX and eXplora in
+/// SITL, HIL's true rates and its estimate at rate P 0.94, 28 windows), and a RealFlight roll
+/// fit known to have picked noise 0.688 (#529), 0.062 under the gate; the HIL windows it read
+/// as noise, at rate P 0.15 through the board's estimate, 0.82–0.87 (8 windows, 1–2 ticks for a
+/// true 3–4) (`docs/findings/hil-noise-dominated-windows.md`).
 const NOISY_UNEXPLAINED_SHARE: f32 = 0.75;
 
 /// Ticks of rate, moment, and excitation the probe records: 8.2 s at 250 Hz, past the copter's
@@ -356,11 +357,11 @@ pub enum IdentifyStatus {
 /// three quarters of it (the excitation moving the axis less than the noise does: every delay
 /// then fits about as well, and the shortest wins), the window is noisy: the probe goes on
 /// exciting it to the config's [`noisy`](IdentifyConfig::noisy) length and amplitude, and
-/// classifies it again at the end. If it's still noisy, it fits it another way. It filters the recorded moment through each
-/// lag on a grid and each delay, half ticks included, and fits the rate to it (a gain and a
-/// constant for the trim), with both sides integrated: the measured rate only the target, so
-/// the noise in it doesn't bend the airframe's terms, and the integration keeps most of the
-/// target's noise out of the moments it's fitted to (a
+/// classifies it again at the end. If it's still noisy, it fits it another way. It filters the
+/// recorded moment through each lag on a grid and each delay, half ticks included, and fits the
+/// rate to it (a gain and a constant for the trim), with both sides integrated: the measured
+/// rate only the target, so the noise in it doesn't bend the airframe's terms, and the
+/// integration keeps most of the target's noise out of the moments it's fitted to (a
 /// [leaky integrator](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md)).
 /// Gyro noise still fills that fit's residual, so the delay with the least residual wins
 /// outright. A noisy window whose moments mostly sit at

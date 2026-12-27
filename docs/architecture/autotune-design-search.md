@@ -64,9 +64,10 @@ each loop from its design, so the search starts near its answer.
   the shortest. Under HIL on core's defaults (rate P 0.15), through the board's estimate with
   0.01 rad/s of gyro noise, the 0.7 rad/s excitation left 0.0118–0.0129 rad/s, under the
   absolute gate, but 0.82–0.87 of the change, 5–7 delays tied, and the fit read 1–2 ticks for
-  a true 3–4 and designed rate P 0.87–2.95, against 0.60–0.99 from the same windows' true
-  rates. Every other recorded window leaves 0.35–0.68: RealFlight's QuadCopterX and eXplora,
-  the HIL windows' true rates, and their estimate at rate P 0.94
+  a true 3–4 and designed rate P 0.87–2.95, against 0.60–0.87 from the same windows' true
+  rates. Every window the least squares reads cleanly leaves 0.35–0.66 (28: RealFlight's
+  QuadCopterX and eXplora, the HIL windows' true rates, and their estimate at rate P 0.94),
+  and #529's run 33, a fit known to have picked noise, 0.688, 0.062 under the gate
   ([finding](../findings/hil-noise-dominated-windows.md)). The absolute residual doesn't tell
   the two apart (0.0118–0.0168 on both sides), and the absolute gate stays beside the share,
   so a window noisy before stays noisy.
@@ -76,9 +77,9 @@ each loop from its design, so the search starts near its answer.
   share completes the autotune 9 and 7 times on the sim QuadCopterX and on it shaped as
   RealFlight's fits (3 ticks of delay, a 3 ms lag), against 2 and 0 on the absolute gate
   alone, and the 3-tick plant's rate fits read 1 tick on none of 40 against 18 of 53,
-  designing rate P 0.83–1.04 against 0.37–1.75. Between 0.6 and 0.8 the share completes 8–10 and 7–9: 0.75 comes from the
-  recorded windows, not the sim. What it leaves fails mostly in the pitch angle stage
-  (`NotSettled`), as the absolute gate alone does at 0.02 rad/s, where every fit is
+  designing rate P 0.83–1.04 against 0.37–1.75. Between 0.6 and 0.8 the share completes 8–10 and
+  7–9: 0.75 comes from the recorded windows, not the sim. What it leaves fails mostly in the pitch
+  angle stage (`NotSettled`), as the absolute gate alone does at 0.02 rad/s, where every fit is
   integrated: core's angle D 1.0 ([#1004](https://github.com/wboayue/lapwing/issues/1004)).
   Rejected there (completes of 10 on the two plants): noisy when 4 or more delays tie (3,
   0); the least residual outright, no tie (3, 3); noisy when the least squares reads 1 tick
