@@ -259,13 +259,14 @@ mod tests;
 /// Longest param name in bytes: MAVLink's `param_id` field.
 pub const MAX_NAME_LEN: usize = 16;
 
-/// One named `f32` field of a config `C`: how to read it and how to write it, unvalidated, and
-/// whether it may change only while the vehicle is disarmed.
+/// One named `f32` field of a config `C`: how to read it and how to write it, unvalidated,
+/// whether it may change only while the vehicle is disarmed, and whether it is a switch (0 or 1).
 pub struct Param<C> {
     name: &'static str,
     get: fn(&C) -> f32,
     set: fn(&mut C, f32),
     disarmed_only: bool,
+    switch: bool,
 }
 
 impl<C> Param<C> {
@@ -300,6 +301,7 @@ impl<C> Param<C> {
             get,
             set,
             disarmed_only: false,
+            switch: false,
         }
     }
 
@@ -338,6 +340,56 @@ impl<C> Param<C> {
     /// ([`disarmed_only`](Self::disarmed_only)).
     pub fn is_disarmed_only(&self) -> bool {
         self.disarmed_only
+    }
+
+    /// The same param as a switch over a `bool` field: 1 on, 0 off, and a write of any other
+    /// value rejected ([`check`](Self::check)), since the field couldn't store it as given.
+    ///
+    /// ```
+    /// use lapwing::params::{Param, ParamTable};
+    ///
+    /// #[derive(Clone, Copy)]
+    /// struct HoldConfig {
+    ///     enabled: bool,
+    /// }
+    ///
+    /// impl ParamTable for HoldConfig {
+    ///     const PARAMS: &'static [Param<Self>] = &[Param::new(
+    ///         "HOLD",
+    ///         |c: &HoldConfig| if c.enabled { 1.0 } else { 0.0 },
+    ///         |c: &mut HoldConfig, v| c.enabled = v != 0.0,
+    ///     )
+    ///     .switch()];
+    /// }
+    ///
+    /// let hold = &HoldConfig::PARAMS[0];
+    /// assert!(hold.is_switch());
+    /// assert!(hold.check(1.0).is_ok());
+    /// assert!(hold.check(0.5).is_err());
+    /// ```
+    pub const fn switch(self) -> Self {
+        Self {
+            switch: true,
+            ..self
+        }
+    }
+
+    /// Whether the param is a switch ([`switch`](Self::switch)).
+    pub fn is_switch(&self) -> bool {
+        self.switch
+    }
+
+    /// `Ok` unless the param is a switch and `value` isn't 0 or 1. A [`Params`] implementor
+    /// checks it before [`set`](Self::set), as the blanket impl does.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] naming the param, for a switch's value other than 0 or 1.
+    pub fn check(&self, value: f32) -> Result<(), InvalidConfig> {
+        if self.switch && value != 0.0 && value != 1.0 {
+            return Err(InvalidConfig::new(self.name, "0 or 1"));
+        }
+        Ok(())
     }
 
     /// The param's name, e.g. `"STAB_RATE_RLL_P"`.
@@ -453,6 +505,7 @@ where
         if !value.is_finite() {
             return Err(ParamError::NotFinite);
         }
+        param.check(value).map_err(ParamError::Invalid)?;
         let mut config = *self.config();
         param.set(&mut config, value);
         self.set_config(config).map_err(ParamError::Invalid)
@@ -517,9 +570,18 @@ impl core::error::Error for ParamError {
     }
 }
 
-/// A [`Param`] for a config field path: `param!("NAME", a.b)`, or `param!(deg "NAME", a.b)` to
-/// expose a radian field in degrees.
+/// A [`Param`] for a config field path: `param!("NAME", a.b)`, `param!(deg "NAME", a.b)` to
+/// expose a radian field in degrees, or `param!(switch "NAME", a.b)` for a `bool` field
+/// ([`Param::switch`]).
 macro_rules! param {
+    // Called as a function, not a method, so the table's type reaches the closures.
+    (switch $name:literal, $($field:ident).+) => {
+        $crate::params::Param::switch($crate::params::Param::new(
+            $name,
+            |c| if c.$($field).+ { 1.0 } else { 0.0 },
+            |c, v| c.$($field).+ = v != 0.0,
+        ))
+    };
     (deg $name:literal, $($field:ident).+) => {
         $crate::params::Param::new(
             $name,
