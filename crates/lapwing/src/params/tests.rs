@@ -886,3 +886,54 @@ fn a_switch_takes_only_0_or_1() {
         .unwrap_err();
     check!(refused.to_string() == "invalid param value: TEST_SWITCH must be 0 or 1");
 }
+
+/// `Param::write` stores a value only if the param takes it: a switch refuses anything but 0 or
+/// 1, any param refuses NaN and ±inf, and a refused write leaves the config as it was.
+#[test]
+fn write_stores_only_a_value_the_param_takes() {
+    let switch = &SwitchConfig::PARAMS[0];
+    let trim = &TrimConfig::PARAMS[0];
+    // (value, switch's result, trim's result)
+    let rows = [
+        (0.0, Ok(()), Ok(())),
+        (1.0, Ok(()), Ok(())),
+        (
+            0.5,
+            Err(ParamError::Invalid(InvalidConfig::new(
+                "TEST_SWITCH",
+                "0 or 1",
+            ))),
+            Ok(()),
+        ),
+        (
+            f32::NAN,
+            Err(ParamError::NotFinite),
+            Err(ParamError::NotFinite),
+        ),
+        (
+            f32::INFINITY,
+            Err(ParamError::NotFinite),
+            Err(ParamError::NotFinite),
+        ),
+        (
+            f32::NEG_INFINITY,
+            Err(ParamError::NotFinite),
+            Err(ParamError::NotFinite),
+        ),
+    ];
+    for (value, switch_result, trim_result) in rows {
+        let mut switched = SwitchConfig { on: false };
+        check!(
+            switch.write(&mut switched, value) == switch_result,
+            "{value}"
+        );
+        check!(
+            switched.on == (switch_result.is_ok() && value == 1.0),
+            "{value}"
+        );
+        let mut trimmed = TrimConfig { trim: 2.0 };
+        check!(trim.write(&mut trimmed, value) == trim_result, "{value}");
+        let expected_trim = if trim_result.is_ok() { value } else { 2.0 };
+        check!(trimmed.trim == expected_trim, "{value}");
+    }
+}

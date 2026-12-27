@@ -530,12 +530,8 @@ impl<C: Commander> Params for CrashDisarm<C> {
                 .set_param_at(i, value),
             Part::Own(i) => {
                 let param = CrashCheckConfig::PARAMS.get(i).ok_or(ParamError::Unknown)?;
-                if !value.is_finite() {
-                    return Err(ParamError::NotFinite);
-                }
-                param.check(value).map_err(ParamError::Invalid)?;
                 let mut config = *self.config();
-                param.set(&mut config, value);
+                param.write(&mut config, value)?;
                 self.set_config(config).map_err(ParamError::Invalid)
             }
         }

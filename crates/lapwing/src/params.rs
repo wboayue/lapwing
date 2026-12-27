@@ -343,7 +343,7 @@ impl<C> Param<C> {
     }
 
     /// The same param as a switch over a `bool` field: 1 on, 0 off, and a write of any other
-    /// value rejected ([`check`](Self::check)), since the field couldn't store it as given.
+    /// value rejected ([`write`](Self::write)), since the field couldn't store it as given.
     ///
     /// ```
     /// use lapwing::params::{Param, ParamTable};
@@ -363,9 +363,12 @@ impl<C> Param<C> {
     /// }
     ///
     /// let hold = &HoldConfig::PARAMS[0];
+    /// let mut config = HoldConfig { enabled: false };
     /// assert!(hold.is_switch());
-    /// assert!(hold.check(1.0).is_ok());
-    /// assert!(hold.check(0.5).is_err());
+    /// assert!(hold.write(&mut config, 1.0).is_ok());
+    /// assert!(config.enabled);
+    /// assert!(hold.write(&mut config, 0.5).is_err());
+    /// assert!(config.enabled);
     /// ```
     pub const fn switch(self) -> Self {
         Self {
@@ -379,19 +382,6 @@ impl<C> Param<C> {
         self.switch
     }
 
-    /// `Ok` unless the param is a switch and `value` isn't 0 or 1. A [`Params`] implementor
-    /// checks it before [`set`](Self::set), as the blanket impl does.
-    ///
-    /// # Errors
-    ///
-    /// [`InvalidConfig`] naming the param, for a switch's value other than 0 or 1.
-    pub fn check(&self, value: f32) -> Result<(), InvalidConfig> {
-        if self.switch && value != 0.0 && value != 1.0 {
-            return Err(InvalidConfig::new(self.name, "0 or 1"));
-        }
-        Ok(())
-    }
-
     /// The param's name, e.g. `"STAB_RATE_RLL_P"`.
     pub fn name(&self) -> &'static str {
         self.name
@@ -402,9 +392,29 @@ impl<C> Param<C> {
         (self.get)(config)
     }
 
-    /// Writes `value` (in the param's unit) into `config` without validating it.
+    /// Writes `value` (in the param's unit) into `config` without validating it. A [`Params`]
+    /// implementor writes through [`write`](Self::write) instead.
     pub fn set(&self, config: &mut C, value: f32) {
         (self.set)(config, value)
+    }
+
+    /// Writes `value` (in the param's unit) into `config` if the param can take it: finite, and
+    /// 0 or 1 for a switch. Only the value is checked; the caller validates the whole config
+    /// after, as the blanket [`Params`] impl does through `set_config`.
+    ///
+    /// # Errors
+    ///
+    /// [`ParamError::NotFinite`] for NaN or ±inf, and [`ParamError::Invalid`] naming the param
+    /// for a switch's value other than 0 or 1; `config` is left as it was.
+    pub fn write(&self, config: &mut C, value: f32) -> Result<(), ParamError> {
+        if !value.is_finite() {
+            return Err(ParamError::NotFinite);
+        }
+        if self.switch && value != 0.0 && value != 1.0 {
+            return Err(ParamError::Invalid(InvalidConfig::new(self.name, "0 or 1")));
+        }
+        self.set(config, value);
+        Ok(())
     }
 }
 
@@ -502,12 +512,8 @@ where
 
     fn set_param_at(&mut self, index: usize, value: f32) -> Result<(), ParamError> {
         let param = T::Config::PARAMS.get(index).ok_or(ParamError::Unknown)?;
-        if !value.is_finite() {
-            return Err(ParamError::NotFinite);
-        }
-        param.check(value).map_err(ParamError::Invalid)?;
         let mut config = *self.config();
-        param.set(&mut config, value);
+        param.write(&mut config, value)?;
         self.set_config(config).map_err(ParamError::Invalid)
     }
 }
