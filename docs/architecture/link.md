@@ -454,14 +454,18 @@ vehicle, it lands. The rules:
 * **Lands a link lost for good:** once the fallback has flown an armed vehicle for
   `land_after_s` (10 s, `FS_LAND_AFTER`; 0 never lands), counted from when it took over, the
   failsafe tells it to land (`Fallback::land`), and `HoldCommander` lands at its hold point
-  (level where it is, without a horizontal position); the land disarms on touchdown (below).
+  (level where it is, without a horizontal position); the land disarms on touchdown (below). A
+  vehicle armed on the ground stays armed: its land never descends, so it never reads as touched
+  down, where ArduPilot disarms a landed vehicle on any failsafe
+  (`Copter::should_disarm_on_failsafe`).
   With the 1 s `timeout_s` the descent starts 11 s after the last message. Both upstream stacks
   end a lost ground link in a land or return too, after a wait: ArduPilot Copter after
   `FS_GCS_TIMEOUT` (5 s) takes the `FS_GCS_ENABLE` action (`Copter::failsafe_gcs_on_event`;
   its land pauses 4 s before descending), PX4 after `COM_DL_LOSS_T` (10 s, the default here)
   takes `NAV_DLL_ACT`'s, holding `COM_FAIL_ACT_T` (5 s) first. The time keeps counting while
   the link is back but waits for sticks to move, so a forgotten joystick can't keep the vehicle
-  up. A link back mid-land takes the vehicle back as from the hold, a waypoint at once, sticks
+  up (a link back for 1 s on a hands-off joystick still lands 10 s later). A link back mid-land
+  takes the vehicle back as from the hold, a waypoint at once, sticks
   once they move: the primary's command is the operator's act. ArduPilot and PX4 instead keep
   the land until a mode change (`Copter::failsafe_gcs_off_event` only announces; PX4's
   `NAV_DLL_ACT` actions clear on a mode change or disarm, not on the link's return), a mode
