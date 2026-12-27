@@ -7,8 +7,9 @@
 //! corner the way RealFlight's Quail X4 tipped with its integrators running (the sim README's
 //! **Limits**, `docs/findings/quail-x4-liftoff-corner.md`). These flights hold the hold to what
 //! the sim does show: a center of mass off the thrust center (a trim moment the integrators
-//! build only once airborne), a slope (the ground holding the vehicle off its setpoint), and a
-//! leg's turn the heading loop would push against the ground.
+//! build only once airborne), a slope (the ground holding the vehicle off its setpoint), a
+//! vehicle too heavy to lift (the ground holding it there for good), and a leg's turn the
+//! heading loop would push against the ground.
 
 mod common;
 
@@ -17,7 +18,7 @@ use std::rc::Rc;
 
 use assert2::check;
 use lapwing::commanders::{RouteEnd, WaypointFollower};
-use lapwing::guidance::copter::CopterGuidance;
+use lapwing::guidance::copter::{CopterGuidance, DEFAULT_LIFTOFF_HOLD_MAX_S};
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::{
     AltitudeHoldCommand, Command, Commander, ControlInput, FlightLoop, GRAVITY, Setpoint,
@@ -34,30 +35,50 @@ const OFF_THE_GROUND_M: f32 = 0.02;
 
 /// Most a liftoff may tilt from leaving the ground to 2 s after it reads airborne, in degrees: the
 /// worst of RealFlight's clean Quail X4 liftoffs, 5.2°, the basis of #985's 10° upset line. The
-/// sim's worst row measured 4.0° (QuadCopterX's slow climb with its center of mass 6 mm aft),
-/// leaving 1.2°.
+/// sim's worst row measured 4.02° (QuadCopterX's slowest climb with its center of mass 6 mm aft;
+/// 3.35° with the hold off), leaving 1.18°.
 const LIFTOFF_TILT_DEG: f32 = 5.2;
 
 /// Most a waypoint liftoff may take to reach 1 m, in s: measured 1.50–1.53 s, and 1.79 s on the
 /// Alia 250 (the same with the hold off); 2 s leaves 0.21 s.
 const ONE_METER_S: f32 = 2.0;
 
-/// Most the yaw moment may differ from the airframe's `yaw_trim` while the vehicle is lifting
-/// off, the ground still holding it: measured 0 with the hold, against 0.017–0.58 with the
-/// heading loop pushing a leg's turn into the ground (racer to Alia 250).
-const LIFTING_YAW_MOMENT: f32 = 0.005;
+/// Most the yaw moment may differ from the airframe's `yaw_trim` while guidance reads the
+/// vehicle landed and climbing: measured 0 with the hold, against 0.017–0.58 with the heading
+/// loop pushing a leg's turn into the ground (racer to Alia 250).
+const LANDED_YAW_MOMENT: f32 = 0.005;
 
-/// The last tick's ground reading and yaw moment.
+/// Most the yaw moment off `yaw_trim` in the 0.5 s after the vehicle reads airborne, as a share
+/// of the same flight's with the hold off: the heading loop taking over without a step does no
+/// worse than one that flew the target all along. Measured 0.31–0.84 of it (Alia 250 to
+/// `quad_x`), against 2.0–6.7 with the setpoint stepping back to the target on the first tick
+/// airborne (the Alia 250's saturated either way, 1.0).
+const AIRBORNE_YAW_SHARE: f32 = 1.0;
+
+/// Most a slow liftoff, its hold ended on time, may drift as a share of the same flight's with
+/// the hold off, the integrators then trimming the center of mass's moment from the first tick:
+/// measured 1.16–1.34 by 10 s, against 1.9–2.4 held until airborne (8 s at this stick).
+const SLOW_LIFTOFF_DRIFT_SHARE: f32 = 1.5;
+
+/// Most a pitch moment may move while the ground pins a vehicle held lifting off: measured 0
+/// (to 5 decimals), against 0.008–0.08 in the first second with the integrators running.
+const HELD_MOMENT_CHANGE: f32 = 0.001;
+
+/// Least a pitch moment moves in the 0.4 s after the liftoff hold's time limit, the integrators
+/// winding against a vehicle still pinned: measured 0.0042–0.034 (QuadCopterX to `quad_x`).
+const WOUND_MOMENT_CHANGE: f32 = 0.002;
+
+/// The last tick's ground reading and moments.
 #[derive(Clone, Default)]
 struct Watch {
     landed: Rc<Cell<Option<bool>>>,
-    yaw_moment: Rc<Cell<f32>>,
+    moments: Rc<Cell<Vec3>>,
 }
 
 impl TelemetryPublisher for Watch {
     fn publish(&mut self, record: &TelemetryRecord) {
         self.landed.set(record.landed);
-        self.yaw_moment.set(record.control.moments.z);
+        self.moments.set(record.control.moments);
     }
 }
 
@@ -108,16 +129,33 @@ struct Liftoff {
     peak_tilt_deg: f32,
     /// Seconds from arming to 1 m up.
     one_meter_s: Option<f32>,
-    /// Largest yaw moment off the airframe's yaw trim while lifting off.
-    lifting_yaw_moment: f32,
-    /// Largest heading setpoint off the vehicle's heading while lifting off, in degrees.
-    lifting_heading_off_deg: f32,
+    /// Largest yaw moment off the airframe's yaw trim while guidance read the vehicle landed,
+    /// asked up (not idle), marked or not.
+    landed_yaw_moment: f32,
+    /// Largest heading setpoint off the vehicle's heading on those ticks, in degrees.
+    landed_heading_off_deg: f32,
+    /// Largest yaw moment off the yaw trim in the 0.5 s after the vehicle read airborne.
+    airborne_yaw_moment: f32,
     /// How far the heading is off the leg's bearing at the end, in degrees.
     final_heading_off_deg: f32,
+    /// How far across the vehicle is from its start at the end, in m.
+    final_drift_m: f32,
 }
 
 /// Flies `airframe` from `rest` on `takeoff` for `seconds`.
 fn lift_off(airframe: Airframe, rest: Rest, takeoff: Takeoff, seconds: f32) -> Liftoff {
+    lift_off_with(airframe, Perturbations::default(), rest, takeoff, seconds)
+}
+
+/// Flies `airframe`, its sim perturbed by `perturbations` and the center of mass and slope of
+/// `rest`, on `takeoff` for `seconds`.
+fn lift_off_with(
+    airframe: Airframe,
+    perturbations: Perturbations,
+    rest: Rest,
+    takeoff: Takeoff,
+    seconds: f32,
+) -> Liftoff {
     let weight_n = airframe.model.mass_kg * GRAVITY;
     // A center of mass forward of the thrust center pitches the nose down (FRD pitch moment
     // negative), one to the right rolls right (positive).
@@ -126,7 +164,7 @@ fn lift_off(airframe: Airframe, rest: Rest, takeoff: Takeoff, seconds: f32) -> L
         .expect("valid airframe")
         .with_perturbations(Perturbations {
             disturbance_moment_nm: moment_nm,
-            ..Default::default()
+            ..perturbations
         })
         .expect("valid perturbations")
         .with_ground_slope(rest.slope_deg.x.to_radians(), rest.slope_deg.y.to_radians());
@@ -175,19 +213,26 @@ fn fly<C: Commander>(
             airborne_s = Some(t);
         }
         let airborne = airborne_s.is_some();
-        if let Setpoint::Attitude(setpoint) = flight_loop.setpoint()
-            && setpoint.lifting_off
-        {
+        let setpoint = flight_loop.setpoint();
+        if setpoint.lifting_off() {
             liftoff.lifting_ticks += 1;
             if airborne {
                 liftoff.lifting_airborne_ticks += 1;
             }
-            let off_deg = wrap_angle(setpoint.heading_rad - state.heading_rad)
+        }
+        let yaw_off = (watch.moments.get().z - yaw_trim).abs();
+        if watch.landed.get() == Some(true)
+            && !setpoint.idle()
+            && let Setpoint::Attitude(attitude) = setpoint
+        {
+            let off_deg = wrap_angle(attitude.heading_rad - state.heading_rad)
                 .abs()
                 .to_degrees();
-            liftoff.lifting_heading_off_deg = liftoff.lifting_heading_off_deg.max(off_deg);
-            let yaw_off = (watch.yaw_moment.get() - yaw_trim).abs();
-            liftoff.lifting_yaw_moment = liftoff.lifting_yaw_moment.max(yaw_off);
+            liftoff.landed_heading_off_deg = liftoff.landed_heading_off_deg.max(off_deg);
+            liftoff.landed_yaw_moment = liftoff.landed_yaw_moment.max(yaw_off);
+        }
+        if airborne_s.is_some_and(|airborne_s| t < airborne_s + 0.5) {
+            liftoff.airborne_yaw_moment = liftoff.airborne_yaw_moment.max(yaw_off);
         }
         let off_the_ground = state.position_m.z > OFF_THE_GROUND_M;
         if off_the_ground && airborne_s.is_none_or(|airborne_s| t <= airborne_s + 2.0) {
@@ -197,16 +242,18 @@ fn fly<C: Commander>(
             liftoff.one_meter_s = Some(t);
         }
         liftoff.final_heading_off_deg = heading_error_deg(state.heading_rad, bearing_rad);
+        liftoff.final_drift_m = state.position_m.xy().norm();
     });
     liftoff
 }
 
-/// Every copter, from rest with its center of mass off the thrust center (up to 20 mm; the
-/// RealFlight Quail X4's hover trims about 8 mm's moment, its rear motors 0.032 above the front)
-/// or on a slope, lifts off marked
-/// lifting off until it reads airborne and never after, then flies: within
-/// [`LIFTOFF_TILT_DEG`] of level, and 1 m up within [`ONE_METER_S`] on a waypoint
-/// (#985). A slow climb holds the mark until the vehicle rises the ground margin.
+/// Each copter, from rest with its center of mass off the thrust center or on a slope, lifts off
+/// marked lifting off and never once airborne, then flies within [`LIFTOFF_TILT_DEG`] of level,
+/// and 1 m up within [`ONE_METER_S`] on a waypoint (#985). The rows' offsets: the Quail X4's
+/// from 1.4 mm (its measured aft center of mass) to 20 mm (RealFlight's hover trims about 8 mm's
+/// moment, its rear motors 0.032 above the front), the QuadCopterX's to 6 mm (at 12 mm it tilts
+/// past the band with the hold on or off), the other copters' at 12 mm; a slow climb holds the
+/// mark at most [`DEFAULT_LIFTOFF_HOLD_MAX_S`].
 #[test]
 fn a_liftoff_off_balance_is_held_until_airborne_and_flies_level() {
     let cg = |forward_mm: f32, right_mm: f32| Rest {
@@ -285,10 +332,27 @@ fn a_liftoff_off_balance_is_held_until_airborne_and_flies_level() {
             cg(-6.0, 0.0),
             Takeoff::ClimbStick(0.25),
         ),
+        (
+            "quadcopter_x 6 mm aft, slowest climb",
+            airframes::quadcopter_x(),
+            cg(-6.0, 0.0),
+            Takeoff::ClimbStick(0.21),
+        ),
+        (
+            "quail_x4 12 mm aft, slowest climb",
+            airframes::quail_x4(),
+            cg(-12.0, 0.0),
+            Takeoff::ClimbStick(0.21),
+        ),
     ];
     for (case, airframe, rest, takeoff) in rows {
         let liftoff = lift_off(airframe, rest, takeoff, 6.0);
         check!(liftoff.lifting_ticks > 0, "{case}: {liftoff:?}");
+        check!(
+            common::seconds(liftoff.lifting_ticks)
+                <= DEFAULT_LIFTOFF_HOLD_MAX_S + common::TICK.as_secs_f32(),
+            "{case}: {liftoff:?}"
+        );
         check!(liftoff.lifting_airborne_ticks == 0, "{case}: {liftoff:?}");
         check!(
             liftoff.peak_tilt_deg < LIFTOFF_TILT_DEG,
@@ -304,9 +368,11 @@ fn a_liftoff_off_balance_is_held_until_airborne_and_flies_level() {
 }
 
 /// Lifting off toward a waypoint across, whose leg turns the heading, every copter's setpoint
-/// keeps to its own heading, so the heading loop pushes no yaw against the ground
-/// (within [`LIFTING_YAW_MOMENT`] of the yaw trim), and turns to the leg once airborne, as
-/// ArduCopter's takeoff commands no heading rate while landed (`_AutoTakeoff::run`, #985).
+/// keeps to its own heading while guidance reads it landed, so the heading loop pushes no yaw
+/// against the ground (within [`LANDED_YAW_MOMENT`] of the yaw trim), as ArduCopter's takeoff
+/// commands no heading rate while landed (`_AutoTakeoff::run`, #985). Once airborne the
+/// setpoint eases onto the leg's heading: the yaw moment in the next 0.5 s is no larger than
+/// with the hold off ([`AIRBORNE_YAW_SHARE`]), and the vehicle faces the leg by the end.
 #[test]
 fn a_liftoff_turns_to_its_leg_only_once_airborne() {
     let rows = [
@@ -317,20 +383,127 @@ fn a_liftoff_turns_to_its_leg_only_once_airborne() {
         ("racer", airframes::racer()),
         ("alia250_hover", airframes::alia250_hover()),
     ];
+    let across = Takeoff::Waypoint { east_m: 30.0 };
     for (case, airframe) in rows {
-        let liftoff = lift_off(airframe, LEVEL, Takeoff::Waypoint { east_m: 30.0 }, 8.0);
+        let liftoff = lift_off(airframe, LEVEL, across, 8.0);
+        let unheld = lift_off(hold_off(airframe), LEVEL, across, 8.0);
         check!(liftoff.lifting_ticks > 0, "{case}: {liftoff:?}");
+        check!(liftoff.landed_heading_off_deg < 1e-3, "{case}: {liftoff:?}");
         check!(
-            liftoff.lifting_heading_off_deg < 1e-3,
+            liftoff.landed_yaw_moment < LANDED_YAW_MOMENT,
             "{case}: {liftoff:?}"
         );
         check!(
-            liftoff.lifting_yaw_moment < LIFTING_YAW_MOMENT,
-            "{case}: {liftoff:?}"
+            liftoff.airborne_yaw_moment <= AIRBORNE_YAW_SHARE * unheld.airborne_yaw_moment,
+            "{case}: {liftoff:?} against {unheld:?}"
         );
         check!(
             liftoff.final_heading_off_deg < FACING_DEG,
             "{case}: {liftoff:?}"
+        );
+    }
+}
+
+/// `airframe` with the liftoff hold off.
+fn hold_off(mut airframe: Airframe) -> Airframe {
+    airframe.guidance.ground.liftoff_hold = false;
+    airframe
+}
+
+/// A slow altitude-hold climb, whose vehicle stays under the airborne climb rate for seconds,
+/// ends its hold after [`DEFAULT_LIFTOFF_HOLD_MAX_S`], the integrators then trimming the
+/// center of mass's moment: by 10 s it has drifted at most [`SLOW_LIFTOFF_DRIFT_SHARE`] of the
+/// same climb's with the hold off (#985).
+#[test]
+fn a_slow_liftoff_ends_its_hold_on_time() {
+    let rows = [
+        ("quail_x4 12 mm aft", airframes::quail_x4(), -12.0),
+        ("quadcopter_x 6 mm aft", airframes::quadcopter_x(), -6.0),
+        ("quadcopter_x 12 mm aft", airframes::quadcopter_x(), -12.0),
+        ("quad_x 12 mm aft", airframes::quad_x(), -12.0),
+    ];
+    let slowest = Takeoff::ClimbStick(0.21);
+    for (case, airframe, forward_mm) in rows {
+        let rest = Rest {
+            cg_mm: Vec2::new(forward_mm, 0.0),
+            ..LEVEL
+        };
+        let liftoff = lift_off(airframe, rest, slowest, 10.0);
+        let unheld = lift_off(hold_off(airframe), rest, slowest, 10.0);
+        check!(
+            common::seconds(liftoff.lifting_ticks)
+                <= DEFAULT_LIFTOFF_HOLD_MAX_S + common::TICK.as_secs_f32(),
+            "{case}: {liftoff:?}"
+        );
+        check!(
+            liftoff.final_drift_m <= SLOW_LIFTOFF_DRIFT_SHARE * unheld.final_drift_m,
+            "{case}: {liftoff:?} against {unheld:?}"
+        );
+    }
+}
+
+/// A vehicle the ground holds down (its motors too weak to lift it, on a 1° slope that holds it
+/// off level) and asked up holds its integrators still for [`DEFAULT_LIFTOFF_HOLD_MAX_S`]: the
+/// pitch moment stays within [`HELD_MOMENT_CHANGE`] of its first climbing tick's, where the
+/// integrators running wind it against the ground. Past the limit they run: the moment moves
+/// [`WOUND_MOMENT_CHANGE`] or more in the next 0.4 s (#985).
+#[test]
+fn a_pinned_liftoff_holds_its_integrators_until_the_time_limit() {
+    let rows = [
+        ("quail_x4", airframes::quail_x4()),
+        ("quadcopter_x", airframes::quadcopter_x()),
+        ("quad_x", airframes::quad_x()),
+        ("heavy_quad", airframes::heavy_quad()),
+        ("racer", airframes::racer()),
+        // Not the Alia 250: no rate I terms to hold (its plan keeps them out, #374).
+    ];
+    let limit_s = DEFAULT_LIFTOFF_HOLD_MAX_S;
+    /// Seconds flown: the limit and the 0.4 s after it.
+    const PINNED_S: f32 = 1.4;
+    for (case, airframe) in rows {
+        let vehicle = SimCopter::new(airframe.model, &airframe.mixer)
+            .expect("valid airframe")
+            .with_perturbations(Perturbations {
+                motor_thrust_scale: [0.2; 8],
+                ..Default::default()
+            })
+            .expect("valid perturbations")
+            .with_ground_slope(0.0, 1.0_f32.to_radians());
+        let watch = Watch::default();
+        let mut flight_loop = FlightLoop::new(
+            ClimbStick(1.0),
+            vehicle,
+            CopterGuidance::new(airframe.guidance),
+            CopterStabilizer::new(airframe.stabilizer),
+            airframe.mixer,
+            watch.clone(),
+        );
+        flight_loop.prime();
+        let mut first: Option<(f32, f32)> = None;
+        let mut held_change = 0.0_f32;
+        let mut wound_change = 0.0_f32;
+        let mut held_moment = f32::NAN;
+        // A fixed flight, so a hold that never ends fails in time.
+        common::fly(&mut flight_loop, PINNED_S, |flight_loop, t| {
+            check!(watch.landed.get() == Some(true), "{case}: pinned");
+            let setpoint = flight_loop.setpoint();
+            if setpoint.idle() || setpoint.thrust() <= 0.0 {
+                return;
+            }
+            let pitch_moment = watch.moments.get().y;
+            let (start_s, start_moment) = *first.get_or_insert((t, pitch_moment));
+            if t - start_s < limit_s - common::TICK.as_secs_f32() {
+                held_change = held_change.max((pitch_moment - start_moment).abs());
+                held_moment = pitch_moment;
+            } else {
+                wound_change = wound_change.max((pitch_moment - held_moment).abs());
+            }
+        });
+        check!(first.is_some(), "{case}: asked up");
+        check!(held_change < HELD_MOMENT_CHANGE, "{case}: {held_change}");
+        check!(
+            wound_change >= WOUND_MOMENT_CHANGE,
+            "{case}: {wound_change}"
         );
     }
 }
