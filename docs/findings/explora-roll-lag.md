@@ -15,7 +15,7 @@ rate's change unexplained and the least squares read 10 ticks of delay, the fit'
 The 8 s window doesn't read the lag every time. Of five recorded 8 s roll windows, one did:
 fe14666b's angle-stage refit (0.612 unexplained at 8 s) and all three of 93c91c1f's first
 roll windows read 10 ticks and a 2–6 ms lag on the least squares, and those three runs tuned
-roll rate P 0.67–0.68, steps ending at 0.91–0.92 and rising in 162–167 ms (one of 12 not
+roll rate P 0.67–0.68, steps ending at 0.89–0.95 and rising in 156–168 ms (one of 12 not
 risen), as `main`'s did.
 
 **The lag is the better model.** Each fit held fixed, with only a trim constant refitted, then
