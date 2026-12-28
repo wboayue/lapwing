@@ -661,7 +661,7 @@ fn a_budgeted_integrated_fit_equals_the_batch_fit() {
         let mut accel = Box::new([0.0; WINDOW_CAPACITY]);
         let batch = fit_integrated(&samples, &mut accel);
         check!(batch.is_some(), "{window_s} s: the batch fit");
-        let mut fit = IntegratedFit::start(&samples);
+        let mut fit = IntegratedFit::start(&samples, FINE_LAGS);
         let mut calls = 1;
         let model = loop {
             if let Some(model) = fit.advance(&samples, scratch, budget) {
@@ -909,9 +909,12 @@ fn realflight_windows<const N: usize>(fixture: &str) -> [Vec<(f32, f32)>; N] {
     windows
 }
 
-/// The probe's fit to a recorded window at `dt_s` a tick, and the least squares' fit to it.
+/// The probe's fit to the whole of a recorded window at `dt_s` a tick, with no extension, and
+/// the least squares' fit to it.
 fn fit_recorded_window(window: &[(f32, f32)], dt_s: f32) -> (RateModel, RecordedFit) {
     let config = IdentifyConfig {
+        // Ends on the window's last tick, half a tick clear of rounding.
+        duration_s: (window.len() as f32 - 0.5) * dt_s,
         noisy: None,
         ..crate::tuning::autotune::COPTER_IDENTIFY
     };
@@ -964,6 +967,7 @@ fn realflight_quadcopterx_windows_design_rate_p_in_range() {
             !recorded.model.lag_is_cancelled(),
             "window {index}: {recorded:?}"
         );
+        check!(fitted == recorded.model, "window {index}: {fitted:?}");
         let probe = identify_recorded(crate::tuning::autotune::COPTER_IDENTIFY, window, DT);
         check!(
             probe.status() == IdentifyStatus::Done(fitted),
@@ -978,35 +982,270 @@ fn realflight_quadcopterx_windows_design_rate_p_in_range() {
     }
 }
 
-/// RealFlight's eXplora roll and pitch rate windows (#539's run 3) are quiet, and design the
-/// rate P RealFlight's autotune designed from them, within 5% (the replay reproduced it to two
-/// places, #551).
+/// RealFlight's eXplora roll and pitch rate windows (#539's run 3) are quiet. Pitch keeps the
+/// least squares and designs the rate P RealFlight's autotune designed from it, within 5% (the
+/// replay reproduced it to two places, #551). Roll's least squares lost its 110 ms motor lag
+/// (`docs/findings/explora-roll-lag.md`; RealFlight designed P 0.94 from it): the integrated
+/// fit reads the lag, and the design, cancelling 60 ms of it, comes out softer.
 #[test]
-fn realflight_explora_windows_design_realflights_rate_p() {
+fn realflight_explora_windows_keep_pitch_and_find_rolls_lag() {
     let start = crate::controllers::Gains {
         p: 0.4,
         i: 0.2,
         d: 0.03,
     };
-    // (axis, RealFlight's designed rate P)
-    let designs = [("roll", 0.94), ("pitch", 1.69)];
+    // The fixture records a little past the 3 s fitted.
     let windows = realflight_windows::<2>(include_str!("realflight_explora_windows.csv"));
-    for ((axis, realflight_p), window) in designs.into_iter().zip(&windows) {
+    let [(roll, roll_recorded), (pitch, pitch_recorded)] =
+        [0, 1].map(|index| fit_recorded_window(&windows[index][..750], DT));
+    for recorded in [roll_recorded, pitch_recorded] {
+        check!(!recorded.is_noisy(), "{recorded:?}");
+        check!(!recorded.model.lag_is_cancelled(), "{recorded:?}");
+    }
+    check!(pitch == pitch_recorded.model);
+    let pitch_p = designed_p(&pitch, start).unwrap_or(f32::NAN);
+    check!((pitch_p - 1.69).abs() <= 0.05 * 1.69, "P {pitch_p}");
+    let lag_s = |model: &RateModel| model.lag_s().unwrap_or(f32::NAN);
+    check!(lag_s(&roll_recorded.model) < 0.01, "{roll_recorded:?}");
+    check!((0.08..=0.13).contains(&lag_s(&roll)), "{roll:?}");
+    let roll_p = designed_p(&roll, start).unwrap_or(f32::NAN);
+    check!((0.80..0.94).contains(&roll_p), "P {roll_p}");
+}
+
+/// RealFlight's Quail X4 windows (#959) are quiet, but gyro noise under the gates cost their
+/// least squares the 60 ms motor lag: 9 or 10 ticks and under 5 ms, at 9–17 rad/s². The first and
+/// last designed P 1.04 and 1.15 there, which rang at the moment's limit. On the copter's
+/// config each window asks for its extension, and the integrated fit reads the lag and
+/// more acceleration. (window, the least squares' delay in ticks)
+#[test]
+fn realflight_quail_x4_windows_that_lost_the_lag_are_excited_longer() {
+    let windows = realflight_windows::<4>(include_str!("realflight_quail_x4_windows.csv"));
+    for (index, delay_ticks) in [(0, 10), (1, 10), (2, 10), (3, 9)] {
+        let window = &windows[index];
         let (fitted, recorded) = fit_recorded_window(window, DT);
-        check!(!recorded.is_noisy(), "{axis}: {recorded:?}");
-        check!(!recorded.model.lag_is_cancelled(), "{axis}: {recorded:?}");
-        let p = designed_p(&fitted, start);
+        check!(!recorded.is_noisy(), "window {index}: {recorded:?}");
+        check!(!recorded.model.lag_is_cancelled(), "window {index}");
+        check!(recorded.model.delay_ticks == delay_ticks, "window {index}");
+        let [lost_s, read_s] = [&recorded.model, &fitted].map(|m| m.lag_s().unwrap_or(f32::NAN));
+        check!(lost_s < 0.005, "window {index}: {recorded:?}");
         check!(
-            p.is_some_and(|p| (p - realflight_p).abs() <= 0.05 * realflight_p),
-            "{axis}: P {p:?} against {realflight_p} from {fitted:?}"
+            (0.03..=0.07).contains(&read_s),
+            "window {index}: {fitted:?}"
         );
+        let [lost, read] = [&recorded.model, &fitted].map(|m| m.accel_radps2());
+        check!(read > lost, "window {index}: {read:?} against {lost:?}");
+        check!(asks_for_its_extension(window, DT), "window {index}");
+    }
+}
+
+/// RealFlight's Titan Cobra windows (#781) keep the least squares: its motors are nearly all
+/// delay (9–10 ticks and under 2 ms), which the fit reads right.
+#[test]
+fn realflight_titan_cobra_windows_keep_the_least_squares() {
+    let windows = realflight_windows::<3>(include_str!("realflight_titan_cobra_windows.csv"));
+    for (index, window) in windows.iter().enumerate() {
+        let (fitted, recorded) = fit_recorded_window(window, DT);
+        check!(fitted == recorded.model, "window {index}: {fitted:?}");
+        check!(!asks_for_its_extension(window, DT), "window {index}");
+        check!((9..=10).contains(&fitted.delay_ticks), "window {index}");
+        check!(fitted.lag_s().is_some_and(|lag_s| lag_s < 0.002));
+    }
+}
+
+/// Whether the copter's probe, its first look at the end of `window`, takes its extension and
+/// goes on exciting the axis.
+fn asks_for_its_extension(window: &[(f32, f32)], dt_s: f32) -> bool {
+    let config = IdentifyConfig {
+        duration_s: (window.len() as f32 - 0.5) * dt_s,
+        noisy: Some(extension_to(10.0)),
+        ..crate::tuning::autotune::COPTER_IDENTIFY
+    };
+    let probe = identify_recorded(config, window, dt_s);
+    let running = matches!(
+        probe.status(),
+        IdentifyStatus::Running { fitting: false, .. }
+    );
+    running && probe.noisy.is_none()
+}
+
+/// The copter's extension, to `duration_s`.
+fn extension_to(duration_s: f32) -> IdentifyExtension {
+    IdentifyExtension {
+        amplitude: 1.4,
+        duration_s,
+    }
+}
+
+/// The lag check of `model` over `window`, `rows` rows a call: its outcome and the calls taken.
+fn check_lag(window: &mut Window, model: RateModel, rows: usize) -> (Checked, usize) {
+    window.start_check(model);
+    let mut calls = 1;
+    loop {
+        if let Some(checked) = window.advance_check(rows) {
+            check!(!window.is_checking());
+            return (checked, calls);
+        }
+        calls += 1;
+    }
+}
+
+/// The lag check reads the same at any budget of rows, in as many calls as its rows take, and
+/// ticks recorded once it has started don't change it: on a Quail X4 window that lost its lag
+/// and a Titan Cobra one that didn't.
+#[test]
+fn a_budgeted_lag_check_equals_the_whole_check() {
+    let quail = realflight_windows::<4>(include_str!("realflight_quail_x4_windows.csv"));
+    let cobra = realflight_windows::<3>(include_str!("realflight_titan_cobra_windows.csv"));
+    for (case, ticks, lost) in [("Quail X4", &quail[0], true), ("Cobra", &cobra[0], false)] {
+        let mut window = Window::new(test_buffer());
+        for &(rate_radps, last_moment) in ticks {
+            window.record(DT, rate_radps, last_moment, 0.0);
+        }
+        let model = fit_recorded(&window.split().0).expect("recorded fit").model;
+        let len = window.len;
+        let expected = if lost {
+            Checked::LagLost
+        } else {
+            Checked::Kept(model)
+        };
+        // 10 lags, each a pass and a gain at every delay, and the free run's one of each.
+        let total = 11 * len + (10 * DELAY_STEPS + 1) * (len - FIRST_ROW);
+        for rows in [100, 1_400, usize::MAX] {
+            let (checked, calls) = check_lag(&mut window, model, rows);
+            check!(checked == expected, "{case} at {rows} rows");
+            check!(calls == total.div_ceil(rows), "{case} at {rows} rows");
+            // The next check's window has grown by one tick of rubbish past this one's end.
+            window.start_check(model);
+            window.record(DT, 100.0, -1.0, 0.0);
+            check!(window.advance_check(usize::MAX) == Some(expected), "{case}");
+            window.len = len;
+        }
+    }
+}
+
+/// A window whose least squares lost the lag aborts as saturated when over a fifth of its
+/// moments sit at the limit, so the autotune lowers the gains rather than flying the misread.
+#[test]
+fn a_window_that_lost_the_lag_and_clips_aborts() {
+    let quail = realflight_windows::<4>(include_str!("realflight_quail_x4_windows.csv"));
+    // (share of the window's quietest ticks set to the limit, the outcome)
+    for (clipped_ticks, expected) in [(0, Checked::LagLost), (200, Checked::Clipped)] {
+        let mut window = Window::new(test_buffer());
+        for &(rate_radps, last_moment) in &quail[0] {
+            window.record(DT, rate_radps, last_moment, 0.0);
+        }
+        let model = fit_recorded(&window.split().0).expect("recorded fit").model;
+        // Scaled so the largest moments reach the limit: the shapes, and so the shares, hold.
+        let mut sizes: Vec<f32> = quail[0].iter().map(|(_, moment)| moment.abs()).collect();
+        sizes.sort_by(|a, b| b.total_cmp(a));
+        let scale = if clipped_ticks == 0 {
+            1.0
+        } else {
+            SATURATED_MOMENT / sizes[clipped_ticks]
+        };
+        for moment in &mut window.buffer.rows[1][..quail[0].len()] {
+            *moment *= scale;
+        }
+        let (checked, _) = check_lag(&mut window, model, usize::MAX);
+        check!(checked == expected, "{clipped_ticks} ticks clipped");
+    }
+}
+
+/// A window no lag solves on keeps the least squares: too short for any delay, motionless, or
+/// under a constant moment, whatever the model, a pole past 1 or NaN weights included.
+#[test]
+fn a_lag_check_with_nothing_to_compare_keeps_the_least_squares() {
+    let healthy = RateModel::lagged_integrator(27.0, 0.03, 3, DT);
+    let growing = RateModel {
+        rate_weights: [2.01, -1.01],
+        ..healthy
+    };
+    let unsolved = RateModel {
+        moment_weights: [f32::NAN; 3],
+        ..healthy
+    };
+    let rows = [
+        ("empty", 0, 0.0),
+        ("too short", FIRST_ROW + 1, 0.3),
+        ("motionless", 750, 0.0),
+        ("constant moment", 750, 0.3),
+    ];
+    for (case, len, moment) in rows {
+        for model in [healthy, growing, unsolved] {
+            let mut window = Window::new(test_buffer());
+            for _ in 0..len {
+                window.record(DT, 0.0, moment, 0.0);
+            }
+            let (checked, _) = check_lag(&mut window, model, usize::MAX);
+            let kept = match checked {
+                Checked::Kept(kept) => kept.delay_ticks == model.delay_ticks,
+                _ => false,
+            };
+            check!(kept, "{case}: {checked:?}");
+        }
+    }
+}
+
+/// While the check of a 3 s window runs over ticks the probe goes on exciting the axis, as the
+/// window may yet be extended: a window that kept its lag ends there, with the 3 s fit, and one
+/// that lost it goes on to 8 s with no gap. With no extension left the excitation ends first.
+#[test]
+fn a_probe_excites_the_axis_while_it_checks_the_lag() {
+    let lagged = single_lag(27.0, 0.06, 0.016);
+    let rows = NonZeroUsize::new(1_400);
+    let spread = |config| IdentifyConfig {
+        fit_rows_per_tick: rows,
+        ..config
+    };
+    let mut probe = IdentifyProbe::new(spread(EXTENDED), test_buffer());
+    let mut plant = Plant::new(lagged, DT);
+    let (mut angle_rad, mut last_moment, mut checking) = (0.0f32, 0.0f32, 0);
+    while matches!(probe.status(), IdentifyStatus::Running { .. }) {
+        let rate_radps = plant.measure();
+        let offset_rad = probe.step(DT, rate_radps, last_moment);
+        if probe.window.is_checking() {
+            checking += 1;
+            check!(offset_rad != 0.0, "tick {checking} of the check");
+        }
+        let rate_setpoint_radps = ANGLE_P * (offset_rad - angle_rad);
+        last_moment = (RATE_P * (rate_setpoint_radps - rate_radps)).clamp(-1.0, 1.0);
+        plant.step(last_moment);
+        angle_rad += plant.output() * DT;
+    }
+    // 212 rows a tick of a 751-tick window, less the first few of each delay, at 1,400 a tick.
+    check!((100..=115).contains(&checking), "{checking} ticks");
+    check!(probe.window.len.abs_diff(751 + checking) <= 1);
+    let whole = identify(lagged, IdentifyProbe::new(EXTENDED, test_buffer()));
+    check!(probe.status() == whole);
+
+    // Out of extensions: the excitation ends, then the check runs.
+    let mut probe = IdentifyProbe::new(spread(CONFIG), test_buffer());
+    step_quietly_into_fit(&mut probe, lagged);
+    check!(probe.window.is_checking());
+    check!(probe.step(DT, 0.0, 0.0) == 0.0);
+}
+
+/// Steps `probe` around `params`'s axis with no noise until its excitation ends.
+fn step_quietly_into_fit(probe: &mut IdentifyProbe, params: PlantParams) {
+    let mut plant = Plant::new(params, DT);
+    let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
+    while matches!(
+        probe.status(),
+        IdentifyStatus::Running { fitting: false, .. }
+    ) {
+        let rate_radps = plant.measure();
+        let offset_rad = probe.step(DT, rate_radps, last_moment);
+        let rate_setpoint_radps = ANGLE_P * (offset_rad - angle_rad);
+        last_moment = (RATE_P * (rate_setpoint_radps - rate_radps)).clamp(-1.0, 1.0);
+        plant.step(last_moment);
+        angle_rad += plant.output() * DT;
     }
 }
 
 /// RealFlight's eXplora roll rate windows of PR #1051's flight check, on the copter's config at
-/// each window's mean tick (`docs/findings/explora-roll-lag.md`): main's 3 s window stops there
-/// and reads its delay at the fit's ceiling, [`MAX_DELAY_TICKS`], with no lag to speak of; the
-/// window read noisy at 3 s and excited to 8 s reads 5 ticks and a 113 ms motor lag, past the
+/// each window's mean tick (`docs/findings/explora-roll-lag.md`): main's 3 s window reads its
+/// delay at the fit's ceiling, [`MAX_DELAY_TICKS`], with no lag to speak of, so it's excited
+/// longer; the window read noisy at 3 s and excited to 8 s reads 5 ticks and a 113 ms motor lag, past the
 /// cancelled-lag cap, so the design cancels 60 ms of it and P comes out 0.550 (1.19 cancelled
 /// whole).
 #[test]
@@ -1020,36 +1259,29 @@ fn realflight_explora_roll_windows_read_the_lag_once_extended() {
     };
     let filters = crate::controllers::GyroFilters::low_pass(40.0);
     let windows = realflight_windows::<2>(include_str!("realflight_explora_roll_windows.csv"));
-    // (window, mean tick s, window length s)
-    let rows = [(0, 0.003999, 3.0), (1, 0.004108, 8.0)];
-    for (index, dt_s, length_s) in rows {
-        let probe = identify_recorded(COPTER_IDENTIFY, &windows[index], dt_s);
-        let fitted = model(probe.status());
-        let fed_s = windows[index].len() as f32 * dt_s;
-        check!((fed_s - length_s).abs() < 0.05, "window {index}: {fed_s} s");
-        let lag_s = fitted.lag_s().unwrap_or(f32::NAN);
-        let gains = crate::tuning::design_rate(
-            &fitted,
-            start,
-            filters,
-            &crate::tuning::autotune::COPTER_LOOP_SHAPING,
-        )
-        .expect("a design");
-        let d_per_p = gains.d / gains.p;
-        if index == 0 {
-            check!(fitted.delay_ticks == MAX_DELAY_TICKS, "{fitted:?}");
-            check!(lag_s < 0.01, "{fitted:?}");
-            check!((d_per_p - lag_s).abs() < 1e-4, "{gains:?}");
-        } else {
-            check!((4..=6).contains(&fitted.delay_ticks), "{fitted:?}");
-            check!((0.09..=0.13).contains(&lag_s), "{fitted:?}: lag {lag_s} s");
-            check!(
-                (d_per_p - COPTER_MAX_CANCELLED_LAG_S).abs() < 1e-4,
-                "{gains:?}"
-            );
-            check!((0.50..=0.60).contains(&gains.p), "{gains:?}");
-        }
-    }
+    let [three_seconds, eight_seconds] = &windows;
+    let (_, recorded) = fit_recorded_window(three_seconds, 0.003999);
+    check!(recorded.model.delay_ticks == MAX_DELAY_TICKS);
+    check!(recorded.model.lag_s().is_some_and(|lag_s| lag_s < 0.01));
+    check!(asks_for_its_extension(three_seconds, 0.003999));
+
+    let fitted = model(identify_recorded(COPTER_IDENTIFY, eight_seconds, 0.004108).status());
+    let gains = crate::tuning::design_rate(
+        &fitted,
+        start,
+        filters,
+        &crate::tuning::autotune::COPTER_LOOP_SHAPING,
+    )
+    .expect("a design");
+    let lag_s = fitted.lag_s().unwrap_or(f32::NAN);
+    check!((4..=6).contains(&fitted.delay_ticks), "{fitted:?}");
+    check!((0.09..=0.13).contains(&lag_s), "{fitted:?}: lag {lag_s} s");
+    let d_per_p = gains.d / gains.p;
+    check!(
+        (d_per_p - COPTER_MAX_CANCELLED_LAG_S).abs() < 1e-4,
+        "{gains:?}"
+    );
+    check!((0.50..=0.60).contains(&gains.p), "{gains:?}");
 }
 
 /// A tick of [`HIL_WINDOWS`]: the board's tick in s, its estimated rate and RealFlight's true
@@ -1485,10 +1717,11 @@ fn refine(
 }
 
 /// The lag grid's poles at ticks of `dt_s`: a lag of 0 (pole 0), then `e^(−dt/τ)` for each
-/// lag `τ` from [`MIN_LAG_S`] to [`MAX_LAG_S`] by [`LAG_RATIO`].
+/// lag `τ` on [`FINE_LAGS`].
 fn lag_poles(dt_s: f32) -> impl Iterator<Item = f32> {
-    let lags_s = core::iter::successors(Some(MIN_LAG_S), |lag_s| Some(lag_s * LAG_RATIO))
-        .take_while(|lag_s| *lag_s <= MAX_LAG_S);
+    let lags_s =
+        core::iter::successors(Some(FINE_LAGS.min_s), |lag_s| Some(lag_s * FINE_LAGS.ratio))
+            .take_while(|lag_s| *lag_s <= FINE_LAGS.max_s);
     core::iter::once(0.0).chain(lags_s.map(move |lag_s| libm::expf(-dt_s / lag_s)))
 }
 /// Fits `y[k] − y[k−1] ≈ gain·x[k] + constant`, both sides through `integrator`, over ticks
