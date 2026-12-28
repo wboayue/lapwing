@@ -14,6 +14,7 @@ use lapwing::stabilizers::copter::CopterStabilizerConfig;
 use lapwing::tuning::initial::{METERS_PER_INCH, thrust_setpoint_for, x_moment_arm_m};
 use lapwing::{Vec2, Vec3};
 
+use crate::contact::ContactPoints;
 use crate::model::MultirotorModel;
 use crate::motors::QUADRATIC;
 
@@ -90,6 +91,7 @@ pub fn quad_x() -> Airframe {
         drag_center_height_m: 0.0,
         angular_damping_nm_per_radps: Vec3::new(0.002, 0.002, 0.004),
         ground_friction: 0.5,
+        ground_contact: None,
         max_step_s: 0.001,
     };
     build(
@@ -135,6 +137,7 @@ pub fn heavy_quad() -> Airframe {
         // `quad_x`'s scaled by mass × moment arm (about 4.2).
         angular_damping_nm_per_radps: Vec3::new(0.0084, 0.0084, 0.0168),
         ground_friction: 0.5,
+        ground_contact: None,
         max_step_s: 0.001,
     };
     build(
@@ -179,6 +182,7 @@ pub fn racer() -> Airframe {
         // `quad_x`'s scaled by mass (same moment arm).
         angular_damping_nm_per_radps: Vec3::new(0.0016, 0.0016, 0.0032),
         ground_friction: 0.5,
+        ground_contact: None,
         max_step_s: 0.001,
     };
     let mut airframe = build(
@@ -275,6 +279,7 @@ pub fn quadcopter_x() -> Airframe {
         drag_center_height_m,
         angular_damping_nm_per_radps: inertia_kgm2 * QUADCOPTER_X_RATE_DAMPING_PER_S,
         ground_friction: 0.5,
+        ground_contact: None,
         max_step_s: 0.001,
     };
     // The configs below are `lapwing-sitl-realflight`'s `airframes::quadcopter_x` (this crate
@@ -407,6 +412,7 @@ pub fn quail_x4() -> Airframe {
         drag_center_height_m: 0.0,
         angular_damping_nm_per_radps: inertia_kgm2 * QUADCOPTER_X_RATE_DAMPING_PER_S,
         ground_friction: 0.5,
+        ground_contact: None,
         max_step_s: 0.001,
     };
     let mut airframe = build(
@@ -428,6 +434,55 @@ pub fn quail_x4() -> Airframe {
     airframe.stabilizer.attitude.pitch_gains.d = QUAIL_X4_ANGLE_D;
     airframe
 }
+
+/// [`quail_x4`] resting on the corners of its fuselage box, RealFlight's model's only ground
+/// contact: 310 × 310 × 100 mm, its bottom 72.6 mm below the center of mass
+/// ([`quail-x4-model`]'s `docs/realflight.md`). It can rest unevenly, pivot on a corner, and tip
+/// over, where [`quail_x4`] rests level.
+///
+/// Each corner's spring, 3000 N/m, sinks the box 1.2 mm under its weight, within the 0–3 mm
+/// RealFlight's box sits about its rest height before liftoff
+/// ([`quail-x4-corner-hold`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-corner-hold.md));
+/// its damper, 60 N·s/m, is 0.9 of critical for the box bouncing on its four bottom corners
+/// (`2·√(4·k·m) / 4`, 66 N·s/m), so a rest doesn't ring. Neither is fitted to RealFlight's
+/// ground: its corner hold isn't modeled (the sim README's **Limits**).
+///
+/// [`quail-x4-model`]: https://github.com/wboayue/quail-x4-model
+///
+/// # Examples
+///
+/// ```
+/// use std::time::Duration;
+/// use lapwing::StateSource;
+/// use lapwing_sim::{SimCopter, airframes};
+///
+/// let airframe = airframes::quail_x4_on_box();
+/// let mut vehicle = SimCopter::new(airframe.model, &airframe.mixer).expect("valid airframe");
+/// // Its center of mass rests the box's bottom, less the springs' sink, above the ground.
+/// let height_m = vehicle.state(Duration::ZERO).position_m.z;
+/// assert!((height_m - 0.0714).abs() < 1e-3);
+/// ```
+pub fn quail_x4_on_box() -> Airframe {
+    let mut airframe = quail_x4();
+    airframe.model.ground_contact = Some(ContactPoints::box_corners(
+        QUAIL_X4_BOX_SIDE_M,
+        QUAIL_X4_BOX_SIDE_M,
+        QUAIL_X4_BOX_HEIGHT_M,
+        QUAIL_X4_BOX_BOTTOM_BELOW_CG_M,
+        QUAIL_X4_BOX_STIFFNESS_N_PER_M,
+        QUAIL_X4_BOX_DAMPING_N_PER_MPS,
+    ));
+    airframe
+}
+
+/// [`quail_x4_on_box`]'s box side (length and width) and height, in m.
+const QUAIL_X4_BOX_SIDE_M: f32 = 0.31;
+const QUAIL_X4_BOX_HEIGHT_M: f32 = 0.10;
+/// How far [`quail_x4_on_box`]'s box bottom sits below the center of mass, in m.
+const QUAIL_X4_BOX_BOTTOM_BELOW_CG_M: f32 = 0.0726;
+/// [`quail_x4_on_box`]'s corner spring and damper (its rustdoc gives their basis).
+const QUAIL_X4_BOX_STIFFNESS_N_PER_M: f32 = 3000.0;
+const QUAIL_X4_BOX_DAMPING_N_PER_MPS: f32 = 60.0;
 
 /// [`quail_x4`]'s roll and pitch angle D.
 const QUAIL_X4_ANGLE_D: f32 = 1.0;
@@ -516,6 +571,7 @@ pub fn alia250_hover() -> Airframe {
         drag_center_height_m: 0.0,
         angular_damping_nm_per_radps: Vec3::zeros(),
         ground_friction: 0.5,
+        ground_contact: None,
         max_step_s: 0.001,
     };
     let mut airframe = build_with(

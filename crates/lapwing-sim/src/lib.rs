@@ -9,6 +9,8 @@
 //!
 //! - [`MultirotorModel`]: mass, inertia, motors, drag, ground friction. Motor geometry comes from
 //!   the mixer's rows, so the simulated vehicle answers each moment the way the mixer expects.
+//!   Optional [`ContactPoints`] rest it on points of its frame, where it can pivot and tip,
+//!   instead of the level rest.
 //! - [`FixedWingModel`]: mass, inertia, wing, [`AeroCoefficients`], surfaces, prop. The mixer's
 //!   servo rows say which surfaces each servo moves. [`Start`] puts it in flight.
 //! - [`TailsitterModel`]: the airplane's with its motors along the wing (differential thrust)
@@ -63,6 +65,7 @@
 mod aero;
 pub mod airframes;
 mod body;
+mod contact;
 mod copter;
 mod delay;
 mod fixed_wing;
@@ -83,6 +86,7 @@ mod tailsitter_model;
 mod wind;
 mod wing;
 
+pub use contact::{ContactPoints, MAX_CONTACT_POINTS};
 pub use copter::SimCopter;
 pub use fixed_wing::{AeroCoefficients, FixedWingModel, PitchTrimKnee, ThrustFalloff};
 pub use model::{ModelError, MultirotorModel};

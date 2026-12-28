@@ -6,6 +6,7 @@ use core::time::Duration;
 use lapwing::{ActuatorCommand, Vec3, VehicleState, euler_angles};
 
 use crate::body::{Body, Loads, MassProperties, flip_z};
+use crate::contact::Wrench;
 use crate::delay::DelayLine;
 use crate::ground::{self, Ground};
 use crate::gyro::Gyro;
@@ -39,6 +40,12 @@ pub(crate) trait Dynamics {
     /// The upward force carrying the weight, in N, at `body`'s attitude after the step: what
     /// lifts it off the ground.
     fn lift_n(&self, body: &Body) -> f32;
+
+    /// The ground's push on `body` from its contact points before a step, after
+    /// [`loads`](Self::loads); `None` rests it on the level rest ([`ground::contact`]) instead.
+    fn contact_wrench(&mut self, _body: &Body) -> Option<Wrench> {
+        None
+    }
 }
 
 /// Lockstep timing around a [`Dynamics`]: commands wait out the actuator delay, each
@@ -140,9 +147,16 @@ impl Lockstep {
             let command = self.commands.due_at(self.time_s);
             let mut loads = dynamics.loads(command, &self.body, wind_ned_mps);
             loads.torque_nm += self.disturbance_moment_nm;
-            self.body.step(&mass, &loads, h);
-            let lift_n = dynamics.lift_n(&self.body);
-            self.resting = ground::contact(&mut self.body, &ground, lift_n, h);
+            if let Some(wrench) = dynamics.contact_wrench(&self.body) {
+                loads.force_ned_n += wrench.force_ned_n;
+                loads.torque_nm += wrench.torque_nm;
+                self.body.step(&mass, &loads, h);
+                self.resting = wrench.touching;
+            } else {
+                self.body.step(&mass, &loads, h);
+                let lift_n = dynamics.lift_n(&self.body);
+                self.resting = ground::contact(&mut self.body, &ground, lift_n, h);
+            }
             self.time_s += f64::from(h);
         }
         self.body.acceleration_ned_mps2 = (self.body.velocity_ned_mps - start_velocity) / dt_s;

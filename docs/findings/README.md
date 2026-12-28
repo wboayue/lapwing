@@ -51,6 +51,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [A quiet least-squares fit reads a short motor lag beside a drag torque as a long lag its moment weights cancel](quiet-fit-cancels-short-lag.md) | 2026-12-27 | #1039 |
 | [The least squares reads a 3-tick delay as 1 from 0.60 of the rate's change unexplained on a 3 s window, from 0.71 on an 8 s one](least-squares-short-delay-share.md) | 2026-12-27 | #1038 |
 | [The eXplora's roll can fit a 110 ms motor lag; cancelling it whole stops its rate steps short](explora-roll-lag.md) | 2026-12-27 | #1051 |
+| [RealFlight holds a corner of the Quail X4's box down while the rest of it lifts](quail-x4-corner-hold.md) | 2026-12-27 | #985, #1028 |
 
 ## Format
 
