@@ -1125,6 +1125,30 @@ fn a_budgeted_lag_check_equals_the_whole_check() {
     }
 }
 
+/// What a lag leaves unexplained is measured against the rate change's sum of squares about its
+/// own constant, so a steady acceleration, which the constant takes up, counts on neither side.
+/// By hand: four rows of a target of mean 1.5 (sum 6, squares 10) leave 10 − 6²/4 = 1 about it,
+/// and a moment of squares 2 with no mean, gain 1/2, explains half of that.
+#[test]
+fn unexplained_change_is_counted_about_its_constant() {
+    let mut pass = GainPass::new(Delay {
+        ticks: 1,
+        half: false,
+    });
+    pass.sums = GainSums {
+        smm: 2.0,
+        smc: 0.0,
+        scc: 4.0,
+        smt: 1.0,
+        sct: 6.0,
+        stt: 10.0,
+        ..GainSums::default()
+    };
+    let left = pass.unexplained().expect("the moment varies");
+    approx::assert_relative_eq!(left.change, 1.0, epsilon = 1e-12);
+    approx::assert_relative_eq!(left.residual, 0.5, epsilon = 1e-12);
+}
+
 /// A window whose least squares lost the lag aborts as saturated when over a fifth of its
 /// moments sit at the limit, so the autotune lowers the gains rather than flying the misread.
 #[test]
