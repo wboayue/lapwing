@@ -831,7 +831,8 @@ fn explain(inputs: &AirframeInputs, config: &InitialConfig, estimate: &InitialEs
         )
     } else {
         format!(
-            "roll and pitch: D cancels the motor lag (D/P = lag), I = {RATE_I_PER_P} x P; yaw: no D, I = {YAW_RATE_I_PER_P} x P"
+            "roll and pitch: D cancels the motor lag up to {} s (D/P = the lag, at most that), I = {RATE_I_PER_P} x P; yaw: no D, I = {YAW_RATE_I_PER_P} x P",
+            shaping.max_cancelled_lag_s
         )
     };
     let rate = |axis: &str, designed: Gains, flown: Gains| {

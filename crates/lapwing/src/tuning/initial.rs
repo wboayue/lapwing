@@ -335,7 +335,9 @@ pub enum InitialError {
 ///    [`InitialConfig::yaw_torque_per_diameter`] times the prop diameter.
 /// 3. Each axis is that acceleration through the motors' lag and the assumed delay: a
 ///    [`RateModel::lagged_integrator`].
-/// 4. The autotune's design: rate P (and D that cancels the lag, on a small copter) at its
+/// 4. The autotune's design: rate P (and D that cancels the lag, on a small copter, up to
+///    [`COPTER_MAX_CANCELLED_LAG_S`](crate::tuning::autotune::COPTER_MAX_CANCELLED_LAG_S)
+///    of it) at its
 ///    phase margin through the gyro low-pass, rate I from P ([`RATE_I_PER_P`],
 ///    [`YAW_RATE_I_PER_P`]); angle P around that rate loop; heading P around the yaw loop.
 ///    A yaw torque from the prop diameter may be off by the props' spread, and a yaw weaker
