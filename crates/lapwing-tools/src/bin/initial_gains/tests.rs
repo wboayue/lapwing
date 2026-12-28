@@ -643,7 +643,7 @@ fn explain_gives_each_gains_steps() {
         "m torque per thrust",
         "5 ticks of delay",
         "gyro low-pass 75 Hz (from the prop size)",
-        "roll and pitch: D cancels the motor lag (D/P = lag), I = 0.2 x P",
+        "roll and pitch: D cancels the motor lag up to 0.06 s (D/P = the lag, at most that), I = 0.2 x P",
         "yaw: no D, I = 0.3 x P",
         "roll rate: P",
         "pitch rate: P",

@@ -159,6 +159,9 @@ about the center of mass, the frame as it flies (battery, props, camera on).
   or raise the back-off. `no design for the Heading loop` on a slow frame with the yaw torque
   from the prop: measure the yaw torque.
 - Sluggish but steady: expected. Autotune next.
+- Rate D cancels the motor lag (D/P = the lag) up to 60 ms of it, the autotune's
+  `COPTER_MAX_CANCELLED_LAG_S`: between 60 ms and the large-copter lag, D/P is 60 ms and P
+  reaches the margin through the rest.
 - A large copter (motor lag 0.1 s or more) gets no rate D or I and no angle D, as the
   autotune's large-copter plan tunes it; its yaw may clip
   ([#980](https://github.com/wboayue/lapwing/issues/980)).
