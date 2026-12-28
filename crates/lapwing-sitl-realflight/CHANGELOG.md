@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `copter-autotune-realflight --airframe titan-cobra` holds its roll and pitch angle steps,
+  searched and step-tested, for 1 s instead of 1.5 s, before the Cobra rolls into its sideways
+  drift (#781). Every run logs its angle steps' windows at startup.
 - **Breaking (behavior):** the companion examples land a vehicle whose link stays lost
   10 s into the failsafe's hold, and disarm it on touchdown (core's `FS_LAND_AFTER`, #1034).
 - **Breaking (behavior):** the copter examples (`copter-manual-realflight`,

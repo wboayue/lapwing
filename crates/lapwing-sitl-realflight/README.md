@@ -192,7 +192,8 @@ cargo run -p lapwing-pilot -- --vehicle-type tailsitter
 cargo run -p lapwing-sitl-realflight --example copter-autotune-realflight -- --step-test
 cargo run -p lapwing-sitl-realflight --example copter-autotune-realflight -- --stages none --step-test
 cargo run -p lapwing-sitl-realflight --example copter-autotune-realflight -- --rate-p-scale 10
-# The Titan Cobra's lift rotors (--airframe titan-cobra; pusher stopped, surfaces centered)
+# The Titan Cobra's lift rotors (--airframe titan-cobra; pusher stopped, surfaces centered; its
+# angle steps last 1 s, not 1.5 s, to end before it rolls into its drift)
 cargo run -p lapwing-sitl-realflight --example copter-autotune-realflight -- --airframe titan-cobra --step-test
 # The eXplora's hover side, nose up in its tailsitter view (--airframe explora; plane side not
 # flown); --param NAME=VALUE sets a param before takeoff (STAB_GYRO_FLT=40: the gyro low-pass)
