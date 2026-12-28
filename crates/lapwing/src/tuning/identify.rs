@@ -60,8 +60,9 @@ const NOISY_UNEXPLAINED_SHARE: f32 = 0.68;
 /// Share of the rate's change per tick past which a window that isn't noisy is still excited
 /// longer when the probe can extend it ([`IdentifyConfig::noisy`]), then fitted as it reads at
 /// the end: a window the excitation lifts only a little over the gyro noise can leave the 1%
-/// tie to a delay too short. On the sim, 3 s windows read a 3-tick delay as 1 from 0.599
-/// unexplained up, and none of the 189 under 0.60 did (#1038,
+/// tie to a delay too short. On the sim, under the noise gate alone, 3 s windows read a 3-tick
+/// delay as 1 from 0.614 unexplained up, and none of the 189 under 0.60 did; with this gate in,
+/// one at 0.599 did, before its extension read the delay right (#1038,
 /// `docs/findings/least-squares-short-delay-share.md`). RealFlight's QuadCopterX windows leave
 /// 0.35–0.44 and stop at 3 s; its eXplora roll window leaves 0.60 and is extended.
 const EXTEND_UNEXPLAINED_SHARE: f32 = 0.55;
