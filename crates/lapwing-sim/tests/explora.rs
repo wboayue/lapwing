@@ -23,6 +23,11 @@ use common::{AUTOTUNE_TIMEOUT_S, AutotuneRun, HOVER_SETTLE_S, spec};
 /// RealFlight as the autotune met it: the elevons' rates fit 2–3 ticks of delay, one of them
 /// the loop's hold, and the gyro reads about 0.01 rad/s of noise hovering (#539).
 fn realflight() -> TailsitterPlant {
+    realflight_on(airframes::explora())
+}
+
+/// [`realflight`]'s exchange delay and gyro noise on `airframe`.
+fn realflight_on(airframe: airframes::TailsitterAirframe) -> TailsitterPlant {
     TailsitterPlant {
         perturbations: Perturbations {
             actuator_delay_s: 0.006,
@@ -33,7 +38,7 @@ fn realflight() -> TailsitterPlant {
             },
             ..Perturbations::default()
         },
-        ..TailsitterPlant::clean(airframes::explora())
+        ..TailsitterPlant::clean(airframe)
     }
 }
 
@@ -282,6 +287,69 @@ fn design_search_designs_realflights_gains() {
             "{target:?}: designed {designed_p} against RealFlight's {realflight_p}"
         );
     }
+}
+
+/// RealFlight's eXplora roll as its extended identify window fits it: differential thrust
+/// through a 110 ms motor lag after 8 ms, where `explora()`'s motors reach the 10-tick delay
+/// its 3 s window fits (`docs/findings/explora-roll-lag.md`; the sim's motor model, #1057).
+fn realflight_lagged() -> TailsitterPlant {
+    let mut airframe = airframes::explora();
+    airframe.model.wing.motor_time_constant_s = 0.11;
+    airframe.model.wing.motor_delay_s = 0.008;
+    realflight_on(airframe)
+}
+
+/// RealFlight's tuned roll rate steps on `main`'s design (#1051's flight check): final 0.95,
+/// risen in 163 ms.
+const REALFLIGHT_TUNED_ROLL_RATE: RealFlightSteps = RealFlightSteps {
+    final_min: 0.95,
+    final_max: 0.95,
+    rise: Rise::Within(0.163),
+};
+
+/// On the lagged eXplora the design search's roll rate steps rise and end near their target, as
+/// RealFlight's tuned roll rate's do: the design's D cancels at most
+/// [`COPTER_MAX_CANCELLED_LAG_S`](lapwing::tuning::autotune::COPTER_MAX_CANCELLED_LAG_S) of the
+/// lag. Cancelling all 110 ms, D acts as the same lag on the setpoint and every step ends near
+/// 0.7, none risen.
+#[test]
+fn design_search_on_the_lagged_roll_steps_up_to_its_target() {
+    let plant = realflight_lagged();
+    let mut flight_loop = hover_view_loop(&plant, realflight_tune(), common::hover_follower());
+    common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
+    let run = common::autotune_on(
+        &mut flight_loop,
+        &StagePlan::copter_design_search(),
+        Envelope::default(),
+        AUTOTUNE_TIMEOUT_S,
+    );
+    let tuned = run.stages.iter().find_map(|event| match event {
+        AutotuneEvent::StageDone {
+            target: TunedLoop::RollRate,
+            outcome: Outcome::Tuned,
+            steps: Some(steps),
+            ..
+        } => Some(*steps),
+        _ => None,
+    });
+    let Some(steps) = tuned else {
+        panic!("no tuned roll rate in {:?}", run.stages);
+    };
+    let realflight = REALFLIGHT_TUNED_ROLL_RATE;
+    let Rise::Within(rise_s) = realflight.rise else {
+        unreachable!("RealFlight's tuned roll rate rose");
+    };
+    let (final_min, final_max) = (steps.final_value.min, steps.final_value.max);
+    check!(
+        final_min >= realflight.final_min - FINAL_BAND
+            && final_max <= realflight.final_max + FINAL_BAND,
+        "final {final_min}–{final_max}, {steps:?}"
+    );
+    let sim_s = steps.rise_time_s.max;
+    check!(
+        steps.not_risen == 0 && sim_s <= RISE_FACTOR * rise_s && sim_s >= rise_s / RISE_FACTOR,
+        "rise {sim_s} s against {rise_s} s, {steps:?}"
+    );
 }
 
 /// Steps each of `loops`, both ways, on the [`realflight`] eXplora hovering on `hover`, and
