@@ -61,10 +61,15 @@ const NOISY_UNEXPLAINED_SHARE: f32 = 0.75;
 /// torque the least squares has no term for (QuadCopterX's drag center above its CG, a torque
 /// following sideways speed) bends a short motor lag into a long one: the sim QuadCopterX at a
 /// 3 ms lag and no gyro noise reads 51 ms to 33 s at shares under 0.23. The sim's quiet fits
-/// spread from there up to 1 with no gap, so the threshold is the one that fixes those reads
-/// and leaves the sim QuadCopterX at its 15 ms lag designing as before. Every recorded window
-/// (RealFlight's QuadCopterX and eXplora, HIL's true rates, 18 windows) leaves 8.9 or more,
-/// 18× clear (`docs/findings/quiet-fit-cancels-short-lag.md`).
+/// spread from 0.005 to 1 with no gap (0.494 and 0.5002 on the sim QuadCopterX at its 15 ms
+/// lag), so 0.5 is a judgment with no margin either way, not a measured edge. The two errors
+/// cost unequally. A window sent on wrongly flies 5 s more at twice the excitation and takes
+/// the integrated fit, which on that 15 ms lag reads 16.4–18.9 ms where the least squares read
+/// 17–42 ms. A window kept wrongly flies the least squares' lag, which the design hold and the
+/// tilt envelope then judge. The recorded windows (RealFlight's and HIL's true rates) all fit
+/// a lag under 3.2 ms or none, where the share is large whatever the weights, so no recording
+/// tests the threshold on an airframe with a 15–40 ms lag
+/// (`docs/findings/quiet-fit-cancels-short-lag.md`).
 const CANCELLED_LAG_SHARE: f32 = 0.5;
 
 /// Ticks of rate, moment, and excitation the probe records: 8.2 s at 250 Hz, past the copter's
@@ -124,8 +129,9 @@ pub struct IdentifyConfig {
     /// finite.
     pub washout_tc_s: f32,
     /// How an [`IdentifyProbe`] goes on exciting a window that reads noisy at `duration_s`, or
-    /// whose fitted lag its own moment weights cancel; `None` fits it as it stands. A [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe)
-    /// doesn't extend.
+    /// whose fitted lag its own moment weights cancel; `None` takes such a window's integrated
+    /// fit on the window as it stands. A
+    /// [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe) doesn't extend.
     pub noisy: Option<IdentifyExtension>,
     /// Rows of the window the integrated fit works through per [`IdentifyProbe::step`] once
     /// the excitation ends, the probe running meanwhile; `None` fits it on the tick the
@@ -750,8 +756,9 @@ fn classify(window: &Samples, recorded: Option<RecordedFit>) -> Result<Fit, Iden
             Ok(Fit::Integrated)
         };
     }
-    // A clipped window keeps its least squares: its lag isn't noise, and aborting it would
-    // lower a ringing start for nothing.
+    // A clipped window keeps its least squares, as any quiet clipped window does: aborting it
+    // lowers a ringing start for nothing, and on the sim's one such case (a 50 ms delay past
+    // the fit's reach, ringing at ±1) the integrated fit ends the same after 5 s more of it.
     if !clips && recorded.model.lag_is_cancelled() {
         return Ok(Fit::Integrated);
     }
