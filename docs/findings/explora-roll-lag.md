@@ -1,7 +1,8 @@
-# The eXplora's roll fits a 110 ms motor lag; cancelling it whole stops its rate steps short
+# The eXplora's roll can fit a 110 ms motor lag; cancelling it whole stops its rate steps short
 
-**Measured:** 2026-12-27, RealFlight, eXplora VTOL, Eli Field, two `copter-autotune-realflight
---airframe explora` runs from its committed hover gains: `main` 6621f48b and PR #1051's fe14666b.
+**Measured:** 2026-12-27, RealFlight, eXplora VTOL, Eli Field, `copter-autotune-realflight
+--airframe explora` runs from its committed hover gains: `main` 6621f48b, PR #1051's fe14666b,
+and three on its head 93c91c1f.
 **Data:** #1051; the roll rate windows are the core fixture
 `crates/lapwing/src/tuning/identify/realflight_explora_roll_windows.csv`.
 
@@ -10,6 +11,12 @@ rate's change unexplained and the least squares read 10 ticks of delay, the fit'
 (`MAX_DELAY_TICKS`), with a 6 ms lag. The PR's 3 s window left 0.69, past its noisy gate
 (0.68), so it was excited to 8 s, and the integrated fit read 5 ticks and a 113 ms lag,
 15.5 rad/s² per unit moment.
+
+The 8 s window doesn't read the lag every time. Of five recorded 8 s roll windows, one did:
+fe14666b's angle-stage refit (0.612 unexplained at 8 s) and all three of 93c91c1f's first
+roll windows read 10 ticks and a 2–6 ms lag on the least squares, and those three runs tuned
+roll rate P 0.67–0.68, steps ending at 0.91–0.92 and rising in 162–167 ms (one of 12 not
+risen), as `main`'s did.
 
 **The lag is the better model.** Each fit held fixed, with only a trim constant refitted, then
 predicted the rate from the moments of the five recorded roll windows: main's and the PR's
@@ -48,11 +55,23 @@ and before the step search moves P:
 
 On the sim eXplora with its motors refitted to this lag (110 ms after 8 ms;
 `tests/explora.rs`'s `realflight_lagged`) at 0.01 rad/s of gyro noise, the design search's
-tuned roll rate steps rise within 176 ms and end at 0.93–0.94 with D/P capped at 60 ms, the
-search raising P from 0.83 to 0.97 (3 seeds). Uncapped, and capped at 90 or 75 ms, none rise,
-and they end at 0.69–0.72, 0.71–0.77, and 0.82–0.84, the search lowering P from each design. The sim eXplora's own motors (a 28 ms delay, no lag) fit RealFlight's 3 s window, not
-this one (#1057).
+tuned roll rate steps per cap on the lag D cancels, 3 seeds:
+
+| cap (ms) | 30 | 50 | 60 | 65 | 70 | 75 | 90 | none |
+|---|---|---|---|---|---|---|---|---|
+| designed P | 0.45 | 0.65 | 0.83 | 0.95–0.96 | 1.10–1.11 | 1.26–1.27 | 1.60 | 1.69 |
+| tuned P | 0.78 | 0.92 | 0.97 | 0.98–1.05 | kept, `Kept(Worse)` | 1.07 | 1.11–1.19 | 1.25 |
+| seeds risen | 3 | 3 | 3 | 1 | 0 | 0 | 0 | 0 |
+| final | 0.93–0.94 | 0.96–0.98 | 0.93–0.94 | 0.89–0.93 | 0.87–0.89 | 0.82–0.84 | 0.71–0.77 | 0.69–0.72 |
+| slowest rise (ms) | 172 | 168 | 176 | 176 | | | | |
+
+60 ms sits near the edge: the search raises P from 0.83 to 0.97 there and its steps rise, at
+65 ms two seeds of three don't, and at 70 ms the stage ends `Kept(Worse)`. On RealFlight's own
+fit, the design capped at 60 ms ends its step at 0.79 (the table above), so its steps reach
+the target only if the step search raises P about 1.3 times, as it does on the sim; no flight
+has flown the cap on this fit. The sim eXplora's own motors (a 28 ms delay, no lag) fit
+RealFlight's 3 s window, not this one (#1057).
 
 **So:** a copter's rate design cancels at most 60 ms of a fitted lag
-(`COPTER_MAX_CANCELLED_LAG_S`), the longest motor spin-up of a copter in the repository
-(Quail X4's 42–68 ms, median 60: [quail-x4-thrust.md](quail-x4-thrust.md)).
+(`COPTER_MAX_CANCELLED_LAG_S`), the Quail X4's median spin-up (42–68 ms:
+[quail-x4-thrust.md](quail-x4-thrust.md)); a fit at or under 60 ms is cancelled whole.

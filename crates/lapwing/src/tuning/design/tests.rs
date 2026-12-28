@@ -89,7 +89,7 @@ fn rate_design_cancels_the_lag_and_keeps_the_margin() {
 /// Past the cap ([`LoopShapingConfig::max_cancelled_lag_s`]) the rate design's D cancels the
 /// cap's share of the lag (D/P is the cap), P reaches the margin through the rest, below the
 /// uncapped design's, and the loop keeps the margin: (accel rad/s² per unit moment, lag s,
-/// delay ticks). The second row is RealFlight's eXplora roll as its extended window fits it
+/// delay ticks). The second row is RealFlight's eXplora roll as one extended window fit it
 /// (5 ticks and 113 ms, 15.5 rad/s², `docs/findings/explora-roll-lag.md`); the third the sim's
 /// Alia 250 roll axis (#572). The margin is read without the start's I, whose lag costs more
 /// at the lower crossover (2.2° on the second row).

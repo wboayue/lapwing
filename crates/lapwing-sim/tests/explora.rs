@@ -289,7 +289,7 @@ fn design_search_designs_realflights_gains() {
     }
 }
 
-/// RealFlight's eXplora roll as its extended identify window fits it: differential thrust
+/// RealFlight's eXplora roll as one of its extended identify windows fit it: differential thrust
 /// through a 110 ms motor lag after 8 ms, where `explora()`'s motors reach the 10-tick delay
 /// its 3 s window fits (`docs/findings/explora-roll-lag.md`; the sim's motor model, #1057).
 fn realflight_lagged() -> TailsitterPlant {

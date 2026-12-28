@@ -309,7 +309,8 @@ RealFlight's for the same moments, so a motor band passing here doesn't show one
 
 `explora()`'s differential thrust (its hover roll) is a 28 ms delay and a 4 ms lag, fitted to
 RealFlight's 3 s identify windows, which read the fit's 10-tick delay ceiling. Excited to 8 s,
-RealFlight's roll fits 5 ticks and a 113 ms lag, which predicts its flown roll steps better
+RealFlight's roll can read 5 ticks and a 113 ms lag (one of five recorded 8 s windows; the
+others read the ceiling again), which predicts its flown roll steps better
 ([explora-roll-lag](../../docs/findings/explora-roll-lag.md)). On `explora()` the rate design
 cancels a short lag and its roll steps rise whatever cap the design puts on a cancelled lag, so
 the cap's test flies a copy with the lag (`tests/explora.rs`'s `realflight_lagged`), not

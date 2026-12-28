@@ -67,8 +67,8 @@ const NOISY_UNEXPLAINED_SHARE: f32 = 0.68;
 /// one at 0.599 did, before its extension read the delay right (#1038,
 /// `docs/findings/least-squares-short-delay-share.md`). RealFlight's QuadCopterX windows leave
 /// 0.35–0.44 and stop at 3 s. Its eXplora roll windows leave 0.46–0.69 and read the delay
-/// ceiling at 3 s, where 8 s fits the 113 ms lag (`docs/findings/explora-roll-lag.md`); #539's,
-/// at 0.60, is extended.
+/// ceiling at 3 s; extended to 8 s, one of five read a 113 ms lag and four the ceiling again
+/// (`docs/findings/explora-roll-lag.md`); #539's, at 0.60, is extended.
 const EXTEND_UNEXPLAINED_SHARE: f32 = 0.55;
 
 /// Share of the moment weights left at the fitted lag's pole ([`RateModel::lag_is_cancelled`])
