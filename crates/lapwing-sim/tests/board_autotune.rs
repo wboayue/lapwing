@@ -22,6 +22,10 @@ use common::{ArmThenHover, Plant, TICK};
 /// D of 1.0 left these seeds' angle stages unsettled (#1004).
 const GYRO_NOISE_RADPS: f32 = 0.02;
 
+/// Seeds the noise-free board flies: at a motor lag its fits misread, every one failed
+/// (`Design(NotALag)`, `Tilt` to 48°, or `YawRate NotSettled`, #1039).
+const NOISE_FREE_SEEDS: core::ops::Range<u64> = 0..10;
+
 /// Armed hover before the autotune starts, in s: the HIL runs started 9 s after arming (#306).
 const HOVER_BEFORE_S: f32 = 12.0;
 
@@ -44,6 +48,18 @@ const BOARD_DESIGN_WALKS: usize = 1;
 fn the_board_at_its_defaults_completes_the_autotune_through_gyro_noise() {
     let plant = common::yaw::yaw_trimmed(airframes::quadcopter_x());
     let failures = fly_board_autotunes(&plant, GYRO_NOISE_RADPS, [0, 2, 8]);
+    check!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A board on core's defaults completes the copter autotune with no gyro noise, as RealFlight's
+/// SITL flies the true state, on QuadCopterX shaped as RealFlight's fits read it (3 ms motor
+/// lag, 8 ms actuator delay), within the envelope's tilt on every seed: that lag beside the
+/// drag above the CG reads as a long lag its moment weights cancel, which designs a loop that
+/// rings or diverges unless the window takes the integrated fit (#1039).
+#[test]
+fn the_board_at_its_defaults_completes_the_autotune_with_no_gyro_noise() {
+    let plant = board::realflight_quadcopter_x();
+    let failures = fly_board_autotunes(&plant, 0.0, NOISE_FREE_SEEDS);
     check!(failures.is_empty(), "{failures:#?}");
 }
 

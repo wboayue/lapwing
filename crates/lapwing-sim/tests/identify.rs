@@ -295,6 +295,47 @@ fn check_board_reads_the_delay(stabilizer: CopterStabilizerConfig, seeds: Range<
     });
 }
 
+/// Longest motor lag, in s, the noise-free board may read for the plant's
+/// [`board::REALFLIGHT_MOTOR_LAG_S`]: its fits read 3.5–6.2 ms over seeds 0–19; a lag its moment
+/// weights cancel read 51 ms to 33 s (#1039).
+const NOISE_FREE_MAX_LAG_S: f32 = 0.010;
+
+/// The plant's roll and pitch angular acceleration per unit moment, in rad/s², as the board's
+/// fits read it through gyro noise (#1039), and the share either way a noise-free fit may read:
+/// those read 31.7–32.0.
+const PLANT_ACCEL_RADPS2: f32 = 31.0;
+const PLANT_ACCEL_SHARE: f32 = 0.1;
+
+/// The board on core's defaults with no gyro noise, as RealFlight's SITL flies the true state,
+/// reads the RealFlight-shaped QuadCopterX's 3 ms lag, 3 ticks of delay, and acceleration on
+/// every roll and pitch rate fit over seeds 0–4. Its first windows are quiet, and the least
+/// squares there reads the lag as a long one its moment weights cancel (the drag above the CG
+/// is a torque it has no term for), so those windows take the integrated fit.
+#[test]
+fn the_board_at_its_defaults_reads_the_lag_with_no_gyro_noise() {
+    let plant_ticks = 3;
+    board_rate_fits(
+        CopterStabilizerConfig::default(),
+        0.0,
+        0..5,
+        |row, model| {
+            check!(model.delay_ticks == plant_ticks, "{row}: {model:?}");
+            let lag_s = model.lag_s();
+            check!(
+                lag_s.is_some_and(|lag_s| lag_s < NOISE_FREE_MAX_LAG_S),
+                "{row}: lag {lag_s:?} from {model:?}"
+            );
+            let accel = model.accel_radps2();
+            check!(
+                accel.is_some_and(|accel| {
+                    (accel - PLANT_ACCEL_RADPS2).abs() <= PLANT_ACCEL_SHARE * PLANT_ACCEL_RADPS2
+                }),
+                "{row}: accel {accel:?} from {model:?}"
+            );
+        },
+    );
+}
+
 /// Flies the board-wired, RealFlight-shaped QuadCopterX on `stabilizer` (core's default
 /// guidance) through `gyro_noise_radps` of gyro noise, and hands `check` each roll and pitch
 /// rate fit, on each of `seeds`, with its row's name.

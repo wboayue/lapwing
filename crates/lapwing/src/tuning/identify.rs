@@ -55,6 +55,18 @@ const NOISY_RESIDUAL_RADPS: f32 = 0.017;
 /// true 3–4) (`docs/findings/hil-noise-dominated-windows.md`).
 const NOISY_UNEXPLAINED_SHARE: f32 = 0.75;
 
+/// Share of the moment weights left at the fitted lag's pole ([`RateModel::lag_is_cancelled`])
+/// under which a quiet window's lag counts as unmeasured, cancelled by a zero of its own
+/// weights, and the window takes the noisy window's extension and [`IntegratedFit`]. A slow
+/// torque the least squares has no term for (QuadCopterX's drag center above its CG, a torque
+/// following sideways speed) bends a short motor lag into a long one: the sim QuadCopterX at a
+/// 3 ms lag and no gyro noise reads 51 ms to 33 s at shares under 0.23. The sim's quiet fits
+/// spread from there up to 1 with no gap, so the threshold is the one that fixes those reads
+/// and leaves the sim QuadCopterX at its 15 ms lag designing as before. Every recorded window
+/// (RealFlight's QuadCopterX and eXplora, HIL's true rates, 18 windows) leaves 8.9 or more,
+/// 18× clear (`docs/findings/quiet-fit-cancels-short-lag.md`).
+const CANCELLED_LAG_SHARE: f32 = 0.5;
+
 /// Ticks of rate, moment, and excitation the probe records: 8.2 s at 250 Hz, past the copter's
 /// 8 s noisy window. A longer window fits its first `WINDOW_CAPACITY` ticks.
 pub(super) const WINDOW_CAPACITY: usize = 2048;
@@ -111,8 +123,8 @@ pub struct IdentifyConfig {
     /// becomes a pulse that decays, so the setpoint offset averages near zero. Positive and
     /// finite.
     pub washout_tc_s: f32,
-    /// How an [`IdentifyProbe`] goes on exciting a window that reads noisy at `duration_s`;
-    /// `None` fits it as it stands. A [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe)
+    /// How an [`IdentifyProbe`] goes on exciting a window that reads noisy at `duration_s`, or
+    /// whose fitted lag its own moment weights cancel; `None` fits it as it stands. A [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe)
     /// doesn't extend.
     pub noisy: Option<IdentifyExtension>,
     /// Rows of the window the integrated fit works through per [`IdentifyProbe::step`] once
@@ -299,6 +311,24 @@ impl RateModel {
     pub(crate) fn moment_effect(&self) -> f32 {
         self.moment_weights.iter().sum()
     }
+
+    /// Whether the moment weights cancel the lag: their zero sits on or near the lag's pole,
+    /// so the fit hardly depends on that pole and the lag it reads isn't measured. The share
+    /// of the weights left at the pole, `|m₀ + m₁/p + m₂/p²| / (|m₀| + |m₁| + |m₂|)` with `p`
+    /// the pole, is under [`CANCELLED_LAG_SHARE`]. A pole past 1 counts; no lag pole (at or
+    /// below 0), a NaN, or weights that sum to nothing or to infinity don't.
+    fn lag_is_cancelled(&self) -> bool {
+        let pole = -self.rate_weights[1];
+        // No lag pole: the delay absorbs a lag under a tick. A NaN pole reads NaN at the pole
+        // below, which isn't under the share.
+        if pole <= 0.0 {
+            return false;
+        }
+        let [m0, m1, m2] = self.moment_weights;
+        let at_pole = (m0 + m1 / pole + m2 / (pole * pole)).abs();
+        let total = m0.abs() + m1.abs() + m2.abs();
+        at_pole < CANCELLED_LAG_SHARE * total
+    }
 }
 
 /// `z⁻¹ = e^(−jω·dt)`: one tick's delay at `w_radps`.
@@ -349,7 +379,11 @@ pub enum IdentifyStatus {
 /// axis. It first fits the rate's change per tick by least squares to the last two rates and
 /// the recorded moments at each delay from 1 to [`MAX_DELAY_TICKS`], keeping the delay with
 /// the least residual (the shortest of a near-tie) among those whose moment pushes the axis
-/// the way it was pushed (among all when none does). That is exact without noise.
+/// the way it was pushed (among all when none does). That is exact without noise, unless a
+/// slow torque the fit has no term for (drag following sideways speed) meets a short motor
+/// lag: the fit then reads the lag as a long one that a zero of its own moment weights
+/// cancels (under half their weight left at the lag's pole), and the probe treats the window
+/// as noisy, unless its moments clip.
 ///
 /// In closed loop, though, the gyro noise is in the measured rate, and the moment carries the
 /// controller's answer to it, so that fit reads the noise as part of the airframe. When it
@@ -698,21 +732,30 @@ enum Fit {
 /// leaves more than [`NOISY_RESIDUAL_RADPS`] unexplained, or more than
 /// [`NOISY_UNEXPLAINED_SHARE`] of the rate's change, when the integrated fit fits it instead,
 /// or the window aborts as saturated if more than [`SATURATED_SHARE`] of its moments sit at
-/// the rate loop's limit. Unexcited when the least squares doesn't solve.
+/// the rate loop's limit. A quiet window whose fitted lag its own moment weights cancel
+/// ([`RateModel::lag_is_cancelled`]) takes the integrated fit too, unless it clips, when it
+/// keeps the least squares. Unexcited when the least squares doesn't solve.
 fn classify(window: &Samples, recorded: Option<RecordedFit>) -> Result<Fit, IdentifyAbort> {
     let recorded = recorded.ok_or(IdentifyAbort::Unexcited)?;
-    if !recorded.is_noisy() {
-        return Ok(Fit::Recorded(recorded.model));
-    }
     let moments = &window.moments[..window.len];
     let saturated = moments
         .iter()
         .filter(|moment| moment.abs() >= SATURATED_MOMENT)
         .count();
-    if saturated as f32 > SATURATED_SHARE * window.len as f32 {
-        return Err(IdentifyAbort::Saturated);
+    let clips = saturated as f32 > SATURATED_SHARE * window.len as f32;
+    if recorded.is_noisy() {
+        return if clips {
+            Err(IdentifyAbort::Saturated)
+        } else {
+            Ok(Fit::Integrated)
+        };
     }
-    Ok(Fit::Integrated)
+    // A clipped window keeps its least squares: its lag isn't noise, and aborting it would
+    // lower a ringing start for nothing.
+    if !clips && recorded.model.lag_is_cancelled() {
+        return Ok(Fit::Integrated);
+    }
+    Ok(Fit::Recorded(recorded.model))
 }
 
 /// The [`RateModel`] fitted to the recorded moments through each lag and delay, both sides
@@ -1259,7 +1302,8 @@ const TERMS: usize = 6;
 /// (`y[k] − y[k−1]` on `y[k−1]`, `y[k−1] − y[k−2]`, `u[k−d]`, `u[k−d−1]`, `u[k−d−2]`, and a
 /// constant) at each delay, by least squares, at the delay [`delay_to_fit`] picks: each
 /// delay's sums, fed a tick at a time as the window records it, and their solution. Exact on a
-/// clean window, saturated or not; under gyro noise it reads every lag as 0, as the measured
+/// clean window, saturated or not, but for a short lag beside a slow torque it has no term for
+/// ([`RateModel::lag_is_cancelled`]); under gyro noise it reads every lag as 0, as the measured
 /// rate is among its terms (#551). Its rate terms are the change and the difference rather
 /// than the two rates: at 250 Hz the last two rates are nearly equal, and fitting them side by
 /// side loses the lag in `f32` (#516). A tick costs about 15 µs on the M7 (derived from the
