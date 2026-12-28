@@ -344,6 +344,42 @@ fn a_quiet_window_with_a_cancelled_lag_takes_the_integrated_fit() {
     }
 }
 
+/// A quiet window whose lag its weights cancel and whose moments clip only once the extension
+/// doubles its excitation keeps the least squares over the extended window, as one clipped
+/// from the start does. A 70 ms delay, past the fit's reach, reads as a cancelled lag; at rate
+/// P 0.7 its 3 s window clips 59 of 751 ticks and the extended 8 s 572 of 2000.
+#[test]
+fn a_cancelled_window_that_clips_once_extended_keeps_the_least_squares() {
+    let rate_p = 0.7;
+    let mut plant = Plant::new(single_lag(20.0, 0.03, 0.07), DT);
+    let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
+    let mut probe = IdentifyProbe::new(EXTENDED, test_buffer());
+    while matches!(probe.status(), IdentifyStatus::Running { .. }) {
+        let rate_radps = plant.measure();
+        let offset_rad = probe.step(DT, rate_radps, last_moment);
+        let rate_setpoint_radps = ANGLE_P * (offset_rad - angle_rad);
+        last_moment = (rate_p * (rate_setpoint_radps - rate_radps)).clamp(-1.0, 1.0);
+        plant.step(last_moment);
+        angle_rad += plant.output() * DT;
+    }
+    let status = probe.status();
+    let (samples, _, _) = probe.window.split();
+    let clipped = |moments: &[f32]| {
+        let at_limit = moments
+            .iter()
+            .filter(|m| m.abs() >= SATURATED_MOMENT)
+            .count();
+        at_limit as f32 > SATURATED_SHARE * moments.len() as f32
+    };
+    check!(samples.len.abs_diff(2000) <= 1, "{} ticks", samples.len);
+    check!(!clipped(&samples.moments[..750]));
+    check!(clipped(&samples.moments[..samples.len]));
+    let recorded = fit_recorded(&samples).expect("recorded fit");
+    check!(!recorded.is_noisy(), "{recorded:?}");
+    check!(recorded.model.lag_is_cancelled(), "{recorded:?}");
+    check!(status == IdentifyStatus::Done(recorded.model));
+}
+
 /// A window longer than [`WINDOW_CAPACITY`] ticks records its first ones and still fits them.
 #[test]
 fn a_long_window_fits_its_first_ticks() {
@@ -1091,6 +1127,12 @@ fn a_lag_is_cancelled_when_its_weights_vanish_at_its_pole() {
         ),
         ("cancelled a tick back", 0.5, [1.0, -0.5, 0.0], true),
         ("cancelled two ticks back", 0.5, [1.0, 0.0, -0.25], true),
+        (
+            "a fifth left beside two ticks back",
+            1.0,
+            [0.3, 0.0, -0.2],
+            true,
+        ),
         ("two thirds left", 1.0, [1.0, -0.2, 0.0], false),
         ("one weight", 0.9, [0.1, 0.0, 0.0], false),
         ("no lag pole", 0.0, [0.1, -0.05, 0.0], false),
