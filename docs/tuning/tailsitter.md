@@ -154,9 +154,10 @@ The axes are the hover view's:
 - **The fits:** the identify step fits each axis's delay and acceleration per unit moment.
   On the eXplora:
   - **Roll** (differential thrust; the mixer gives 0.25 per unit moment): the props spinning
-    up. A 3 s window reads 36–40 ms of delay, the fit's ceiling, then 10–11 rad/s²; excited
-    to 8 s, 20 ms and a 113 ms lag, then 15.5 rad/s², which predicts the flown steps better
-    ([finding](../findings/explora-roll-lag.md)). The design cancels 60 ms of that lag
+    up. A 3 s window reads 36–40 ms of delay, the fit's ceiling, then 10–11 rad/s². Excited
+    to 8 s it can read 20 ms and a 113 ms lag, then 15.5 rad/s², which predicts the flown
+    steps better; of five 8 s windows recorded, one did and four read the ceiling again
+    ([finding](../findings/explora-roll-lag.md)). The design cancels 60 ms of such a lag
     (`LoopShapingConfig::max_cancelled_lag_s`): cancelled whole, its D 0.135 left the rate
     steps at 0.78 of their target. Weak and slow, so its rate steps rise in about 160 ms and
     end within 0.06 of their target.

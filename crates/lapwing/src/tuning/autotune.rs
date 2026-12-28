@@ -340,11 +340,12 @@ const COPTER_ANGLE_P_MIN: f32 = 1.0;
 const COPTER_ANGLE_P_MAX: f32 = 10.0;
 
 /// Longest motor lag, in s, a copter's rate design cancels with D: the Quail X4's motors spin
-/// up in 42–68 ms in RealFlight (`docs/findings/quail-x4-thrust.md`), the longest lag a copter
-/// in the repository has. RealFlight's eXplora roll, differential thrust through a 110 ms lag,
-/// cancelled whole, designed rate D 0.135 for P 1.19, and its rate steps ended at 0.78 of
-/// their target, none risen; on the sim eXplora with that lag, a 60 ms cap's steps rise and a
-/// 75 ms cap's don't (`docs/findings/explora-roll-lag.md`).
+/// up in 42–68 ms in RealFlight, median 60 (`docs/findings/quail-x4-thrust.md`), so a fit at
+/// or under 60 ms is cancelled whole. RealFlight's eXplora roll, read once as differential
+/// thrust through a 113 ms lag and cancelled whole, designed rate D 0.135 for P 1.19, and its
+/// rate steps ended at 0.78 of their target, none risen. On the sim eXplora with that lag the
+/// cap sits near the edge: at 50 and 60 ms every tuned step rises, at 65 ms one seed of three
+/// does, and from 70 ms none (`docs/findings/explora-roll-lag.md`).
 pub const COPTER_MAX_CANCELLED_LAG_S: f32 = 0.06;
 
 /// Loop shaping of a copter's roll and pitch: 65° of phase margin on the rate and angle loops,

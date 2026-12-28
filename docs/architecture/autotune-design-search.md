@@ -205,9 +205,10 @@ each loop from its design, so the search starts near its answer.
   ticks and 98 ms of lag against the least squares' 9 and 2 ms, and, cancelling the whole
   lag, designed rate P 1.48 against RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX
   15–35% over). The lag is RealFlight's, though: excited to 8 s (the extension gate, above),
-  the roll reads 5 ticks and 113 ms, which predicts the flown roll steps where the least
-  squares' 10 ticks, the fit's ceiling, doesn't
-  ([finding](../findings/explora-roll-lag.md)); the design cancels 60 ms of it (below).
+  the roll can read 5 ticks and 113 ms, which predicts the flown roll steps where the least
+  squares' 10 ticks, the fit's ceiling, doesn't; of five 8 s roll windows recorded, one read
+  the lag and four the ceiling again ([finding](../findings/explora-roll-lag.md)). The design
+  cancels 60 ms of such a lag (below).
 
   A window past 20% saturated never takes the integrated fit: the ×3 starts ring at the rate
   loop's ±1 for 510–629 of 750 ticks, and a clipped moment isn't the one the airframe felt.
@@ -279,11 +280,12 @@ each loop from its design, so the search starts near its answer.
   113 ms lag cancelled whole (D 0.135 for P 1.19), ended its rate steps at 0.78, none risen,
   where `main`'s 10-tick reading (D 0.006) tuned to steps risen in 163 ms, ending at 0.95. On
   the sim eXplora with that lag (#1057) at 0.01 rad/s of gyro noise, over 3 seeds, the tuned
-  roll rate steps rise within 176 ms and end at 0.93–0.94 with the cap; uncapped none rise
-  (0.69–0.72), nor at 90 or 75 ms (0.71–0.77, 0.82–0.84)
-  ([finding](../findings/explora-roll-lag.md)). 60 ms is the Quail X4's measured spin-up
-  (42–68 ms, median 60), the longest of a copter here, so every copter's lag is cancelled
-  whole as before, the eXplora's roll aside. Rejected: a 30 ms cap, whose roll steps rise as
+  roll rate steps rise within 176 ms and end at 0.93–0.94 with the cap, and within 168 ms
+  ending at 0.96–0.98 at 50 ms; at 65 ms one seed's rise and two don't, at 70 ms the stage
+  ends `Kept(Worse)` on all three, and uncapped none rise (0.69–0.72), nor at 90 or 75 ms
+  (0.71–0.77, 0.82–0.84) ([finding](../findings/explora-roll-lag.md)). The cap sits near
+  that edge. 60 ms is the Quail X4's measured spin-up (42–68 ms, median 60), so every fit at
+  or under 60 ms is cancelled whole as before. Rejected: a 30 ms cap, whose roll steps rise as
   well, but which lowers D on `heavy_quad`'s and the Quail X4's 50 and 60 ms lags and fails 7
   sim tests (`heavy_quad`'s design search and 25 ms robustness rows, the Quail X4's design
   search from core's defaults, `initial_gains`' small copters, and two identify tests); and D
