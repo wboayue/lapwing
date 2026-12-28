@@ -347,6 +347,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking (behavior):** a copter's rate identification under a little gyro noise no longer
+  reads a long motor lag as delay, which designed a loop that rang at the moment's limit
+  (RealFlight's Quail X4, whose rate stages failed `NotSettled`). Before `IdentifyProbe` keeps a
+  quiet window's least squares, it runs that model on the recorded moments alone and compares it
+  with the best plain lag and delay; a window whose fit lost the lag is excited to
+  `IdentifyConfig::noisy`'s length and takes the integrated fit, and one whose moments clip
+  aborts `Saturated`, which lowers the autotune's start. The check spends
+  `IdentifyConfig::fit_rows_per_tick`. The eXplora's hover roll now reads its 110 ms lag and
+  designs softer (#959).
 - An `AutotuneHold` flew outside its `EstimatorFailsafe`: a hold on a lost position held on the
   untrusted estimate, and one on a lost height never descended. The failsafe now judges the hold
   and lands or descends, ending the hold and the run, and the land or descend stays on under the

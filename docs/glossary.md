@@ -145,6 +145,9 @@ Code comments and docs link here instead of redefining a term.
   (`GUID_TILT_RAMP`) rather than stepping it.
 - **D on measurement:** a PID whose D term damps the measured value's change instead of the
   error's: the same inside the loop, but a setpoint step moves the output through P and I only.
+- **Free run:** a fitted model run forward on the recorded commands alone, never corrected by
+  the measured rate. It shows whether the model explains the motion, where predicting one tick
+  from the last measured rate looks right even when the model's lag or gain is wrong.
 - **Trim:** the steady output that holds the vehicle in balance with no error (a plane's
   elevator at cruise, a hover's thrust, a multirotor's yaw moment against its props' unequal
   drag). A trim term carries it so the I term doesn't have to (a copter's `yaw_trim`).

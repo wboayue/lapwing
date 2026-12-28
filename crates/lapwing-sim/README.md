@@ -302,8 +302,9 @@ Its inertia (0.0283 kg·m² roll and pitch, 0.0566 yaw) is 1.6×, 1.5×, and 1.8
 which holds.
 Rate P near its sim autotune's (2.55; 2.70 flown) wobbles in a RealFlight hover at 4–5 Hz,
 where RealFlight flies P 1.08, which misses this model's step spec (rise 212 ms, final 0.91). It has
-no transport delay, where RealFlight's fits read 40 ms, and its design search, which passes here,
-rings on RealFlight's Quail X4 ([#959](https://github.com/wboayue/lapwing/issues/959)). With
+no transport delay, where RealFlight's fits read 6–7 ticks (20–24 ms and a tick of hold), so
+`tests/quail_x4.rs` flies its design search with 16–24 ms added
+([finding](../../docs/findings/least-squares-loses-long-lag.md)). With
 its props near idle braking a fast climb it keeps its attitude, where RealFlight's rolled past
 90° ([#958](https://github.com/wboayue/lapwing/issues/958)). At a lateral leg's start, unshaped,
 its least motor fell to 0.12–0.16, where RealFlight's reached 0 on the same gains
