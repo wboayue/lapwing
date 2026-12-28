@@ -21,6 +21,11 @@
   `watch_run --timeout-s 12`.
 - `--end land` starts the landing inside the follower's 0.8 m altitude acceptance, so a dip
   below the last waypoint shows only with `--end hold` (#403).
+- To choose how a run is measured (a step's window, a settle band, a threshold), replay earlier
+  recordings at each candidate before flying any. First reproduce every logged result at the
+  setting that flew: #781's replay matched steps on peak and final alone and paired one with the
+  wrong kick, until rise time had to match too. Include a run known to be bad, to show the new
+  setting still fails it.
 
 ## Sim against flight
 
@@ -45,6 +50,11 @@ at 170°/s: the gap was at 170°/s
   a run below about 245 Hz there ([finding](../../../docs/findings/low-tick-rate-slows-clocks.md)).
   The recorder's `elapsed_s` is each tick's measured time since the previous one (4 ms at
   250 Hz): rows well over it place a stall to the tick.
+- In `run-N.autotune.jsonl`, a `{"event":"stalled","target":…}` line means the loop's next step
+  or fit is a rerun, though it logs `stalled: false`. A step can start from a tilt and read high
+  (#569: 0.067 against at most 0.021 for the run's other roll steps, at 1 s). Count these per
+  stage and report them for every stage judged:
+  `jq -r 'select(.event=="stalled").target' <file> | sort | uniq -c`.
 - A release build skips less but doesn't stop it; RealFlight's own pacing is the larger cause
   ([realflight.md](realflight.md)).
 - The RealFlight and X-Plane examples run on the simulator's clock (`run_on_sim_clock`): each

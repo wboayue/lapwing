@@ -14,7 +14,10 @@
   simulator within 150ms" on the first reset of a run; the same message mid-run is a dropped
   exchange, and a rerun usually flies clean (both on 2026-12-07's #360 captures).
 - **Watchdog limits** (`watch_run`): eXplora and Titan Cobra plane autotune, `--floor-m 12
-  --radius-m 1500 --timeout-s 720`.
+  --radius-m 1500 --timeout-s 720`. Copter hover autotune (`copter-autotune-realflight`),
+  `--radius-m 100`, no floor, with `--timeout-s 300` for `--stages none --step-test` and 900 for
+  the full autotune with `--step-test`: the Titan Cobra took 126–149 s and 414 s,
+  within 1.5 m of its start (#569, #781).
 - **Stopping:** a kill instead of SIGTERM leaves RC with the example, so the next run fails on
   "Preexisting controller reference", and truncates capture CSVs.
 - **Disconnects:** flight examples reconnect on their own and log "Reconnected to RealFlight"
