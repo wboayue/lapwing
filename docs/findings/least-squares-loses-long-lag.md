@@ -2,8 +2,9 @@
 
 **Measured:** 2026-12-28, RealFlight, Quail X4, Eli Field, `copter-autotune-realflight
 --airframe quail-x4`: two runs on `main` a0ba26b6 (the second with `--rate-p-scale 1.43`), three
-on d831379a, the lag check at a limit of 0.06. The Titan Cobra's autotune on e5516764, the
-limit at 0.03. `lapwing-sim`'s `quail_x4()` with a delay and white gyro noise added.
+on d831379a, the lag check at a limit of 0.06. On the limit of 0.03: the
+Titan Cobra once (e5516764), the eXplora three times, QuadCopterX once, and the Quail X4 once
+more (9d690007). `lapwing-sim`'s `quail_x4()` with a delay and white gyro noise added.
 **Data:** #959. Core's fixtures `realflight_quail_x4_windows.csv` and
 `realflight_titan_cobra_windows.csv` (the Cobra's from #781's autotune) in
 `crates/lapwing/src/tuning/identify/`.
@@ -64,8 +65,21 @@ fit sent on costs 5 s of excitation; a misread kept flies a design that rings. O
 | 2 | ×1.43 | 6–8, 40–67, 20–25 | 0.83 / 0.71 | 85 / 93 ms | 0.00 / 0.04 |
 | 3 | ×1 | 6–8, 35–58, 17–26, and the misread | 0.78 / 0.83 | 85 / 89 ms | 0.00 / 0.01 |
 
-Run 2 averaged 246.5 Hz with 41 s slow, the others 248.1 Hz and up. The Titan Cobra on the limit
-of 0.03 kept all four least squares and tuned within 5% of #781's autotune (rate P 0.467 / 0.421).
+| 4, limit 0.03 | ×1 | 6–7, 45–69, 23–29 | 0.67 / 0.78 | 98 / 86 ms | 0.00 / 0.05 |
+
+Run 2 averaged 246.5 Hz with 41 s slow, the others 248.1 Hz and up.
+
+On the limit of 0.03 every other airframe's autotune completed too:
+
+- Titan Cobra: all four least squares kept, tuned within 5% of #781's autotune (rate P 0.467 /
+  0.421).
+- QuadCopterX: all four kept (excess at most 0.003); rate P 0.78 / 0.97, steps rising in 34–37 ms.
+- eXplora, three runs: all six roll fits read the lag (89–119 ms, 3–7 ticks), and five of six
+  pitch fits kept the least squares (excess at most 0.013). Roll rate designed P 0.63–0.67, D
+  0.038–0.040, whose steps end at 0.76–0.79 without rising; the search, which accepts such steps
+  ([#1056](https://github.com/wboayue/lapwing/issues/1056)), raised it to P 0.90–0.96: rise
+  152–159 ms, final 0.96–0.99, no overshoot. Before, P 0.67–0.70 rose in 156–168 ms
+  ([explora-roll-lag.md](explora-roll-lag.md)).
 
 **RealFlight's Quail X4 has about 20–24 ms of delay before its motor lag,** not the 40 ms the
 least squares' ceiling suggested: the integrated fits read 6–8 ticks, the hold's one included.

@@ -180,7 +180,7 @@ each loop from its design, so the search starts near its answer.
   fit's are. When the grid explains over 0.03 more of the variance of the rate's change, the
   window takes the noisy path, and a window that clips (below) aborts `Saturated`, which
   lowers the start. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8
-  and the eXplora's roll, 3), those that read it 0.023 at most (24: the Titan Cobra,
+  and the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan Cobra,
   QuadCopterX, the eXplora's pitch, and HIL's true rates; one more HIL window leaves 0.045)
   ([finding](../findings/least-squares-loses-long-lag.md)). On a board the check spreads over
   ticks as the integrated fit does (about 160,000 rows on 3 s, 0.45 s at 1,400 a tick), the
