@@ -3,6 +3,8 @@
 use lapwing::Vec3;
 use thiserror::Error;
 
+use crate::body::MassProperties;
+use crate::contact::ContactPoints;
 use crate::motors::MotorLayout;
 
 #[cfg(test)]
@@ -55,6 +57,10 @@ pub struct MultirotorModel {
     pub angular_damping_nm_per_radps: Vec3,
     /// Friction coefficient against the ground while resting on it (Coulomb, unitless).
     pub ground_friction: f32,
+    /// The frame's points that touch the ground. `None` rests on the level rest: the ground
+    /// holds a resting body level and still. With points, it rests, pivots, and tips on them
+    /// ([`ContactPoints`]).
+    pub ground_contact: Option<ContactPoints>,
     /// Longest integration step, in s: each [`state`](lapwing::StateSource::state) call
     /// splits its `dt` into the fewest equal steps no longer than this, so accuracy doesn't
     /// depend on the loop rate.
@@ -96,6 +102,20 @@ pub enum ModelError {
     /// [`pusher`](lapwing::mixers::MixRow::pusher) rows instead of one.
     #[error("a quadplane's mixer needs one pusher row, not {0}")]
     PusherCount(usize),
+    /// A [`ContactPoints`] has this many points, not 3 to
+    /// [`MAX_CONTACT_POINTS`](crate::MAX_CONTACT_POINTS).
+    #[error("ground contact needs 3 to 8 points, not {0}")]
+    ContactPointCount(usize),
+    /// A [`ContactPoints`]' stiffness or damping is too high for
+    /// [`max_step_s`](MultirotorModel::max_step_s) to integrate stably.
+    #[error("ground contact is too stiff or damped for max_step_s")]
+    ContactTooStiff,
+    /// A ground slope or pinned point needs [`MultirotorModel::ground_contact`].
+    #[error("needs ground_contact")]
+    NoGroundContact,
+    /// A pinned contact point's index is past the [`ContactPoints`].
+    #[error("contact point {0} doesn't exist")]
+    ContactPointIndex(usize),
 }
 
 impl MultirotorModel {
@@ -116,7 +136,10 @@ impl MultirotorModel {
     /// [`ModelError::NotPositive`] for a mass, inertia, moment arm, max thrust, thrust exponent,
     /// motor time constant, or max step that isn't positive and finite; [`ModelError::Negative`] for a yaw
     /// torque, drag, damping, or friction that is negative or not finite; [`ModelError::NotFinite`]
-    /// for a drag center height that isn't finite.
+    /// for a drag center height that isn't finite; for [`ground_contact`](Self::ground_contact),
+    /// [`ModelError::NotFinite`] for a point that isn't finite, [`ModelError::NotPositive`] or
+    /// [`ModelError::Negative`] for its stiffness or damping, and [`ModelError::ContactTooStiff`]
+    /// when `max_step_s` can't integrate them stably.
     pub fn validate(&self) -> Result<(), ModelError> {
         let positive = [
             ("mass_kg", self.mass_kg),
@@ -148,7 +171,19 @@ impl MultirotorModel {
             ("ground_friction", self.ground_friction),
         ];
         check_non_negative(&non_negative)?;
-        check_finite(&[("drag_center_height_m", self.drag_center_height_m)])
+        check_finite(&[("drag_center_height_m", self.drag_center_height_m)])?;
+        match &self.ground_contact {
+            Some(contact) => contact.validate(&self.mass(), self.max_step_s),
+            None => Ok(()),
+        }
+    }
+
+    /// The body's mass and inertia.
+    pub(crate) fn mass(&self) -> MassProperties {
+        MassProperties {
+            mass_kg: self.mass_kg,
+            inertia_kgm2: self.inertia_kgm2,
+        }
     }
 }
 

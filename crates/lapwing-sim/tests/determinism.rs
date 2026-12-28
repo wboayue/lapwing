@@ -1,5 +1,6 @@
 //! The same flight twice gives the same states, bit for bit, with or without perturbations, on
-//! the copter, the airplane, the tailsitter, and the quadplane.
+//! the copter (on the level rest and on contact points), the airplane, the tailsitter, and the
+//! quadplane.
 
 mod common;
 
@@ -141,4 +142,36 @@ fn quadplane_repeats_bit_for_bit() {
     let first = quadplane_flight();
     check!(first.len() == 5000);
     check!(first == quadplane_flight());
+}
+
+/// The Quail X4 lifting off its box's corners with a rear corner pinned; every tick's state.
+fn on_box_flight() -> Vec<lapwing::VehicleState> {
+    let airframe = airframes::quail_x4_on_box();
+    let vehicle = lapwing_sim::SimCopter::new(airframe.model, &airframe.mixer)
+        .expect("valid airframe")
+        .with_ground_slope(0.005, -0.008)
+        .expect("contact points")
+        .with_pinned_contact_point(2, 0.3)
+        .expect("a box corner");
+    let mut flight_loop = lapwing::FlightLoop::new(
+        common::hover_at(5.0),
+        vehicle,
+        lapwing::guidance::copter::CopterGuidance::new(airframe.guidance),
+        lapwing::stabilizers::copter::CopterStabilizer::new(airframe.stabilizer),
+        airframe.mixer,
+        lapwing::testing::RecordingTelemetry::<1>::new(),
+    );
+    flight_loop.prime();
+    let mut states = Vec::new();
+    fly(&mut flight_loop, 10.0, |flight_loop, _| {
+        states.push(flight_loop.state().clone());
+    });
+    states
+}
+
+#[test]
+fn copter_on_contact_points_repeats_bit_for_bit() {
+    let first = on_box_flight();
+    check!(first.len() == 2500);
+    check!(first == on_box_flight());
 }

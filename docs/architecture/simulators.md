@@ -127,6 +127,21 @@ the check for realism.
   (per-rotor position and thrust axis, tilt servos) was rejected for the quadplane too: fixed
   lift rotors need no axis per rotor, and taking geometry from the model instead of the mixer
   would let the two disagree. It waits for a tiltrotor.
+* **Contact points, opt-in.** A copter rests on the level rest (the ground holds it level and
+  still) unless its model lists contact points (`MultirotorModel::ground_contact`): each a
+  spring and damper along the ground's normal that never pulls, with Coulomb friction, so it can
+  rest unevenly, pivot, and tip over. The level rest stays the default because every tuned
+  airframe's tests were measured on it: an airframe without points steps the same statements
+  in the same order, bit for bit. Rejected: rigid contact solved with impulses (a small LCP per
+  step), more code for an accuracy no fit uses; a hinge state machine on the lowest corner,
+  which can't rest unevenly or slide; and a ground that pulls, which glues a level box down
+  where RealFlight lets it leave cleanly. RealFlight's corner hold (it keeps one corner down
+  while the rest lifts) is stressed by a point pinned for a set time past the thrust passing the
+  weight (`SimCopter::with_pinned_contact_point`), not modeled. A pin released on a thrust ratio
+  was rejected: RealFlight's thrust while the corner was down peaked at the same 1.13–1.26 times
+  the weight in clean liftoffs and upsets, so no ratio tells them apart: 1.25 let the sim's corner
+  go 0.14–0.20 s past first motion, RealFlight's clean band, and 1.45, the least that tipped it,
+  held one longer than any recording ([quail-x4-corner-hold](../findings/quail-x4-corner-hold.md)).
 * **Prop wash by momentum theory.** A tailsitter's elevons hold it in a hover only in the
   props' wash, so the surface terms see the actuator disc's far-wake pressure (thrust over
   disc area) on top of the free stream's; lift, drag, and damping see the free stream.

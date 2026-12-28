@@ -38,6 +38,12 @@ Code comments and docs link here instead of redefining a term.
   asking it up. The setpoint is marked `idle`; the stabilizer holds its integrals and keeps
   them out of the moments, and the heading target follows the vehicle. A piloted throttle
   chopped in the air idles the same way. ArduPilot's `GROUND_IDLE` spool state.
+- **Contact point:** a point of the frame that touches the ground in the simulator (a box's
+  corner, a leg's tip), pushing back like a spring and damper the deeper and faster it sinks.
+  A copter on contact points can rest unevenly, pivot on one, and tip over (`ContactPoints`).
+- **Corner hold:** a simulator's ground keeping one corner of the frame down while thrust lifts
+  the rest, so the frame turns about that corner; RealFlight's does on the Quail X4's box, the
+  in-repo sim's only as a stress case, a point pinned for a set time (`SimCopter::with_pinned_contact_point`).
 - **Maneuver:** a scripted sequence of body-rate segments flown by `ManeuverRunner` (a roll,
   a loop, a doublet), then a recovery to level.
 - **Path hold:** a maneuver segment's steering back onto its path (a roll's line, a loop's

@@ -88,7 +88,9 @@ step-response specs are in `tests/common`:
 | `alia_plane` | `alia250()` in plane flight from 300 m at 45 m/s: level flight within ±5 m and 1.5 m/s of climb rate for 2 minutes, and a climb asked for at 40 m/s that the pitch limit can't make alone climbing at least 1 m/s on full thrust ([#454](https://github.com/wboayue/lapwing/issues/454)); PX4's attitude step spec on 20° roll and 5° pitch steps (roll's overshoot measured, [#458](https://github.com/wboayue/lapwing/issues/458)); ±30 m altitude steps and a turn entry within measured bands; entering plane flight from a forward transition within PX4's 20 m (`VT_QC_T_ALT_LOSS`), and within 30 m at 1.5× the pitch rate P and 2× the TECS damping ([#392](https://github.com/wboayue/lapwing/issues/392)) |
 | `quadcopter_x` | On `airframes::quadcopter_x()` under RealFlight's yaw torque and trim: a roll at 170 and 360°/s streamed as RealFlight's runs on main were (those passing the tick-rate screen, all in the fit's set), its last rates for 0.2 s, then `HoldCommander` from past 110° of tilt, losing height within 1.0 m of RealFlight's and coming level within 0.75 s of it (measured 0.6 m and 0.51 s, [`docs/findings/quadcopterx-fall-rights.md`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quadcopterx-fall-rights.md)); and a hold taking over past 110° at any point of a 170, 360, or 720°/s roll streamed up to 1 s rights it within RealFlight's worst plus that tolerance, 12.6 m and 2.35 s (measured 11.6 m, 1.92 s) |
 | `righting` | The attitude loop's righting rate on `quad_x`: a hold taking over a 170°/s roll upside down (105–173°) turns it back faster than halfway from the everyday cap to the righting rate (measured 195–207°/s, 114–125°/s without righting); a full roll, and a full diagonal, stick reversal in attitude flight turns within 5% of the everyday cap (measured 0.9%), so righting stays out of everyday flight ([#892](https://github.com/wboayue/lapwing/issues/892)) |
-| `determinism` | A windy, gusty route twice gives bit-identical states, clean and with every perturbation on (one seed); the airplane's line, the tailsitter's takeoff, transition to plane flight, and back, and the quadplane's takeoff to a hover through the same wind too |
+| `determinism` | A windy, gusty route twice gives bit-identical states, clean and with every perturbation on (one seed); the airplane's line, the tailsitter's takeoff, transition to plane flight, and back, the quadplane's takeoff to a hover through the same wind, and `quail_x4_on_box()`'s liftoff from a slope with a rear corner pinned 0.3 s too |
+| `ground_contact` | `quail_x4_on_box()` as a `SimCopter`: starts at rest on its corners with no drop (moving under 0.01 mm in 5 s), a start below its rest height too; reads off the ground in the air; rests on a slope level to it within 0.05° (`with_ground_slope`), its friction holding it on 10° to friction's creep (20% margin); a pinned corner held within 2 mm for its time then let go, and pinned in the air falling free; on its back at full throttle, sunk no deeper than its four springs under the weight and thrust (10% margin); a 50 m/s landing no deeper than the springs undamped (`v·√(m/4k)`) and at rest within 5 s; NaN and infinite commands finite; at 0.99 of the stability bound on stiffness and damping together, eight points (the box's corners, a flat ring) at rest within 5 s of a tumbling drop, and 1.01 rejected; a slope or pin it can't have rejected. The contact's physics (`src/contact/tests.rs`): a level rest with each corner carrying a quarter of the weight and sinking `m·g/4k` within 1%; a center of mass 20 mm off loading the near corners by the lever rule within 2%; at rest on 0.5° and 5° slopes creeping under `SLIP_MPS·tan θ / friction` (20% margin) and sliding past friction's angle as Coulomb friction gives within 5%; uneven thrust pivoting on the far edge between the rigid body's rates about that edge held and sliding; tipping over an edge only past its balance angle, 64.9°; a clean liftoff; a point's push as spring and damper along the normal, never pulling; a pinned corner held within 2 mm with no end under the weight, then for its hold past the thrust passing the weight, then let go, its hold the same spring and damper in every direction, and a point pinned in the air free until it touches; each parameter's range and the step's stability bound at both sides |
+| `quail_x4_liftoff` | `quail_x4_on_box()`'s liftoff to a waypoint hold 5 m over the origin (`CopterGuidance`, `CopterStabilizer`), on its own rate gains and RealFlight's (P 0.756, I 0.54, D 0.0981), with no trim and RealFlight's 0.11 N·m nose-up trim, free and with each rear corner pinned 0.19, 0.31, 0.36, and 0.37 s past the thrust passing the weight (RealFlight's upsets kept one down 0.186–0.372 s past first motion, [`quail-x4-corner-hold`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-corner-hold.md)): peak tilt under #985's 10° upset (measured 0.0–0.8° free, 1.1–7.6° pinned) |
 
 ## Timing
 
@@ -106,7 +108,7 @@ Shared by every vehicle:
 |---|---|
 | Rigid body | NED world, FRD body; mass, diagonal inertia, gravity; Euler's equations with the gyroscopic term; semi-implicit Euler, steps of at most `max_step_s` (1 ms for every airframe) |
 | Wind | Steady wind plus an optional "1 − cos" `Gust`, a function of simulated time only |
-| Ground | Plane at altitude 0. Contact stops sinking; resting (thrust and lift below weight) holds the body level (a tailsitter nose up on its tail), or on its back when it comes down more than 90° from that, as RealFlight's Quail X4 lay at roll 178° after a crash ([#986](https://github.com/wboayue/lapwing/issues/986)); heading kept; stops rotation, and applies Coulomb friction |
+| Ground | Plane at altitude 0. Contact stops sinking; resting (thrust and lift below weight) holds the body level (a tailsitter nose up on its tail), or on its back when it comes down more than 90° from that, as RealFlight's Quail X4 lay at roll 178° after a crash ([#986](https://github.com/wboayue/lapwing/issues/986)); heading kept; stops rotation, and applies Coulomb friction. A `SimCopter` with `MultirotorModel::ground_contact` rests on its contact points instead (below) |
 
 `SimCopter` (`MultirotorModel`):
 
@@ -115,6 +117,7 @@ Shared by every vehicle:
 | Motors | First-order lag on each command; thrust `max_thrust_n · command^thrust_exponent` (2 when the command sets prop speed, 2/3 when it sets motor power); yaw drag torque ∝ thrust |
 | Geometry | From the mixer's rows: a roll or pitch factor of 1 acts at `moment_arm_m`, a yaw factor of ±1 gives `yaw_torque_per_thrust_m`, so torques always match what the mixer expects. Motor-only mixers (servo rows are rejected) |
 | Aerodynamics | Linear drag on the velocity through the air, acting `drag_center_height_m` above the center of mass (0, through it, but on `quadcopter_x`), so air across the body turns its top downwind; linear rotational damping |
+| Ground contact | Opt-in (`ground_contact: Some(ContactPoints)`; `None` on every airframe but `quail_x4_on_box()`): 3–8 points of the frame (a box's corners, `ContactPoints::box_corners`, or leg tips), each a spring and damper along the ground's normal that never pulls, and Coulomb friction (`ground_friction`) falling linearly to zero below 10 mm/s of sliding; the ground a plane through the origin, level or sloped (`SimCopter::with_ground_slope`); `validate` holds stiffness and damping to what `max_step_s` integrates stably. It rests unevenly, pivots, tips over, and lies on its back. `SimCopter::with_pinned_contact_point` holds one point as a hinge (no lift, no slip) for a set time past the thrust passing the weight: a stress case, not a ground |
 
 `SimPlane` (`FixedWingModel`, `AeroCoefficients`):
 
@@ -171,7 +174,7 @@ command^(2/3), on core's altitude gains.
 | `heavy_quad()` | 3 kg | 350 mm | 2 | 50 ms | 7 in | Mass and diagonal from ArduPilot SITL's default frame; yaw and heading `quad_x`'s |
 | `racer()` | 0.8 kg | 250 mm | 8 | 15 ms | 5 in | Mass and diagonal from ArduPilot SITL's freestyle model; yaw and heading `quad_x`'s |
 | `alia250_hover()` | 2,857 kg | 5.2 m × 6.1 m | 1.34 | 170 ms | 3.81 m | X-Plane's Alia 250 (`.acf`, `engine-sweep-xplane`); yaw and heading hand-tuned on its yaw steps; not in `all()` (below) |
-| `quail_x4()` | 1.473 kg | 500 mm | 2.96 | 60 ms | 10 in | RealFlight's Quail X4 (`.RFX`, liftoff thrust curve, hover command); inertia, damping and drag scaled from `quadcopter_x()`; sim-autotuned; not in `all()` (Limits below) |
+| `quail_x4()` | 1.473 kg | 500 mm | 2.96 | 60 ms | 10 in | RealFlight's Quail X4 (`.RFX`, liftoff thrust curve, hover command); inertia, damping and drag scaled from `quadcopter_x()`; sim-autotuned; not in `all()` (Limits below). `quail_x4_on_box()` is the same on its fuselage box's corners (310 × 310 × 100 mm, bottom 72.6 mm below the center of mass) |
 | `quadcopter_x()` | 1.67 kg | 435 mm | 2.57 | 15 ms | 8 in | RealFlight's QuadCopterX (`.RFX`, fitted to its falls); RealFlight's hand-tuned configs, so not in `all()` (its tests hold sim-autotune bands) |
 
 `heavy_quad` and `racer` take ArduPilot's ring inertia (half the mass on the motor ring); their
@@ -330,10 +333,22 @@ yaw torque for its tests, so they test the design's tolerance of the fit's sprea
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
 (the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from
 core's `estimation::synthetic`), terrain, visuals, real-time pacing, and multiple vehicles.
-Landing levels the body (or turns it onto its back, past 90°) instantly rather than modeling a
-tip-over, so the sim doesn't reproduce a liftoff upset: a copter with a motor at 10% or 30% of
-its thrust sits level at liftoff, where RealFlight's Quail X4 flipped
-([#985](https://github.com/wboayue/lapwing/issues/985)). A vehicle on the ground
+Without contact points, landing levels the body (or turns it onto its back, past 90°) instantly
+rather than modeling a tip-over: a copter with a motor at 10% or 30% of its thrust sits level at
+liftoff. On them (`quail_x4_on_box()`) it can pivot and tip, but its corners only push, where
+RealFlight's ground holds a corner down while the rest of the box lifts, against more than a
+newton of thrust over the weight, in some liftoffs and not others from the same state: every
+RealFlight upset of the Quail X4 turned about such a corner
+([`quail-x4-corner-hold`](../../docs/findings/quail-x4-corner-hold.md),
+[#985](https://github.com/wboayue/lapwing/issues/985)). That hold isn't modeled, only stressed
+by a pinned corner (`quail_x4_liftoff`), and the sim's loop recovers where RealFlight's upset:
+held as long as the longest upset hold in `main`'s 50 RealFlight liftoffs (0.36 s), its tilt as the corner clears is 2.5–7.2°, where
+RealFlight's was 4.2–27.3°, so a liftoff passing here doesn't show one that holds in RealFlight. Neither does a prop that coasts
+when its command drops, which RealFlight's seem to
+([#1033](https://github.com/wboayue/lapwing/issues/1033)). Contact friction falls to zero below
+10 mm/s of sliding, with no stick, so a body at rest on a slope creeps downhill at
+`0.01 · tan(slope) / friction` m/s (0.17 mm/s at 0.5°), and an edge it pivots on slides a few
+mm/s. The corners' spring and damper aren't fitted to RealFlight's ground. A vehicle on the ground
 reads no contact vibration, where RealFlight's is dense
 ([realflight-ground-acceleration](../../docs/findings/realflight-ground-acceleration.md)): unit
 rows of the complementary filter's alignment and of the descend touchdown detector feed it
