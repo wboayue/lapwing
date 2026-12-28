@@ -276,6 +276,10 @@ Code comments and docs link here instead of redefining a term.
   Above 1 it can lift; the hover command and the moment headroom follow from it.
 - **Motor lag / motor time constant:** how long a motor takes from a command to 63% of the
   thrust step it asks for (`motor_time_constant_s`); the largest lag in a copter's rate loop.
+- **Lag cancellation:** a rate loop's D set to P times the motor lag, so the PD's zero cancels
+  the lag's pole and the loop can be made faster. D acts on the measured rate, so the response
+  to the setpoint keeps the lag; the autotune's design cancels at most
+  `LoopShapingConfig::max_cancelled_lag_s` of it.
 - **Ring model:** an inertia estimate that puts half the mass on the ring through the motors,
   as ArduPilot SITL's frames do and the sim's `heavy_quad` and `racer` are built: roll and
   pitch `m/2 · r²/2`, yaw twice that, `r` half the motor-to-motor diagonal. Too rough for

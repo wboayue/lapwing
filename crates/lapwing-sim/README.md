@@ -311,6 +311,14 @@ RealFlight's for the same moments, so a motor band passing here doesn't show one
 next leg as RealFlight's does (a few mm/s on every Quail X4 figure-eight), so its figure-eight
 doesn't start a leg against a drift; the waypoint tests set one ([#970](https://github.com/wboayue/lapwing/issues/970)).
 
+`explora()`'s differential thrust (its hover roll) is a 28 ms delay and a 4 ms lag, fitted to
+RealFlight's 3 s identify windows, which read the fit's 10-tick delay ceiling. Excited to 8 s,
+RealFlight's roll fits 5 ticks and a 113 ms lag, which predicts its flown roll steps better
+([explora-roll-lag](../../docs/findings/explora-roll-lag.md)). On `explora()` the rate design
+cancels a short lag and its roll steps rise whatever cap the design puts on a cancelled lag, so
+the cap's test flies a copy with the lag (`tests/explora.rs`'s `realflight_lagged`), not
+`explora()` ([#1057](https://github.com/wboayue/lapwing/issues/1057)).
+
 The multirotors' yaw torque per thrust (0.016 m on a 5-inch prop, 0.126 per meter of
 diameter) is about twice what UIUC's static prop tests give, 0.0618 at the median
 ([finding](../../docs/findings/prop-yaw-torque-per-diameter.md)), so their yaw rate P comes out
