@@ -169,6 +169,31 @@ each loop from its design, so the search starts near its answer.
   noise-free path, above). Past 0.55, noisy past 0.70 reads none short either; 0.68 keeps
   0.03 under the 8 s windows' 0.711 and 0.02 over the recorded clean windows' 0.66.
 
+  Gyro noise under every gate above can still cost a quiet window a long motor lag. The least
+  squares predicts one tick from the measured rates before it, and a 60 ms lag moves the rate
+  by about the noise in a tick, so a model with 10 ticks of delay, no lag, and a third of the
+  acceleration predicts as well as the right one. The design from it rings: RealFlight's Quail
+  X4 at 2–3 Hz with the moment at ±1, until the stage failed `NotSettled` (#959). So before a
+  quiet window keeps its least squares, the lag check (`LagCheck`) runs that model on the
+  recorded moments alone (a [free run](../glossary.md)) and compares it with the best plain lag
+  and delay on a coarse grid (10 lags by 20 delays), both sides integrated as the integrated
+  fit's are. When the grid explains over 0.03 more of the variance of the rate's change, the
+  window takes the noisy path, and a window that clips (below) aborts `Saturated`, which
+  lowers the start. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8
+  and the eXplora's roll, 3), those that read it 0.023 at most (24: the Titan Cobra,
+  QuadCopterX, the eXplora's pitch, and HIL's true rates; one more HIL window leaves 0.045)
+  ([finding](../findings/least-squares-loses-long-lag.md)). On a board the check spreads over
+  ticks as the integrated fit does (about 160,000 rows on 3 s, 0.45 s at 1,400 a tick), the
+  excitation going on meanwhile so an extended window has no gap.
+
+  Rejected there (sim autotunes completed of 121, `main` 84, the check 119, 115 at a limit of 0.06): a fit at the
+  delay ceiling read as noisy (90; the misread isn't always at the ceiling); the free run
+  against a fixed 0.25 left unexplained (108, and it fails the sim eXplora's design search);
+  the free run past 2.0× what the grid leaves (104; RealFlight's misreads are 1.3–2.2× and
+  its Titan Cobra's right fits up to 1.35×); every window integrated (103, and it fails six sim
+  tests and costs a board 16 s a fit); and the check with a clipped window keeping its least
+  squares (106: a start that rings at the limit keeps the misread).
+
   A noisy window goes on to 8 s at twice the amplitude (`IdentifyConfig::noisy`,
   1.4 rad/s for the copter) and is classified again; still noisy, it takes the integrated fit
   (one quiet at its end keeps the least squares). The recorded moment goes through
@@ -200,20 +225,21 @@ each loop from its design, so the search starts near its answer.
   (`IdentifyConfig::fit_rows_per_tick`): on the ARK FPV's M7 with its FPU, 1.83 s at once, 16 s
   at 1,400 rows a tick ([autotune](autotune.md), fit and design cost; #306).
 
-  The gate stays: on a quiet window the least squares is exact (a cancelled lag aside), and
+  The gate stays: on a quiet window the least squares is exact (a cancelled or lost lag aside), and
   the integrated fit on a 3 s window designs hot. On #539's eXplora roll window it read 4½
   ticks and 98 ms of lag against the least squares' 9 and 2 ms, and, cancelling the whole
   lag, designed rate P 1.48 against RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX
   15–35% over). The lag is RealFlight's, though: excited to 8 s (the extension gate, above),
   the roll can read 5 ticks and 113 ms, which predicts the flown roll steps where the least
   squares' 10 ticks, the fit's ceiling, doesn't; of five 8 s roll windows recorded, one read
-  the lag and four the ceiling again ([finding](../findings/explora-roll-lag.md)). The design
+  the lag and four the ceiling again ([finding](../findings/explora-roll-lag.md)); the lag check sends
+  such windows on. The design
   cancels 60 ms of such a lag (below).
 
   A window past 20% saturated never takes the integrated fit: the ×3 starts ring at the rate
   loop's ±1 for 510–629 of 750 ticks, and a clipped moment isn't the one the airframe felt.
-  A saturated window that is quiet takes the least squares, exact there. One that is also
-  noisy has no usable fit (the least squares designed `quad_x`'s rate P 8.1 against 1.9),
+  A saturated window that is quiet and kept its lag takes the least squares, exact there. One
+  that is also noisy, or lost its lag, has no usable fit (the least squares designed `quad_x`'s rate P 8.1 against 1.9),
   so the probe aborts (`IdentifyAbort::Saturated`) and the design
   stage lowers its start, every gain ÷ 1.6, and fits again at once, up to eight times (the
   search's cap, below). The refit doesn't wait for the settle: gains a cut below ones that
