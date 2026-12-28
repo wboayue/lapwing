@@ -1133,6 +1133,12 @@ fn a_lag_is_cancelled_when_its_weights_vanish_at_its_pole() {
             [0.3, 0.0, -0.2],
             true,
         ),
+        (
+            "two fifths left beside two ticks back",
+            1.0,
+            [0.45, 0.0, -0.2],
+            true,
+        ),
         ("two thirds left", 1.0, [1.0, -0.2, 0.0], false),
         ("one weight", 0.9, [0.1, 0.0, 0.0], false),
         ("no lag pole", 0.0, [0.1, -0.05, 0.0], false),
