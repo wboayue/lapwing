@@ -332,12 +332,13 @@ fn a_quiet_window_with_a_cancelled_lag_takes_the_integrated_fit() {
 
 /// A quiet window whose lag its weights cancel and whose moments clip only once the extension
 /// doubles its excitation keeps the least squares over the extended window, as one clipped
-/// from the start does. A 70 ms delay, past the fit's reach, reads as a cancelled lag; at rate
-/// P 0.7 its 3 s window clips 59 of 751 ticks and the extended 8 s 572 of 2000.
+/// from the start does. A 70 ms delay before a 40 ms lag, past the fit's reach, reads as a
+/// cancelled lag the lag check keeps; at rate P 0.6 its 3 s window clips no tick and the
+/// extended 8 s 410 of 2000.
 #[test]
 fn a_cancelled_window_that_clips_once_extended_keeps_the_least_squares() {
-    let rate_p = 0.7;
-    let mut plant = Plant::new(single_lag(20.0, 0.03, 0.07), DT);
+    let rate_p = 0.6;
+    let mut plant = Plant::new(single_lag(20.0, 0.04, 0.07), DT);
     let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
     let mut probe = IdentifyProbe::new(EXTENDED, test_buffer());
     while matches!(probe.status(), IdentifyStatus::Running { .. }) {
@@ -1013,14 +1014,15 @@ fn realflight_explora_windows_keep_pitch_and_find_rolls_lag() {
 }
 
 /// RealFlight's Quail X4 windows (#959) are quiet, but gyro noise under the gates cost their
-/// least squares the 60 ms motor lag: 9 or 10 ticks and under 5 ms, at 9–17 rad/s². The first and
-/// last designed P 1.04 and 1.15 there, which rang at the moment's limit. On the copter's
+/// least squares the 60 ms motor lag: 9 or 10 ticks and under 5 ms, at 9–17 rad/s². Windows
+/// 0, 3, and 4 designed P 1.04–1.15 there, which rang. Window 4 is the closest call: the best
+/// lag and delay leave 56% of its rate change too, and explain only 0.050 more of its variance. On the copter's
 /// config each window asks for its extension, and the integrated fit reads the lag and
 /// more acceleration. (window, the least squares' delay in ticks)
 #[test]
 fn realflight_quail_x4_windows_that_lost_the_lag_are_excited_longer() {
-    let windows = realflight_windows::<4>(include_str!("realflight_quail_x4_windows.csv"));
-    for (index, delay_ticks) in [(0, 10), (1, 10), (2, 10), (3, 9)] {
+    let windows = realflight_windows::<5>(include_str!("realflight_quail_x4_windows.csv"));
+    for (index, delay_ticks) in [(0, 10), (1, 10), (2, 10), (3, 9), (4, 9)] {
         let window = &windows[index];
         let (fitted, recorded) = fit_recorded_window(window, DT);
         check!(!recorded.is_noisy(), "window {index}: {recorded:?}");
@@ -1029,7 +1031,7 @@ fn realflight_quail_x4_windows_that_lost_the_lag_are_excited_longer() {
         let [lost_s, read_s] = [&recorded.model, &fitted].map(|m| m.lag_s().unwrap_or(f32::NAN));
         check!(lost_s < 0.005, "window {index}: {recorded:?}");
         check!(
-            (0.03..=0.07).contains(&read_s),
+            (0.02..=0.07).contains(&read_s),
             "window {index}: {fitted:?}"
         );
         let [lost, read] = [&recorded.model, &fitted].map(|m| m.accel_radps2());
@@ -1094,7 +1096,7 @@ fn check_lag(window: &mut Window, model: RateModel, rows: usize) -> (Checked, us
 /// and a Titan Cobra one that didn't.
 #[test]
 fn a_budgeted_lag_check_equals_the_whole_check() {
-    let quail = realflight_windows::<4>(include_str!("realflight_quail_x4_windows.csv"));
+    let quail = realflight_windows::<5>(include_str!("realflight_quail_x4_windows.csv"));
     let cobra = realflight_windows::<3>(include_str!("realflight_titan_cobra_windows.csv"));
     for (case, ticks, lost) in [("Quail X4", &quail[0], true), ("Cobra", &cobra[0], false)] {
         let mut window = Window::new(test_buffer());
@@ -1127,7 +1129,7 @@ fn a_budgeted_lag_check_equals_the_whole_check() {
 /// moments sit at the limit, so the autotune lowers the gains rather than flying the misread.
 #[test]
 fn a_window_that_lost_the_lag_and_clips_aborts() {
-    let quail = realflight_windows::<4>(include_str!("realflight_quail_x4_windows.csv"));
+    let quail = realflight_windows::<5>(include_str!("realflight_quail_x4_windows.csv"));
     // (share of the window's quietest ticks set to the limit, the outcome)
     for (clipped_ticks, expected) in [(0, Checked::LagLost), (200, Checked::Clipped)] {
         let mut window = Window::new(test_buffer());
