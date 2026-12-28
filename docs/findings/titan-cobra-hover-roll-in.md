@@ -3,9 +3,12 @@
 **Measured:** 2026-12-07, RealFlight, Titan Cobra VTOL, Eli Field, hovering at heading 38°,
 `copter-autotune-realflight --airframe titan-cobra --stages none --step-test --record`, build
 `1429b582`, 245–250 ticks/s. **Data:**
-[#569](https://github.com/wboayue/lapwing/issues/569) (runs `cb569-1` to `cb569-4`).
+[#569](https://github.com/wboayue/lapwing/issues/569) (runs `cb569-1` to `cb569-4`). The same steps
+cut to shorter windows, and two step tests and an autotune flown at 1 s on 2026-12-28 (build
+`2f6e2a53`, 246–249 ticks/s): [#781](https://github.com/wboayue/lapwing/issues/781) (`cb781-1`,
+`cb781-2`, `cb781-at`).
 
-A roll angle step tilts the hover 5° and holds it for 1.5 s (`COPTER_TILT_STEP`), so the Cobra
+Held for core's 1.5 s (`COPTER_TILT_STEP`), a roll angle step tilts the hover 5° and the Cobra
 accelerates sideways the whole time and ends at 0.6–1.5 m/s. Every step rises in 152–212 ms and
 reads 0.966–1.021 at 1.0 s, but for one of the restarted steps below. Past about 0.7 m/s sideways
 a roll moment into the motion builds, 0.02–0.03 of full moment, and the response creeps on in the
@@ -59,6 +62,34 @@ into the drift (`heavy_quad`, a roll moment proportional to sideways speed, size
 cb569-1): I 0.5–2 raised the largest overshoot from 0.079 to 0.10–0.17, against 0.045 for rate I =
 P and 0.060 for angle P 9.
 
-**So:** judge the Cobra's roll angle steps on their first second, not on the drift after it: its
-run-to-run overshoot past that (0.04–0.11) isn't a gain to tune away. The shorter window is
-[#781](https://github.com/wboayue/lapwing/issues/781).
+## A shorter window
+
+The recorded steps, measured again as the step probe does but ended earlier (overshoot + / − as
+means, 6 steps a run):
+
+| Loop, run | 1.5 s | 1.25 s | 1.0 s | 0.75 s |
+|---|---|---|---|---|
+| Roll, cb569-1 | 0.041 / 0.034, 1 unsettled | 0.021 / 0.030 | 0.007 / 0.022 | 0.007 / 0.009 |
+| Roll, cb569-4 | 0.072 / 0.009 | 0.043 / 0.000 | 0.016 / 0.000 | 0.016 / 0.000 |
+| Roll, cb569-3 (angle P 9, rings) | 0.076 / 0.055 | 0.076 / 0.055 | 0.076 / 0.055 | 0.076 / 0.055 |
+| Pitch, cb569-1 | 0.060 / 0.023, 1 unsettled | 0.050 / 0.019 | 0.041 / 0.017 | 0.033 / 0.012 |
+| Pitch, cb569-4 | 0.052 / 0.027 | 0.040 / 0.023 | 0.030 / 0.021 | 0.020 / 0.017 |
+
+At 1.0 s the roll-in is out of the steps that started near level (the largest − step in cb569-1,
+0.067, is the restarted one) and a ringing loop still fails. Pitch creeps from 0.5 s on, so a
+shorter window reads less of its creep but not none.
+
+Flown at 1.0 s on the same gains, every step rose and settled:
+
+| Run | Roll overshoot + / −, max | Pitch overshoot + / −, max |
+|---|---|---|
+| cb781-1 | 0.009 / 0.007, 0.011 | 0.023 / 0.024, 0.039 |
+| cb781-2 | 0.012 / 0.006, 0.029 | 0.019 / 0.025, 0.037 |
+
+A design search at 1.0 s (cb781-at) tuned every loop, its roll angle P to 7.01 and pitch to 7.17,
+against #538's 7.13 and 6.51; it failed every roll angle P from 8.3 up, whose steps overshoot or
+bounce back past 0.05.
+
+**So:** judge the Cobra's angle steps on their first second, not on the drift after it: its
+run-to-run overshoot past that (0.04–0.11) isn't a gain to tune away. `copter-autotune-realflight
+--airframe titan-cobra` holds its roll and pitch angle steps, searched and step-tested, for 1.0 s.
