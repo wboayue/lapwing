@@ -57,18 +57,20 @@ const NOISY_UNEXPLAINED_SHARE: f32 = 0.75;
 
 /// Share of the moment weights left at the fitted lag's pole ([`RateModel::lag_is_cancelled`])
 /// under which a quiet window's lag counts as unmeasured, cancelled by a zero of its own
-/// weights, and the window takes the noisy window's extension and [`IntegratedFit`]. A slow
+/// weights, and the window takes the noisy window's extension, then [`IntegratedFit`] if its
+/// lag still reads cancelled at the end. A slow
 /// torque the least squares has no term for (QuadCopterX's drag center above its CG, a torque
 /// following sideways speed) bends a short motor lag into a long one: the sim QuadCopterX at a
 /// 3 ms lag and no gyro noise reads 51 ms to 33 s at shares under 0.23. The sim's quiet fits
-/// spread from 0.005 to 1 with no gap (0.494 and 0.5002 on the sim QuadCopterX at its 15 ms
+/// spread from 0.005 to 1 with no gap (0.494 and 0.523 on the sim QuadCopterX at its 15 ms
 /// lag), so 0.5 is a judgment with no margin either way, not a measured edge. The two errors
-/// cost unequally. A window sent on wrongly flies 5 s more at twice the excitation and takes
-/// the integrated fit, which on that 15 ms lag reads 16.4–18.9 ms where the least squares read
-/// 17–42 ms. A window kept wrongly flies the least squares' lag, which the design hold and the
-/// tilt envelope then judge. The recorded windows (RealFlight's and HIL's true rates) all fit
-/// a lag under 3.2 ms or none, where the share is large whatever the weights, so no recording
-/// tests the threshold on an airframe with a 15–40 ms lag
+/// cost unequally. A window sent on wrongly flies 5 s more at twice the excitation and is
+/// classified again: on that 15 ms lag the 19 of 40 windows sent (shares 0.26–0.40, 3 s fits
+/// reading 28.8–42.2 ms) read quiet and uncancelled at 8 s and keep the least squares there,
+/// reading 17.3–18.9 ms. A window kept wrongly flies the least squares' lag, which the design
+/// hold and the tilt envelope then judge. The recorded windows (RealFlight's and HIL's true
+/// rates) all fit a lag under 3.2 ms or none, where the share is large whatever the weights,
+/// so no recording tests the threshold on an airframe with a 15–40 ms lag
 /// (`docs/findings/quiet-fit-cancels-short-lag.md`).
 const CANCELLED_LAG_SHARE: f32 = 0.5;
 
