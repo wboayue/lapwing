@@ -323,6 +323,9 @@ A behavior only a simulator flight or the board has shown isn't verified.
   limit" into "not sinking"): name the failures that are the intended ones. A `check!` inside a
   loop over rows panics at the end of that iteration, so only the first failing row reports:
   confirm each row fails on its own (e.g. run it first).
+- A log line or check offered as evidence that a setting took effect reads the result on its own,
+  not through the helper that applied it, or it hides what the helper missed (#781). Break the
+  helper once and confirm the check shows it.
 - Numbers in a PR come from the code it ships: after changing a default the numbers rest on,
   rerun the probes and sweeps behind them (#725's restart numbers came from a probe at a
   velocity σ the code didn't ship).
