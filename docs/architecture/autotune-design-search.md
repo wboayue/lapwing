@@ -129,7 +129,7 @@ each loop from its design, so the search starts near its answer.
   weights (0; still 23 ms); the most negative weight dropped and refitted (10, but with no
   noise every fit reads 1 or 2 ticks for 3, 20 of 40 each); the integrated fit on the
   unextended window (0; 56 ms); a weight under −0.1 of the largest read as noisy (10, but it
-  flags RealFlight's eXplora roll window, which the integrated fit reads short); a stricter
+  flags RealFlight's eXplora roll window, which the integrated fit designs hot on 3 s, below); a stricter
   design hold, 0.1 rad/s (0: it catches the ringing designs, not the misread); and a seventh
   least-squares term for the slow torque (offline only, 3.9–6.8 ms, but a 7×7 solve at each
   delay on the board).
@@ -201,10 +201,13 @@ each loop from its design, so the search starts near its answer.
   at 1,400 rows a tick ([autotune](autotune.md), fit and design cost; #306).
 
   The gate stays: on a quiet window the least squares is exact (a cancelled lag aside), and
-  the integrated fit reads
-  a delay-dominated axis short. On RealFlight's eXplora roll window it read 4½ ticks and
-  98 ms of lag against the least squares' 9 and 2 ms, and designed rate P 1.48 against
-  RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX 15–35% over).
+  the integrated fit on a 3 s window designs hot. On #539's eXplora roll window it read 4½
+  ticks and 98 ms of lag against the least squares' 9 and 2 ms, and, cancelling the whole
+  lag, designed rate P 1.48 against RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX
+  15–35% over). The lag is RealFlight's, though: excited to 8 s (the extension gate, above),
+  the roll reads 5 ticks and 113 ms, which predicts the flown roll steps where the least
+  squares' 10 ticks, the fit's ceiling, doesn't
+  ([finding](../findings/explora-roll-lag.md)); the design cancels 60 ms of it (below).
 
   A window past 20% saturated never takes the integrated fit: the ×3 starts ring at the rate
   loop's ±1 for 510–629 of 750 ticks, and a clipped moment isn't the one the airframe felt.
@@ -235,13 +238,15 @@ each loop from its design, so the search starts near its answer.
   least-squares fit (PX4's prefilter, above); instrumental variables on the lagged
   excitation (erratic, P 0.2–23); one moment term (worse); and a free weight on each of two
   ticks instead of half-tick delays (fitted noise, opposite in sign). A real airframe whose
-  vibration crosses the gate takes the integrated fit, which reads a delay-dominated axis
-  short (the eXplora's roll, above).
+  vibration crosses the gate takes the integrated fit, which on 3 s designs a delay-dominated
+  axis hot (the eXplora's roll, above).
 
 ### Design
 
 * *Design* (`tuning::design_rate`, `design_angle_p`, `COPTER_LOOP_SHAPING`): rate D/P at the
-  fitted lag, so the PD's zero cancels the motor lag; rate P for a 65° phase margin on the
+  fitted lag, so the PD's zero cancels the motor lag, up to 60 ms of it
+  (`LoopShapingConfig::max_cancelled_lag_s`; past it P reaches the margin through the rest,
+  below); rate P for a 65° phase margin on the
   model's frequency response, its delay and the stabilizer's gyro filters included
   (`GyroFilters`: the low-pass, and the notch when on; left out, the low-pass took all but
   2° of `quad_x`'s margin, #373); rate I at `rate_i_per_p` of P;
@@ -267,6 +272,23 @@ each loop from its design, so the search starts near its answer.
   from settling (#518). Only the loop's axis counts, since the other may still ring on its
   start gains. A ceiling on the designed P can't tell those apart: healthy sim designs reach
   P 4.66 (`quad_x` clean), and 31× a low start.
+
+  The cancelled lag is capped at 60 ms (`COPTER_MAX_CANCELLED_LAG_S`). D acts on the measured
+  rate, not the setpoint, so the setpoint still meets the pole D cancels: a long lag cancelled
+  whole slows the response to it, and a 0.25 s step ends short. RealFlight's eXplora roll, a
+  113 ms lag cancelled whole (D 0.135 for P 1.19), ended its rate steps at 0.78, none risen,
+  where `main`'s 10-tick reading (D 0.006) tuned to steps risen in 163 ms, ending at 0.95. On
+  the sim eXplora with that lag (#1057) at 0.01 rad/s of gyro noise, over 3 seeds, the tuned
+  roll rate steps rise within 176 ms and end at 0.93–0.94 with the cap; uncapped none rise
+  (0.69–0.72), nor at 90 or 75 ms (0.71–0.77, 0.82–0.84)
+  ([finding](../findings/explora-roll-lag.md)). 60 ms is the Quail X4's measured spin-up
+  (42–68 ms, median 60), the longest of a copter here, so every copter's lag is cancelled
+  whole as before, the eXplora's roll aside. Rejected: a 30 ms cap, whose roll steps rise as
+  well, but which lowers D on `heavy_quad`'s and the Quail X4's 50 and 60 ms lags and fails 7
+  sim tests (`heavy_quad`'s design search and 25 ms robustness rows, the Quail X4's design
+  search from core's defaults, `initial_gains`' small copters, and two identify tests); and D
+  0 past the cap, as for the full-size multirotor (P 0.23 on the eXplora's fit, its designed
+  step ending at 0.45).
 * *Full-size multirotor* (`StagePlan::large_copter_design_search`,
   `LARGE_COPTER_LOOP_SHAPING`): rate D 0, rate P for the 65° margin through the motor lag,
   the start's rate I kept, then the large-copter search. Cancelling the lag puts the
