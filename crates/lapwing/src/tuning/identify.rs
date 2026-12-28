@@ -96,10 +96,11 @@ const CANCELLED_LAG_SHARE: f32 = 0.5;
 /// biases the least squares, whose terms include the measured rate: it still predicts the next
 /// tick, but reads a 50 ms motor lag as 10 ticks of delay and a third of the acceleration, and
 /// the design from it rings at the moment's limit. RealFlight's windows that lost the lag leave
-/// 0.10–0.22 (the Quail X4's and the eXplora's roll, 10 windows), and those that read it 0.022
-/// at most (Titan Cobra, QuadCopterX, the eXplora's pitch, HIL's true rates, 21 windows)
-/// (`docs/findings/least-squares-loses-long-lag.md`).
-const LOST_LAG_SHARE: f64 = 0.06;
+/// 0.050–0.22 (the Quail X4's and the eXplora's roll, 11 windows), and those that read it 0.021
+/// at most (Titan Cobra, QuadCopterX, the eXplora's pitch, HIL's true rates, 20 windows; one
+/// more HIL window leaves 0.045 and is sent on) (`docs/findings/least-squares-loses-long-lag.md`). A window sent on wrongly costs 5 s of
+/// excitation; one kept wrongly flies a design that rings.
+const LOST_LAG_SHARE: f64 = 0.03;
 
 /// Ticks of rate, moment, and excitation the probe records: 8.2 s at 250 Hz, past the copter's
 /// 8 s noisy window. A longer window fits its first `WINDOW_CAPACITY` ticks.
