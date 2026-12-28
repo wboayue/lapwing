@@ -147,9 +147,10 @@ impl ContactPoints {
     /// A point's spring and damper act on an effective mass `1 / (1/m + r²/I)`, `r` the farthest
     /// point and `I` the least inertia: the mass felt at that point, translation and turn
     /// together. The semi-implicit Euler step stays stable while the spring's `ω·h` is under 2
-    /// and the damper's `c·h / mass` under 2. Up to four points touch together (a face of a box,
-    /// or four legs), adding their springs and dampers, so each point is held to a quarter of
-    /// those: `k·h² / mass ≤ 1` and `c·h / mass ≤ 0.5`.
+    /// and the damper's `c·h / mass` under 2. All `n` points may touch together (eight on a flat
+    /// ring), adding their springs and dampers, so each is held to its share of those, at most a
+    /// quarter: `k·h² / mass ≤ 4 / max(n, 4)` and `c·h / mass ≤ 2 / max(n, 4)`, with margin
+    /// against the bound of 2 for the springs alone.
     pub(crate) fn validate(
         &self,
         mass: &MassProperties,
@@ -171,9 +172,10 @@ impl ContactPoints {
             .fold(0.0, f32::max);
         let least_inertia_kgm2 = mass.inertia_kgm2.min();
         let per_effective_kg = 1.0 / mass.mass_kg + farthest_m * farthest_m / least_inertia_kgm2;
+        let touching = self.count.max(4) as f32;
         let spring = self.stiffness_n_per_m * max_step_s * max_step_s * per_effective_kg;
         let damper = self.damping_n_per_mps * max_step_s * per_effective_kg;
-        if spring > 1.0 || damper > 0.5 {
+        if spring > 4.0 / touching || damper > 2.0 / touching {
             return Err(ModelError::ContactTooStiff);
         }
         Ok(())
@@ -212,10 +214,40 @@ const REST_SHARE_BAND_M: f32 = 0.001;
 pub(crate) struct Pin {
     /// Which of the [`ContactPoints`] is held.
     pub index: usize,
-    /// The upward thrust past which the hold lets go, in N.
-    pub release_lift_n: f32,
-    /// Where the point is held (NED, m): its position the first step the pin acts.
+    /// The weight, in N: the hold's clock starts the first step the thrust's upward part passes
+    /// it.
+    pub weight_n: f32,
+    /// How long the hold lasts once the thrust passes the weight, in s.
+    pub hold_s: f32,
+    /// Time since the thrust passed the weight, in s; `None` before.
+    pub lifting_s: Option<f32>,
+    /// Where the point is held (NED, m): its position the first step it touches the ground.
     pub anchor_ned_m: Option<Vec3>,
+}
+
+impl Pin {
+    /// A hold on point `index` lasting `hold_s` once the thrust passes `weight_n`.
+    pub(crate) fn new(index: usize, weight_n: f32, hold_s: f32) -> Self {
+        Pin {
+            index,
+            weight_n,
+            hold_s,
+            lifting_s: None,
+            anchor_ned_m: None,
+        }
+    }
+
+    /// Advances the hold's clock a step of `h` s under `lift_n` of upward thrust; whether it
+    /// still holds after.
+    fn holds(&mut self, lift_n: f32, h: f32) -> bool {
+        self.lifting_s = match self.lifting_s {
+            Some(lifting_s) => Some(lifting_s + h),
+            None if lift_n > self.weight_n => Some(0.0),
+            None => None,
+        };
+        self.lifting_s
+            .is_none_or(|lifting_s| lifting_s < self.hold_s)
+    }
 }
 
 /// The ground under a body on [`ContactPoints`]: a plane through the origin, the points'
@@ -242,11 +274,11 @@ pub(crate) struct Wrench {
 }
 
 impl Contact {
-    /// The ground's force and torque on `body` from the state before the step, and whether any
-    /// point touches. `lift_n` is the thrust's upward part, in N: past the pin's release it lets
-    /// go for good.
-    pub(crate) fn wrench(&mut self, body: &Body, lift_n: f32) -> Wrench {
-        if self.pin.is_some_and(|pin| lift_n > pin.release_lift_n) {
+    /// The ground's force and torque on `body` from the state before the step of `h` s, and
+    /// whether any point touches. `lift_n` is the thrust's upward part, in N, which starts the
+    /// pin's clock: at its end the pin lets go for good.
+    pub(crate) fn wrench(&mut self, body: &Body, lift_n: f32, h: f32) -> Wrench {
+        if self.pin.as_mut().is_some_and(|pin| !pin.holds(lift_n, h)) {
             self.pin = None;
         }
         let mut wrench = Wrench {
@@ -254,14 +286,14 @@ impl Contact {
             torque_nm: Vec3::zeros(),
             touching: false,
         };
-        for (index, point_m) in self.points.points_m().iter().enumerate() {
+        let points = self.points;
+        for (index, point_m) in points.points_m().iter().enumerate() {
             let position_ned_m = body.position_ned_m + body.attitude * point_m;
-            let force_ned_n = match self.pin.as_mut() {
-                Some(pin) if pin.index == index => {
-                    let anchor_ned_m = *pin.anchor_ned_m.get_or_insert(position_ned_m);
+            let force_ned_n = match self.anchor_ned_m(index, position_ned_m) {
+                Some(anchor_ned_m) => {
                     self.held_force_ned_n(body, point_m, position_ned_m - anchor_ned_m)
                 }
-                _ => match self.push_ned_n(body, point_m, position_ned_m) {
+                None => match self.push_ned_n(body, point_m, position_ned_m) {
                     Some(force_ned_n) => force_ned_n,
                     None => continue,
                 },
@@ -272,6 +304,17 @@ impl Contact {
             wrench.torque_nm += point_m.cross(&force_body_n);
         }
         wrench
+    }
+
+    /// Where point `index`, at `position_ned_m`, is held, if the pin holds it: from the first
+    /// step it touches the ground, so a point pinned in the air falls free until it lands.
+    fn anchor_ned_m(&mut self, index: usize, position_ned_m: Vec3) -> Option<Vec3> {
+        let into_ground = self.into_ground_ned;
+        let pin = self.pin.as_mut().filter(|pin| pin.index == index)?;
+        if pin.anchor_ned_m.is_none() && position_ned_m.dot(&into_ground) > 0.0 {
+            pin.anchor_ned_m = Some(position_ned_m);
+        }
+        pin.anchor_ned_m
     }
 
     /// A free point's push (NED, N), or `None` above the ground: the spring and damper along the

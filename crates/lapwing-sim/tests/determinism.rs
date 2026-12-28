@@ -151,7 +151,7 @@ fn on_box_flight() -> Vec<lapwing::VehicleState> {
         .expect("valid airframe")
         .with_ground_slope(0.005, -0.008)
         .expect("contact points")
-        .with_pinned_contact_point(2, 1.25)
+        .with_pinned_contact_point(2, 0.3)
         .expect("a box corner");
     let mut flight_loop = lapwing::FlightLoop::new(
         common::hover_at(5.0),

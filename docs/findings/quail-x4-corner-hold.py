@@ -12,8 +12,10 @@ motors stepped together) or a recorder CSV of a closed-loop liftoff (`copter-aut
   after it lets go (the trim's, free of the ground).
 - recorder: first motion (roll and pitch rates over 0.5 deg/s together); how long the lowest
   bottom corner of the box stays within 5 mm of its rest height after first motion (until it
-  stays clear for 10 ticks); the center of mass's rise, roll, and pitch then; the peak tilt in
-  the 2 s after first motion. Times on the recorder's wall clock, which RealFlight's physics follows
+  stays clear for 10 ticks); the center of mass's rise, roll, pitch, and tilt then; the peak
+  tilt in the 2 s after first motion; the thrust's upward part over the weight at first motion
+  its peak while the corner is down, and as it clears, estimated from the motor commands (each lagged 60 ms,
+  thrust-to-weight `2.96 * command^1.50` shared by four motors). Times on the recorder's wall clock, which RealFlight's physics follows
   (realflight-physics-follows-the-wall.md).
 """
 
@@ -32,6 +34,11 @@ CLEAR_TICKS = 10
 RELEASED_S = 0.05
 FREE_S = 0.2
 FIRST_MOTION_RADPS = math.radians(0.5)
+# The Quail X4's thrust curve (thrust_curve over its liftoff captures) and motor lag.
+FULL_THRUST_TO_WEIGHT = 2.96
+THRUST_EXPONENT = 1.5
+MOTOR_LAG_S = 0.06
+MOTORS = 4
 
 
 def tilt_deg(roll_rad, pitch_rad):
@@ -87,9 +94,25 @@ def recorder_row(path, rows):
     r = w[clear]
     tilts = [tilt_deg(f(x["roll"]), f(x["pitch"])) for x in w]
     peak = max(tl for tl, tt in zip(tilts, t) if t[fm] <= tt <= t[fm] + 2.0)
-    return "| %s | %.3f | %.3f | %.0f | %.1f | %.1f | %.1f |" % (
+    lift = lift_to_weight(w[:clear + 1], t)
+    return "| %s | %.3f | %.3f | %.0f | %.1f | %.1f | %.1f | %.1f | %.2f | %.2f | %.2f |" % (
         os.path.basename(path), t[fm], t[clear] - t[fm], 1000 * (f(r["altitude"]) - alt0),
-        math.degrees(f(r["roll"])), math.degrees(f(r["pitch"])), peak)
+        math.degrees(f(r["roll"])), math.degrees(f(r["pitch"])), tilts[clear], peak, lift[fm],
+        max(lift[fm:]), lift[clear])
+
+
+def lift_to_weight(rows, t):
+    """Each row's thrust, its upward part, over the weight, from the lagged motor commands."""
+    f = float
+    motors = [0.0] * MOTORS
+    lift = []
+    for k, r in enumerate(rows):
+        follow = 1.0 - math.exp(-(t[k] - t[k - 1]) / MOTOR_LAG_S) if k else 0.0
+        for j in range(MOTORS):
+            motors[j] += follow * (f(r["motor_%d" % j]) - motors[j])
+        thrust = sum(FULL_THRUST_TO_WEIGHT / MOTORS * max(m, 0.0) ** THRUST_EXPONENT for m in motors)
+        lift.append(thrust * math.cos(f(r["roll"])) * math.cos(f(r["pitch"])))
+    return lift
 
 
 def main(paths):
@@ -108,8 +131,9 @@ def main(paths):
         if captures:
             print()
         print("| Recording | First motion, s | Corner down past it, s | CG rise, mm | Roll, deg | Pitch, deg"
-              " | Peak tilt, deg |")
-        print("|---|---|---|---|---|---|---|")
+              " | Tilt, deg | Peak tilt, deg | Lift/weight at first motion | Peak lift/weight down"
+              " | Lift/weight as it clears |")
+        print("|---|---|---|---|---|---|---|---|---|---|---|")
         for path, rows in recordings:
             print(recorder_row(path, rows))
 

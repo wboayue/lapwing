@@ -1,6 +1,8 @@
 //! A `SimCopter` on contact points ([`airframes::quail_x4_on_box`]): it starts at rest on them
-//! with no drop, rests on a slope, lies on its back, stays bounded on extreme commands and a
-//! hard landing, and rejects a slope or a pinned point it can't have. The contact's own physics
+//! with no drop (a low start too), reads off the ground in the air, rests on a slope its
+//! friction holds, lies on its back, stays bounded on extreme commands and a hard landing and
+//! still at its stability bound, holds a pinned corner for its time, and rejects a slope or a
+//! pinned point it can't have. The contact's own physics
 //! (load shares, pivot, tip, pin) is in `src/contact/tests.rs`.
 
 use std::time::Duration;
@@ -8,7 +10,7 @@ use std::time::Duration;
 use assert2::check;
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::{Actuator, ActuatorCommand, GRAVITY, StateSource, Vec3, VehicleState};
-use lapwing_sim::{ModelError, SimCopter, Start, airframes};
+use lapwing_sim::{ContactPoints, ModelError, SimCopter, Start, airframes};
 
 const STEP: Duration = Duration::from_millis(4);
 
@@ -81,6 +83,70 @@ fn starts_at_rest_on_its_corners_with_no_drop() {
     check!(vehicle.on_ground());
 }
 
+/// A start on contact points low enough to put a corner below the ground rests on them, at no
+/// speed, rather than thrown up by the buried springs; one above that starts where it is.
+#[test]
+fn a_start_below_its_rest_height_rests_on_its_corners() {
+    let (stiffness_n_per_m, weight_n) = stiffness_and_weight();
+    let rest_m = BOTTOM_M - weight_n / (4.0 * stiffness_n_per_m);
+    // (start altitude, m; where it starts, m)
+    let cases = [(0.0, rest_m), (0.01, rest_m), (0.05, rest_m), (1.0, 1.0)];
+    for (altitude_m, placed_m) in cases {
+        let start = Start {
+            position_m: Vec3::new(3.0, 4.0, altitude_m),
+            velocity_mps: Vec3::zeros(),
+            attitude: UnitQuaternion::identity(),
+            angular_velocity_radps: Vec3::zeros(),
+        };
+        let mut vehicle = on_box().with_start(start);
+        let start_m = vehicle.state(Duration::ZERO).position_m.z;
+        check!(
+            (start_m - placed_m).abs() < 1e-6,
+            "{altitude_m} m: placed at {start_m}"
+        );
+        let mut fastest_up_mps = 0.0f32;
+        // 0.3 s: the 1 m start, falling, lands at 0.45 s.
+        run(&mut vehicle, 0.0, 0.3, |state| {
+            fastest_up_mps = fastest_up_mps.max(state.velocity_mps.z)
+        });
+        check!(fastest_up_mps < 0.01, "{altitude_m} m");
+    }
+}
+
+/// In the air on contact points it reads off the ground, landed back on them it reads on it.
+#[test]
+fn reads_off_the_ground_in_the_air() {
+    let aloft = Start {
+        position_m: Vec3::new(0.0, 0.0, 2.0),
+        velocity_mps: Vec3::zeros(),
+        attitude: UnitQuaternion::identity(),
+        angular_velocity_radps: Vec3::zeros(),
+    };
+    let mut vehicle = on_box().with_start(aloft);
+    run(&mut vehicle, 0.0, 0.1, |_| {});
+    check!(!vehicle.on_ground());
+    run(&mut vehicle, 0.0, 3.0, |_| {});
+    check!(vehicle.on_ground());
+}
+
+/// On a 10° slope, under friction's angle (`atan 0.5`, 27°), the corners' friction holds it:
+/// it creeps at most at friction's slip, `SLIP_MPS·tan θ / μ`, 3.5 mm/s (20% margin), where
+/// without friction it would slide `g·sin 10°·t²/2`, 3.4 m in 2 s.
+#[test]
+fn its_friction_holds_it_on_a_slope() {
+    const SLIP_MPS: f32 = 0.01;
+    let slope_rad = 10f32.to_radians();
+    let friction = airframes::quail_x4_on_box().model.ground_friction;
+    let creep_mps = SLIP_MPS * slope_rad.tan() / friction;
+    let mut vehicle = on_box()
+        .with_ground_slope(0.0, slope_rad)
+        .expect("contact points");
+    let start_m = vehicle.state(Duration::ZERO).position_m;
+    run(&mut vehicle, 0.0, 2.0, |_| {});
+    let moved_m = (vehicle.state(Duration::ZERO).position_m - start_m).norm();
+    check!(moved_m < 1.2 * creep_mps * 2.0);
+}
+
 #[test]
 fn rests_on_a_slope_level_to_it() {
     let (roll_rad, pitch_rad) = (2.0f32.to_radians(), -3.0f32.to_radians());
@@ -100,30 +166,33 @@ fn rejects_a_slope_or_pin_it_cannot_have() {
     let level_rest = || SimCopter::new(level.model, &level.mixer).expect("valid airframe");
     check!(level_rest().with_ground_slope(0.1, 0.0).err() == Some(ModelError::NoGroundContact));
     check!(
-        level_rest().with_pinned_contact_point(0, 1.25).err() == Some(ModelError::NoGroundContact)
+        level_rest().with_pinned_contact_point(0, 0.3).err() == Some(ModelError::NoGroundContact)
     );
     check!(
         on_box().with_ground_slope(f32::NAN, 0.0).err()
             == Some(ModelError::NotFinite("slope roll_rad"))
     );
     check!(
-        on_box().with_pinned_contact_point(8, 1.25).err() == Some(ModelError::ContactPointIndex(8))
+        on_box().with_pinned_contact_point(8, 0.3).err() == Some(ModelError::ContactPointIndex(8))
     );
-    check!(
-        on_box().with_pinned_contact_point(0, 0.0).err()
-            == Some(ModelError::NotPositive("release_thrust_to_weight"))
-    );
+    for hold_s in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        check!(
+            on_box().with_pinned_contact_point(0, hold_s).err()
+                == Some(ModelError::NotPositive("hold_s")),
+            "{hold_s}"
+        );
+    }
 }
 
-/// A pinned corner holds while the thrust stays under its release (1.25 times the weight here),
-/// the box turning about it, and lets go once the thrust passes it.
+/// A pinned corner holds, the box turning about it, for its hold once the thrust passes the
+/// weight, and then lets go; pinned in the air, it falls free.
 #[test]
-fn a_pinned_corner_holds_under_its_release_and_lets_go_past_it() {
+fn a_pinned_corner_holds_for_its_time_then_lets_go() {
     const REAR_LEFT: usize = 2;
-    const RELEASE: f32 = 1.25;
-    // All four motors at the command for this thrust-to-weight on the Quail's curve,
+    const HOLD_S: f32 = 0.3;
+    // All four motors at the command for 1.2 times the weight on the Quail's curve,
     // `2.96 · command^1.50`.
-    let command = |thrust_to_weight: f32| (thrust_to_weight / 2.96f32).powf(1.0 / 1.5);
+    let command = (1.2f32 / 2.96).powf(1.0 / 1.5);
     let points = airframes::quail_x4_on_box()
         .model
         .ground_contact
@@ -132,16 +201,100 @@ fn a_pinned_corner_holds_under_its_release_and_lets_go_past_it() {
         state.position_m.z - (state.attitude * points.points_m()[REAR_LEFT]).z
     };
     let mut vehicle = on_box()
-        .with_pinned_contact_point(REAR_LEFT, RELEASE)
+        .with_pinned_contact_point(REAR_LEFT, HOLD_S)
         .expect("a box corner");
     let start_m = corner_m(&vehicle.state(Duration::ZERO));
     let mut highest_m = f32::NEG_INFINITY;
-    run(&mut vehicle, command(1.15), 0.3, |state| {
+    run(&mut vehicle, command, HOLD_S - 0.02, |state| {
         highest_m = highest_m.max(corner_m(state))
     });
     check!(highest_m - start_m < 0.002);
-    run(&mut vehicle, command(1.4), 0.5, |_| {});
+    check!(vehicle.state(Duration::ZERO).roll_rad < -0.01);
+    run(&mut vehicle, command, 0.5, |_| {});
     check!(corner_m(&vehicle.state(Duration::ZERO)) - start_m > 0.05);
+
+    // Pinned 2 m up, it falls as free (`g·t²/2`, 0.20 m in 0.2 s) and level.
+    let aloft = Start {
+        position_m: Vec3::new(0.0, 0.0, 2.0),
+        velocity_mps: Vec3::zeros(),
+        attitude: UnitQuaternion::identity(),
+        angular_velocity_radps: Vec3::zeros(),
+    };
+    let mut vehicle = on_box()
+        .with_start(aloft)
+        .with_pinned_contact_point(REAR_LEFT, HOLD_S)
+        .expect("a box corner");
+    run(&mut vehicle, 0.0, 0.2, |_| {});
+    let state = vehicle.state(Duration::ZERO);
+    check!((2.0 - state.position_m.z - 0.5 * GRAVITY * 0.04).abs() < 0.01);
+    check!(state.angular_velocity_radps.norm() < 1e-4);
+}
+
+/// With its stiffness and damping both at 0.99 of `validate`'s bound, it comes to rest on its
+/// points from a tumbling drop: the box's eight corners, and eight points on a flat ring, all
+/// touching together. Just past the bound it is rejected.
+#[test]
+fn rests_still_at_its_stability_bound() {
+    let base = airframes::quail_x4();
+    let ring_m: Vec<Vec3> = (0..8)
+        .map(|i| {
+            let angle_rad = i as f32 * core::f32::consts::FRAC_PI_4;
+            Vec3::new(0.2 * angle_rad.cos(), 0.2 * angle_rad.sin(), 0.07)
+        })
+        .collect();
+    let box_m = ContactPoints::box_corners(0.31, 0.31, 0.10, BOTTOM_M, 1.0, 0.0)
+        .points_m()
+        .to_vec();
+    for (name, points_m) in [("box", box_m), ("ring", ring_m)] {
+        // `validate`'s bound: `1/m + r²/I`, its share for 8 points `4/8` of the spring's 1 and
+        // the damper's 0.5 per point.
+        let farthest_m = points_m.iter().map(|p| p.norm()).fold(0.0, f32::max);
+        let per_effective_kg =
+            1.0 / base.model.mass_kg + farthest_m * farthest_m / base.model.inertia_kgm2.min();
+        let h = base.model.max_step_s;
+        let share = 4.0 / 8.0;
+        let stiffest_n_per_m = share / (h * h * per_effective_kg);
+        let most_damping_n_per_mps = share * 0.5 / (h * per_effective_kg);
+        let model_with = |fraction: f32| {
+            let mut model = base.model;
+            model.ground_contact = Some(
+                ContactPoints::new(
+                    &points_m,
+                    fraction * stiffest_n_per_m,
+                    fraction * most_damping_n_per_mps,
+                )
+                .expect("8 points"),
+            );
+            model
+        };
+        check!(
+            model_with(1.01).validate() == Err(ModelError::ContactTooStiff),
+            "{name}"
+        );
+        let tumbling = Start {
+            position_m: Vec3::new(0.0, 0.0, 0.3),
+            velocity_mps: Vec3::new(1.0, 0.0, -5.0),
+            attitude: UnitQuaternion::from_euler_angles(0.3, 0.2, 0.0),
+            angular_velocity_radps: Vec3::new(3.0, -2.0, 1.0),
+        };
+        let mut vehicle = SimCopter::new(model_with(0.99), &base.mixer)
+            .expect("at the bound")
+            .with_start(tumbling);
+        let mut finite = true;
+        run(&mut vehicle, 0.0, 5.0, |state| finite &= is_finite(state));
+        let state = vehicle.state(Duration::ZERO);
+        check!(finite, "{name}");
+        check!(
+            state.velocity_mps.norm() < 0.01,
+            "{name}: {}",
+            state.velocity_mps.norm()
+        );
+        check!(
+            state.angular_velocity_radps.norm() < 0.01,
+            "{name}: {}",
+            state.angular_velocity_radps.norm()
+        );
+    }
 }
 
 /// Upside down on the ground at full throttle, its thrust presses the top corners down: finite,

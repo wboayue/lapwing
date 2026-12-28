@@ -1,8 +1,10 @@
-//! `main`'s liftoff of the Quail X4 on its box's corners ([`airframes::quail_x4_on_box`]): free
-//! on the corners, and with each rear corner held as a hinge until the thrust passes
-//! [`RELEASE_THRUST_TO_WEIGHT`] (`SimCopter::with_pinned_contact_point`), the stress case for
-//! RealFlight's corner hold (`docs/findings/quail-x4-corner-hold.md`, #985). Each liftoff flies
-//! the sim airframe's rate gains and RealFlight's, with no trim and RealFlight's nose-up trim.
+//! The Quail X4's liftoff on its box's corners ([`airframes::quail_x4_on_box`]): a waypoint hold
+//! 5 m over the origin (`WaypointFollower`) on `CopterGuidance` and `CopterStabilizer` with the
+//! airframe's config, free on the corners, and with each rear corner held as a hinge for a
+//! RealFlight upset's hold ([`UPSET_HOLDS_S`], `SimCopter::with_pinned_contact_point`), the
+//! stress case for RealFlight's corner hold (`docs/findings/quail-x4-corner-hold.md`, #985).
+//! Each liftoff flies the sim airframe's rate gains and RealFlight's, with no trim and
+//! RealFlight's nose-up trim.
 
 mod common;
 
@@ -19,11 +21,12 @@ use lapwing_sim::{Perturbations, SimCopter};
 use common::roll::tilt_deg;
 use common::{fly, hover_at};
 
-/// The pinned corner lets go once the thrust's upward part passes this many times the weight.
-/// RealFlight held a rear corner of the box down at command 0.55 on all four motors, 1.21 times
-/// the weight on the Quail's thrust curve (`2.96 · 0.55^1.50`), for 0.44–0.60 s in the open-loop
-/// captures that held one; 1.25 holds through that thrust with a margin.
-const RELEASE_THRUST_TO_WEIGHT: f32 = 1.25;
+/// How long the pinned corner is held past the first step the thrust's upward part passes the
+/// weight, in s: RealFlight's upsets in 50 liftoffs kept a corner down 0.186–0.361 s past first
+/// motion (median 0.308), and first motion came as the thrust reached the weight (0.97–1.02
+/// times it, `docs/findings/quail-x4-corner-hold.md`). Its clean liftoffs, 0.108–0.245 s,
+/// overlap the shortest.
+const UPSET_HOLDS_S: [f32; 3] = [0.19, 0.31, 0.36];
 
 /// The box's rear corners, by `ContactPoints::box_corners`' order.
 const REAR_LEFT: usize = 2;
@@ -61,9 +64,9 @@ fn airframe(realflight_rates: bool) -> Airframe {
     airframe
 }
 
-/// The peak tilt, in degrees, of `main`'s liftoff to [`CLIMB_TO_M`] on `airframe` under a
-/// nose-up `trim_nm`, with corner `pinned` held until [`RELEASE_THRUST_TO_WEIGHT`].
-fn peak_tilt_deg(airframe: Airframe, trim_nm: f32, pinned: Option<usize>) -> f32 {
+/// The peak tilt, in degrees, of the liftoff to [`CLIMB_TO_M`] on `airframe` under a nose-up
+/// `trim_nm`, with corner `pinned` held for its hold, in s.
+fn peak_tilt_deg(airframe: Airframe, trim_nm: f32, pinned: Option<(usize, f32)>) -> f32 {
     let trim = Perturbations {
         disturbance_moment_nm: Vec3::new(0.0, trim_nm, 0.0),
         ..Perturbations::default()
@@ -72,9 +75,9 @@ fn peak_tilt_deg(airframe: Airframe, trim_nm: f32, pinned: Option<usize>) -> f32
         .expect("valid airframe")
         .with_perturbations(trim)
         .expect("valid trim");
-    if let Some(index) = pinned {
+    if let Some((index, hold_s)) = pinned {
         vehicle = vehicle
-            .with_pinned_contact_point(index, RELEASE_THRUST_TO_WEIGHT)
+            .with_pinned_contact_point(index, hold_s)
             .expect("a box corner");
     }
     let mut flight_loop = FlightLoop::new(
@@ -93,19 +96,38 @@ fn peak_tilt_deg(airframe: Airframe, trim_nm: f32, pinned: Option<usize>) -> f32
     peak_deg
 }
 
-/// Each liftoff's peak tilt, printed for the PR (`--nocapture`).
-#[test]
-fn lifts_off_under_ten_degrees_free_and_with_a_rear_corner_held() {
+/// One liftoff: RealFlight's rate gains or the sim's, the trim in N·m, the corner pinned and
+/// its hold in s.
+type Row = (bool, f32, Option<(usize, f32)>);
+
+/// Every liftoff: each rate gains and trim, free and each rear corner for each upset hold.
+fn rows() -> Vec<Row> {
+    let mut rows = Vec::new();
     for realflight_rates in [false, true] {
         for trim_nm in [0.0, REALFLIGHT_TRIM_NM] {
-            for pinned in [None, Some(REAR_LEFT), Some(REAR_RIGHT)] {
-                let peak_deg = peak_tilt_deg(airframe(realflight_rates), trim_nm, pinned);
-                let row = format!(
-                    "RealFlight rates {realflight_rates}, trim {trim_nm} N·m, pinned {pinned:?}"
-                );
-                println!("{row}: peak tilt {peak_deg:.2}°");
-                check!(peak_deg < UPSET_DEG, "{row}: {peak_deg}°");
+            rows.push((realflight_rates, trim_nm, None));
+            for hold_s in UPSET_HOLDS_S {
+                for corner in [REAR_LEFT, REAR_RIGHT] {
+                    rows.push((realflight_rates, trim_nm, Some((corner, hold_s))));
+                }
             }
         }
     }
+    rows
+}
+
+/// Flies `rows`, printing each peak tilt for the PR (`--nocapture`), each under [`UPSET_DEG`].
+fn check_under_upset(rows: impl Iterator<Item = Row>) {
+    for (realflight_rates, trim_nm, pinned) in rows {
+        let peak_deg = peak_tilt_deg(airframe(realflight_rates), trim_nm, pinned);
+        let row =
+            format!("RealFlight rates {realflight_rates}, trim {trim_nm} N·m, pinned {pinned:?}");
+        println!("{row}: peak tilt {peak_deg:.2}°");
+        check!(peak_deg < UPSET_DEG, "{row}: {peak_deg}°");
+    }
+}
+
+#[test]
+fn lifts_off_under_ten_degrees_free_and_with_a_rear_corner_held() {
+    check_under_upset(rows().into_iter());
 }

@@ -43,7 +43,7 @@ Code comments and docs link here instead of redefining a term.
   A copter on contact points can rest unevenly, pivot on one, and tip over (`ContactPoints`).
 - **Corner hold:** a simulator's ground keeping one corner of the frame down while thrust lifts
   the rest, so the frame turns about that corner; RealFlight's does on the Quail X4's box, the
-  in-repo sim's only as a pinned stress case (`SimCopter::with_pinned_contact_point`).
+  in-repo sim's only as a stress case, a point pinned for a set time (`SimCopter::with_pinned_contact_point`).
 - **Maneuver:** a scripted sequence of body-rate segments flown by `ManeuverRunner` (a roll,
   a loop, a doublet), then a recovery to level.
 - **Path hold:** a maneuver segment's steering back onto its path (a roll's line, a loop's

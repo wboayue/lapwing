@@ -122,10 +122,11 @@ impl SimCopter {
 
     /// This vehicle starting at `start`: in flight, or on the ground at another attitude
     /// (upside down, as a crash leaves it). On contact points, a start on the ground (altitude 0
-    /// or below) rests on its lowest points at `start`'s attitude.
+    /// or below) or low enough to put a point below it rests on its lowest points at `start`'s
+    /// attitude.
     pub fn with_start(mut self, start: Start) -> Self {
         self.lockstep.place(&start);
-        if start.position_m.z <= 0.0 {
+        if start.position_m.z <= 0.0 || self.below_rest() {
             self.rest_on_contact_points();
         }
         self
@@ -176,17 +177,19 @@ impl SimCopter {
     }
 
     /// This vehicle with contact point `index` held as a hinge, a stress case for tests: the
-    /// ground holds that point where it is the first step (no lift, no slip; it pulls), until the
-    /// thrust's upward part passes `release_thrust_to_weight` times the weight, then lets go for
-    /// good. Not a model of any ground: it stands in for a simulator's ground that holds a corner
-    /// while the rest of the frame lifts, as RealFlight's held the Quail X4's
+    /// ground holds that point where it first touches (no lift, no slip; it pulls) for `hold_s`
+    /// past the first step the thrust's upward part passes the weight, then lets go for good. A
+    /// point pinned in the air falls free until it touches. Not a model of any ground: it stands
+    /// in for a simulator's ground that holds a corner while the rest of the frame lifts, as
+    /// RealFlight's held the Quail X4's for up to 0.36 s past first motion, which came as the
+    /// thrust reached the weight
     /// ([`quail-x4-corner-hold`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-corner-hold.md)).
     ///
     /// # Errors
     ///
     /// [`ModelError::NoGroundContact`] without [`MultirotorModel::ground_contact`],
     /// [`ModelError::ContactPointIndex`] for an `index` past its points,
-    /// [`ModelError::NotPositive`] for a ratio that isn't positive and finite.
+    /// [`ModelError::NotPositive`] for a `hold_s` that isn't positive and finite.
     ///
     /// # Examples
     ///
@@ -194,19 +197,19 @@ impl SimCopter {
     /// use lapwing_sim::{SimCopter, airframes};
     ///
     /// let airframe = airframes::quail_x4_on_box();
-    /// // The box's rear-left corner (`ContactPoints::box_corners`' third), held until the
-    /// // thrust lifts 1.25 times the weight.
+    /// // The box's rear-left corner (`ContactPoints::box_corners`' third), held 0.3 s once the
+    /// // thrust lifts the weight.
     /// let vehicle = SimCopter::new(airframe.model, &airframe.mixer)
     ///     .expect("valid airframe")
-    ///     .with_pinned_contact_point(2, 1.25)
+    ///     .with_pinned_contact_point(2, 0.3)
     ///     .expect("a box corner");
     /// ```
     pub fn with_pinned_contact_point(
         mut self,
         index: usize,
-        release_thrust_to_weight: f32,
+        hold_s: f32,
     ) -> Result<Self, ModelError> {
-        check_positive(&[("release_thrust_to_weight", release_thrust_to_weight)])?;
+        check_positive(&[("hold_s", hold_s)])?;
         let weight_n = self.dynamics.model.mass_kg * GRAVITY;
         let contact = self
             .dynamics
@@ -216,12 +219,23 @@ impl SimCopter {
         if index >= contact.points.points_m().len() {
             return Err(ModelError::ContactPointIndex(index));
         }
-        contact.pin = Some(Pin {
-            index,
-            release_lift_n: release_thrust_to_weight * weight_n,
-            anchor_ned_m: None,
-        });
+        contact.pin = Some(Pin::new(index, weight_n, hold_s));
         Ok(self)
+    }
+
+    /// Whether the center of mass sits closer to the ground than its rest on contact points at
+    /// the body's attitude, a point below the ground; `false` without them.
+    fn below_rest(&self) -> bool {
+        self.dynamics.contact.as_ref().is_some_and(|contact| {
+            let body = &self.lockstep.body;
+            let height_m = -body.position_ned_m.dot(&contact.into_ground_ned);
+            height_m
+                < contact.points.rest_height_m(
+                    self.dynamics.model.mass_kg,
+                    &body.attitude,
+                    &contact.into_ground_ned,
+                )
+        })
     }
 
     /// On contact points, moves the center of mass along the ground's normal to rest on the
@@ -319,11 +333,11 @@ impl Dynamics for Multirotor {
         -(body.attitude * Vec3::new(0.0, 0.0, -self.thrust_n)).z
     }
 
-    fn contact_wrench(&mut self, body: &Body) -> Option<Wrench> {
+    fn contact_wrench(&mut self, body: &Body, h: f32) -> Option<Wrench> {
         let lift_n = self.lift_n(body);
         self.contact
             .as_mut()
-            .map(|contact| contact.wrench(body, lift_n))
+            .map(|contact| contact.wrench(body, lift_n, h))
     }
 }
 

@@ -136,8 +136,12 @@ the check for realism.
   step), more code for an accuracy no fit uses; a hinge state machine on the lowest corner,
   which can't rest unevenly or slide; and a ground that pulls, which glues a level box down
   where RealFlight lets it leave cleanly. RealFlight's corner hold (it keeps one corner down
-  while the rest lifts) is stressed by a pinned point (`SimCopter::with_pinned_contact_point`),
-  not modeled ([quail-x4-corner-hold](../findings/quail-x4-corner-hold.md)).
+  while the rest lifts) is stressed by a point pinned for a set time past the thrust passing the
+  weight (`SimCopter::with_pinned_contact_point`), not modeled. A pin released on a thrust ratio
+  was rejected: RealFlight's thrust while the corner was down peaked at the same 1.13–1.26 times
+  the weight in clean liftoffs and upsets, so no ratio tells them apart: 1.25 let the sim's corner
+  go 0.14–0.20 s past first motion, RealFlight's clean band, and 1.45, the least that tipped it,
+  held one longer than any recording ([quail-x4-corner-hold](../findings/quail-x4-corner-hold.md)).
 * **Prop wash by momentum theory.** A tailsitter's elevons hold it in a hover only in the
   props' wash, so the surface terms see the actuator disc's far-wake pressure (thrust over
   disc area) on top of the free stream's; lift, drag, and damping see the free stream.

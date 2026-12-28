@@ -60,7 +60,7 @@ fn run(
     let steps = (seconds / H).round() as usize;
     for step in 1..=steps {
         let lift_n = -(body.attitude * force_body_n).z;
-        let wrench = contact.wrench(body, lift_n);
+        let wrench = contact.wrench(body, lift_n, H);
         let loads = Loads {
             force_ned_n: body.attitude * force_body_n + wrench.force_ned_n,
             torque_nm: torque_nm + wrench.torque_nm,
@@ -242,7 +242,8 @@ fn rests_its_weight_on_the_points_it_stands_on() {
 }
 
 /// `1/m + r²/I` for `mass` and a farthest point `farthest_m` out: the bound `validate` holds a
-/// point's spring and damper to is `k·h²·this ≤ 1` and `c·h·this ≤ 0.5` (its rustdoc).
+/// point's spring and damper to is `k·h²·this ≤ 4/n` and `c·h·this ≤ 2/n` for `n ≥ 4` points
+/// (its rustdoc).
 fn per_effective_kg(mass: &MassProperties, farthest_m: f32) -> f32 {
     1.0 / mass.mass_kg + farthest_m * farthest_m / mass.inertia_kgm2.min()
 }
@@ -251,8 +252,10 @@ fn per_effective_kg(mass: &MassProperties, farthest_m: f32) -> f32 {
 fn validates_each_parameter_and_the_steps_stability() {
     let (mass, points, _) = quail_box();
     let farthest_m = (2.0 * HALF_SIDE_M * HALF_SIDE_M + BOTTOM_M * BOTTOM_M).sqrt();
-    let stiffest_n_per_m = 1.0 / (H * H * per_effective_kg(&mass, farthest_m));
-    let most_damping_n_per_mps = 0.5 / (H * per_effective_kg(&mass, farthest_m));
+    // The box's eight corners share the bound: half a quarter's each.
+    let share = 4.0 / 8.0;
+    let stiffest_n_per_m = share / (H * H * per_effective_kg(&mass, farthest_m));
+    let most_damping_n_per_mps = share * 0.5 / (H * per_effective_kg(&mass, farthest_m));
     let mut nan_point = points;
     nan_point.points_m[3].x = f32::NAN;
     let with = |stiffness_n_per_m: f32, damping_n_per_mps: f32| {
@@ -502,40 +505,50 @@ fn lifts_off_cleanly() {
         0.5,
         |_, _, _| {},
     );
-    let wrench = contact.wrench(&body, thrust_n);
+    let wrench = contact.wrench(&body, thrust_n, H);
     check!(!wrench.touching);
     check!(wrench.force_ned_n == Vec3::zeros());
     check!(wrench.torque_nm == Vec3::zeros());
 }
 
-/// A pinned corner holds where it was, the thrust over the weight pulling on it, until the
-/// thrust passes the release, then lets go for good.
+/// A pinned corner holds where it was, the thrust pulling on it: with no end while the thrust
+/// stays under the weight, then for its hold past the first step the thrust passes the weight,
+/// then lets go for good.
 #[test]
-fn a_pinned_corner_holds_until_the_release_then_lets_go() {
+fn a_pinned_corner_holds_for_its_time_past_lifting_the_weight_then_lets_go() {
     const REAR_LEFT: usize = 2;
+    const HOLD_S: f32 = 0.3;
     let (mass, points, friction) = quail_box();
     let mut contact = Contact {
-        pin: Some(Pin {
-            index: REAR_LEFT,
-            release_lift_n: 1.25 * weight_n(&mass),
-            anchor_ned_m: None,
-        }),
+        pin: Some(Pin::new(REAR_LEFT, weight_n(&mass), HOLD_S)),
         ..level_ground(points, friction)
     };
     let mut body = resting(&contact, &mass, UnitQuaternion::identity());
     let corner_ned_m =
         |body: &Body| body.position_ned_m + body.attitude * points.points_m()[REAR_LEFT];
     let start_ned_m = corner_ned_m(&body);
-    // Under the release the corner stays within 2 mm while the body turns about it.
-    let held = Vec3::new(0.0, 0.0, -1.2 * weight_n(&mass));
+    // Under the weight the clock doesn't start: held past the hold.
+    let under = Vec3::new(0.0, 0.0, -0.9 * weight_n(&mass));
+    run(
+        &mut body,
+        &mut contact,
+        &mass,
+        under,
+        Vec3::zeros(),
+        2.0 * HOLD_S,
+        |_, _, _| {},
+    );
+    check!(contact.pin.is_some_and(|pin| pin.lifting_s.is_none()));
+    // Over it the corner stays within 2 mm while the body turns about it, short of the hold.
+    let lifting = Vec3::new(0.0, 0.0, -1.2 * weight_n(&mass));
     let mut drift_m = 0.0f32;
     run(
         &mut body,
         &mut contact,
         &mass,
-        held,
+        lifting,
         Vec3::zeros(),
-        0.3,
+        HOLD_S - 0.01,
         |body, _, _| {
             drift_m = drift_m.max((corner_ned_m(body) - start_ned_m).norm());
         },
@@ -545,17 +558,46 @@ fn a_pinned_corner_holds_until_the_release_then_lets_go() {
     // About the rear-left corner the thrust rolls it left and pitches it nose up.
     check!(body.angular_velocity_radps.x < 0.0);
     check!(body.angular_velocity_radps.y > 0.0);
-    // Past the release it lets go, and the corner leaves the ground.
-    let released = Vec3::new(0.0, 0.0, -1.5 * weight_n(&mass));
+    // Past the hold it lets go, and the corner leaves the ground.
     run(
         &mut body,
         &mut contact,
         &mass,
-        released,
+        lifting,
         Vec3::zeros(),
         0.3,
         |_, _, _| {},
     );
     check!(contact.pin.is_none());
     check!(corner_ned_m(&body).z < start_ned_m.z - 0.02);
+}
+
+/// A point pinned in the air feels nothing until it touches, then the pin holds it there.
+#[test]
+fn a_point_pinned_in_the_air_falls_free_until_it_touches() {
+    let (mass, points, friction) = quail_box();
+    let mut contact = Contact {
+        pin: Some(Pin::new(0, weight_n(&mass), 1.0)),
+        ..level_ground(points, friction)
+    };
+    let mut body = Body {
+        position_ned_m: Vec3::new(0.0, 0.0, -0.5),
+        ..Body::default()
+    };
+    let aloft = contact.wrench(&body, 0.0, H);
+    check!(!aloft.touching);
+    check!(aloft.force_ned_n == Vec3::zeros());
+    check!(contact.pin.is_some_and(|pin| pin.anchor_ned_m.is_none()));
+    // Dropped onto the ground, it comes to rest held where the point first touched.
+    run(
+        &mut body,
+        &mut contact,
+        &mass,
+        Vec3::zeros(),
+        Vec3::zeros(),
+        1.0,
+        |_, _, _| {},
+    );
+    let anchor_ned_m = contact.pin.and_then(|pin| pin.anchor_ned_m);
+    check!(anchor_ned_m.is_some_and(|anchor_ned_m| anchor_ned_m.z > 0.0 && anchor_ned_m.z < 0.01));
 }

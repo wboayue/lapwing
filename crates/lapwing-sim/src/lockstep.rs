@@ -41,9 +41,9 @@ pub(crate) trait Dynamics {
     /// lifts it off the ground.
     fn lift_n(&self, body: &Body) -> f32;
 
-    /// The ground's push on `body` from its contact points before a step, after
+    /// The ground's push on `body` from its contact points before a step of `h` s, after
     /// [`loads`](Self::loads); `None` rests it on the level rest ([`ground::contact`]) instead.
-    fn contact_wrench(&mut self, _body: &Body) -> Option<Wrench> {
+    fn contact_wrench(&mut self, _body: &Body, _h: f32) -> Option<Wrench> {
         None
     }
 }
@@ -147,7 +147,7 @@ impl Lockstep {
             let command = self.commands.due_at(self.time_s);
             let mut loads = dynamics.loads(command, &self.body, wind_ned_mps);
             loads.torque_nm += self.disturbance_moment_nm;
-            if let Some(wrench) = dynamics.contact_wrench(&self.body) {
+            if let Some(wrench) = dynamics.contact_wrench(&self.body, h) {
                 loads.force_ned_n += wrench.force_ned_n;
                 loads.torque_nm += wrench.torque_nm;
                 self.body.step(&mass, &loads, h);
