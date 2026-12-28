@@ -57,9 +57,10 @@ integrated fit, which reads the lag as 2.6–3.1 ms. The integrated fit on the u
 window reads 56 ms: the extension matters, not only the fit.
 
 **So:** a quiet window whose weights leave under half their weight at the lag's pole takes the
-noisy window's extension and integrated fit (`CANCELLED_LAG_SHARE` in core
+noisy window's extension, then the integrated fit if its lag still reads cancelled at the end
+(`CANCELLED_LAG_SHARE` in core
 `tuning/identify.rs`; [autotune design search](../architecture/autotune-design-search.md),
 *Noisy windows*). The sim's shares spread from 0.005 to 1 with no gap, up to 0.494 and from
-0.5002 on the sim QuadCopterX at its 15 ms lag, so the threshold has no margin on the sim; the
+0.523 on the sim QuadCopterX at its 15 ms lag, so the threshold has no margin on the sim; the
 recorded windows fit a lag under 3.2 ms or none, where the share is large whatever the
 weights, so they don't test it.

@@ -99,12 +99,16 @@ each loop from its design, so the search starts near its answer.
   the true state, the sim QuadCopterX shaped as RealFlight's fits (3 ms lag, 8 ms delay) read
   its 3 ms lag as 51 ms to 33 s at shares under 0.23, and a board on core's defaults completed
   the autotune on none of 10 seeds (`Design(NotALag)`, `Tilt` to 48°, `YawRate NotSettled`);
-  with the gate, on all 30 swept, the lag read 3.5–6.2 ms. The sim's shares run from 0.005
-  to 1 with no gap, right up to 0.5 from both sides (0.494 and 0.5002 on the sim QuadCopterX
+  with the gate, on all 30 swept, the lag read 3.5–6.2 ms: each window, extended, still
+  reads cancelled (shares 0.004–0.25 over 10 seeds) and takes the integrated fit. The sim's
+  shares run from 0.005
+  to 1 with no gap, right up to 0.5 from both sides (0.494 and 0.523 on the sim QuadCopterX
   at its 15 ms lag), so 0.5 is a judgment with no margin, picked by what each error costs. A
-  window sent on wrongly flies 5 s more at twice the excitation and takes the integrated fit:
-  the sim QuadCopterX sends 21 of its 40 quiet fits (shares 0.26–0.48), which read its 15 ms
-  lag as 16.4–18.9 ms extended against the least squares' 17–42 ms, and designs rate P
+  window sent on wrongly flies 5 s more at twice the excitation and is classified again at
+  its end. On core's defaults with no noise the sim QuadCopterX sends 19 of its 40 fits
+  (shares 0.26–0.40), whose 3 s least squares read its 15 ms lag as 28.8–42.2 ms; at 8 s
+  every one reads quiet and uncancelled (0.67–0.77) and keeps the least squares, reading
+  17.3–18.9 ms. It designs rate P
   1.90–1.99 and D 0.033–0.046 against 1.91–2.15 and 0.046–0.088 (the search still ends at
   2.70; runs 320–328 s against 312–317). A window kept wrongly flies the least squares' lag,
   which the design hold and the tilt envelope then judge. Other plants at no noise move too
