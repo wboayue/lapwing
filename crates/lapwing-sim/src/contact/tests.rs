@@ -255,10 +255,11 @@ fn validates_each_parameter_and_the_steps_stability() {
     let most_damping_n_per_mps = 0.5 / (H * per_effective_kg(&mass, farthest_m));
     let mut nan_point = points;
     nan_point.points_m[3].x = f32::NAN;
-    let with = |stiffness_n_per_m: f32, damping_n_per_mps: f32| ContactPoints {
-        stiffness_n_per_m,
-        damping_n_per_mps,
-        ..points
+    let with = |stiffness_n_per_m: f32, damping_n_per_mps: f32| {
+        let mut changed = points;
+        changed.stiffness_n_per_m = stiffness_n_per_m;
+        changed.damping_n_per_mps = damping_n_per_mps;
+        changed
     };
     let (k, c) = (points.stiffness_n_per_m, points.damping_n_per_mps);
     // (points, expected)
