@@ -19,6 +19,8 @@
 //! alternating steps,
 //! each one's response logged at `debug`, and a summary per loop at `info` (overshoot, rise,
 //! settling, bounce-back: mean and range). `--stages none --step-test` measures the hand tune.
+//! The Titan Cobra's angle steps, tested and searched, last 1 s instead of 1.5 s
+//! (`Model::angle_step_window_s`); each angle stage's window is logged at startup.
 //! A freeze (a tick over 50 ms after
 //! the last) makes the running probe run again and excuses breaches for a second. While
 //! RealFlight runs slow (`RunStats::host_slow`: under 225 Hz over 0.5 s until it regains
@@ -76,7 +78,9 @@ use lapwing::nalgebra::UnitQuaternion;
 use lapwing::params::Params;
 use lapwing::stabilizers::copter::{CopterStabilizer, TunedLoop};
 use lapwing::tuning::Tunable;
-use lapwing::tuning::autotune::{Autotune, AutotuneEvent, AutotuneStatus, Envelope, StagePlan};
+use lapwing::tuning::autotune::{
+    Autotune, AutotuneEvent, AutotuneStatus, Envelope, Method, StagePlan, StepTestPlan,
+};
 use lapwing::view::{View, tailsitter_rotation};
 use lapwing::{Commander, Configurable, FlightLoop};
 use lapwing_link::fc::FcLink;
@@ -241,6 +245,21 @@ impl Model {
             Model::Explora => "flights/explora_hover.csv",
         }
     }
+
+    /// How long the model's roll and pitch angle steps are held, in s; `None` keeps the plan's
+    /// own window.
+    ///
+    /// The Cobra's end at 1 s. A held tilt carries it sideways, and past about 0.7 m/s it rolls
+    /// into that drift, so a longer step measures the drift instead of the angle loop, which
+    /// settles in 0.3 s (`docs/findings/titan-cobra-hover-roll-in.md`). ArduPilot ends its
+    /// angle twitches earlier still: at three times the time to 63% of the target, about 0.5 s
+    /// here (`AC_AutoTune_Multi::twitching_test_angle`).
+    fn angle_step_window_s(self) -> Option<f32> {
+        match self {
+            Model::TitanCobra => Some(1.0),
+            Model::QuadcopterX | Model::QuailX4 | Model::Explora => None,
+        }
+    }
 }
 
 /// `--drop-link`: when the link goes down, after the autotune starts, and for how long.
@@ -343,13 +362,46 @@ impl Stages {
     }
 }
 
-/// The run's plan: the tuning stages, then the step tests if asked for.
+/// The run's plan: the tuning stages, then the step tests if asked for, with the model's window
+/// on the angle steps.
 fn plan(args: &Args) -> Vec<StagePlan> {
     let mut plan = args.stages.plan();
     if args.step_test {
         plan.extend(STEP_TESTED.map(StagePlan::copter_step_test));
     }
+    if let Some(window_s) = args.airframe.angle_step_window_s() {
+        for steps in plan.iter_mut().filter_map(angle_steps) {
+            steps.step.duration_s = window_s;
+        }
+    }
     plan
+}
+
+/// The steps a roll or pitch angle stage flies; `None` for a rate loop's stage or a design,
+/// which flies none.
+fn angle_steps(stage: &mut StagePlan) -> Option<&mut StepTestPlan> {
+    if !matches!(stage.target, TunedLoop::Roll | TunedLoop::Pitch) {
+        return None;
+    }
+    match &mut stage.method {
+        Method::StepTest(steps) => Some(steps),
+        Method::Search(search) => Some(&mut search.test),
+        Method::Design(_) => None,
+    }
+}
+
+/// Logs how long each angle stage of `plan` holds its steps.
+fn log_angle_windows(plan: &[StagePlan]) {
+    for mut stage in plan.iter().copied() {
+        if let Some(steps) = angle_steps(&mut stage) {
+            let window_s = steps.step.duration_s;
+            let kind = match stage.method {
+                Method::Search(_) => "search",
+                _ => "step test",
+            };
+            info!("{:?} {kind}: angle steps held {window_s} s", stage.target);
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -365,6 +417,7 @@ fn main() -> ExitCode {
             )
             .exit();
     }
+    log_angle_windows(&plan);
 
     // Climbs to the script's waypoint and holds; `land` ends the flight after the autotune.
     let script = ScriptCommander::new(
