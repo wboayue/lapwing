@@ -188,6 +188,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defaults, such windows read a 3-tick delay as 1 (#1038). RealFlight's eXplora roll window
   (0.60) now takes the 8 s extension; its QuadCopterX windows (0.35–0.44) stop at 3 s as
   before.
+- **Breaking (behavior):** a copter's rate design cancels at most 60 ms of a fitted motor lag
+  (`LoopShapingConfig::max_cancelled_lag_s`, `autotune::COPTER_MAX_CANCELLED_LAG_S`, the Quail
+  X4's measured spin-up): past it, rate D/P is 60 ms and P reaches the phase margin through the
+  rest of the lag, so D and P come out lower. D acts on the measured rate, so a lag cancelled
+  whole stays in the response to the setpoint: RealFlight's eXplora roll, its 113 ms lag
+  cancelled whole (D 0.135), ended its rate steps at 0.78, none risen (#1038). Autotune designs
+  and `initial::estimate`'s change for any fitted or given lag over 60 ms; the Quail X4's
+  60 ms gives the same gains.
+- **Breaking:** `LoopShapingConfig` has a new field, `max_cancelled_lag_s` (positive, finite):
+  a struct literal that names every field adds it.
 - **Breaking:** `IdentifyConfig` has a `fit_rows_per_tick` field and `DesignPlan` a
   `walks_per_update` field; a struct literal that names every field adds them (`None` fits and
   designs as before). `IdentifyStatus::Running` and `Progress::Identify` have a `fitting`

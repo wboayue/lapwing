@@ -43,6 +43,14 @@ pub struct LoopShapingConfig {
     /// copters but 8.5 times on the Alia 250's 0.17 s lag: rate P 28.6 and D 4.9, against the
     /// step search's 1.5 without D. Under gyro noise that D drives the motors to their limits (#572).
     pub cancel_lag: bool,
+    /// Longest fitted lag, in s, the rate design's D cancels when
+    /// [`cancel_lag`](Self::cancel_lag) is on; a longer lag gets D for this much and P reaches
+    /// the margin through the rest. Positive and finite. D acts on the measured rate, not the
+    /// setpoint, so a D that cancels the lag leaves that lag in the response to the setpoint:
+    /// RealFlight's eXplora roll, 113 ms cancelled whole, ended its 0.25 s rate steps at 0.78,
+    /// none risen (`docs/findings/explora-roll-lag.md`). Higher: more damping and a slower
+    /// response to the setpoint on a long-lagged axis; no change on one whose lag is under it.
+    pub max_cancelled_lag_s: f32,
     /// The angle loop's phase margin around the designed rate loop, in degrees, in `(0, 90)`.
     pub angle_margin_deg: f32,
     /// Least angle P, in rad/s of rate per rad of angle: the bottom of the angle search's range.
@@ -79,6 +87,7 @@ impl LoopShapingConfig {
             margin(self.angle_margin_deg),
             "in (0, 90)",
         )?;
+        check_positive("max_cancelled_lag_s", self.max_cancelled_lag_s)?;
         check_positive("angle_p_min", self.angle_p_min)?;
         check(
             "angle_p_max",
@@ -117,11 +126,14 @@ pub enum DesignError {
 }
 
 /// Rate gains for `model`: P puts the crossover where the loop keeps `config`'s rate margin; D
-/// cancels the motor lag or is 0 ([`cancel_lag`](LoopShapingConfig::cancel_lag)); I stays
-/// `start`'s, since it holds trim rather than shaping the response.
+/// cancels the motor lag, up to
+/// [`max_cancelled_lag_s`](LoopShapingConfig::max_cancelled_lag_s) of it, or is 0
+/// ([`cancel_lag`](LoopShapingConfig::cancel_lag)); I stays `start`'s, since it holds trim
+/// rather than shaping the response.
 ///
-/// With the lag cancelled, D/P is the fitted lag `τ`, so the PD's zero `1 + τ·s` cancels the
-/// lag's pole, and `C = 1 + τ·(1 − z⁻¹)/dt` is the PD at unit P; otherwise D is 0 and `C = 1`.
+/// With the lag cancelled, D/P is the fitted lag `τ`, at most the cap, so the PD's zero
+/// `1 + τ·s` cancels the lag's pole (or the cap's share of it), and `C = 1 + τ·(1 − z⁻¹)/dt` is
+/// the PD at unit P; otherwise D is 0 and `C = 1`.
 /// P is `1/|C·G·F|` at the first frequency where the phase of `C·G·F` falls to
 /// `−180° + margin`, with `G` the model's [`response`](RateModel::response) and `F` the `gyro`
 /// filters (the stabilizer's
@@ -169,7 +181,11 @@ pub fn design_rate(
         return Err(DesignError::NoCrossover);
     }
     let dt_s = model.dt_s;
-    let d_per_p = if config.cancel_lag { lag_s } else { 0.0 };
+    let d_per_p = if config.cancel_lag {
+        lag_s.min(config.max_cancelled_lag_s)
+    } else {
+        0.0
+    };
     let unit_pd = Gains {
         p: 1.0,
         i: 0.0,

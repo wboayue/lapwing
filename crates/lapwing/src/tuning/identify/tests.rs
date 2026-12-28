@@ -909,18 +909,27 @@ fn realflight_windows<const N: usize>(fixture: &str) -> [Vec<(f32, f32)>; N] {
     windows
 }
 
-/// The probe's fit to a recorded window, and the least squares' fit to it.
-fn fit_recorded_window(window: &[(f32, f32)]) -> (RateModel, RecordedFit) {
+/// The probe's fit to a recorded window at `dt_s` a tick, and the least squares' fit to it.
+fn fit_recorded_window(window: &[(f32, f32)], dt_s: f32) -> (RateModel, RecordedFit) {
     let config = IdentifyConfig {
         noisy: None,
         ..crate::tuning::autotune::COPTER_IDENTIFY
     };
-    let mut probe = IdentifyProbe::new(config, test_buffer());
-    for &(rate_radps, last_moment) in window {
-        probe.step(DT, rate_radps, last_moment);
-    }
+    let mut probe = identify_recorded(config, window, dt_s);
     let recorded = fit_recorded(&probe.window.split().0).expect("recorded fit");
     (model(probe.status()), recorded)
+}
+
+/// A probe on `config` fed a recorded window at `dt_s` a tick, until it stops running.
+fn identify_recorded(config: IdentifyConfig, window: &[(f32, f32)], dt_s: f32) -> IdentifyProbe {
+    let mut probe = IdentifyProbe::new(config, test_buffer());
+    for &(rate_radps, last_moment) in window {
+        if !matches!(probe.status(), IdentifyStatus::Running { .. }) {
+            break;
+        }
+        probe.step(dt_s, rate_radps, last_moment);
+    }
+    probe
 }
 
 /// Rate P designed from `fitted` at the copter's loop shaping and the 40 Hz gyro filter.
@@ -949,16 +958,13 @@ fn realflight_quadcopterx_windows_design_rate_p_in_range() {
     };
     let windows = realflight_windows::<4>(include_str!("realflight_quadcopterx_windows.csv"));
     for (index, window) in windows.iter().enumerate() {
-        let (fitted, recorded) = fit_recorded_window(window);
+        let (fitted, recorded) = fit_recorded_window(window, DT);
         check!(!recorded.is_noisy(), "window {index}: {recorded:?}");
         check!(
             !recorded.model.lag_is_cancelled(),
             "window {index}: {recorded:?}"
         );
-        let mut probe = IdentifyProbe::new(crate::tuning::autotune::COPTER_IDENTIFY, test_buffer());
-        for &(rate_radps, last_moment) in window {
-            probe.step(DT, rate_radps, last_moment);
-        }
+        let probe = identify_recorded(crate::tuning::autotune::COPTER_IDENTIFY, window, DT);
         check!(
             probe.status() == IdentifyStatus::Done(fitted),
             "window {index}: {:?}",
@@ -986,7 +992,7 @@ fn realflight_explora_windows_design_realflights_rate_p() {
     let designs = [("roll", 0.94), ("pitch", 1.69)];
     let windows = realflight_windows::<2>(include_str!("realflight_explora_windows.csv"));
     for ((axis, realflight_p), window) in designs.into_iter().zip(&windows) {
-        let (fitted, recorded) = fit_recorded_window(window);
+        let (fitted, recorded) = fit_recorded_window(window, DT);
         check!(!recorded.is_noisy(), "{axis}: {recorded:?}");
         check!(!recorded.model.lag_is_cancelled(), "{axis}: {recorded:?}");
         let p = designed_p(&fitted, start);
@@ -994,6 +1000,55 @@ fn realflight_explora_windows_design_realflights_rate_p() {
             p.is_some_and(|p| (p - realflight_p).abs() <= 0.05 * realflight_p),
             "{axis}: P {p:?} against {realflight_p} from {fitted:?}"
         );
+    }
+}
+
+/// RealFlight's eXplora roll rate windows of PR #1051's flight check, on the copter's config at
+/// each window's mean tick (`docs/findings/explora-roll-lag.md`): main's 3 s window stops there
+/// and reads its delay at the fit's ceiling, [`MAX_DELAY_TICKS`], with no lag to speak of; the
+/// window read noisy at 3 s and excited to 8 s reads 5 ticks and a 113 ms motor lag, past the
+/// cancelled-lag cap, so the design cancels 60 ms of it and P comes out 0.550 (1.19 cancelled
+/// whole).
+#[test]
+fn realflight_explora_roll_windows_read_the_lag_once_extended() {
+    use crate::tuning::autotune::{COPTER_IDENTIFY, COPTER_MAX_CANCELLED_LAG_S};
+    // The autotune's starting rate gains on that flight.
+    let start = crate::controllers::Gains {
+        p: 0.6504,
+        i: 0.1301,
+        d: 0.0017,
+    };
+    let filters = crate::controllers::GyroFilters::low_pass(40.0);
+    let windows = realflight_windows::<2>(include_str!("realflight_explora_roll_windows.csv"));
+    // (window, mean tick s, window length s)
+    let rows = [(0, 0.003999, 3.0), (1, 0.004108, 8.0)];
+    for (index, dt_s, length_s) in rows {
+        let probe = identify_recorded(COPTER_IDENTIFY, &windows[index], dt_s);
+        let fitted = model(probe.status());
+        let fed_s = windows[index].len() as f32 * dt_s;
+        check!((fed_s - length_s).abs() < 0.05, "window {index}: {fed_s} s");
+        let lag_s = fitted.lag_s().unwrap_or(f32::NAN);
+        let gains = crate::tuning::design_rate(
+            &fitted,
+            start,
+            filters,
+            &crate::tuning::autotune::COPTER_LOOP_SHAPING,
+        )
+        .expect("a design");
+        let d_per_p = gains.d / gains.p;
+        if index == 0 {
+            check!(fitted.delay_ticks == MAX_DELAY_TICKS, "{fitted:?}");
+            check!(lag_s < 0.01, "{fitted:?}");
+            check!((d_per_p - lag_s).abs() < 1e-4, "{gains:?}");
+        } else {
+            check!((4..=6).contains(&fitted.delay_ticks), "{fitted:?}");
+            check!((0.09..=0.13).contains(&lag_s), "{fitted:?}: lag {lag_s} s");
+            check!(
+                (d_per_p - COPTER_MAX_CANCELLED_LAG_S).abs() < 1e-4,
+                "{gains:?}"
+            );
+            check!((0.50..=0.60).contains(&gains.p), "{gains:?}");
+        }
     }
 }
 
