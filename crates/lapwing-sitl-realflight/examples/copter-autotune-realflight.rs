@@ -390,17 +390,20 @@ fn angle_steps(stage: &mut StagePlan) -> Option<&mut StepTestPlan> {
     }
 }
 
-/// Logs how long each angle stage of `plan` holds its steps.
+/// Logs how long each angle stage of `plan` holds its steps. It finds the stages itself, not
+/// through [`angle_steps`], so a stage the window override missed shows its own window.
 fn log_angle_windows(plan: &[StagePlan]) {
-    for mut stage in plan.iter().copied() {
-        if let Some(steps) = angle_steps(&mut stage) {
-            let window_s = steps.step.duration_s;
-            let kind = match stage.method {
-                Method::Search(_) => "search",
-                _ => "step test",
-            };
-            info!("{:?} {kind}: angle steps held {window_s} s", stage.target);
+    for stage in plan {
+        if !matches!(stage.target, TunedLoop::Roll | TunedLoop::Pitch) {
+            continue;
         }
+        let (kind, steps) = match &stage.method {
+            Method::Search(search) => ("search", &search.test),
+            Method::StepTest(steps) => ("step test", steps),
+            Method::Design(_) => continue,
+        };
+        let window_s = steps.step.duration_s;
+        info!("{:?} {kind}: angle steps held {window_s} s", stage.target);
     }
 }
 
