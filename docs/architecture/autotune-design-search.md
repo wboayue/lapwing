@@ -149,8 +149,14 @@ each loop from its design, so the search starts near its answer.
   | extended past 0.55, noisy past 0.68 | 2:18 3:62; P 0.78–0.86 | 2:60 3:20; P 0.78–0.89 | 3:77 4:3 (integrated) | 0 / 0 / 0 |
 
   From core's defaults the autotune still completes 30 of 30 at 0.003–0.03 rad/s on both
-  plants. On the 3-tick plant at 0.01 rad/s its fits turn integrated and its final rate P is
-  0.87–1.30 against 0.85–1.05. On the sim QuadCopterX (1 tick, 20 ms motors) it is 1.83–2.70
+  plants. On the 3-tick plant at 0.01 rad/s its fits turn integrated and it tunes hotter, as
+  it already did at 0.02: final roll rate P 0.98–1.20 (median 1.04) against 0.85–1.05 (0.90),
+  pitch 0.87–1.30 (1.06) against 0.85–0.92 (0.88), 56 of 60 past 1.0 against 1 (at 0.0075, 2
+  against 0; at 0.02, 35 on both). The tuned loops, stepped as the spec steps them (4 each
+  way per loop, on the same board wiring and noise), meet it on every step on both: at
+  0.01 rad/s rate overshoot 1.3–1.7% on average, at most 4.0%, against 1.7–1.9% and 4.8%;
+  bounce-back at most 5.0% against 5.2% (the spec: 5% and 10%); 10–90% rise 32–33 ms against
+  37–38 ms; settled within 0.07 s on both. On the sim QuadCopterX (1 tick, 20 ms motors) it is 1.83–2.70
   at 0.01 rad/s against 0.75–2.70, its fits integrated; at 0.003–0.005 rad/s the least squares
   reads its lag as 2–3 ticks of delay with either gate, and the final rate P is 0.75–0.84 on
   both, against 2.70 without noise. Rejected, over 20 seeds at 0.003–0.01 rad/s, angle D 0.1 and 0 (short reads of
