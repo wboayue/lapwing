@@ -10,7 +10,7 @@ motors stepped together) or a recorder CSV of a closed-loop liftoff (`copter-aut
   (until RealFlight's `is_touching_ground` reads 0 for 50 ms); the center of mass's rise, roll,
   and pitch when it lets go; the peak roll before then; the pitch acceleration over the 0.2 s
   after it lets go (the trim's, free of the ground).
-- recorder: first motion (roll and pitch rates over 0.5 deg/s together); how long the lowest
+- recorder: first motion (roll and pitch rates summing over 0.5 deg/s); how long the lowest
   bottom corner of the box stays within 5 mm of its rest height after first motion (until it
   stays clear for 10 ticks); the center of mass's rise, roll, pitch, and tilt then; the peak
   tilt in the 2 s after first motion; the thrust's upward part over the weight at first motion

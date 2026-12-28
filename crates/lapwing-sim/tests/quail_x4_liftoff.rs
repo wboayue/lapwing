@@ -23,10 +23,10 @@ use common::{fly, hover_at};
 
 /// How long the pinned corner is held past the first step the thrust's upward part passes the
 /// weight, in s: RealFlight's upsets in 50 liftoffs kept a corner down 0.186–0.361 s past first
-/// motion (median 0.308), and first motion came as the thrust reached the weight (0.97–1.02
-/// times it, `docs/findings/quail-x4-corner-hold.md`). Its clean liftoffs, 0.108–0.245 s,
-/// overlap the shortest.
-const UPSET_HOLDS_S: [f32; 3] = [0.19, 0.31, 0.36];
+/// motion (median 0.308), and a later build's 0.372 s, and first motion came as the thrust
+/// reached the weight (0.97–1.02 times it, `docs/findings/quail-x4-corner-hold.md`). Its clean
+/// liftoffs, 0.108–0.245 s, overlap the shortest.
+const UPSET_HOLDS_S: [f32; 4] = [0.19, 0.31, 0.36, 0.37];
 
 /// The box's rear corners, by `ContactPoints::box_corners`' order.
 const REAR_LEFT: usize = 2;

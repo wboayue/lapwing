@@ -181,7 +181,7 @@ impl SimCopter {
     /// past the first step the thrust's upward part passes the weight, then lets go for good. A
     /// point pinned in the air falls free until it touches. Not a model of any ground: it stands
     /// in for a simulator's ground that holds a corner while the rest of the frame lifts, as
-    /// RealFlight's held the Quail X4's for up to 0.36 s past first motion, which came as the
+    /// RealFlight's held the Quail X4's for up to 0.37 s past first motion, which came as the
     /// thrust reached the weight
     /// ([`quail-x4-corner-hold`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-corner-hold.md)).
     ///
