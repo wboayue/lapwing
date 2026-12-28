@@ -250,13 +250,6 @@ fn a_fit_on_a_slow_host_designs_a_cautious_rate_p() {
     }
 }
 
-/// Actuator delay of the plant shaped as RealFlight's QuadCopterX fits read it, in s: with the
-/// one-tick hold, 3 ticks, as its least-squares fits read (3–4 ticks, #306).
-const REALFLIGHT_DELAY_S: f32 = 0.008;
-
-/// That plant's motor lag, in s: RealFlight's QuadCopterX fits read 0–3 ms (#306).
-const REALFLIGHT_MOTOR_LAG_S: f32 = 0.003;
-
 /// Seconds the board-wired copter flies before its first probe: alignment, arming, the climb,
 /// and the hover settling.
 const BOARD_SETTLE_S: f32 = 20.0;
@@ -289,19 +282,39 @@ fn the_board_at_its_defaults_reads_the_delay_through_gyro_noise() {
 }
 
 /// Every roll and pitch rate fit of the board-wired, RealFlight-shaped QuadCopterX on
-/// `stabilizer` reads its 3 ticks of delay within a tick, on each of `seeds`.
+/// `stabilizer` reads its 3 ticks of delay within a tick, on each of `seeds`, through the
+/// synthesized sensors' default gyro noise.
 fn check_board_reads_the_delay(stabilizer: CopterStabilizerConfig, seeds: Range<u64>) {
+    let gyro_noise_radps = SensorModelConfig::default().gyro_noise_radps;
+    let plant_ticks = 3;
+    board_rate_fits(stabilizer, gyro_noise_radps, seeds, |row, model| {
+        check!(
+            model.delay_ticks.abs_diff(plant_ticks) <= 1,
+            "{row}: {model:?}"
+        );
+    });
+}
+
+/// Flies the board-wired, RealFlight-shaped QuadCopterX on `stabilizer` (core's default
+/// guidance) through `gyro_noise_radps` of gyro noise, and hands `check` each roll and pitch
+/// rate fit, on each of `seeds`, with its row's name.
+fn board_rate_fits(
+    stabilizer: CopterStabilizerConfig,
+    gyro_noise_radps: f32,
+    seeds: Range<u64>,
+    mut check: impl FnMut(&str, &RateModel),
+) {
     let mut airframe = airframes::quadcopter_x();
     airframe.stabilizer = stabilizer;
     airframe.guidance = CopterGuidanceConfig::default();
-    airframe.model.motor_time_constant_s = REALFLIGHT_MOTOR_LAG_S;
+    airframe.model.motor_time_constant_s = board::REALFLIGHT_MOTOR_LAG_S;
     let mut plant = Plant::clean(airframe);
-    plant.perturbations.actuator_delay_s = REALFLIGHT_DELAY_S;
-    let plant_ticks = 3;
+    plant.perturbations.actuator_delay_s = board::REALFLIGHT_DELAY_S;
     for seed in seeds {
         let estimator = board::estimator();
         let sensors = SensorModel::new(SensorModelConfig {
             seed,
+            gyro_noise_radps,
             ..SensorModelConfig::default()
         });
         let commander = ArmThenHover::default();
@@ -324,10 +337,7 @@ fn check_board_reads_the_delay(stabilizer: CopterStabilizerConfig, seeds: Range<
                 check!(false, "{row}: {status:?}");
                 continue;
             };
-            check!(
-                model.delay_ticks.abs_diff(plant_ticks) <= 1,
-                "{row}: {model:?}"
-            );
+            check(&row, &model);
         }
     }
 }
