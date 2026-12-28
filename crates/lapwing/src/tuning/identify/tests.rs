@@ -294,6 +294,56 @@ fn a_window_takes_the_fit_its_noise_and_saturation_call_for() {
     }
 }
 
+/// A quiet window whose lag its moment weights cancel takes the integrated fit, unless its
+/// moments clip, when it keeps the least squares; a quiet window whose lag they don't cancel
+/// keeps it either way.
+#[test]
+fn a_quiet_window_with_a_cancelled_lag_takes_the_integrated_fit() {
+    // The sim QuadCopterX's first roll window at a 3 ms lag and no gyro noise (#1039).
+    let cancelled = RateModel {
+        rate_weights: [1.912, -0.912],
+        moment_weights: [0.068, -0.022, -0.037],
+        delay_ticks: 3,
+        dt_s: DT,
+    };
+    let measured = RateModel::lagged_integrator(31.0, 0.003, 3, DT);
+    let rows = [
+        ("cancelled", cancelled, 0.0, Ok(Fit::Integrated)),
+        (
+            "cancelled and clipped",
+            cancelled,
+            1.0,
+            Ok(Fit::Recorded(cancelled)),
+        ),
+        ("measured", measured, 0.0, Ok(Fit::Recorded(measured))),
+        (
+            "measured and clipped",
+            measured,
+            1.0,
+            Ok(Fit::Recorded(measured)),
+        ),
+    ];
+    for (case, model, moment, taken) in rows {
+        let quiet = RecordedFit {
+            model,
+            residual_radps: 0.0001,
+            rate_change_radps: 0.003,
+        };
+        let zeros = [0.0; WINDOW_CAPACITY];
+        let moments = [moment; WINDOW_CAPACITY];
+        let held = [false; WINDOW_CAPACITY];
+        let window = Samples {
+            rates_radps: &zeros,
+            moments: &moments,
+            offsets: &zeros,
+            held: &held,
+            len: 750,
+            duration_s: 3.0,
+        };
+        check!(classify(&window, Some(quiet)) == taken, "{case}");
+    }
+}
+
 /// A window longer than [`WINDOW_CAPACITY`] ticks records its first ones and still fits them.
 #[test]
 fn a_long_window_fits_its_first_ticks() {
@@ -729,6 +779,10 @@ fn realflight_quadcopterx_windows_design_rate_p_in_range() {
     for (index, window) in windows.iter().enumerate() {
         let (fitted, recorded) = fit_recorded_window(window);
         check!(!recorded.is_noisy(), "window {index}: {recorded:?}");
+        check!(
+            !recorded.model.lag_is_cancelled(),
+            "window {index}: {recorded:?}"
+        );
         let p = designed_p(&fitted, start);
         check!(
             p.is_some_and(|p| (0.5..=1.0).contains(&p)),
@@ -753,6 +807,7 @@ fn realflight_explora_windows_design_realflights_rate_p() {
     for ((axis, realflight_p), window) in designs.into_iter().zip(&windows) {
         let (fitted, recorded) = fit_recorded_window(window);
         check!(!recorded.is_noisy(), "{axis}: {recorded:?}");
+        check!(!recorded.model.lag_is_cancelled(), "{axis}: {recorded:?}");
         let p = designed_p(&fitted, start);
         check!(
             p.is_some_and(|p| (p - realflight_p).abs() <= 0.05 * realflight_p),
@@ -837,6 +892,10 @@ fn hil_windows_under_the_gyro_noise_read_noisy() {
         if index != HIL_RINGING_WINDOW {
             check!(!truth.is_noisy(), "window {index}, truth: {truth:?}");
         }
+        check!(
+            !truth.model.lag_is_cancelled(),
+            "window {index}, truth: {truth:?}"
+        );
         let (estimate, status) = fit_hil_window(window, false);
         let noisy = HIL_START_WINDOWS.contains(&index) || index == HIL_RINGING_WINDOW;
         if !noisy {
@@ -1001,6 +1060,60 @@ fn lag_needs_a_pole_below_one() {
         // 0.1 of moment per tick, over (1 − p)·dt with a pole at or below 0 taken as 0.
         let accel = lag_s.map(|_| 0.1 / ((1.0 - pole.max(0.0)) * DT));
         check!(model.accel_radps2() == accel, "pole {pole}");
+    }
+}
+
+/// The moment weights cancel the lag when under half their weight is left at its pole: the
+/// sim QuadCopterX's misread 3 ms lags (#1039) do, a single moment weight never does, and
+/// neither does a model with no lag pole or a weight that isn't a number.
+#[test]
+fn a_lag_is_cancelled_when_its_weights_vanish_at_its_pole() {
+    // (case, pole, moment weights, cancelled)
+    let rows = [
+        (
+            "sim 3 ms lag read 51 ms",
+            0.912,
+            [0.068, -0.022, -0.037],
+            true,
+        ),
+        (
+            "sim 3 ms lag read growing",
+            1.02,
+            [0.068, -0.022, -0.046],
+            true,
+        ),
+        ("a fifth left", 1.0, [1.0, -0.7, 0.0], true),
+        (
+            "a quarter left of small weights",
+            1.0,
+            [0.1, -0.06, 0.0],
+            true,
+        ),
+        ("cancelled a tick back", 0.5, [1.0, -0.5, 0.0], true),
+        ("cancelled two ticks back", 0.5, [1.0, 0.0, -0.25], true),
+        ("two thirds left", 1.0, [1.0, -0.2, 0.0], false),
+        ("one weight", 0.9, [0.1, 0.0, 0.0], false),
+        ("no lag pole", 0.0, [0.1, -0.05, 0.0], false),
+        // Cancelled at the pole, were it a lag: m₀ + m₁/p = 0.
+        ("a pole under 0", -0.5, [0.068, 0.034, 0.0], false),
+        ("a NaN pole", f32::NAN, [0.068, -0.022, -0.037], false),
+        ("a NaN weight", 0.912, [0.068, f32::NAN, -0.037], false),
+        (
+            "an infinite weight",
+            0.912,
+            [f32::INFINITY, -0.022, -0.037],
+            false,
+        ),
+        ("no weight", 0.912, [0.0, 0.0, 0.0], false),
+    ];
+    for (case, pole, moment_weights, cancelled) in rows {
+        let model = RateModel {
+            rate_weights: [1.0 + pole, -pole],
+            moment_weights,
+            delay_ticks: 3,
+            dt_s: DT,
+        };
+        check!(model.lag_is_cancelled() == cancelled, "{case}");
     }
 }
 

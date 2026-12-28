@@ -151,6 +151,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overshoots a 5° step by 17% on the sim, past the step spec. After flashing, set
   `STAB_ATT_RLL_D` and `STAB_ATT_PIT_D` to 1.0 and save (a save before flashing stores
   nothing: 1.0 is that firmware's default), or reload `initial_gains`' set and retune.
+- **Breaking (behavior):** a quiet `IdentifyProbe` window whose least-squares lag its own
+  moment weights cancel (under half their weight left at the lag's pole) takes the noisy
+  window's extension and integrated fit, unless its moments clip (#1039). A short motor lag
+  beside a slow torque the fit has no term for (drag above the CG) read as a long lag: with no
+  gyro noise, as RealFlight's SITL flies, a board on core's defaults on the sim QuadCopterX
+  shaped as RealFlight's fits read its 3 ms lag as 51 ms to 33 s and completed the autotune on
+  none of 10 seeds; it now completes all 30 swept. Through 0.005 rad/s of gyro noise or more
+  nothing changes.
 - **Breaking (behavior):** `IdentifyProbe` also reads a window as noisy when its least squares
   leaves more than 0.75 of the rate's change per tick unexplained (RMS about its mean), beside
   the 0.017 rad/s gate: the excitation then moves the axis less than the gyro noise does, and

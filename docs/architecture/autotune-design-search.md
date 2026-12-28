@@ -91,6 +91,30 @@ each loop from its design, so the search starts near its answer.
   1.03–2.07 against 0.89–1.09); and after a design that doesn't hold, the stage's next fit
   forced noisy (2, 2: the first fit still designs up to P 2.75, which rings through the settle).
 
+  A quiet window takes the noisy path too when its fitted lag is one its own moment weights
+  cancel (`RateModel::lag_is_cancelled`): under half their weight left at the lag's pole,
+  `|m₀ + m₁/p + m₂/p²| / Σ|mᵢ|` under 0.5. A slow torque the least squares has no term for
+  (QuadCopterX's drag 5.2 cm above its CG, following sideways speed) bends a short lag into a
+  long one whose pole the weights' zero sits on. With no gyro noise, as RealFlight's SITL flies
+  the true state, the sim QuadCopterX shaped as RealFlight's fits (3 ms lag, 8 ms delay) read
+  its 3 ms lag as 51 ms to 33 s at shares under 0.23, and a board on core's defaults completed
+  the autotune on none of 10 seeds (`Design(NotALag)`, `Tilt` to 48°, `YawRate NotSettled`);
+  with the gate, on all 30 swept, the lag read 3.5–6.2 ms. The sim's shares run from 0.005
+  to 1 with no gap, so 0.5 is the threshold that fixes those reads and leaves the sim
+  QuadCopterX at its 15 ms lag designing as before (rate P 2.70); every recorded window
+  (RealFlight's and HIL's true rates, 18) leaves 8.9 or more. Under 0.005 rad/s of gyro noise
+  or more no quiet window reads cancelled, so the noisy rows above are unchanged
+  ([finding](../findings/quiet-fit-cancels-short-lag.md), #1039). A cancelled window past 20%
+  saturated keeps the least squares, as any quiet saturated window does (below): aborting it
+  `Saturated` cut `quad_x`'s ringing 50 ms start four times and kept rate P 0.41 for 2.7.
+  Rejected there (completes of 10 on the RealFlight-shaped plant at no noise): two moment
+  weights (0; still 23 ms); the most negative weight dropped and refitted (10, but every fit
+  through low noise reads 1 tick for 3); the integrated fit on the unextended window (0; 56
+  ms); a weight under −0.1 of the largest read as noisy (10, but it flags RealFlight's eXplora
+  roll window, which the integrated fit reads short); a stricter design hold, 0.1 rad/s
+  (0: it catches the ringing designs, not the misread); and a seventh least-squares term for
+  the slow torque (offline only, 3.9–6.8 ms, but a 7×7 solve at each delay on the board).
+
   A noisy window goes on to 8 s at twice the amplitude (`IdentifyConfig::noisy`,
   1.4 rad/s for the copter) and is classified again; still noisy, it takes the integrated fit
   (one quiet at its end keeps the least squares). The recorded moment goes through
@@ -122,7 +146,7 @@ each loop from its design, so the search starts near its answer.
   (`IdentifyConfig::fit_rows_per_tick`): on the ARK FPV's M7 with its FPU, 1.83 s at once, 16 s
   at 1,400 rows a tick ([autotune](autotune.md), fit and design cost; #306).
 
-  The gate stays: on a quiet window the least squares is exact, and the integrated fit reads
+  The gate stays: on a quiet window the least squares is exact (a cancelled lag aside), and the integrated fit reads
   a delay-dominated axis short. On RealFlight's eXplora roll window it read 4½ ticks and
   98 ms of lag against the least squares' 9 and 2 ms, and designed rate P 1.48 against
   RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX 15–35% over).
