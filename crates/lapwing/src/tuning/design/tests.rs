@@ -4,7 +4,7 @@ use super::*;
 use crate::controllers::NotchConfig;
 use crate::controllers::low_pass::LowPass;
 use crate::stabilizers::copter::DEFAULT_GYRO_CUTOFF_HZ;
-use crate::tuning::autotune::COPTER_LOOP_SHAPING;
+use crate::tuning::autotune::{COPTER_LOOP_SHAPING, COPTER_MAX_CANCELLED_LAG_S};
 
 /// The flight loop's tick: 250 Hz.
 const DT: f32 = 0.004;
@@ -40,10 +40,16 @@ fn rate_margin_deg(model: &RateModel, gains: Gains, filters: GyroFilters) -> f32
     180.0 + crossover.phase_deg
 }
 
-/// The rate design cancels the lag (D/P is the lag) and leaves the loop the margin, whatever
-/// the plant: (accel rad/s² per unit moment, lag s, delay ticks). The flown loop, with the
-/// start's I that the design keeps but doesn't shape, holds the margin within 1.5° (the I costs
-/// 1° at seven ticks of delay).
+/// [`COPTER_LOOP_SHAPING`] cancelling any lag its rows fit: a cap past every row's.
+const UNCAPPED: LoopShapingConfig = LoopShapingConfig {
+    max_cancelled_lag_s: 1.0,
+    ..COPTER_LOOP_SHAPING
+};
+
+/// The rate design cancels a lag up to the cap (D/P is the lag), the same gains as with no
+/// cap, and leaves the loop the margin, whatever the plant: (accel rad/s² per unit moment, lag
+/// s, delay ticks). The flown loop, with the start's I that the design keeps but doesn't shape,
+/// holds the margin within 1.5° (the I costs 1° at seven ticks of delay).
 #[test]
 fn rate_design_cancels_the_lag_and_keeps_the_margin() {
     let rows = [
@@ -52,7 +58,7 @@ fn rate_design_cancels_the_lag_and_keeps_the_margin() {
         (125.0, 0.015, 1),
         (27.0, 0.03, 3),
         (27.0, 0.03, 7),
-        (10.0, 0.08, 2),
+        (12.0, 0.055, 2),
     ];
     for (accel, lag_s, delay) in rows {
         let row = format!("accel {accel}, lag {lag_s} s, delay {delay}");
@@ -68,6 +74,9 @@ fn rate_design_cancels_the_lag_and_keeps_the_margin() {
             (gains.d / gains.p - lag_s).abs() < 1e-4 * lag_s,
             "{row}: {gains:?}"
         );
+        let uncapped = design_rate(&model, START, GyroFilters::low_pass(GYRO_HZ), &UNCAPPED)
+            .expect("a design");
+        check!(gains == uncapped, "{row}");
         check!(gains.i == START.i, "{row}");
         let margin = rate_margin_deg(&model, gains, GyroFilters::low_pass(GYRO_HZ));
         check!(
@@ -77,9 +86,41 @@ fn rate_design_cancels_the_lag_and_keeps_the_margin() {
     }
 }
 
+/// Past the cap ([`LoopShapingConfig::max_cancelled_lag_s`]) the rate design's D cancels the
+/// cap's share of the lag (D/P is the cap), P reaches the margin through the rest, below the
+/// uncapped design's, and the loop keeps the margin: (accel rad/s² per unit moment, lag s,
+/// delay ticks). The second row is RealFlight's eXplora roll as its extended window fits it
+/// (5 ticks and 113 ms, 15.5 rad/s², `docs/findings/explora-roll-lag.md`); the third the sim's
+/// Alia 250 roll axis (#572). The margin is read without the start's I, whose lag costs more
+/// at the lower crossover (2.2° on the second row).
+#[test]
+fn rate_design_cancels_at_most_the_cap_and_keeps_the_margin() {
+    let rows = [(10.0, 0.08, 2), (15.5, 0.113, 5), (1.74, 0.17, 1)];
+    let filters = GyroFilters::low_pass(GYRO_HZ);
+    for (accel, lag_s, delay) in rows {
+        let row = format!("accel {accel}, lag {lag_s} s, delay {delay}");
+        let model = model(accel, lag_s, delay);
+        let gains = design_rate(&model, START, filters, &COPTER_LOOP_SHAPING).expect("a design");
+        let uncapped = design_rate(&model, START, filters, &UNCAPPED).expect("a design");
+        check!(
+            (gains.d / gains.p - COPTER_MAX_CANCELLED_LAG_S).abs()
+                < 1e-4 * COPTER_MAX_CANCELLED_LAG_S,
+            "{row}: {gains:?}"
+        );
+        check!(gains.p < uncapped.p, "{row}: {gains:?} vs {uncapped:?}");
+        check!(gains.i == START.i, "{row}");
+        let margin = rate_margin_deg(&model, Gains { i: 0.0, ..gains }, filters);
+        check!(
+            (margin - COPTER_LOOP_SHAPING.rate_margin_deg).abs() < 1.5,
+            "{row}: margin {margin}°"
+        );
+    }
+}
+
 /// Without the lag cancelled ([`LoopShapingConfig::cancel_lag`]), D is 0 and P keeps the margin
-/// through the lag, below the cancelling design's P and further below the slower the lag: (accel
-/// rad/s² per unit moment, lag s, delay ticks, most P as a share of the cancelling design's).
+/// through the lag, below the design cancelling it whole and further below the slower the lag:
+/// (accel rad/s² per unit moment, lag s, delay ticks, most P as a share of the cancelling
+/// design's).
 /// The last row is the sim's Alia 250 roll axis (#572). The margin is read without the start's
 /// I, whose lag costs more at the lower crossover (1.8° on the first row).
 #[test]
@@ -99,8 +140,7 @@ fn rate_design_without_d_keeps_the_margin_through_the_lag() {
         let model = model(accel, lag_s, delay);
         let filters = GyroFilters::low_pass(GYRO_HZ);
         let gains = design_rate(&model, START, filters, &without_d).expect("a design");
-        let cancelled =
-            design_rate(&model, START, filters, &COPTER_LOOP_SHAPING).expect("a design");
+        let cancelled = design_rate(&model, START, filters, &UNCAPPED).expect("a design");
         check!(gains.d == 0.0, "{row}: {gains:?}");
         check!(gains.i == START.i, "{row}");
         check!(
@@ -584,6 +624,34 @@ fn validate_checks_each_field() {
         (
             LoopShapingConfig {
                 angle_margin_deg: f32::NAN,
+                ..c
+            },
+            false,
+        ),
+        (
+            LoopShapingConfig {
+                max_cancelled_lag_s: 0.0,
+                ..c
+            },
+            false,
+        ),
+        (
+            LoopShapingConfig {
+                max_cancelled_lag_s: -0.06,
+                ..c
+            },
+            false,
+        ),
+        (
+            LoopShapingConfig {
+                max_cancelled_lag_s: f32::NAN,
+                ..c
+            },
+            false,
+        ),
+        (
+            LoopShapingConfig {
+                max_cancelled_lag_s: f32::INFINITY,
                 ..c
             },
             false,

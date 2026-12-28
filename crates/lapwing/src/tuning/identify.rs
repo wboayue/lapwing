@@ -49,7 +49,9 @@ const NOISY_RESIDUAL_RADPS: f32 = 0.017;
 /// fit, every delay leaves about the same residual, and the tie rule takes the shortest, which
 /// designs too hot a loop. That residual can sit under the absolute gate. The windows the least
 /// squares reads cleanly leave 0.35–0.66 unexplained (RealFlight's QuadCopterX and eXplora in
-/// SITL, HIL's true rates and its estimate at rate P 0.94, 28 windows), 0.02 under the gate, and
+/// SITL, HIL's true rates and its estimate at rate P 0.94, 28 windows; the eXplora's roll reads
+/// the delay ceiling, [`MAX_DELAY_TICKS`], for a 110 ms lag only a longer window fits,
+/// `docs/findings/explora-roll-lag.md`), 0.02 under the gate, and
 /// a RealFlight roll fit known to have picked noise 0.688 (#529); the HIL windows it read as
 /// noise, at rate P 0.15 through the board's estimate, 0.82–0.87 (8 windows, 1–2 ticks for a
 /// true 3–4) (`docs/findings/hil-noise-dominated-windows.md`). On the sim, an extended window
@@ -64,7 +66,9 @@ const NOISY_UNEXPLAINED_SHARE: f32 = 0.68;
 /// delay as 1 from 0.614 unexplained up, and none of the 189 under 0.60 did; with this gate in,
 /// one at 0.599 did, before its extension read the delay right (#1038,
 /// `docs/findings/least-squares-short-delay-share.md`). RealFlight's QuadCopterX windows leave
-/// 0.35–0.44 and stop at 3 s; its eXplora roll window leaves 0.60 and is extended.
+/// 0.35–0.44 and stop at 3 s. Its eXplora roll windows leave 0.46–0.69 and read the delay
+/// ceiling at 3 s, where 8 s fits the 113 ms lag (`docs/findings/explora-roll-lag.md`); #539's,
+/// at 0.60, is extended.
 const EXTEND_UNEXPLAINED_SHARE: f32 = 0.55;
 
 /// Share of the moment weights left at the fitted lag's pole ([`RateModel::lag_is_cancelled`])
