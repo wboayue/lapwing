@@ -442,11 +442,14 @@ fn a_window_is_marginal_between_the_extension_and_noise_gates() {
 
 /// A window the least squares leaves marginal at `duration_s` (the white-noise row moved past
 /// the noise in [`a_window_takes_the_fit_its_noise_and_saturation_call_for`], 0.61
-/// unexplained) goes on to the extension's length at its amplitude and ends on the least
-/// squares over the whole window; without an extension it ends at `duration_s` on the least
-/// squares there: (case, config, ticks recorded, largest offset from 0.1 s past `duration_s`).
+/// unexplained) goes on to the extension's length at its amplitude and is fitted over the
+/// whole window as it reads there: by least squares when the extension lifts it clear of the
+/// noise, integrated when an extension a tenth as high leaves the noise to fill it; without an
+/// extension it ends at `duration_s` on the least squares there: (case, config, ticks
+/// recorded, largest offset from 0.5 s past `duration_s`, once the first amplitude's washout
+/// has decayed, the fit taken).
 #[test]
-fn a_marginal_window_is_extended_then_fitted_by_least_squares() {
+fn a_marginal_window_is_extended_then_fitted_as_it_reads() {
     let params = single_lag(20.0, 0.03, 0.0);
     let amplitude = 10.0 * CONFIG.amplitude;
     let rows = [
@@ -458,6 +461,17 @@ fn a_marginal_window_is_extended_then_fitted_by_least_squares() {
             },
             2000,
             2.0 * amplitude,
+            Taken::LeastSquares,
+        ),
+        (
+            "extended, then noisy",
+            IdentifyConfig {
+                amplitude,
+                ..extended(0.1 * amplitude, 8.0)
+            },
+            2000,
+            0.1 * amplitude,
+            Taken::Integrated,
         ),
         (
             "no extension",
@@ -467,15 +481,16 @@ fn a_marginal_window_is_extended_then_fitted_by_least_squares() {
             },
             750,
             0.0,
+            Taken::LeastSquares,
         ),
     ];
-    for (case, config, ticks, peak) in rows {
+    for (case, config, ticks, peak, taken) in rows {
         let mut probe = identify_through_noise(params, config, RATE_P, 0.0, 0.01);
         let status = probe.status();
-        let (window, _, _) = probe.window.split();
+        let (window, scratch, _) = probe.window.split();
         let largest = window.offsets[..window.len]
             .iter()
-            .skip(775)
+            .skip(875)
             .map(|offset| offset.abs())
             .fold(0.0f32, f32::max);
         check!(
@@ -484,14 +499,15 @@ fn a_marginal_window_is_extended_then_fitted_by_least_squares() {
             window.len
         );
         check!(
-            (largest - peak).abs() <= 0.1 * amplitude,
+            (largest - peak).abs() <= 0.1 * peak,
             "{case}: largest offset {largest}"
         );
-        let least_squares = fit_recorded(&window).map(|fit| fit.model);
-        check!(
-            least_squares.map(IdentifyStatus::Done) == Some(status),
-            "{case}"
-        );
+        let expected = match taken {
+            Taken::LeastSquares => fit_recorded(&window).map(|fit| fit.model),
+            Taken::Integrated => fit_integrated(&window, scratch),
+            Taken::Saturated => None,
+        };
+        check!(expected.map(IdentifyStatus::Done) == Some(status), "{case}");
     }
 }
 
@@ -921,8 +937,9 @@ fn designed_p(fitted: &RateModel, start: crate::controllers::Gains) -> Option<f3
 }
 
 /// RealFlight's QuadCopterX identify windows (PR #585's flight check) are quiet, so they take
-/// the recorded-moment fit, and each designs rate P within the 0.5–1.0 that fit designs on
-/// that airframe (#551).
+/// the recorded-moment fit, stop at 3 s on the copter's config (0.35–0.43 unexplained, under
+/// [`EXTEND_UNEXPLAINED_SHARE`]), and each designs rate P within the 0.5–1.0 that fit designs
+/// on that airframe (#551).
 #[test]
 fn realflight_quadcopterx_windows_design_rate_p_in_range() {
     let start = crate::controllers::Gains {
@@ -937,6 +954,15 @@ fn realflight_quadcopterx_windows_design_rate_p_in_range() {
         check!(
             !recorded.model.lag_is_cancelled(),
             "window {index}: {recorded:?}"
+        );
+        let mut probe = IdentifyProbe::new(crate::tuning::autotune::COPTER_IDENTIFY, test_buffer());
+        for &(rate_radps, last_moment) in window {
+            probe.step(DT, rate_radps, last_moment);
+        }
+        check!(
+            probe.status() == IdentifyStatus::Done(fitted),
+            "window {index}: {:?}",
+            probe.status()
         );
         let p = designed_p(&fitted, start);
         check!(
