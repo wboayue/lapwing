@@ -1184,6 +1184,11 @@ fn a_lag_check_with_nothing_to_compare_keeps_the_least_squares() {
                 _ => false,
             };
             check!(kept, "{case}: {checked:?}");
+            // Known from its length alone, so it takes one call at one row.
+            if len <= FIRST_ROW + 1 {
+                let (_, calls) = check_lag(&mut window, model, 1);
+                check!(calls == 1, "{case}: {calls} calls");
+            }
         }
     }
 }
