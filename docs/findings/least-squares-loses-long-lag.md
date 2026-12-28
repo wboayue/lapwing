@@ -90,4 +90,4 @@ limit-cycles from 24 ms.
 completes 84 and the check 119 (115 at a limit of 0.06). The two it doesn't have the Quail's
 lighter 34-part inertia ([quail-x4-parts-inertia.md](quail-x4-parts-inertia.md)) at 20 ms and
 0.002 rad/s. From P 0.756 it completes 55 of 57 (`main` 18, 49 at 0.06); the two are the 34-part
-inertia at 16 ms and 0.001 rad/s.
+inertia at 16 ms and 0.001 rad/s ([#1061](https://github.com/wboayue/lapwing/issues/1061)).

@@ -304,7 +304,8 @@ Rate P near its sim autotune's (2.55; 2.70 flown) wobbles in a RealFlight hover 
 where RealFlight flies P 1.08, which misses this model's step spec (rise 212 ms, final 0.91). It has
 no transport delay, where RealFlight's fits read 6–7 ticks (20–24 ms and a tick of hold), so
 `tests/quail_x4.rs` flies its design search with 16–24 ms added
-([finding](../../docs/findings/least-squares-loses-long-lag.md)). With
+([finding](../../docs/findings/least-squares-loses-long-lag.md)); on the 34-part inertia that
+search fails in some rows ([#1061](https://github.com/wboayue/lapwing/issues/1061)). With
 its props near idle braking a fast climb it keeps its attitude, where RealFlight's rolled past
 90° ([#958](https://github.com/wboayue/lapwing/issues/958)). At a lateral leg's start, unshaped,
 its least motor fell to 0.12–0.16, where RealFlight's reached 0 on the same gains
