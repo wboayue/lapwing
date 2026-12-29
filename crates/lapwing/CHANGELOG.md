@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `commanders::LiftoffGuard` and `LiftoffGuardConfig` (#985): read a copter liftoff that tips over,
+  with params `FS_TKO_CHECK`, `FS_TKO_ANGLE`, `FS_TKO_LEAN`, `FS_TKO_TIME`, and `FS_TKO_ALT`;
+  `CrashDisarm::with_liftoff_guard`, `liftoff_config`, and `set_liftoff_config`.
+
+### Changed
+
+- **Breaking (behavior):** `CrashDisarm` also disarms a copter that tips while lifting off (#985):
+  within 0.5 m of where it stood, more than 30° off its attitude setpoint, leaning past 15°,
+  and not coming back, for 0.1 s. It reads `crashed` and holds disarmed as after a crash.
+  `FS_TKO_CHECK` at 0 turns it off; turn it off for a copter flown in `View::tailsitter`, as
+  the crash check.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

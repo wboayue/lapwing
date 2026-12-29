@@ -422,7 +422,8 @@ fn failsafe_disarm_status(state: FailsafeState) -> Option<StatusText> {
     StatusText::try_from(text).ok()
 }
 
-/// What a ground station tells the pilot when the crash check disarms the vehicle
+/// What a ground station tells the pilot when the crash check or the liftoff guard
+/// disarms the vehicle
 /// ([`TelemetryRecord::crashed`]), as ArduCopter's "Crash: Disarming" does.
 fn crash_status() -> StatusText {
     StatusText::try_from(CRASH_STATUS).unwrap_or_else(|_| unreachable!("well under MAX_STATUS_LEN"))

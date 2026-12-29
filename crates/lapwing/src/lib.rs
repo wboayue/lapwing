@@ -154,8 +154,8 @@ pub trait Commander {
         None
     }
 
-    /// Whether the commander disarmed the vehicle on a crash and it hasn't armed since, for a
-    /// commander with a crash check ([`CrashDisarm`](crate::commanders::CrashDisarm)).
+    /// Whether the commander disarmed the vehicle on a crash, or a liftoff that tipped, and it
+    /// hasn't armed since, for a commander with a crash check ([`CrashDisarm`](crate::commanders::CrashDisarm)).
     /// [`FlightLoop`] puts it in the tick's [`TelemetryRecord::crashed`]. The default reports
     /// none, so a commander that wraps another must forward this to report the inner one's.
     fn crashed(&self) -> bool {
@@ -2143,8 +2143,8 @@ pub struct TelemetryRecord<'a> {
     /// Which parts of [`state`](Self::state) the estimator trusts this tick
     /// ([`StateSource::estimator_health`]); `None` for a vehicle with no estimator.
     pub estimator_health: Option<estimation::EstimatorHealth>,
-    /// Whether the commander disarmed the vehicle on a crash and it hasn't armed since
-    /// ([`Commander::crashed`]).
+    /// Whether the commander disarmed the vehicle on a crash, or a liftoff that tipped, and it
+    /// hasn't armed since ([`Commander::crashed`]).
     pub crashed: bool,
 }
 

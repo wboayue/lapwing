@@ -41,7 +41,8 @@
 //! (in any phase: it never touches down to end the run) or RealFlight doesn't reset the aircraft
 //! before arming, so unattended back-to-back runs don't wait on a crash. A `CrashDisarm` disarms
 //! a copter that stays far off its attitude setpoint, leaning and still, for 2 s before that
-//! (`crash check: disarmed`); not the eXplora, whose setpoint is in the viewed frame.
+//! and one that tips while lifting off (`crash check: disarmed`); not the eXplora, whose
+//! setpoint is in the viewed frame.
 //!
 //! `--airframe` picks the model: `quadcopter-x` (the default), `quail-x4`, `titan-cobra`, whose lift
 //! rotors fly on `TableMixer::quad_x` with its hover gains, the pusher stopped and the surfaces
@@ -71,7 +72,7 @@ use clap::{CommandFactory, Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, error, info, warn};
 
-use lapwing::commanders::{CrashCheckConfig, CrashDisarm, RouteEnd};
+use lapwing::commanders::{CrashCheckConfig, CrashDisarm, LiftoffGuardConfig, RouteEnd};
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::mixers::TableMixer;
 use lapwing::nalgebra::UnitQuaternion;
@@ -489,13 +490,19 @@ fn main() -> ExitCode {
         .expect("failed to create the record CSV");
     let telemetry = (link, recorder);
 
-    // Disarms a crashed copter. Off for the eXplora: it reads the attitude in the vehicle's
+    // Disarms a copter that crashed or tips lifting off. Off for the eXplora: both read the attitude in the vehicle's
     // frame against a setpoint in the viewed one, so a nose-up hover would read as 90° off.
     let crash_check = CrashCheckConfig {
         enabled: view == UnitQuaternion::identity(),
         ..CrashCheckConfig::default()
     };
-    let commander = CrashDisarm::new(commander, crash_check).expect("valid crash check config");
+    let liftoff_guard = LiftoffGuardConfig {
+        enabled: crash_check.enabled,
+        ..LiftoffGuardConfig::default()
+    };
+    let commander = CrashDisarm::new(commander, crash_check)
+        .and_then(|commander| commander.with_liftoff_guard(liftoff_guard))
+        .expect("valid crash check and liftoff guard configs");
     let mut flight_loop =
         FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, telemetry);
     poller.snapshot_defaults(&flight_loop);

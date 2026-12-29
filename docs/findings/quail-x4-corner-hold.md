@@ -78,4 +78,5 @@ The upsets, with three of #985's other upsets on later builds:
 
 **So:** the sim's contact points push and never hold, so they leave out this hold; a test
 stresses a liftoff with a corner pinned instead, for a set time past the thrust passing the
-weight (`SimCopter::with_pinned_contact_point`, the sim README's **Limits**).
+weight (`SimCopter::with_pinned_contact_point`, the sim README's **Limits**). A liftoff that tips
+is disarmed by the [liftoff guard](../architecture/flight-loop.md#liftoff-guard).

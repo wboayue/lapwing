@@ -1,14 +1,15 @@
 //! Crash check: a copter armed and upside down on the ground disarms within ArduCopter's 2 s
 //! (`CRASH_CHECK_TRIGGER_SEC`), and nothing that flies does: hard maneuvers in the air (righting
 //! rolls from upside down, full stick reversals, a dash reversed) and normal landings, calm and
-//! in a gusty crosswind. `CrashDisarm` wraps each commander, handed the setpoint before each
+//! in a gusty crosswind, with the liftoff guard on too. `CrashDisarm` wraps each commander, handed the setpoint before each
 //! tick, as the examples and the board wire it.
 
 mod common;
 
 use assert2::check;
 use lapwing::commanders::{
-    CrashCheckConfig, CrashDisarm, Fallback, HoldCommander, RouteEnd, WaypointFollower,
+    CrashCheckConfig, CrashDisarm, Fallback, HoldCommander, LiftoffGuardConfig, RouteEnd,
+    WaypointFollower,
 };
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::nalgebra::UnitQuaternion;
@@ -16,7 +17,7 @@ use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::testing::RecordingTelemetry;
 use lapwing::{
     AbsoluteAttitudeCommand, AbsoluteRateCommand, AttitudeCommand, Command, Commander,
-    ControlInput, FlightLoop, LandCommand, TelemetryPublisher, Vec2, Vec3, VehicleState,
+    ControlInput, FlightLoop, LandCommand, Vec2, Vec3, VehicleState,
 };
 use lapwing_link::fc::FcLink;
 use lapwing_link::loopback::{Loopback, LoopbackLink};
@@ -24,7 +25,7 @@ use lapwing_link::{Downlink, MAX_FRAME_LEN, RecvMessage};
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{Gust, Start, Wind};
 
-use common::{Pipeline, Plant, TICK, waypoint};
+use common::{Pipeline, Plant, TICK, fly_checked, waypoint};
 
 /// ArduCopter's `CRASH_CHECK_TRIGGER_SEC`, the default `trigger_s`.
 const TRIGGER_S: f32 = 2.0;
@@ -49,21 +50,6 @@ fn frames() -> [(&'static str, Airframe); 2] {
 /// `commander` under the default crash check.
 fn checked<C: Commander>(commander: C) -> CrashDisarm<C> {
     CrashDisarm::new(commander, CrashCheckConfig::default()).expect("valid config")
-}
-
-/// Steps `flight_loop` for `seconds`, handing the crash check the last tick's setpoint before
-/// each tick, as an application does, then calling `each` with the seconds flown.
-fn fly_checked<C: Commander, T: TelemetryPublisher>(
-    flight_loop: &mut Pipeline<CrashDisarm<C>, T>,
-    seconds: f32,
-    mut each: impl FnMut(&Pipeline<CrashDisarm<C>, T>, f32),
-) {
-    for tick in 1..=common::ticks(seconds) {
-        let setpoint = flight_loop.limited_setpoint();
-        flight_loop.commander_mut().observe(setpoint);
-        flight_loop.step(TICK);
-        each(flight_loop, common::seconds(tick));
-    }
 }
 
 /// What a run showed of the crash check.
@@ -121,15 +107,23 @@ fn upside_down_at(altitude_m: f32) -> Start {
     }
 }
 
-/// `plant` placed at `start`, flown by `commander` under the crash check, recording, primed.
+/// `plant` placed at `start`, flown by `commander` under the crash check, recording, primed. The
+/// liftoff guard is off: a copter armed upside down trips it 0.1 s in, before the crash check.
 fn placed<C: Commander>(
     plant: &Plant,
     start: Start,
     commander: C,
 ) -> Pipeline<CrashDisarm<C>, RecordingTelemetry<1>> {
     let airframe = plant.airframe;
+    let unguarded = LiftoffGuardConfig {
+        enabled: false,
+        ..LiftoffGuardConfig::default()
+    };
+    let commander = checked(commander)
+        .with_liftoff_guard(unguarded)
+        .expect("valid config");
     let mut flight_loop = FlightLoop::new(
-        checked(commander),
+        commander,
         plant.vehicle().with_start(start),
         CopterGuidance::new(airframe.guidance),
         CopterStabilizer::new(airframe.stabilizer),

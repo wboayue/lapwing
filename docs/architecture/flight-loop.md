@@ -217,6 +217,32 @@ supplies pacing.
   error (policy in the loop, #190); and skipping it while landed, as ArduCopter does
   (`ap.land_complete`: guidance took the upside-down Quail X4 for landed, its thrust 0, and a
   level vehicle on the ground leans under 15°).
+* <a id="liftoff-guard"></a>**Liftoff guard**: `CrashDisarm`'s second rule
+  (`commanders::LiftoffGuard`, `FS_TKO_CHECK`), for a liftoff that tips. On RealFlight the Quail X4
+  tips at about 1 liftoff in 10, the ground holding a corner of its box down
+  ([finding](../findings/quail-x4-corner-hold.md)), and the crash check acts only on the wreck. From
+  arming until the copter is 0.5 m from where it stood, it disarms one more than 30° off its
+  setpoint, leaning past 15°, and not closing on the setpoint, for 0.1 s, then holds it
+  disarmed as after a crash. PX4 has the same idea (`Failsafe::checkStateAndMode` disarms on a
+  critical failure early after arming, where later it terminates) but waits for 60° for 1 s
+  (`FD_TILT_ERROR`, `FD_TILT_ERROR_T`). Replayed on 281 recorded RealFlight liftoffs, the
+  defaults cut 13 of 17 upsets (over 10° of tilt), at 0.22 m or lower, and none of the 264
+  others; the four left peaked at 21° or less and recovered. It cuts some that would have
+  recovered too: by 30° the props are close to the ground. It doesn't keep the vehicle upright: on the
+  sim one cut at 0.13 m still rolls over, its motors off. The lean leaves out a level copter
+  whose setpoint leans (into the wind, or by the sticks), and the closing test a stick let go near the ground. The height starts from the
+  last idle tick, so barometer drift on the ground doesn't end the guard, and each arming is
+  guarded once, since guidance can read a copter in the air as landed
+  ([#1067](https://github.com/wboayue/lapwing/issues/1067)). It can still trip a full stick
+  reversed stop to stop under 0.5 m (8 of 42 sim liftoffs), and QuadCopterX blown over by a
+  gust to 24 m/s. Rejected ([#985](https://github.com/wboayue/lapwing/issues/985)): the error alone
+  (every full-stick sim liftoff trips, and 3 of 56 waypoint ones in wind); the error and lean
+  without the closing test (25 of 42 stick releases); PX4's values (1 of the 10 large upsets
+  they were tried on); about 75° (the three recorded wrecks and little else, but a threshold
+  resting on three flights); ending on guidance's airborne reading (0.04–0.14 s before the
+  corner clears); and holding the integrators through the liftoff to prevent the tip (PR #1006: upsets
+  in 1 of 20 and 3 of 29 liftoffs, against 5 of 50 without it). Off, like the crash check, for a copter flown in
+  `View::tailsitter`.
 * **Guidance**: the outer loop. Turns a `ControlInput` into a `Setpoint` (attitude or rate) in
   the requested regime, and owns the flight mode ([flight regimes](flight-regimes.md#flight-regimes)):
   position and altitude loops for waypoints, and stick interpretation that needs memory (the

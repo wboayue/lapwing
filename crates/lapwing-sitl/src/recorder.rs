@@ -97,8 +97,8 @@ pub trait Columns {
 ///   saturated (all 0 while disarmed).
 /// - `dt_s`: the tick's `dt` ([`TelemetryRecord::dt`]): the nominal loop period, scaled to the
 ///   simulator's clock under `RealTimeRunner::run_on_sim_clock`.
-/// - `crashed`: 1 once the commander's crash check disarmed the vehicle, until it next arms
-///   ([`TelemetryRecord::crashed`]); 0 otherwise.
+/// - `crashed`: 1 once the commander's crash check or liftoff guard disarmed the vehicle, until
+///   it next arms ([`TelemetryRecord::crashed`]); 0 otherwise.
 /// - `landed`: 1 while guidance reads the vehicle on the ground, 0 airborne
 ///   ([`TelemetryRecord::landed`]); NaN for guidance without a ground reading.
 ///

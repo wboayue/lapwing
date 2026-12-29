@@ -82,6 +82,10 @@ Code comments and docs link here instead of redefining a term.
   the attitude setpoint, leaning past 15°, with its filtered acceleration under 3 m/s² and its
   speed under 10 m/s, for 2 s (upside down on the ground, as ArduCopter's `crash_check` does;
   `FS_CRASH_*`). Rate setpoints count nothing ([architecture](architecture/flight-loop.md#crash-check)).
+- <a id="liftoff-guard"></a>**Liftoff guard:** disarming a copter that tips over while lifting off:
+  within 0.5 m of where it stood, more than 30° off the attitude setpoint, leaning past 15°,
+  and not coming back, for 0.1 s (`FS_TKO_*`). It limits the damage of a tip rather than
+  preventing one ([architecture](architecture/flight-loop.md#liftoff-guard)).
 - **Descend:** coming down without a height estimate: level, sinking at a steady rate on the
   climb rate alone, until the ground stops the vehicle. Its touchdown is read by a **thrust
   cut**: a vehicle still for a second gets a brief drop in thrust, which only one in the air

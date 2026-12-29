@@ -25,7 +25,8 @@
 //! refused arm, press disarm, then arm again; after the failsafe's land, hold disarm 1 s first.
 //!
 //! A `CrashDisarm` around that disarms a copter that stays far off its attitude setpoint, leaning
-//! and still, for 2 s (upside down after a crash): the log says `crash check: disarmed`; hold
+//! and still, for 2 s (upside down after a crash), or tips while lifting off (`LiftoffGuard`):
+//! the log says `crash check: disarmed`; hold
 //! disarm 1 s, then arm again.
 //!
 //! ```text

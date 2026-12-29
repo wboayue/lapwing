@@ -9,6 +9,7 @@ pub mod autotune_hold;
 pub mod crash;
 pub mod estimator_failsafe;
 pub mod failsafe;
+pub mod liftoff;
 pub mod maneuver;
 mod tilt;
 pub mod touchdown;
@@ -35,6 +36,11 @@ pub use failsafe::{
     DEFAULT_FAILSAFE_TIMEOUT_S, DEFAULT_HOLD_SPEED_MPS, DEFAULT_RATE_STREAM_TIMEOUT_S,
     DEFAULT_TAKEOVER_STICK_DELTA, FailsafeCommander, FailsafeConfig, Fallback, HoldCommander,
     LinkedCommander,
+};
+#[doc(inline)]
+pub use liftoff::{
+    DEFAULT_LIFTOFF_HEIGHT_M, DEFAULT_LIFTOFF_MIN_LEAN_RAD, DEFAULT_LIFTOFF_TILT_ERROR_RAD,
+    DEFAULT_LIFTOFF_TRIGGER_S, LiftoffGuard, LiftoffGuardConfig,
 };
 #[doc(inline)]
 pub use maneuver::{Maneuver, ManeuverConfig, ManeuverRunner};

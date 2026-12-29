@@ -11,7 +11,8 @@
 //! link's commands while they're fresh and holds otherwise, inside an `EstimatorFailsafe` that
 //! refuses an arm the estimate can't support and lands or descends on a lost position or
 //! height, inside a `CrashDisarm` that disarms a copter that stays far off its attitude
-//! setpoint, leaning and still, for 2 s (upside down after a crash); telemetry goes out over the link, params are served between ticks, and every frame
+//! setpoint, leaning and still, for 2 s (upside down after a crash), or tips while lifting off;
+//! telemetry goes out over the link, params are served between ticks, and every frame
 //! of an armed tick goes to a flight log on the microSD card too (`sd_log`, not under `hil`).
 //! Around them an `AutotuneHold` holds where the vehicle is while the copter autotune, which
 //! the link starts and stops, runs between ticks ([`serve_autotune`]), each overrun telling it

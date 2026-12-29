@@ -31,7 +31,8 @@
 //!
 //! A `CrashDisarm` wraps the script: a copter that stays far off its attitude setpoint, leaning
 //! and still, for 2 s (upside down after a crash) disarms and stays disarmed, the log says
-//! `crash check: disarmed`, and the record's `crashed` column reads 1.
+//! `crash check: disarmed`, and the record's `crashed` column reads 1. So does one that tips
+//! while lifting off (`LiftoffGuard`; `--param FS_TKO_CHECK=0` turns that off).
 //!
 //! ```text
 //! cargo run -p lapwing-pilot   # once, in a second terminal

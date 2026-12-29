@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The liftoff guard's `FS_TKO_*` params in the QGC param metadata (#985).
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
