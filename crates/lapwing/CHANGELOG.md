@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and not coming back, for 0.1 s. It reads `crashed` and holds disarmed as after a crash.
   `FS_TKO_CHECK` at 0 turns it off; turn it off for a copter flown in `View::tailsitter`, as
   the crash check.
+- **Breaking (behavior):** copter guidance no longer goes on reading a vehicle in the air as landed
+  and idling its motors (#1067, #718). A vehicle read as landed that sinks faster than
+  `GroundConfig::airborne_sink_mps` (param `GUID_GND_EXIT_V`, 0.5 m/s) for `airborne_sink_s`
+  (`GUID_GND_EXIT_T`, 0.1 s) flies again, and a VTOL whose wing hands it to its rotors is never
+  read as landed for its height. A vehicle armed again, or landed, more than `airborne_height_m`
+  above where it first armed reads landed there and idles, where altitude hold held it at hover
+  thrust. Armed in the air, one now idles until its sink shows it flies.
+- **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
 
 ## [0.6.0] - 2026-12-29
 

@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- The liftoff guard's `FS_TKO_*` params in the QGC param metadata (#985).
+- The liftoff guard's `FS_TKO_*` params in the QGC param metadata (#985), and copter guidance's
+  `GUID_GND_EXIT_*` (#1067).
 
 ## [0.6.0] - 2026-12-29
 

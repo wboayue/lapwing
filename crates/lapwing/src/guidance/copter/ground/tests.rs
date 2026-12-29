@@ -8,7 +8,8 @@ use crate::{
 };
 
 /// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, and a
-/// landing radius or most horizontal speed that isn't positive and finite.
+/// landing radius, most horizontal speed, or time to read a sink that isn't positive and finite,
+/// and a sink that isn't finite and above the touchdown detector's descent.
 #[test]
 fn config_validation() {
     let good = GroundConfig::default();
@@ -63,6 +64,34 @@ fn config_validation() {
             "max_horizontal_mps",
             GroundConfig {
                 max_horizontal_mps: f32::INFINITY,
+                ..good
+            },
+        ),
+        (
+            "airborne_sink_mps",
+            GroundConfig {
+                airborne_sink_mps: DESCENDING_MPS,
+                ..good
+            },
+        ),
+        (
+            "airborne_sink_mps",
+            GroundConfig {
+                airborne_sink_mps: f32::INFINITY,
+                ..good
+            },
+        ),
+        (
+            "airborne_sink_mps",
+            GroundConfig {
+                airborne_sink_mps: f32::NAN,
+                ..good
+            },
+        ),
+        (
+            "airborne_sink_s",
+            GroundConfig {
+                airborne_sink_s: 0.0,
                 ..good
             },
         ),
@@ -672,5 +701,174 @@ fn an_idle_heading_follows_the_vehicle() {
         };
         check!(setpoint.idle, "{input:?}");
         check!(setpoint.heading_rad == -2.0, "{input:?}");
+    }
+}
+
+/// Altitude hold with the stick centered.
+fn hold() -> ControlInput {
+    ControlInput::AltitudeHold(AltitudeHoldCommand::default())
+}
+
+/// Guidance armed at 0 m, landed there under `input`.
+fn landed_under(input: &ControlInput) -> CopterGuidance {
+    let mut guidance = armed_on_ground();
+    check!(
+        guide(&mut guidance, input, &at(0.0, 0.0)).idle(),
+        "{input:?}"
+    );
+    check!(guidance.landed() == Some(true), "{input:?}");
+    guidance
+}
+
+/// A landed vehicle that sinks faster than `airborne_sink_mps` for `airborne_sink_s` is in the
+/// air: whatever flight is asked for, it stops idling and thrust comes back (#718).
+#[test]
+fn a_landed_vehicle_that_sinks_flies() {
+    for input in [hold(), land(), waypoint_at(0.0)] {
+        let mut guidance = landed_under(&input);
+        let ticks = (1..=100)
+            .find(|_| !guide(&mut guidance, &input, &at(-0.1, -1.0)).idle())
+            .expect("flies");
+        // 0.1 s at 0.01 s a tick, or a tick more by rounding.
+        check!((10..=11).contains(&ticks), "{input:?}: {ticks}");
+        check!(guidance.landed() == Some(false), "{input:?}");
+        let setpoint = guide(&mut guidance, &input, &at(-0.1, -1.0));
+        check!(setpoint.thrust() > 0.0, "{input:?}: {setpoint:?}");
+    }
+}
+
+/// The sink must last without a break, and pass the configured speed: a jolt, a slow sink, a
+/// climb, and an unknown speed leave a landed vehicle idle.
+#[test]
+fn a_landed_vehicle_that_does_not_sink_idles_on() {
+    type ClimbByTick = fn(usize) -> f32;
+    // (case, vertical speed by tick in m/s)
+    let cases: [(&str, ClimbByTick); 7] = [
+        ("slower than the limit", |_| -0.45),
+        ("jolts shorter than the hold", |tick| {
+            if tick % 8 == 7 { 0.0 } else { -3.0 }
+        }),
+        ("a sink an unknown speed breaks", |tick| {
+            if tick % 8 == 7 { f32::NAN } else { -3.0 }
+        }),
+        ("climbing", |_| 3.0),
+        ("unknown", |_| f32::NAN),
+        ("infinitely fast up", |_| f32::INFINITY),
+        ("still", |_| 0.0),
+    ];
+    for (case, climb_mps) in cases {
+        let mut guidance = landed_under(&hold());
+        for tick in 0..300 {
+            let state = at(0.0, climb_mps(tick));
+            check!(guide(&mut guidance, &hold(), &state).idle(), "{case}");
+        }
+        check!(guidance.landed() == Some(true), "{case}");
+    }
+}
+
+/// A vehicle read landed by a touchdown that then sinks isn't read landed again the moment it
+/// slows: that takes a full touchdown again.
+#[test]
+fn a_landing_that_falls_through_takes_a_full_touchdown_again() {
+    let mut guidance = armed_on_ground();
+    guide(&mut guidance, &flying(), &at(5.0, 0.0));
+    let first = seconds_to_idle(&mut guidance, &land(), &at(5.0, 0.0), 5.0).expect("lands");
+    let falls = (0..20).any(|_| !guide(&mut guidance, &land(), &at(5.0, -1.0)).idle());
+    check!(falls);
+    check!(guidance.landed() == Some(false));
+    let again = seconds_to_idle(&mut guidance, &land(), &at(4.9, 0.0), 5.0).expect("lands");
+    let hold_s = CopterGuidanceConfig::default().ground.touchdown.hold_s;
+    check!(first >= hold_s - DT);
+    check!(again >= hold_s - DT);
+    // Nor does the last fall count toward the next: a jolt of a tick doesn't read as flight.
+    check!(guide(&mut guidance, &land(), &at(4.9, -1.0)).idle());
+}
+
+/// The limits come from the config.
+#[test]
+fn the_sink_that_reads_as_flight_is_configurable() {
+    let mut config = CopterGuidanceConfig::default();
+    config.ground.airborne_sink_mps = 2.0;
+    config.ground.airborne_sink_s = 0.3;
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
+    let mut idle_ticks = |sink_mps: f32| {
+        (0..100)
+            .take_while(|_| guide(&mut guidance, &hold(), &at(0.0, -sink_mps)).idle())
+            .count()
+    };
+    check!(idle_ticks(1.9) == 100);
+    check!((29..=30).contains(&idle_ticks(2.1)));
+}
+
+/// A vehicle taken for landed in the air doesn't leave that height behind as the known ground:
+/// once it sinks, waypoints aim at the ground it stood on before.
+#[test]
+fn a_landed_reading_that_falls_restores_the_known_ground() {
+    let idle_throttle = ControlInput::Attitude(AttitudeCommand::default());
+    let mut guidance = armed_on_ground();
+    // Its throttle chopped over a valley, the vehicle reads landed 20 m under its arming.
+    guide(&mut guidance, &idle_throttle, &at(-20.0, -1.0));
+    guide(&mut guidance, &hold(), &at(-20.0, -1.0));
+    check!(guidance.landed() == Some(true));
+    check!(guidance.ground.known_ground_m == Some(-20.0));
+    for _ in 0..12 {
+        guide(&mut guidance, &hold(), &at(-20.0, -1.0));
+    }
+    check!(guidance.landed() == Some(false));
+    check!(guidance.ground.known_ground_m == Some(0.0));
+}
+
+/// Armed again anywhere, or entering a flight that reads the ground again from an idle throttle
+/// where it last landed, a vehicle on the ground reads landed, however far above or below its
+/// first arming it stands. Idle in the air above that ground, it doesn't (#1067).
+#[test]
+fn an_idle_vehicle_reads_landed_by_the_ground_it_last_stood_on() {
+    let idle_throttle = ControlInput::Attitude(AttitudeCommand::default());
+    for ground_m in [-50.0, 0.5, 5.0, 50.0] {
+        let mut again = armed_on_ground();
+        again.prime(&at(ground_m, 0.0));
+        check!(
+            guide(&mut again, &hold(), &at(ground_m, 0.0)).idle(),
+            "{ground_m} m"
+        );
+
+        // (height over that ground, reads landed)
+        for (over_m, reads) in [(0.0, true), (0.9, true), (1.1, false), (f32::NAN, false)] {
+            let row = format!("{ground_m} m, {over_m} m over it");
+            let mut guidance = armed_on_ground();
+            guide(&mut guidance, &flying(), &at(ground_m, 0.0));
+            let idled = seconds_to_idle(&mut guidance, &land(), &at(ground_m, 0.0), 5.0);
+            check!(idled.is_some(), "{row}");
+            let state = at(ground_m + over_m, 0.0);
+            guide(&mut guidance, &idle_throttle, &state);
+            guide(&mut guidance, &hold(), &state);
+            check!(guidance.landed() == Some(reads), "{row}");
+        }
+    }
+}
+
+/// Primed with no height, guidance knows no ground, and reads no landing on entry.
+#[test]
+fn an_unknown_ground_reads_no_landing_on_entry() {
+    let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
+    guidance.prime(&at(f32::NAN, 0.0));
+    guide(&mut guidance, &hold(), &at(0.0, 0.0));
+    check!(guidance.landed() == Some(false));
+}
+
+/// Taken over in flight, guidance reads airborne at any height, whatever it read or idled at
+/// before, and keeps the known ground; the loops start over from the vehicle.
+#[test]
+fn a_take_over_in_flight_reads_airborne() {
+    for height_m in [0.0, -20.0, 30.0] {
+        let mut guidance = landed_under(&waypoint_at(0.0));
+        guidance.take_over_in_flight(&at(height_m, 0.0));
+        check!(guidance.heading == 0.7);
+        check!(guidance.altitude_target_m == None);
+        let setpoint = guide(&mut guidance, &hold(), &at(height_m, 0.0));
+        check!(!setpoint.idle(), "{height_m} m");
+        check!(guidance.landed() == Some(false), "{height_m} m");
+        check!(guidance.ground.known_ground_m == Some(0.0), "{height_m} m");
     }
 }

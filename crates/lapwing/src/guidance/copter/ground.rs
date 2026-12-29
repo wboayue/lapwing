@@ -1,12 +1,15 @@
 //! Whether a copter sits on the ground, for altitude-hold, waypoint, and land flight: read on
 //! entering one from how the vehicle was flying and its height, in flight from the ground
-//! holding it up against a target well below it, and left once a climb lifts it off. On the
-//! ground with nothing asking it up, the setpoint is [idle](crate::AttitudeSetpoint::idle).
+//! holding it up against a target well below it, and left once a climb lifts it off or it sinks,
+//! which nothing on the ground does. On the ground with nothing asking it up, the setpoint is
+//! [idle](crate::AttitudeSetpoint::idle).
 //! Its settings: [`GroundConfig`].
 
 use crate::commanders::TouchdownConfig;
 use crate::commanders::touchdown::DESCENDING_MPS;
-use crate::controllers::{AltitudeController, InvalidConfig, check_positive, check_unit_interval};
+use crate::controllers::{
+    AltitudeController, InvalidConfig, check, check_positive, check_unit_interval,
+};
 use crate::math::all_finite;
 use crate::{Vec2, Vec3, VehicleState};
 
@@ -39,7 +42,20 @@ pub const DEFAULT_MAX_HORIZONTAL_MPS: f32 = 1.5;
 /// descent starts 3 m out and touches down 1.4 m short at 1.6 m/s across (#717).
 pub const DEFAULT_LANDING_RADIUS_M: f32 = 1.0;
 
-/// When a vehicle held up by the ground reads as on it.
+/// Default [`GroundConfig::airborne_sink_mps`], between two bounds. At rest on the sim the
+/// estimated vertical speed sinks no faster than 0.13 m/s on `FusionNav` and 0.04 m/s on
+/// `ComplementaryFilter` (20 seeds each), and after the barometer steps down 1 m, 0.13 and
+/// 0.41 m/s; a 3 m step passes this on `ComplementaryFilter` and reaches 0.17 m/s on `FusionNav`. PX4's
+/// land detector leaves landed past 0.625 m/s (`MulticopterLandDetector`, 2.5 times
+/// `LNDMC_Z_VEL_MAX`) (#1067).
+pub const DEFAULT_AIRBORNE_SINK_MPS: f32 = 0.5;
+
+/// Default [`GroundConfig::airborne_sink_s`]: a copter falling from rest flies again after
+/// 0.14 s on the sim, inside the 0.3 s PX4's land detector takes to read a free fall
+/// (`MulticopterLandDetector`'s free-fall hysteresis) (#718).
+pub const DEFAULT_AIRBORNE_SINK_S: f32 = 0.1;
+
+/// When a vehicle held up by the ground reads as on it, and when one it read so is flying.
 ///
 /// # Examples
 ///
@@ -83,25 +99,41 @@ pub struct GroundConfig {
     /// can idle in the air; lower: a vehicle sliding after touchdown idles later. Positive.
     /// Defaults to [`DEFAULT_MAX_HORIZONTAL_MPS`].
     pub max_horizontal_mps: f32,
+    /// A vehicle read as landed that sinks faster than this, in m/s, for
+    /// [`airborne_sink_s`](Self::airborne_sink_s) is in the air: the ground doesn't let one
+    /// sink. Higher: a vehicle falls further before its motors spool up; lower: a noisy vertical
+    /// speed at rest, or a barometer's jump, reads as flight, and the vehicle sits on the ground
+    /// at hover thrust until a flight asks it down. An unknown (NaN) speed reads as on the
+    /// ground. Finite, and above [`DESCENDING_MPS`], so clear of what
+    /// [`touchdown`](Self::touchdown) counts as still. Defaults to
+    /// [`DEFAULT_AIRBORNE_SINK_MPS`].
+    pub airborne_sink_mps: f32,
+    /// How long, in s, that sink must last without a break. Higher: a longer fall before the
+    /// motors spool up; lower: a shorter jolt reads as flight. Positive. Defaults to
+    /// [`DEFAULT_AIRBORNE_SINK_S`].
+    pub airborne_sink_s: f32,
 }
 
 impl Default for GroundConfig {
-    /// The touchdown detector's defaults, a quarter of the leash, a 1 m landing radius, and
-    /// 1.5 m/s across.
+    /// The touchdown detector's defaults, a quarter of the leash, a 1 m landing radius,
+    /// 1.5 m/s across, and airborne on a 0.5 m/s sink for 0.1 s.
     fn default() -> Self {
         Self {
             touchdown: TouchdownConfig::default(),
             grounded_target_share: DEFAULT_GROUNDED_TARGET_SHARE,
             landing_radius_m: DEFAULT_LANDING_RADIUS_M,
             max_horizontal_mps: DEFAULT_MAX_HORIZONTAL_MPS,
+            airborne_sink_mps: DEFAULT_AIRBORNE_SINK_MPS,
+            airborne_sink_s: DEFAULT_AIRBORNE_SINK_S,
         }
     }
 }
 
 impl GroundConfig {
     /// Checks that `touchdown` is valid ([`TouchdownConfig::validate`]),
-    /// `grounded_target_share` is in `(0, 1]`, and `landing_radius_m` and
-    /// `max_horizontal_mps` are positive and finite.
+    /// `grounded_target_share` is in `(0, 1]`, `landing_radius_m`, `max_horizontal_mps`, and
+    /// `airborne_sink_s` are positive and finite, and `airborne_sink_mps` is finite and above
+    /// [`DESCENDING_MPS`].
     ///
     /// # Errors
     ///
@@ -110,7 +142,13 @@ impl GroundConfig {
         self.touchdown.validate()?;
         check_unit_interval("grounded_target_share", self.grounded_target_share)?;
         check_positive("landing_radius_m", self.landing_radius_m)?;
-        check_positive("max_horizontal_mps", self.max_horizontal_mps)
+        check_positive("max_horizontal_mps", self.max_horizontal_mps)?;
+        check(
+            "airborne_sink_mps",
+            self.airborne_sink_mps > DESCENDING_MPS && self.airborne_sink_mps.is_finite(),
+            "above DESCENDING_MPS and finite",
+        )?;
+        check_positive("airborne_sink_s", self.airborne_sink_s)
     }
 }
 
@@ -168,7 +206,7 @@ pub(super) struct GroundState {
     /// the ground, entered low, starts on it. Kept across [`reset`](Self::reset).
     last_idle: bool,
     /// `None` until a flight that reads the ground starts, which reads it from how the last
-    /// setpoint flew and the height above the ground the guidance was primed on.
+    /// setpoint flew and the height above the [known ground](Self::known_ground_m).
     landed: Option<bool>,
     /// The altitude, in meters, the vehicle landed at, or entered landed at: past the ground
     /// margin above it, a lifting-off vehicle is airborne.
@@ -179,15 +217,19 @@ pub(super) struct GroundState {
     /// How long, in s, the vehicle has held still against a sink, its target well below it,
     /// and not moving across: the ground holding it up.
     grounded_s: f32,
+    /// How long, in s, a vehicle read as landed has sunk faster than the ground lets it.
+    sinking_s: f32,
     /// A VTOL flies outside hover: a wing may be holding it up, so nothing reads as a
     /// touchdown. Kept across [`reset`](Self::reset).
     outside_hover: bool,
     /// The altitude, in meters, of the ground the vehicle last stood on: where guidance was
     /// primed on it, or where it last read landed. `None` until either. Kept across
     /// [`reset`](Self::reset), so a waypoint flown after any flight aims for it
-    /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)). Each arming starts it over from where
-    /// guidance was last primed on the ground.
+    /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)). Each arming starts it over.
     known_ground_m: Option<f32>,
+    /// [`known_ground_m`](Self::known_ground_m) from before the last landed reading, put back
+    /// when that reading proves to be of a vehicle in the air.
+    known_before_m: Option<f32>,
     /// Where across, in meters, the waypoint is that waypoint flight began landing on
     /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)): that landing holds past the landing
     /// radius until the waypoint moves or leaves the ground's height.
@@ -219,8 +261,10 @@ impl Default for GroundState {
             ground_altitude_m: f32::NAN,
             lifting_off: false,
             grounded_s: 0.0,
+            sinking_s: 0.0,
             outside_hover: false,
             known_ground_m: None,
+            known_before_m: None,
             landing_on_m: None,
             leg: None,
         }
@@ -228,12 +272,18 @@ impl Default for GroundState {
 }
 
 impl GroundState {
-    /// Primed: on the ground, which is at `ground_m` when known.
-    pub(super) fn primed(ground_m: Option<f32>) -> Self {
+    /// Primed: on the ground, which is at `ground_m` when finite.
+    pub(super) fn primed(ground_m: f32) -> Self {
         Self {
-            known_ground_m: ground_m.filter(|g| g.is_finite()),
+            known_ground_m: Some(ground_m).filter(|g| g.is_finite()),
             ..Self::default()
         }
+    }
+
+    /// Starts over in the air, keeping the ground the vehicle last stood on.
+    pub(super) fn take_over_in_flight(&mut self) {
+        self.reset();
+        self.last_idle = false;
     }
 
     /// Forgets whether the vehicle is landed, for when flight that reads the ground ends; the
@@ -263,11 +313,34 @@ impl GroundState {
         self.last_idle = idle;
     }
 
-    /// Notes the ground the vehicle stands on, at `altitude_m` when finite.
-    fn note_ground(&mut self, altitude_m: f32) {
+    /// Reads the vehicle landed at `altitude_m`, and notes the ground there when it is finite.
+    fn land(&mut self, altitude_m: f32) {
+        self.landed = Some(true);
+        self.ground_altitude_m = altitude_m;
+        self.sinking_s = 0.0;
+        self.known_before_m = self.known_ground_m;
         if altitude_m.is_finite() {
             self.known_ground_m = Some(altitude_m);
         }
+    }
+
+    /// Whether a vehicle read as landed, moving vertically at `climb_mps` (up positive), has
+    /// sunk faster than [`airborne_sink_mps`](GroundConfig::airborne_sink_mps) for
+    /// [`airborne_sink_s`](GroundConfig::airborne_sink_s): it is in the air, and the ground it
+    /// was read on isn't there.
+    fn falls(&mut self, dt: f32, climb_mps: f32, config: &GroundConfig) -> bool {
+        // `<` is false for a NaN speed: an unknown speed doesn't read as flight.
+        self.sinking_s = if climb_mps < -config.airborne_sink_mps {
+            self.sinking_s + dt
+        } else {
+            0.0
+        };
+        if self.sinking_s < config.airborne_sink_s {
+            return false;
+        }
+        self.landed = Some(false);
+        self.known_ground_m = self.known_before_m;
+        true
     }
 
     /// Whether the last tick was lifting off: a climb already under way.
@@ -294,12 +367,21 @@ impl CopterGuidance {
     ///   from the vehicle and carries none of the integral the ground pushed against.
     ///   ArduPilot clears its landed state only once the throttle rises too
     ///   (`ModeStabilize::run`'s `set_land_complete`).
+    /// - Landed, whatever the climb asked for, a vehicle that sinks faster than
+    ///   [`airborne_sink_mps`](GroundConfig::airborne_sink_mps) for
+    ///   [`airborne_sink_s`](GroundConfig::airborne_sink_s) is [`Ground::Airborne`]: it was read
+    ///   landed in the air, or left the ground without a climb, as off a ledge. PX4's land
+    ///   detector leaves landed on vertical speed too (`MulticopterLandDetector`).
     /// - In flight, a sink the ground holds up lands it ([`Ground::Idle`]); outside a VTOL's
     ///   hover ([`set_outside_hover`](Self::set_outside_hover)) nothing does.
     ///
     /// Landed on entry means the last setpoint idled (or guidance was just primed, as at
-    /// arming) within `airborne_height_m` of the ground it was primed on. A hover that low
-    /// isn't landed: its last setpoint flew.
+    /// arming) no more than `airborne_height_m` above the ground it last stood on, where it was
+    /// primed or last read landed. A hover that low isn't landed: its last setpoint flew. Nor is
+    /// a VTOL its wing just handed over
+    /// ([`take_over_in_flight`](Self::take_over_in_flight)). There is no lowest height: the
+    /// ground may lie anywhere below, and a throttle chopped in the air down there reads landed
+    /// until the sink shows it flies.
     ///
     /// The ground holds it up when, for [`touchdown`](GroundConfig::touchdown)'s `hold_s`, it stays
     /// slower than its `stopped_mps` while its target is at least
@@ -475,18 +557,25 @@ impl CopterGuidance {
             Some(landed) => landed,
             None => {
                 // Entering a flight that reads the ground: landed if the last setpoint idled
-                // and the vehicle is within `airborne_height_m` of the ground.
+                // and the vehicle is no more than `airborne_height_m` above the known ground.
                 let landed = self.ground.last_idle
-                    && self.wind.on_ground(airborne_height_m, estimated_state);
-                self.ground.landed = Some(landed);
-                self.ground.ground_altitude_m = altitude_m;
+                    && self
+                        .ground
+                        .known_ground_m
+                        .is_some_and(|ground_m| altitude_m <= ground_m + airborne_height_m);
                 if landed {
-                    self.ground.note_ground(altitude_m);
+                    self.ground.land(altitude_m);
+                } else {
+                    self.ground.landed = Some(false);
                 }
                 landed
             }
         };
         if landed {
+            let climb_mps = estimated_state.velocity_mps.z;
+            if self.ground.falls(dt, climb_mps, &self.config.ground) {
+                return Ground::Airborne;
+            }
             return self.on_the_ground(climb, estimated_state);
         }
         if climb != Climb::Down || self.ground.outside_hover {
@@ -513,9 +602,7 @@ impl CopterGuidance {
         if self.ground.grounded_s < config.touchdown.hold_s {
             return Ground::Airborne;
         }
-        self.ground.landed = Some(true);
-        self.ground.ground_altitude_m = altitude_m;
-        self.ground.note_ground(altitude_m);
+        self.ground.land(altitude_m);
         self.ground.grounded_s = 0.0;
         self.on_the_ground(climb, estimated_state)
     }

@@ -181,7 +181,10 @@ impl TailsitterGuidance {
                 self.plane.prime(state);
                 self.throttle_floor = Some(self.config.plane.cruise_thrust);
             }
-            _ => self.hover.prime(state),
+            _ => {
+                let viewed = self.hover.view_state(state);
+                self.hover.inner_mut().take_over_in_flight(&viewed);
+            }
         }
         self.handoff = ThrustHandoff::new(self.config.transition.handoff_s);
         self.handoff.start(self.last_thrust);

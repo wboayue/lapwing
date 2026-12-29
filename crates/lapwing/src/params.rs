@@ -104,6 +104,7 @@
 //! | `GUID_HOLD_CLMB`, `_SINK` | `altitude_hold.max_climb_mps`, `.max_sink_mps` (m/s) |
 //! | `GUID_HOLD_ACC` | `altitude_hold.accel_mps2` (m/s²) |
 //! | `GUID_HOLD_LOCK` | `altitude_hold.lock_speed_mps` (m/s) |
+//! | `GUID_GND_EXIT_V`, `_T` | `ground.airborne_sink_mps` (m/s), `ground.airborne_sink_s` (s) |
 //! | `GUID_WND_HDG_OFF` | `wind_heading_from_wind_rad` |
 //! | `GUID_WND_HDG_SD` | `wind_heading_max_sd_rad` |
 //! | `GUID_WND_HDG_DB` | `wind_heading_deadband_rad` |

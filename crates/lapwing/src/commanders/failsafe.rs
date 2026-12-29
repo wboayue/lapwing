@@ -92,8 +92,8 @@ pub const DEFAULT_LAND_AFTER_S: f32 = 10.0;
 /// [`DEFAULT_FAILSAFE_TIMEOUT_S`] a vehicle on the ground disarms 5 s after the last message, at
 /// ArduPilot's `FS_GCS_TIMEOUT`, which is when its `Copter::should_disarm_on_failsafe` disarms a
 /// landed copter. The wait alone doesn't tell the ground from the air: guidance can read a copter
-/// in the air as landed for longer (6.8 s on the sim, over ground below the launch height, #1067),
-/// so the vehicle must have come to rest too ([`FailsafeCommander`]'s **Disarms on the ground**).
+/// in the air as landed for a moment (0.10 s on the sim, #1067), so the vehicle must have come to
+/// rest too ([`FailsafeCommander`]'s **Disarms on the ground**).
 /// A noisy climb rate delays that rest: on `FusionNav` at the sim's default 0.06 m/s GNSS velocity
 /// error, 2 of 100 seeds disarm later than 5.1 s after the last message (12.4 s at worst), and at
 /// 0.2 m/s 62 do (19.2 s) (#1047).
@@ -354,9 +354,10 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
     /// reading may be handed over too; it changes nothing.
     ///
     /// **Copters only.** Hand a vehicle with a wing `None`, or don't call this; it stays armed on
-    /// the ground after a lost link (#1069). Guidance can read landed in the air (#1067). A
-    /// copter it reads so idles its motors and falls, too fast to count as at rest; a wing can
-    /// hold the vehicle level in rising air, which looks like rest, and it would disarm there.
+    /// the ground after a lost link (#1069). Guidance can read a copter in the air as landed
+    /// until it sinks (#1067): it idles its motors and falls, too fast to count as at rest. A
+    /// wing can hold the vehicle level in rising air, which looks like rest, and a wrong reading
+    /// would disarm it there.
     ///
     /// # Examples
     ///

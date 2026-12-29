@@ -233,8 +233,8 @@ supplies pacing.
   on the sim one cut at 0.13 m still rolls over, its motors off. The lean leaves out a level copter
   whose setpoint leans (into the wind, or by the sticks), and the closing test a stick let go near
   the ground. The height starts from the last idle tick, so barometer drift on the ground doesn't
-  end the guard, and each arming is guarded once, since guidance can read a copter in the air as
-  landed ([#1067](https://github.com/wboayue/lapwing/issues/1067)). It can still trip a full stick
+  end the guard, and each arming is guarded once, since guidance can read a copter falling through
+  the air as landed for a moment ([#1067](https://github.com/wboayue/lapwing/issues/1067)). It can still trip a full stick
   reversed stop to stop under 0.5 m (8 of 42 sim liftoffs), and QuadCopterX blown over by a gust to
   24 m/s. Rejected ([#985](https://github.com/wboayue/lapwing/issues/985)): the error alone (every
   full-stick sim liftoff trips, and 3 of 56 waypoint ones in wind); the error and lean without the
@@ -349,12 +349,24 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   for the fast leg: no large tilt request, as ArduPilot's land detector requires
   (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
   idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise
-  passes. A climb lifts it off; waypoint flight's climb must
+  passes. Entering one of those flights, a vehicle whose last setpoint idled reads landed if it
+  is at most 1 m (`airborne_height_m`) above the ground it last stood on, where it armed or last
+  landed; a VTOL its wing hands to the rotors never does. A vehicle read as landed that sinks
+  faster than 0.5 m/s for 0.1 s is in the air
+  ([#1067](https://github.com/wboayue/lapwing/issues/1067),
+  [#718](https://github.com/wboayue/lapwing/issues/718)): a throttle chopped below the arming
+  height, or a landed vehicle off a ledge, which on the sim hit the ground at 7 m/s from 3 m
+  without it. PX4's `MulticopterLandDetector` leaves landed on vertical speed too, past 0.625 m/s
+  (2.5 times `LNDMC_Z_VEL_MAX`); ArduPilot's `Copter::update_land_detector` only on throttle. Each
+  needs the other: a wing holds a VTOL level, so no sink shows (alone, the exit left the sim's
+  quadplane idling up to 12.5 s in rising air). Rejected: requiring stillness on entry, which saves
+  0.1 s in the air, and on the ground leaves a vehicle whose speed estimate is noisy that tick at
+  hover thrust; and a 0.2 m/s exit, which `ComplementaryFilter` passes for 0.5 s after its
+  barometer steps 0.5 m. A climb lifts it off; waypoint flight's climb must
   be a quarter of the leash, so a waypoint just over the ground idles there instead of
   flipping between idle and a spool-up on the altitude estimate's noise. From the air, a
   target stopped at the ground's own height would read no touchdown, so a waypoint within
-  that margin of the known ground (where guidance was last primed on the ground, or last
-  read landed) lands: once within a landing radius across, its target aims half a leash
+  that margin of the known ground (where the vehicle armed, or last read landed) lands: once within a landing radius across, its target aims half a leash
   below the ground at the land speed, still descending when the ground stops the vehicle,
   and the depth caps how far below the waypoint it flies over lower ground; further out it
   descends along the straight line from where the leg began to the margin over the ground at

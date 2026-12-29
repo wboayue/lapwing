@@ -102,8 +102,9 @@ impl LiftoffGuardConfig {
 /// [`max_height_m`](LiftoffGuardConfig::max_height_m) up or down from where it stood. That
 /// height is taken at arming, and again on every tick the setpoint idles until then, so a
 /// barometer drifting while the copter waits on the ground doesn't use the limit up. A liftoff
-/// after a landing that kept it armed isn't watched: guidance can read a copter in the air as
-/// landed (#1067), so nothing yet says safely that a new one began.
+/// after a landing that kept it armed isn't watched: guidance can read a copter falling through the
+/// air as landed for a moment (0.10 s on the sim, #1067), so its reading alone doesn't say that a
+/// new one began.
 ///
 /// Meanwhile each tick counts when all of these hold:
 ///
