@@ -493,10 +493,10 @@ pub fn explora_vtol()
                     // run. Sinking, the airflow pushes the nose over; the integral holds 0.29 of
                     // moment, and P the rest: descents at 2 m/s hold the nose (#1053).
                     pitch_gains: gains(1.429408, 0.285882, 0.0),
-                    // The elevons apart (airplane roll). Three autotunes found P 1.66-1.89, but the
-                    // elevons bite harder as the forward ramp gains airspeed: 1.655 rang them to
-                    // the stops at 8.4 m/s, and at 1.2 the ringing was still growing at the
-                    // handover (#1064).
+                    // The elevons apart (airplane roll). Three autotunes found P 1.66-1.89, but
+                    // the elevons bite harder as the forward ramp gains airspeed: 1.655 rang them
+                    // to 0.95 of their travel at 8.4 m/s, and at 1.2 the ringing was still growing
+                    // at the handover (#1064).
                     // TODO(#1064): fade these with airspeed, then fly the autotune's.
                     yaw_gains: gains(1.0191, 0.3057, 0.0),
                     // The trim each I term held when it was tuned: its I gain × 1 rad of
