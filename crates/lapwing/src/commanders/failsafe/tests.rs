@@ -711,27 +711,36 @@ fn a_ground_reading_counts_for_one_tick() {
 }
 
 /// Ground readings handed over while disarmed neither hold the vehicle disarmed nor shorten the
-/// wait of a later loss.
+/// wait of a later loss, with a wait or none.
 #[test]
 fn ground_readings_while_disarmed_change_nothing() {
-    let config = FailsafeConfig {
-        rearm_quiet_s: 60.0, // a hold wrongly started would refuse the arm below
-        ..CONFIG
-    };
-    let (mut commander, link, _) = failsafe_with(config);
-    link.since_s.set(None);
-    for _ in 0..20 {
-        check!(!ground_tick(&mut commander, RESTS).arm);
+    // (ground_disarm_after_s, armed on each tick at rest after the link is lost)
+    let rows = [
+        (CONFIG.ground_disarm_after_s, [true, true, true, false]),
+        (0.0, [true, false, false, false]), // the 1 s rest alone
+    ];
+    for (ground_disarm_after_s, expected) in rows {
+        let row = format!("after {ground_disarm_after_s} s");
+        let config = FailsafeConfig {
+            rearm_quiet_s: 60.0, // a hold wrongly started would refuse the arm below
+            ground_disarm_after_s,
+            ..CONFIG
+        };
+        let (mut commander, link, _) = failsafe_with(config);
+        link.since_s.set(None);
+        for _ in 0..20 {
+            check!(!ground_tick(&mut commander, RESTS).arm, "{row}");
+        }
+        check!(link.synced.get().is_none(), "{row}: nothing to disarm");
+        link.since_s.set(Some(0.0));
+        link.input.set(Some(hover_at(0.0)));
+        ground_tick(&mut commander, HEARD);
+        link.arm.set(true);
+        check!(ground_tick(&mut commander, HEARD).arm, "{row}: arms");
+        link.since_s.set(Some(0.6));
+        let armed = [(); 4].map(|()| ground_tick(&mut commander, RESTS).arm);
+        check!(armed == expected, "{row}");
     }
-    check!(link.synced.get().is_none(), "nothing to disarm");
-    link.since_s.set(Some(0.0));
-    link.input.set(Some(hover_at(0.0)));
-    ground_tick(&mut commander, HEARD);
-    link.arm.set(true);
-    check!(ground_tick(&mut commander, HEARD).arm);
-    link.since_s.set(Some(0.6));
-    let armed = [(); 4].map(|()| ground_tick(&mut commander, RESTS).arm);
-    check!(armed == [true, true, true, false]);
 }
 
 /// Disarmed on the ground, the vehicle is held as after a touchdown: a link back still asking to
