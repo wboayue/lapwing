@@ -523,10 +523,12 @@ pub fn explora_vtol()
             },
             // The elevons bite harder as the forward ramp gains airspeed: unfaded, yaw rate P
             // 1.655 rang them to 0.95 of their travel by 8.4 m/s (#1064). The start clears the
-            // 3.8 m/s its hover legs reach. At the floor yaw flies P 0.94, under the 1.02 that
-            // flew the ramp quiet unfaded.
+            // 3.8 m/s its calm hover legs reach; its descents in a 2.3 m/s wind reach 4.45 m/s,
+            // where yaw flies 0.81 of its gains (#1053). From 5 m/s the elevons rang up to 0.13
+            // on one calm ramp of three (#1064). At the floor yaw flies P 0.94, under the 1.02
+            // that flew the ramp quiet unfaded.
             yaw_fade: YawFadeConfig {
-                start_mps: 5.0,
+                start_mps: 4.0,
                 floor: 0.5,
             },
             plane: PlaneStabilizerConfig {

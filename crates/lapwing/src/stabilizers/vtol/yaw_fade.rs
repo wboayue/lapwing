@@ -8,9 +8,9 @@ mod params;
 #[cfg(test)]
 mod tests;
 
-/// Default [`YawFadeConfig::start_mps`], in m/s: past the 3.8 m/s the RealFlight eXplora's
-/// hover legs reach, so a hover flies the gains in full (#1053).
-pub const DEFAULT_YAW_FADE_START_MPS: f32 = 5.0;
+/// Default [`YawFadeConfig::start_mps`], in m/s: just past the 3.8 m/s the RealFlight
+/// eXplora's calm hover legs reach, so they fly the gains in full (#1053).
+pub const DEFAULT_YAW_FADE_START_MPS: f32 = 4.0;
 
 /// Default [`YawFadeConfig::floor`]: 1, no fade.
 pub const DEFAULT_YAW_FADE_FLOOR: f32 = 1.0;
@@ -18,8 +18,8 @@ pub const DEFAULT_YAW_FADE_FLOOR: f32 = 1.0;
 /// [`YawFade`] settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct YawFadeConfig {
-    /// Airspeed up to which the gains fly in full, in m/s; positive and finite. Set it above the
-    /// airspeed of a hover leg into the wind. Higher: firmer yaw into the ramp, nearer the
+    /// Airspeed up to which the gains fly in full, in m/s; positive and finite. Set it just
+    /// above the airspeed calm hover legs reach. Higher: firmer yaw into the ramp, nearer the
     /// elevons' ringing. Defaults to [`DEFAULT_YAW_FADE_START_MPS`].
     pub start_mps: f32,
     /// The smallest share of the gains flown, in `(0, 1]`: at high airspeed, and without a
