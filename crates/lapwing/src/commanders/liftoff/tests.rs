@@ -118,6 +118,34 @@ fn each_condition_alone_keeps_it_from_tripping() {
     }
 }
 
+/// The tilt limits are exclusive, as the crash check's; the height limit is the last height still
+/// guarded.
+#[test]
+fn a_reading_exactly_at_a_limit() {
+    let state = rolled_at(TIPPED_DEG, 0.5);
+    let default = LiftoffGuardConfig::default();
+    let error_rad = tilt_error_rad(&target(0.0), &state).expect("an attitude setpoint");
+    let at_error = LiftoffGuardConfig {
+        max_tilt_error_rad: error_rad,
+        ..default
+    };
+    let at_lean = LiftoffGuardConfig {
+        min_lean_rad: lean_rad(&state),
+        ..default
+    };
+    for (case, config, trips) in [
+        ("tilt error at the limit", at_error, false),
+        ("lean at the limit", at_lean, false),
+        ("height at the limit", default, true),
+    ] {
+        let mut guard = standing_at(config, 0.0);
+        check!(
+            tips(&mut guard, PAST_TICKS, &target(0.0), &state) == trips,
+            "{case}"
+        );
+    }
+}
+
 #[test]
 fn a_disarmed_copter_or_an_unknown_setpoint_never_trips() {
     let mut guard = standing();
