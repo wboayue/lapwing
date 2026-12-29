@@ -66,6 +66,8 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_GND_SHARE", ground.grounded_target_share),
         param!("GUID_GND_RAD", ground.landing_radius_m),
         param!("GUID_GND_XY_SPD", ground.max_horizontal_mps),
+        param!("GUID_GND_EXIT_V", ground.airborne_sink_mps),
+        param!("GUID_GND_EXIT_T", ground.airborne_sink_s),
         param!("GUID_DSC_SPD", descend.speed_mps),
         param!("GUID_DSC_ACC_MAX", descend.max_accel_mps2),
         param!("GUID_DSC_BOOST", descend.max_tilt_boost),
@@ -430,6 +432,20 @@ mod metadata {
                     "Fastest the vehicle may move across and still read as held by the ground",
                 )
                 .with_units("m/s")
+                .above(0.0),
+            LANDING
+                .param(
+                    "GUID_GND_EXIT_V",
+                    "Sink past which a vehicle read as landed is in the air",
+                )
+                .with_units("m/s")
+                .above(DESCENDING_MPS),
+            LANDING
+                .param(
+                    "GUID_GND_EXIT_T",
+                    "How long that sink must last to read as in the air",
+                )
+                .with_units("s")
                 .above(0.0),
             LANDING
                 .param("GUID_DSC_SPD", "Sink rate of a descend without a height")

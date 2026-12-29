@@ -70,8 +70,8 @@ pub use descend::{
 };
 use ground::{Climb, Ground, GroundState, WaypointAim};
 pub use ground::{
-    DEFAULT_GROUNDED_TARGET_SHARE, DEFAULT_LANDING_RADIUS_M, DEFAULT_MAX_HORIZONTAL_MPS,
-    GroundConfig,
+    DEFAULT_AIRBORNE_SINK_MPS, DEFAULT_AIRBORNE_SINK_S, DEFAULT_GROUNDED_TARGET_SHARE,
+    DEFAULT_LANDING_RADIUS_M, DEFAULT_MAX_HORIZONTAL_MPS, GroundConfig,
 };
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
@@ -735,6 +735,36 @@ impl CopterGuidance {
         self.wind.set_paused(outside);
         self.ground.set_outside_hover(outside);
     }
+
+    /// Restarts a VTOL's hover guidance as its wing hands the vehicle over in flight: the loops
+    /// start from `state`, as [`prime`](Guidance::prime) starts them, but the vehicle is in the
+    /// air, whatever its height, so nothing reads it landed until a touchdown does. The wind and
+    /// the known ground stay. Primed instead, near or below the height it took off at, it read
+    /// landed and idled the lift rotors while the wing held it level, for up to 40 s on the sim
+    /// (#1067).
+    pub(crate) fn take_over_in_flight(&mut self, state: &VehicleState) {
+        self.restart(state);
+        self.ground.take_over_in_flight();
+    }
+
+    /// Clears the loops and what they hold, and latches the current heading as the yaw-hold
+    /// target. The wind and the ground reading are the caller's.
+    fn restart(&mut self, state: &VehicleState) {
+        self.altitude = AltitudeController::default();
+        self.lateral = LateralController::default();
+        self.altitude_target_m = None;
+        self.descent_speed_mps = 0.0;
+        self.thrust_floored = false;
+        self.heading = state.heading_rad;
+        self.leg_heading.reset();
+        self.lateral_rate.reset();
+        self.tilt_rad = Vec2::zeros();
+        self.tilt_ramp.reset();
+        self.tilt_capped = false;
+        self.requested_accel_mps2 = Vec2::zeros();
+        self.saturation = Saturation::default();
+        self.hold = HoldState::default();
+    }
 }
 
 impl Configurable for CopterGuidance {
@@ -866,29 +896,15 @@ impl Guidance for CopterGuidance {
     /// Clears the altitude and lateral controller state, the altitude target and its descent,
     /// the leg, any held waypoint tilt, altitude-hold flight's height lock, and the ground
     /// reading (the vehicle starts on the ground), and latches the
-    /// current heading as the yaw-hold target. Primed on the ground (no more than
-    /// [`airborne_height_m`](CopterGuidanceConfig::airborne_height_m) above the last
-    /// ground altitude, or never primed), it also latches the ground altitude and forgets the
-    /// wind; primed in the air (a VTOL back in hover), it keeps both. Re-armed on ground more
-    /// than `airborne_height_m` above where it was last primed, it counts as airborne and
-    /// feeds the wind estimate from the ground until liftoff.
+    /// current heading as the yaw-hold target. It takes the vehicle to stand on the ground, at
+    /// whatever height, so it latches the ground altitude and forgets the wind. Armed in the air
+    /// instead, altitude-hold, waypoint, and land flight idle the motors until the sink shows it
+    /// flies ([`GroundConfig::airborne_sink_mps`]): 0.10–0.14 s on the sim, for up to 1.4 m more
+    /// height lost (#1067).
     fn prime(&mut self, state: &VehicleState) {
-        self.wind.prime(self.config.airborne_height_m, state);
-        self.altitude = AltitudeController::default();
-        self.lateral = LateralController::default();
-        self.altitude_target_m = None;
-        self.descent_speed_mps = 0.0;
-        self.thrust_floored = false;
-        self.heading = state.heading_rad;
-        self.leg_heading.reset();
-        self.lateral_rate.reset();
-        self.tilt_rad = Vec2::zeros();
-        self.tilt_ramp.reset();
-        self.tilt_capped = false;
-        self.requested_accel_mps2 = Vec2::zeros();
-        self.saturation = Saturation::default();
-        self.hold = HoldState::default();
-        self.ground = GroundState::primed(self.wind.ground_altitude_m());
+        self.restart(state);
+        self.wind.prime(state);
+        self.ground = GroundState::primed(state.position_m.z);
     }
 
     /// `tilt` when the waypoint tilt request was capped at

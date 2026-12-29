@@ -29,21 +29,10 @@ impl HoverWind {
         }
     }
 
-    /// On the ground (no more than `airborne_height_m` above the last ground altitude, or
-    /// never primed), latches the ground altitude and forgets the wind; in the air (a VTOL
-    /// back in hover), keeps both. A vehicle re-armed on ground more than
-    /// `airborne_height_m` above where it was last primed counts as airborne, and feeds the
-    /// estimator from the ground until it lifts off.
-    pub(crate) fn prime(&mut self, airborne_height_m: f32, state: &VehicleState) {
-        if !self.airborne(airborne_height_m, state) {
-            self.ground_altitude_m = Some(state.position_m.z).filter(|z| z.is_finite());
-            self.estimator.reset();
-        }
-    }
-
-    /// The altitude, in meters, guidance was last primed on the ground at: `None` before.
-    pub(crate) fn ground_altitude_m(&self) -> Option<f32> {
-        self.ground_altitude_m
+    /// Latches the ground altitude from a vehicle standing on the ground, and forgets the wind.
+    pub(crate) fn prime(&mut self, state: &VehicleState) {
+        self.ground_altitude_m = Some(state.position_m.z).filter(|z| z.is_finite());
+        self.estimator.reset();
     }
 
     /// Pauses or resumes the updates; the estimate is kept either way.
@@ -54,13 +43,6 @@ impl HoverWind {
     /// The estimator's wind.
     pub(crate) fn estimate(&self) -> Option<WindEstimate> {
         self.estimator.estimate()
-    }
-
-    /// Whether `state` is no more than `airborne_height_m` above the ground altitude: `false`
-    /// before any prime, when the ground isn't known.
-    pub(crate) fn on_ground(&self, airborne_height_m: f32, state: &VehicleState) -> bool {
-        self.ground_altitude_m
-            .is_some_and(|ground_m| state.position_m.z <= ground_m + airborne_height_m)
     }
 
     /// Whether `state` is more than `airborne_height_m` above the ground altitude.

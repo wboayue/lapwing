@@ -222,7 +222,7 @@ impl QuadPlaneGuidance {
                 self.handoff.start(self.pusher_thrust);
             }
             FlightMode::ToCopter if self.mode == FlightMode::Plane => {
-                self.hover.prime(state);
+                self.hover.take_over_in_flight(state);
                 self.hold_altitude_m = state.position_m.z;
                 self.deceleration.reset();
             }

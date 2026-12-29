@@ -127,7 +127,7 @@ impl<T> View<T> {
         self.inner
     }
 
-    fn view_state(&self, state: &VehicleState) -> VehicleState {
+    pub(crate) fn view_state(&self, state: &VehicleState) -> VehicleState {
         state.rotate_body(&self.rotation)
     }
 }

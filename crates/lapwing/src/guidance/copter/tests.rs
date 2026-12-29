@@ -1,4 +1,4 @@
-use crate::{Vec2, Vec3};
+use crate::{AltitudeHoldCommand, Vec2, Vec3};
 
 use super::*;
 use crate::estimation::wind::WindConfig;
@@ -1765,6 +1765,64 @@ fn prime_clears_altitude_and_lateral_state() {
         wound.guide(0.004, FlightRegime::Copter, &waypoint, &state),
         fresh.guide(0.004, FlightRegime::Copter, &waypoint, &state)
     );
+}
+
+/// Primed or taken over in flight, guidance keeps nothing of the flight before, whatever it flew,
+/// in its loops and what they hold.
+#[test]
+fn restarting_clears_all_the_last_flight_left() {
+    let climb = AltitudeHoldCommand {
+        climb: 0.5,
+        ..Default::default()
+    };
+    let inputs = [
+        ControlInput::Waypoint(near_waypoint()),
+        ControlInput::AltitudeHold(climb),
+        ControlInput::AltitudeHold(AltitudeHoldCommand::default()),
+    ];
+    type Restart = fn(&mut CopterGuidance, &VehicleState);
+    let restarts: [(&str, Restart); 2] = [
+        ("primed", |guidance, state| guidance.prime(state)),
+        ("taken over", |guidance, state| {
+            guidance.take_over_in_flight(state);
+        }),
+    ];
+    for (restart, restarted) in restarts {
+        for input in inputs {
+            let mut flown = CopterGuidance::new(CopterGuidanceConfig::default());
+            // In the air, where altitude hold locks the height.
+            flown.take_over_in_flight(&drifting_state(0));
+            for tick in 0..251 {
+                flown.guide(0.004, FlightRegime::Copter, &input, &drifting_state(tick));
+            }
+            // What one flight doesn't leave on its own.
+            flown.thrust_floored = true;
+            flown.tilt_capped = true;
+            flown.descent_speed_mps = 1.0;
+            flown.saturation.thrust = true;
+            let mut fresh = CopterGuidance::new(CopterGuidanceConfig::default());
+            let state = drifting_state(251);
+            restarted(&mut flown, &state);
+            restarted(&mut fresh, &state);
+            assert_eq!(left_over(&flown), left_over(&fresh), "{restart}, {input:?}");
+        }
+    }
+}
+
+/// What a flight leaves in the guidance, the wind and the ground reading aside.
+fn left_over(guidance: &CopterGuidance) -> String {
+    format!(
+        "{:#?}",
+        (
+            (&guidance.altitude, &guidance.lateral),
+            (guidance.altitude_target_m, guidance.descent_speed_mps),
+            (guidance.thrust_floored, guidance.tilt_capped),
+            (guidance.heading, &guidance.leg_heading),
+            (&guidance.lateral_rate, &guidance.tilt_ramp),
+            (guidance.tilt_rad, guidance.requested_accel_mps2),
+            (guidance.saturation, &guidance.hold),
+        )
+    )
 }
 
 /// Asserts that `CopterGuidance::new(config)` panics with a message naming `field`.
@@ -3936,23 +3994,35 @@ fn estimates_the_wind_only_when_airborne() {
     }
 }
 
-/// Primed in the air (a VTOL back in hover) guidance keeps the wind and the ground altitude;
-/// primed back on the ground, it forgets the wind.
+/// Taken over in flight (a VTOL back in hover) guidance keeps the wind and the ground altitude;
+/// armed again, at any height, it forgets the wind and counts the height from there.
 #[test]
-fn priming_in_the_air_keeps_the_wind() {
+fn taking_over_in_flight_keeps_the_wind_and_arming_forgets_it() {
     let hover = ControlInput::Waypoint(WaypointCommand::default());
+    let wind_after = |guidance: &mut CopterGuidance, altitude_m: f32| {
+        for _ in 0..ticks_for(10.0) {
+            let state = pushed_east_at(altitude_m);
+            guidance.guide(0.004, FlightRegime::Copter, &hover, &state);
+        }
+        guidance.wind()
+    };
     let mut guidance = wind_guidance();
-    for _ in 0..ticks_for(10.0) {
-        guidance.guide(0.004, FlightRegime::Copter, &hover, &pushed_east_at(5.0));
-    }
-    let before = guidance.wind();
-    guidance.prime(&pushed_east_at(5.0));
+    guidance.prime(&pushed_east_at(0.0));
+    let before = wind_after(&mut guidance, 5.0);
+    assert!(before.is_some());
+    guidance.take_over_in_flight(&pushed_east_at(5.0));
     assert!(guidance.wind() == before);
-    guidance.guide(0.004, FlightRegime::Copter, &hover, &pushed_east_at(5.0));
-    assert!(guidance.wind().is_some());
 
-    guidance.prime(&pushed_east_at(0.5));
+    // Taken over before any wind was known, it still counts its height from 0 m.
+    let mut calm = wind_guidance();
+    calm.prime(&pushed_east_at(0.0));
+    calm.take_over_in_flight(&pushed_east_at(5.0));
+    assert!(wind_after(&mut calm, 5.0).is_some());
+
+    guidance.prime(&pushed_east_at(5.0));
     assert!(guidance.wind().is_none());
+    assert!(wind_after(&mut guidance, 5.9).is_none());
+    assert!(wind_after(&mut guidance, 6.1).is_some());
 }
 
 /// Paused (a VTOL outside hover), the wind estimate doesn't update and keeps what it had;

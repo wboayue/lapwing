@@ -5,7 +5,7 @@ use assert2::check;
 use nalgebra::UnitQuaternion;
 
 use super::*;
-use crate::{AttitudeCommand, LandCommand, PlaneSetpoint, Vec3};
+use crate::{AltitudeHoldCommand, AttitudeCommand, LandCommand, PlaneSetpoint, Vec3};
 
 const DT: f32 = 0.01;
 const HIGH_M: f32 = 20.0;
@@ -332,4 +332,27 @@ fn validate_names_the_full_path_of_a_bad_value() {
         let error = config.validate().expect_err(path);
         check!(error.to_string() == path);
     }
+}
+
+/// Handed back by the wing at the height it armed at, the hover side reads airborne and flies
+/// its rotors, though nothing asks them up, on the heading its view of the vehicle has (#1067).
+#[test]
+fn the_wing_hands_over_to_a_hover_in_flight() {
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    let low = |tilt_deg: f32| VehicleState {
+        position_m: Vec3::zeros(),
+        ..at(tilt_deg, 0.0)
+    };
+    let mut guidance = in_plane();
+    let setpoint = (0..600)
+        .map(|_| guidance.guide(DT, FlightRegime::Copter, &hold, &low(0.0)))
+        .last();
+    check!(mode(&guidance) == FlightMode::Copter);
+    check!(guidance.landed() == Some(false));
+    let Some(Setpoint::Attitude(setpoint)) = setpoint else {
+        panic!("the hover side flies: {setpoint:?}");
+    };
+    // The view's heading: the belly's, where the nose points up.
+    let viewed = guidance.hover.view_state(&low(0.0));
+    assert_relative_eq!(setpoint.heading_rad, viewed.heading_rad, epsilon = 1e-4);
 }

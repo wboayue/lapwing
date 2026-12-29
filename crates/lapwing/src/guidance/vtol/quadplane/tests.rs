@@ -4,7 +4,7 @@ use nalgebra::UnitQuaternion;
 
 use super::*;
 use crate::guidance::vtol::DEFAULT_FORWARD_PITCH_MAX_RAD;
-use crate::{AttitudeCommand, LandCommand, Vec2, Vec3, WaypointCommand};
+use crate::{AltitudeHoldCommand, AttitudeCommand, LandCommand, Vec2, Vec3, WaypointCommand};
 
 const DT: f32 = 0.01;
 const HIGH_M: f32 = 20.0;
@@ -726,4 +726,21 @@ fn validate_names_the_full_path_of_a_bad_value() {
         let error = config.validate().expect_err(path);
         check!(error.to_string() == path);
     }
+}
+
+/// Handed back by the wing at the height it armed at, the hover side reads airborne and flies
+/// its rotors, though nothing asks them up (#1067).
+#[test]
+fn the_wing_hands_over_to_a_hover_in_flight() {
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    let mut guidance = in_plane_with(&sticks(0.6));
+    fly(
+        &mut guidance,
+        60.0,
+        FlightRegime::Copter,
+        &hold,
+        &at(0.0, 0.0),
+    );
+    check!(mode(&guidance) == FlightMode::Copter);
+    check!(guidance.landed() == Some(false));
 }

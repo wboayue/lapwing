@@ -500,18 +500,17 @@ rules:
   Both disarm 5 s after the last message before the dropout, however short it was past
   `timeout_s`.
 
-  Both conditions are needed. Guidance reads a vehicle at or below the height it took off at as
-  landed when the fallback takes over from an idle throttle, over a valley hundreds of meters up
-  ([#1067](https://github.com/wboayue/lapwing/issues/1067)): for up to 6.8 s on the sim
-  (`heavy_quad`, a fifth weak). A copter it reads so falls, so it is never at rest for long:
-  0.072 s at most of the 1 s, over 1,344 rows of four quads (weak motors, updrafts to 10 m/s,
-  ground speed known or not), none disarmed.
+  Both conditions are needed. Guidance reads a copter at or below the height it last stood at as
+  landed when the fallback takes over from an idle throttle, even hundreds of meters up over a
+  valley, until its sink shows it flies: for up to 0.10 s on the sim
+  ([#1067](https://github.com/wboayue/lapwing/issues/1067)). While guidance kept that reading for
+  up to 6.8 s, the rest alone kept the copter armed: it falls, and was at rest for 0.072 s at most
+  of the 1 s, over 1,344 rows of four quads (weak motors, updrafts to 10 m/s, ground speed known
+  or not).
 
   **Copters only.** A vehicle with a wing hands over nothing and stays armed on the ground after
   a lost link ([#1069](https://github.com/wboayue/lapwing/issues/1069)). A wing can hold it level
-  in rising air while guidance wrongly reads it landed, which looks like rest: with the reading
-  handed over, the sim's quadplane disarmed in the air at 90–102 m in 14 of 1,060 rows with its
-  ground speed known and 35 of 2,180 without.
+  in rising air, which looks like rest, so only guidance's reading would keep it armed there.
 
   Rejected ([#1047](https://github.com/wboayue/lapwing/issues/1047)):
   - Guidance's reading and the 4 s, without the rest: 92 of the 1,344 copter rows disarm in the
