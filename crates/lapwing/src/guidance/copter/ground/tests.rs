@@ -743,7 +743,7 @@ fn a_landed_vehicle_that_sinks_flies() {
 fn a_landed_vehicle_that_does_not_sink_idles_on() {
     type ClimbByTick = fn(usize) -> f32;
     // (case, vertical speed by tick in m/s)
-    let cases: [(&str, ClimbByTick); 8] = [
+    let cases: [(&str, ClimbByTick); 9] = [
         // Exactly representable, so no rounding decides the row.
         ("at the limit", |_| -DEFAULT_AIRBORNE_SINK_MPS),
         ("slower than the limit", |_| -0.45),
@@ -756,6 +756,7 @@ fn a_landed_vehicle_that_does_not_sink_idles_on() {
         ("climbing", |_| 3.0),
         ("unknown", |_| f32::NAN),
         ("infinitely fast up", |_| f32::INFINITY),
+        ("infinitely fast down", |_| f32::NEG_INFINITY),
         ("still", |_| 0.0),
     ];
     for (case, climb_mps) in cases {
@@ -826,6 +827,7 @@ fn a_sink_reads_as_flight_once_it_has_lasted() {
 fn a_landed_reading_that_falls_restores_the_known_ground() {
     let idle_throttle = ControlInput::Attitude(AttitudeCommand::default());
     let mut guidance = armed_on_ground();
+    guide(&mut guidance, &flying(), &at(5.0, 0.0));
     // Its throttle chopped over a valley, the vehicle reads landed 20 m under its arming.
     guide(&mut guidance, &idle_throttle, &at(-20.0, -1.0));
     guide(&mut guidance, &hold(), &at(-20.0, -1.0));
@@ -836,6 +838,24 @@ fn a_landed_reading_that_falls_restores_the_known_ground() {
     }
     check!(guidance.landed() == Some(false));
     check!(guidance.ground.known_ground_m == Some(0.0));
+}
+
+/// Armed again in the air, even more than once, and through a flight that doesn't read the
+/// ground, a vehicle that falls knows the ground it stood on, not the height it armed at.
+#[test]
+fn arming_in_the_air_keeps_the_ground_from_before() {
+    let idle_throttle = ControlInput::Attitude(AttitudeCommand::default());
+    for armings in [1, 2] {
+        let mut guidance = armed_on_ground();
+        guide(&mut guidance, &flying(), &at(20.0, 0.0));
+        for _ in 0..armings {
+            guidance.prime(&at(20.0, -1.0));
+            guide(&mut guidance, &idle_throttle, &at(20.0, -1.0));
+        }
+        let flies = (0..20).any(|_| !guide(&mut guidance, &hold(), &at(20.0, -1.0)).idle());
+        check!(flies, "{armings}");
+        check!(guidance.ground.known_ground_m == Some(0.0), "{armings}");
+    }
 }
 
 /// Armed again anywhere, or entering a flight that reads the ground again from an idle throttle

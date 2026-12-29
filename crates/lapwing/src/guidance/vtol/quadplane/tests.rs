@@ -739,8 +739,71 @@ fn the_wing_hands_over_to_a_hover_in_flight() {
         60.0,
         FlightRegime::Copter,
         &hold,
-        &at(0.0, 0.0),
+        &at(0.0, 20.0),
     );
     check!(mode(&guidance) == FlightMode::Copter);
     check!(guidance.landed() == Some(false));
+}
+
+/// Handed back standing on the ground, as after a landing on the wing, the hover side reads
+/// landed and idles. Moving, falling, wing-borne into a wind that stops it over the ground, or at
+/// an unknown speed, it reads airborne.
+#[test]
+fn a_quadplane_standing_in_plane_flight_hands_over_to_an_idle_hover() {
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    let gate_mps = QuadPlaneGuidanceConfig::default()
+        .transition
+        .min_airspeed_mps;
+    let crossing_mps = QuadPlaneGuidanceConfig::default()
+        .hover
+        .ground
+        .max_horizontal_mps;
+    let still = Vec3::zeros();
+    // (case, velocity in m/s, airspeed in m/s, stands)
+    let rows = [
+        ("still", still, Some(0.0), true),
+        ("still in a breeze", still, Some(0.4 * gate_mps), true),
+        ("held up in a wind", still, Some(0.6 * gate_mps), false),
+        // Exactly at each limit: the products and the norm are exact.
+        ("at the airspeed limit", still, Some(0.5 * gate_mps), false),
+        (
+            "at the speed limit",
+            Vec3::new(crossing_mps, 0.0, 0.0),
+            Some(0.0),
+            false,
+        ),
+        ("crossing", Vec3::new(2.0, 0.0, 0.0), Some(2.0), false),
+        ("falling", Vec3::new(0.0, 0.0, -2.0), Some(2.0), false),
+        ("no airspeed", still, None, false),
+        ("unknown airspeed", still, Some(f32::NAN), false),
+        ("infinite airspeed", still, Some(f32::INFINITY), false),
+        (
+            "unknown speed",
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Some(0.0),
+            false,
+        ),
+        (
+            "infinite speed",
+            Vec3::new(0.0, 0.0, f32::INFINITY),
+            Some(0.0),
+            false,
+        ),
+    ];
+    for (case, velocity_mps, airspeed_mps, stands) in rows {
+        let mut guidance = in_plane_with(&sticks(0.6));
+        let state = VehicleState {
+            velocity_mps,
+            airspeed_mps,
+            ..at(0.0, 0.0)
+        };
+        guidance.guide(DT, FlightRegime::Copter, &hold, &state);
+        check!(mode(&guidance) == FlightMode::ToCopter, "{case}");
+        check!(guidance.landed() == Some(stands), "{case}");
+        if stands {
+            let setpoint = fly(&mut guidance, 60.0, FlightRegime::Copter, &hold, &state);
+            check!(mode(&guidance) == FlightMode::Copter, "{case}");
+            check!(setpoint.idle(), "{case}: {setpoint:?}");
+        }
+    }
 }

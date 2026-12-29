@@ -43,7 +43,7 @@ deliberately. The pieces:
   attitude for rolls and loops). `TailsitterGuidance` wires them: the forward ramp on the
   hover controller, the back ramp on the plane controller, a roll past the limit cutting a
   transition short (checked before the step, since a sideways lean also tilts the nose), and
-  the incoming guidance primed at the handoff. `TailsitterStabilizer` flies each setpoint on
+  the incoming guidance started over at the handoff. `TailsitterStabilizer` flies each setpoint on
   the side its variant names and primes the incoming side, so the mixer never sees the regime.
   Each composite's params chain its parts' tables.
 * **The hover yaw gains fade through the forward ramp.** The hover side flies the ramp on gains
@@ -109,7 +109,8 @@ stateDiagram-v2
 | `Plane` | Plane: `PlaneGuidance`, `PlaneStabilizer` | None |
 | `ToCopter` | Plane | Ramps from the current tilt to 0 at `back_rate_radps` |
 
-At each handoff the incoming side is primed and `ThrustHandoff` blends thrust over `handoff_s`.
+At each handoff the incoming side starts over (the plane guidance primed, the hover guidance
+taken over in flight, [ground reading](flight-loop.md#flight-stabilization-loop)) and `ThrustHandoff` blends thrust over `handoff_s`.
 
 A lift+cruise VTOL (quadplane) stays level, so tilt can't mark its progress: its lift rotors
 and wing share the lift through a transition, and `guidance::vtol::LiftTransition` owns the
@@ -145,7 +146,8 @@ stateDiagram-v2
   thrust is on (below), and either side's own setpoint otherwise; `QuadPlaneStabilizer` flies the lift rotors on `CopterStabilizer` (`thrust`,
   `moments`), weighted by the share, and the surfaces and pusher on `PlaneStabilizer`
   (`ControlOutput::cruise`), in full (PX4's `Standard::fill_actuator_outputs`), holding the surfaces
-  neutral in a hover (PX4's `VT_ELEV_MC_LOCK`). A side that starts flying is primed.
+  neutral in a hover (PX4's `VT_ELEV_MC_LOCK`). A side that starts flying starts over,
+  the hover guidance in flight unless the vehicle stands on the ground.
 * **Forward on the plane's thrust and pitch.** Through the forward transition the hover side
   holds the altitude it began at (a waypoint that moves with the vehicle, its tilt replaced),
   wings level; the pusher flies the plane guidance's thrust for the command, rising at most

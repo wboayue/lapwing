@@ -100,8 +100,9 @@ impl QuadPlaneGuidanceConfig {
 ///
 /// 4. A side that starts flying is primed: the plane guidance as the forward transition
 ///    begins and again entering `Plane` (through the transition its total energy control flies
-///    from no airspeed, and only its thrust is used), the hover guidance as the back transition
-///    begins. Entering `Plane`, the
+///    from no airspeed, and only its thrust is used). The hover guidance takes over in flight as
+///    the back transition begins, keeping the wind and the known ground, or is primed if the
+///    vehicle stands on the ground. Entering `Plane`, the
 ///    pusher's thrust blends from where it was over
 ///    [`handoff_s`](LiftTransitionConfig::handoff_s) ([`ThrustHandoff`]).
 ///
@@ -222,12 +223,34 @@ impl QuadPlaneGuidance {
                 self.handoff.start(self.pusher_thrust);
             }
             FlightMode::ToCopter if self.mode == FlightMode::Plane => {
-                self.hover.take_over_in_flight(state);
+                if self.stands(state) {
+                    self.hover.prime(state);
+                } else {
+                    self.hover.take_over_in_flight(state);
+                }
                 self.hold_altitude_m = state.position_m.z;
                 self.deceleration.reset();
             }
             _ => {}
         }
+    }
+
+    /// Whether the vehicle leaving `Plane` stands on the ground, as after a landing on its wing:
+    /// it is slower than the hover side's
+    /// [`max_horizontal_mps`](crate::guidance::copter::GroundConfig::max_horizontal_mps) in any
+    /// direction, and its airspeed is known and below half the transition's
+    /// [`min_airspeed_mps`](LiftTransitionConfig::min_airspeed_mps). Lift goes with airspeed
+    /// squared, so the wing carries under a quarter of what it does there: in the air the vehicle
+    /// would be falling, which the hover side reads as flight within
+    /// [`airborne_sink_s`](crate::guidance::copter::GroundConfig::airborne_sink_s). An unknown
+    /// speed or airspeed, or a wind past that airspeed over a vehicle on the ground, reads as in
+    /// the air.
+    fn stands(&self, state: &VehicleState) -> bool {
+        // `<` is false for a NaN speed.
+        state.velocity_mps.norm() < self.config.hover.ground.max_horizontal_mps
+            && state.valid_airspeed_mps().is_some_and(|airspeed_mps| {
+                airspeed_mps < 0.5 * self.config.transition.min_airspeed_mps
+            })
     }
 
     /// The hover side through a transition: the hover guidance holding

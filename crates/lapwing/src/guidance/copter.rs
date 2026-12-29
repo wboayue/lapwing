@@ -904,7 +904,7 @@ impl Guidance for CopterGuidance {
     fn prime(&mut self, state: &VehicleState) {
         self.restart(state);
         self.wind.prime(state);
-        self.ground = GroundState::primed(state.position_m.z);
+        self.ground = self.ground.primed(state.position_m.z);
     }
 
     /// `tilt` when the waypoint tilt request was capped at
