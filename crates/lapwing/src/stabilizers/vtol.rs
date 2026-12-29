@@ -113,8 +113,9 @@ impl TailsitterStabilizer {
     }
 
     /// The share of the hover yaw rate gains this tick flies: [`YawFade`]'s, or all of them
-    /// while an autotune probe runs in a hover, which would otherwise measure faded gains
-    /// without an airspeed and set gains too high to fly. The forward ramp always fades.
+    /// while an autotune probe runs in a hover, at any airspeed: it tunes the gains the fade
+    /// scales, and measuring them faded would set them too high to fly. The forward ramp
+    /// always fades.
     fn hover_yaw_gain_share(&self, setpoint: &Setpoint, state: &VehicleState) -> f32 {
         let ramp = matches!(setpoint, Setpoint::Attitude(attitude) if attitude.transition);
         let probing = self

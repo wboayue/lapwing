@@ -384,6 +384,22 @@ mod tests {
         }
     }
 
+    /// A share scales every yaw gain, D included, and nothing else.
+    #[test]
+    fn a_yaw_gain_share_scales_every_yaw_gain_alone() {
+        let full = config(1.0, 2.0, 0.5);
+        let half = BodyRateControllerConfig {
+            yaw_gains: Gains {
+                p: 0.5,
+                i: 1.0,
+                d: 0.25,
+            },
+            ..full
+        };
+        check!(full.with_yaw_gain_share(0.5) == half);
+        check!(full.with_yaw_gain_share(1.0) == full);
+    }
+
     /// Handing back one axis clears its derivative history and keeps its integral; the other
     /// axes keep both.
     #[test]
