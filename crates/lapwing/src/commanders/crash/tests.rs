@@ -5,6 +5,7 @@ use assert2::check;
 
 use super::*;
 use crate::commanders::{EstimatorFailsafeConfig, FailsafeConfig, HoldCommander};
+use crate::math::tilt_cosine;
 use crate::nalgebra::UnitQuaternion;
 use crate::params::Param;
 use crate::{AttitudeSetpoint, BodyRateSetpoint, ControlInput, FlightRegime, RateSetpoint};
