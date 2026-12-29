@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 
 - `hil::FrameClock` (#1009): a HIL frame's `dt`, the simulator time between the state it
@@ -272,7 +274,8 @@ First release.
 - Examples: `extreme_3d_commander` (joystick smoke test), `spektrum_commander` (raw dongle
   values next to the command, for checking the mapping).
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-sitl-v0.5.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-sitl-v0.6.0...HEAD
+[0.6.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-sitl-v0.6.0
 [0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-sitl-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-v0.3.0
