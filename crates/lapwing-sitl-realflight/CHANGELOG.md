@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `max_integral` 0.29 (from 0.28). 5° roll steps settle in 0.56 s instead of 1.1 s.
 - **Breaking (behavior):** `airframes::explora_vtol`'s hover yaw rate gains are the medians of
   the same autotunes, P 1.887, I 0.566, `yaw_max_integral` 0.57 (from 1.019, 0.306, 0.31), and
-  fade past 5 m/s of airspeed to half (core's `YawFade`), which keeps the elevons quiet through
+  fade past 4 m/s of airspeed to half (core's `YawFade`), which keeps the elevons quiet through
   the forward ramp (#1064).
 - **Breaking (behavior):** the companion examples land a vehicle whose link stays lost
   10 s into the failsafe's hold, and disarm it on touchdown (core's `FS_LAND_AFTER`, #1034).
