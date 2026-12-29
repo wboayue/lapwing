@@ -294,8 +294,8 @@ fn explora_vtol_flies_the_sim_exploras_plane_side() {
     assert_eq!(realflight.guidance.plane, sim.guidance.plane);
 }
 
-/// The sim eXplora hovers on the gains RealFlight's autotune gave the eXplora (#539), so its
-/// sim tests fly the hover RealFlight flies.
+/// The sim eXplora hovers on the gains RealFlight's autotunes gave the eXplora (#539, #1053),
+/// so its sim tests fly the hover RealFlight flies.
 #[test]
 fn explora_vtol_hovers_on_the_sim_exploras_gains() {
     let sim = lapwing_sim::airframes::explora().stabilizer.hover;

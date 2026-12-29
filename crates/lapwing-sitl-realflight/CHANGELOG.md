@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `copter-autotune-realflight --airframe titan-cobra` holds its roll
   and pitch angle steps, searched and step-tested, for 1 s instead of 1.5 s, before the Cobra
   rolls into its sideways drift (#781). Every run logs its angle steps' windows at startup.
+- **Breaking (behavior):** `airframes::explora_vtol`'s hover roll and pitch gains are the medians
+  of three RealFlight autotunes (#1053): roll rate P 0.950, I 0.190, D 0.041 (from 0.650, 0.130,
+  0.002), pitch rate P 1.429, I 0.286 (from 1.422, 0.284), roll angle P 2.873 (from 2.355),
+  `max_integral` 0.29 (from 0.28). 5° roll steps settle in 0.56 s instead of 1.1 s. Yaw rate
+  keeps its gains until they fade with airspeed (#1064).
 - **Breaking (behavior):** the companion examples land a vehicle whose link stays lost
   10 s into the failsafe's hold, and disarm it on touchdown (core's `FS_LAND_AFTER`, #1034).
 - **Breaking (behavior):** the copter examples (`copter-manual-realflight`,

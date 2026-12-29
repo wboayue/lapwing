@@ -68,9 +68,15 @@ tuned roll rate steps per cap on the lag D cancels, 3 seeds:
 60 ms sits near the edge: the search raises P from 0.83 to 0.97 there and its steps rise, at
 65 ms two seeds of three don't, and at 70 ms the stage ends `Kept(Worse)`. On RealFlight's own
 fit, the design capped at 60 ms ends its step at 0.79 (the table above), so its steps reach
-the target only if the step search raises P about 1.3 times, as it does on the sim; no flight
-has flown the cap on this fit. The sim eXplora's own motors (a 28 ms delay, no lag) fit
-RealFlight's 3 s window, not this one (#1057).
+the target only if the step search raises P about 1.3 times, as it does on the sim.
+
+**Flown (2026-12-28, #1053).** In the three autotunes that kept their tick rate, all six roll
+windows read the lag: 4–5 ticks and 107–114 ms, 14–15 rad/s². The capped design gave P 0.67–0.69 and
+D 0.040–0.041, whose steps ended at 0.78–0.80, none risen. The search raised P 1.33–1.42 times, to
+0.92–0.96, and the step tests ended at 0.94–0.98, all risen, in 154–162 ms.
+
+The sim eXplora's own motors (a 28 ms delay, no lag) fit RealFlight's 3 s window, not this one
+(#1057).
 
 **So:** a copter's rate design cancels at most 60 ms of a fitted lag
 (`COPTER_MAX_CANCELLED_LAG_S`), the Quail X4's median spin-up (42–68 ms:

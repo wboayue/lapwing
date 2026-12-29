@@ -1,5 +1,5 @@
 //! The eXplora's hover ([`airframes::explora`]) in its nose-up view, calibrated to RealFlight's
-//! autotune of it (#539): RealFlight's gains step here as they did there, and the design search
+//! autotunes of it (#539, #1053): RealFlight's gains step here as they did there, and the design search
 //! designs the gains RealFlight's did; its hover descents hold or swing the nose as RealFlight's
 //! do (#647). Flown as RealFlight flew it: its exchange delay and gyro noise, and the gyro
 //! low-pass at its 40 Hz default.
@@ -97,7 +97,8 @@ fn steps(plant: TailsitterPlant, hover: CopterStabilizerConfig, target: TunedLoo
     }
 }
 
-/// How a step test went in RealFlight (#539, runs 2 and 3), and how far the sim's may stray:
+/// How a step test went in RealFlight (the hand tune's #539, the tuned gains' two runs #1053),
+/// and how far the sim's may stray:
 /// the final value within [`FINAL_BAND`] of RealFlight's range, and its rise as [`Rise`] says.
 struct RealFlightSteps {
     final_min: f32,
@@ -121,7 +122,7 @@ const FINAL_BAND: f32 = 0.1;
 
 /// Most a rise time may stray from RealFlight's, as a factor either way: RealFlight's ticks run
 /// unevenly (it skipped 50 over run 3), and its 2–3 tick elevon delay against the sim's 2 moves
-/// a 61 ms rise by a third.
+/// a 64 ms rise by a third.
 const RISE_FACTOR: f32 = 2.0;
 
 /// The hand tune's and RealFlight's tuned gains' step tests fly as they did in RealFlight: the
@@ -160,13 +161,13 @@ fn realflights_gains_step_as_in_realflight() {
             "tuned",
             realflight_tune(),
             TunedLoop::RollRate,
-            steps_were(0.88, 0.92, Rise::Within(0.173)),
+            steps_were(0.97, 1.02, Rise::Within(0.151)),
         ),
         (
             "tuned",
             realflight_tune(),
             TunedLoop::PitchRate,
-            steps_were(0.93, 1.06, Rise::Within(0.061)),
+            steps_were(0.93, 1.06, Rise::Within(0.064)),
         ),
         (
             "tuned",
@@ -178,13 +179,13 @@ fn realflights_gains_step_as_in_realflight() {
             "tuned",
             realflight_tune(),
             TunedLoop::Roll,
-            steps_were(0.99, 0.99, Rise::Within(0.546)),
+            steps_were(0.97, 0.99, Rise::Within(0.411)),
         ),
         (
             "tuned",
             realflight_tune(),
             TunedLoop::Pitch,
-            steps_were(1.01, 1.02, Rise::Within(0.164)),
+            steps_were(0.99, 1.04, Rise::Within(0.169)),
         ),
     ];
     for (gains, hover, target, flown) in cases {

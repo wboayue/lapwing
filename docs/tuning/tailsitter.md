@@ -137,10 +137,10 @@ The axes are the hover view's:
 
 | Param | Field | eXplora |
 |---|---|---|
-| `STAB_RATE_RLL_P`, `_I`, `_D` | `hover.body_rate.roll_gains` | 0.6504, 0.1301, 0.0017 |
-| `STAB_RATE_PIT_P`, `_I`, `_D` | `hover.body_rate.pitch_gains` | 1.4217, 0.2844, 0 |
+| `STAB_RATE_RLL_P`, `_I`, `_D` | `hover.body_rate.roll_gains` | 0.9496, 0.1899, 0.0405 |
+| `STAB_RATE_PIT_P`, `_I`, `_D` | `hover.body_rate.pitch_gains` | 1.4294, 0.2859, 0 |
 | `STAB_RATE_YAW_P`, `_I`, `_D` | `hover.body_rate.yaw_gains` | 1.0191, 0.3057, 0 |
-| `STAB_RATE_IMAX` | `hover.body_rate.max_integral` | 0.28 |
+| `STAB_RATE_IMAX` | `hover.body_rate.max_integral` | 0.29 |
 | `STAB_GYRO_FLT` | `hover.gyro_cutoff_hz` | 40 Hz (default) |
 | `STAB_NTCH_HZ`, `_BW`, `_ATT` | `hover.gyro_notch` | off (default) |
 
@@ -154,24 +154,33 @@ The axes are the hover view's:
 - **The fits:** the identify step fits each axis's delay and acceleration per unit moment.
   On the eXplora:
   - **Roll** (differential thrust; the mixer gives 0.25 per unit moment): the props spinning
-    up. A 3 s window reads 36–40 ms of delay, the fit's ceiling, then 10–11 rad/s². Excited
-    to 8 s it can read 20 ms and a 113 ms lag, then 15.5 rad/s², which predicts the flown
-    steps better; of five 8 s windows recorded, one did and four read the ceiling again
-    ([finding](../findings/explora-roll-lag.md)). The design cancels 60 ms of such a lag
+    up. Excited to 8 s, 16–20 ms of delay and a 107–114 ms lag, then 14–15 rad/s² (#1053;
+    [finding](../findings/explora-roll-lag.md)). The design cancels 60 ms of that lag
     (`LoopShapingConfig::max_cancelled_lag_s`): cancelled whole, its D 0.135 left the rate
-    steps at 0.78 of their target. Weak and slow, so its rate steps rise in about 160 ms and
-    end within 0.06 of their target.
-  - **Pitch** (the elevons): 8–12 ms, then 19–20 rad/s². Its steps rise in about 60 ms with 3%
-    overshoot.
+    steps at 0.78 of their target. The design's P (0.67–0.69) also ends them near 0.8, and the
+    step search raises it 1.3–1.4 times. Weak and slow, so its rate steps rise in about 150 ms,
+    ending within 0.03 of their target.
+  - **Pitch** (the elevons): 8–16 ms, then 17–23 rad/s². Its steps rise in about 65 ms with 3%
+    overshoot. Its tuned P spreads more than roll's (1.32–1.47 over three runs).
   - **Yaw** (the elevons apart): its steps end at 0.84 of the request within the step's window.
+    **Don't commit the autotune's yaw on a tailsitter unflown through a forward ramp:** it tunes
+    in still air, and the elevons bite harder as the ramp gains airspeed. The eXplora's
+    autotuned P, 1.66–1.89, ends its steps at 0.90–0.92, but 1.655 rang the elevons to 0.95 of
+    their travel by the handover, and at 1.2 the ringing was still growing there, so it keeps
+    1.019 ([#1064](https://github.com/wboayue/lapwing/issues/1064)). Fly
+    `flights/explora_transition_lap.csv` and read `elevon_left` − `elevon_right` in the
+    ToPlane ticks (`mode` 2): half of it peaks at 0.03 on a quiet ramp, at its start.
+- **Runs:** commit the median of three that end in `complete`, each with no slow stretch in a
+  fit's window. Fly extra: three of the eXplora's ten counted, most of the rest lost to the host
+  slowing in a fit's window (#1053).
 - **The hand tune it replaced** (P 0.4, 0.3, 0.1) never reached its rate steps: they ended at
   0.55 (roll), 0.80 (pitch), and 0.24–0.36 (yaw) of their request (#539).
 - **Roll in a wind descent:** descending with the wind behind a wingtip leaves a slow roll loop
   barely damped. On the hand tune at D 0, roll swung ±12–16° on a 1.2 s cycle to touchdown,
-  which D 0.03 fixed (#476). On the autotuned gains, a 40 m descent in 5 km/h of wind held
-  within ±3° of its lean, with no cycle (#539).
-- **Pitch while sinking:** the airflow pushes the nose over. The eXplora's integral holds 0.28
-  of moment (`STAB_RATE_IMAX`) and P the rest; descents at 1.5 m/s hold the nose (#539).
+  which D 0.03 fixed (#476). On the autotuned gains, a 40 m descent at 2 m/s in 5 km/h of
+  wind, a wingtip into it, held within 0.6° of its lean, with no cycle (#1053).
+- **Pitch while sinking:** the airflow pushes the nose over. The eXplora's integral holds 0.29
+  of moment (`STAB_RATE_IMAX`) and P the rest; descents at 2 m/s hold the nose (#1053).
 - **Gyro low-pass:** the autotune designs D around the filter's lag (about 5.6 ms at 40 Hz),
   so tune with the filter you'll fly. A hand tune at D 0 can ring through the lag: on the
   sim tailsitter, the elevons' pitch rang to 13.8° of tilt in a hover requested
@@ -181,16 +190,16 @@ The axes are the hover view's:
 
 | Param | Field | eXplora |
 |---|---|---|
-| `STAB_ATT_RLL_P`, `STAB_ATT_PIT_P` | `hover.attitude.*_gains.p` | 2.3554, 9 |
+| `STAB_ATT_RLL_P`, `STAB_ATT_PIT_P` | `hover.attitude.*_gains.p` | 2.8726, 9 |
 | `STAB_ATT_AMAX_X`, `_Y` (deg) | `hover.attitude.max_angles_rad` | 30°, 30° |
 | `STAB_ATT_RMAX_X`, `_Y` (deg) | `hover.attitude.max_rate_radps` | 2 rad/s (115°/s) |
 | `STAB_ATT_RRATE`, `STAB_ATT_RERR` (deg) | `hover.attitude.righting_rate_radps`, `.righting_error_rad` | 220°/s past 60° of error and tilt (default) |
 | `GUID_STICK_X`, `_Y` (deg) | `hover.max_stick_angles_rad` | 30°, 30° |
 | `GUID_TILT_RAMP` | `hover.tilt_ramp_share` | 0 (core default 1) |
 
-- **P:** the autotune's, after the rate loops. 5° steps rise in 546 ms in roll and 164 ms in
-  pitch, with no overshoot and settled in 1.1 s and 0.2 s (#539). Roll is slow because its rate
-  loop is.
+- **P:** the autotune's, after the rate loops. 5° steps rise in about 410 ms in roll and
+  170 ms in pitch, at most 4% over, and settle in 0.56 s and 0.22 s (#1053). Roll is slow because
+  its rate loop is.
 - **Angle cap:** keep it modest. The transition ramps fly past it, so it doesn't limit
   transitions.
 - **Tilt ramp:** off on the eXplora, so its hover tilt steps at each lateral loop run. Ramped
@@ -296,6 +305,9 @@ eXplora (#653, autotuned hover), worst error by phase, three runs per row
 | 5 km/h wind | **2 m/s** | 0.6–1.1° | 1.3–1.8° | 1.2–6.4° | arrive peaks: a gust letting go of the tilt cap, at both rates |
 | back transition | 1.5 m/s (1 run) | 7.7° | 0.2° | 6.5° | |
 | back transition | **2 m/s** | 7.1–7.5° | 0.2° | 3.2–6.7° | |
+
+Rechecked on the retuned roll and pitch (#1053), 2 m/s holds: mid error 0.2° calm and after a
+back transition (one run each), 0.7° in 5 km/h of wind (three runs).
 
 A swing looks different: on the hand tune's pitch loops (#414) 3 m/s threw the nose through
 −23…+18° on a 2.5 s cycle with `sp_pitch` steady, elevons 0.78.
