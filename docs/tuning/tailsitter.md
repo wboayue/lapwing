@@ -170,15 +170,16 @@ The axes are the hover view's:
   handover, and at 1.2 the ringing was still growing there
   ([#1064](https://github.com/wboayue/lapwing/issues/1064)). Past `STAB_FADE_ASPD` the yaw rate
   gains fall with the square of the airspeed, down to the share `STAB_FADE_MIN`.
-  - **Start** (`STAB_FADE_ASPD`): just above the airspeed hover legs reach (3.8 m/s on the
-    eXplora's laps). On the sim, 5 m/s keeps the ramp quiet up to yaw P 2.5, 6 m/s to about
+  - **Start** (`STAB_FADE_ASPD`): just above the airspeed hover legs reach (on the
+    eXplora 3.8 m/s in calm air, 4.45 m/s descending in a 2.3 m/s wind). On the sim, 5 m/s keeps the ramp quiet up to yaw P 2.5, 6 m/s to about
     2.2, and 7 m/s rings on the tuned gains.
   - **Floor** (`STAB_FADE_MIN`): tuned P times it at or under a P that flies the ramp quiet
     unfaded (0.94 against 1.02). Without an airspeed the hover flies the floor too: on the sim
     its yaw steps then end at 0.83 of the request, against 0.92.
   - **Check:** fly `flights/explora_transition_lap.csv` and read `elevon_left` −
-    `elevon_right` in the ToPlane ticks (`mode` 2): half of it stays under 0.106, and doesn't
-    grow over the last 0.3 s.
+    `elevon_right` in the ToPlane ticks (`mode` 2): half of it stays under 0.106, twice the
+    worst of the ramps flown on P 1.02, and doesn't grow past 0.053, that worst, over the last
+    0.3 s. Growth below that is noise.
 - **Runs:** commit the median of three that end in `complete`, each with no slow stretch in a
   fit's window. Fly extra: three of the eXplora's ten counted, most of the rest lost to the host
   slowing in a fit's window (#1053).

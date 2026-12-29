@@ -329,7 +329,7 @@ pub fn explora() -> TailsitterAirframe {
             // 1.4 m/s crosswind (`tests/explora.rs`). At start 5 m/s the ramp stays quiet up to
             // yaw rate P 2.5, at 6 to about 2.2, and at 7 it rings on these gains (#1064).
             yaw_fade: YawFadeConfig {
-                start_mps: 5.0,
+                start_mps: 4.0,
                 floor: 0.5,
             },
             plane: plane_stabilizer,
