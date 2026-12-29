@@ -241,7 +241,8 @@ feedback and a search from the start gains were rejected (see the [design search
   its loop's search finishes, so a failure anywhere before then (a design error, a breach on
   the design during its search's baseline) puts that loop's earlier gains back; each other
   stage keeps only its own loop's gains. A search that keeps no result keeps its start only
-  if the start's steps met the criterion, else the run's start: a design that never passed
+  if the start's steps met the criterion (and, in a roll or pitch rate search, at least half
+  of them rose), else the run's start: a design that never passed
   doesn't outlive its search.
   Disarming before completion reverts to the config at start. The caller owns the trigger and the
   logging (`AutotuneEvent`s); the executor has no clock. The envelope and settle read tilt and

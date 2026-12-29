@@ -1872,11 +1872,32 @@ fn design_plan_rate_i_validation() {
     }
 }
 
+/// Only the roll and pitch rate searches, small copters' and full-size ones', ask their steps to
+/// rise: a yaw rate step's window can end mid-rise, and an angle search keeps its own criterion.
+#[test]
+fn only_roll_and_pitch_rate_searches_ask_a_rise() {
+    for target in [
+        TunedLoop::RollRate,
+        TunedLoop::PitchRate,
+        TunedLoop::YawRate,
+        TunedLoop::Roll,
+        TunedLoop::Pitch,
+        TunedLoop::Heading,
+    ] {
+        let asks = matches!(target, TunedLoop::RollRate | TunedLoop::PitchRate);
+        check!(SearchPlan::copter(target).must_rise == asks, "{target:?}");
+        check!(
+            SearchPlan::large_copter(target).must_rise == asks,
+            "large {target:?}"
+        );
+    }
+}
+
 /// `SearchPlan::validate` rejects each bad field; the copter default is valid.
 #[test]
 fn search_plan_validation() {
     let good = SearchPlan::copter_rate();
-    let rows: [(SearchPlan, &str); 14] = [
+    let rows: [(SearchPlan, &str); 15] = [
         (SearchPlan { confirm: 0, ..good }, "confirm"),
         (
             SearchPlan {
@@ -1961,6 +1982,14 @@ fn search_plan_validation() {
                 ..good
             },
             "margin",
+        ),
+        (
+            SearchPlan {
+                term: Term::D,
+                i_per_p: None,
+                ..good
+            },
+            "must_rise",
         ),
         (SearchPlan { min: 0.0, ..good }, "min"),
         (

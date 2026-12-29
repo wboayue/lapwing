@@ -12,7 +12,9 @@ use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::controllers::Gains;
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::stabilizers::copter::{CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ, TunedLoop};
-use lapwing::tuning::autotune::{AutotuneEvent, COPTER_TILT_STEP, Envelope, Outcome, StagePlan};
+use lapwing::tuning::autotune::{
+    AutotuneEvent, COPTER_TILT_STEP, Envelope, KeepReason, Method, Outcome, StagePlan,
+};
 use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, StepConfig, StepSummary};
 use lapwing_sim::airframes;
 use lapwing_sim::{GyroNoise, Perturbations};
@@ -370,6 +372,45 @@ fn design_search_on_the_lagged_roll_steps_up_to_its_target() {
         steps.not_risen == 0 && sim_s <= RISE_FACTOR * rise_s && sim_s >= rise_s / RISE_FACTOR,
         "rise {sim_s} s against {rise_s} s, {steps:?}"
     );
+}
+
+/// Gyro noise seeds the overdamped start flies.
+const OVERDAMPED_SEEDS: [u64; 3] = [7, 8, 9];
+
+/// From a design whose D overdamps the lagged roll, cancelling all 110 ms of the lag, the roll
+/// rate search goes back to the run's start rather than tune on steps that never rise: at every
+/// P within the overshoot limit they end near 0.7 (#1056).
+#[test]
+fn an_overdamped_roll_design_is_not_tuned_on_unrisen_steps() {
+    let mut plan = StagePlan::copter_design_search();
+    for stage in &mut plan {
+        if let Method::Design(design) = &mut stage.method {
+            design.design.max_cancelled_lag_s = 1.0;
+        }
+    }
+    let start = realflight_tune();
+    for seed in OVERDAMPED_SEEDS {
+        let mut plant = realflight_lagged();
+        plant.perturbations.gyro.seed = seed;
+        let run = autotune_from(plant, start, &plan);
+        let searched = run.stages.iter().find_map(|event| match event {
+            AutotuneEvent::StageDone {
+                target: TunedLoop::RollRate,
+                outcome: outcome @ (Outcome::Tuned | Outcome::Kept(_)),
+                gains,
+                steps: Some(steps),
+                ..
+            } => Some((*outcome, *gains, *steps)),
+            _ => None,
+        });
+        let Some((outcome, gains, steps)) = searched else {
+            panic!("seed {seed}: no roll rate search in {:?}", run.stages);
+        };
+        // The premise: the best P's steps stop short.
+        check!(steps.not_risen == steps.count(), "seed {seed}: {steps:?}");
+        check!(outcome == Outcome::Kept(KeepReason::Worse), "seed {seed}");
+        check!(gains == start.body_rate.roll_gains, "seed {seed}");
+    }
 }
 
 /// Steps each of `loops`, both ways, on the [`realflight`] eXplora hovering on `hover`, and

@@ -42,8 +42,9 @@ the delay model.
 **Cancelling the lag whole stops the steps short.** The rate design sets D/P to the fitted
 lag, so the PD's zero cancels the motor's pole. D acts on the measured rate and not on the
 setpoint, so the setpoint meets that pole: a 113 ms lag on a 0.25 s step. The PR's design, D
-0.135, ended its steps at 0.78 and the search's at 0.77, none risen. The step search passed
-them anyway, since it reads only overshoot and bounce-back (#1056).
+0.135, ended its steps at 0.78 and the search's at 0.77, none risen. That build's step search
+judged overshoot and bounce-back alone, which such steps pass; a roll or pitch rate search
+keeps no result whose steps mostly don't rise (`SearchPlan::must_rise`, #1056).
 
 The same step on the lag model, per D/P, each at the P that keeps the 65° margin, as designed
 and before the step search moves P:
@@ -55,7 +56,8 @@ and before the step search moves P:
 
 On the sim eXplora with its motors refitted to this lag (110 ms after 8 ms;
 `tests/explora.rs`'s `realflight_lagged`) at 0.01 rad/s of gyro noise, the design search's
-tuned roll rate steps per cap on the lag D cancels, 3 seeds:
+tuned roll rate steps per cap on the lag D cancels, 3 seeds, by a search that didn't ask its
+steps to rise:
 
 | cap (ms) | 30 | 50 | 60 | 65 | 70 | 75 | 90 | none |
 |---|---|---|---|---|---|---|---|---|
@@ -66,7 +68,11 @@ tuned roll rate steps per cap on the lag D cancels, 3 seeds:
 | slowest rise (ms) | 172 | 168 | 176 | 176 | | | | |
 
 60 ms sits near the edge: the search raises P from 0.83 to 0.97 there and its steps rise, at
-65 ms two seeds of three don't, and at 70 ms the stage ends `Kept(Worse)`. On RealFlight's own
+65 ms two seeds of three don't, and at 70 ms the stage ends `Kept(Worse)`. A search that asks
+them to rise (`SearchPlan::must_rise`, #1056) still tunes all three seeds at 30, 50, and 60 ms,
+and one at 65 ms; the other two there, and all three from 70 ms up, end `Kept(Worse)`. At 65
+and 70 ms the largest pass rises (P 1.08 and 1.17), but the verify at 0.9 times it can stop
+short. On RealFlight's own
 fit, the design capped at 60 ms ends its step at 0.79 (the table above), so its steps reach
 the target only if the step search raises P about 1.3 times, as it does on the sim.
 

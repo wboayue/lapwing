@@ -84,7 +84,7 @@ pub enum AutotuneProgress {
         target: TunedLoop,
         /// The gains flown.
         gains: Gains,
-        /// Whether they met the criterion.
+        /// Whether they met the criterion and rose as the search asks.
         passed: bool,
     },
     /// A stage committed its loop's gains ([`AutotuneEvent::StageDone`]).

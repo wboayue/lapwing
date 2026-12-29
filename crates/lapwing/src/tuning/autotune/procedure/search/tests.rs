@@ -1,5 +1,5 @@
 use crate::controllers::GyroFilters;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use assert2::check;
 
@@ -19,13 +19,23 @@ const START: Gains = Gains {
 /// The most probes a test lets a search ask for.
 const MAX_PROBES: usize = 200;
 
-/// A step's metrics; settling at 0.1 s.
+/// A step's metrics; risen in 0.05 s, settling at 0.1 s.
 fn metrics(overshoot: f32, bounce_back: f32) -> StepMetrics {
     StepMetrics {
         overshoot,
         bounce_back,
+        rise_time_s: Some(0.05),
         settling_time_s: Some(0.1),
         ..Default::default()
+    }
+}
+
+/// A step that never overshot nor reached 90%.
+fn unrisen() -> StepMetrics {
+    StepMetrics {
+        rise_time_s: None,
+        settling_time_s: None,
+        ..metrics(0.0, 0.0)
     }
 }
 
@@ -146,6 +156,7 @@ fn d_plan() -> SearchPlan {
         min: 0.001,
         max: 0.03,
         i_per_p: None,
+        must_rise: false,
         ..SearchPlan::copter_rate()
     }
 }
@@ -604,6 +615,180 @@ fn a_start_that_never_passed_gives_way_to_the_run_start() {
     for (case, step, kept, outcome) in rows {
         let run = drive_from(d_plan(), run_start, step);
         check!(finished(&run) == (kept, outcome), "{case}");
+    }
+}
+
+/// The rate search's step reply on a loop that rises from `rises_from` of P up and overshoots
+/// past `largest_pass`.
+fn slow_below(rises_from: f32, largest_pass: f32) -> impl Fn(Gains) -> Option<StepMetrics> + Copy {
+    move |gains| {
+        Some(if gains.p > largest_pass {
+            metrics(1.0, 0.0)
+        } else if gains.p < rises_from {
+            unrisen()
+        } else {
+            metrics(0.0, 0.0)
+        })
+    }
+}
+
+/// Steps that stop short of 90% send a rate search's P up, not down, and report as not passed;
+/// the result is the P whose steps rise.
+#[test]
+fn unrisen_steps_raise_p_until_they_rise() {
+    let (rises_from, largest_pass) = (0.7, 1.2);
+    let run = drive(
+        SearchPlan::copter_rate(),
+        slow_below(rises_from, largest_pass),
+    );
+    let (kept, outcome) = finished(&run);
+    check!(outcome == Outcome::Tuned);
+    check!(kept.p > rises_from && kept.p <= largest_pass, "{kept:?}");
+    let tried = run.tried(Term::P);
+    check!(tried[0] == START.p && tried[1] > START.p, "{tried:?}");
+    for verdict in &run.verdicts {
+        let p = verdict.gains.p;
+        let good = p >= rises_from && p <= largest_pass;
+        check!(verdict.passed == good, "P {p}");
+    }
+}
+
+/// A plan that doesn't ask its steps to rise (yaw rate) keeps gains whose steps never do.
+#[test]
+fn unrisen_steps_pass_a_search_that_does_not_ask_a_rise() {
+    let run = drive(SearchPlan::copter_yaw_rate(), slow_below(f32::MAX, 1.2));
+    let (kept, outcome) = finished(&run);
+    check!(outcome == Outcome::Tuned);
+    check!(kept.p > START.p, "{kept:?}");
+    check!(run.verdicts.iter().any(|verdict| verdict.passed));
+}
+
+/// A result whose steps don't rise is never kept, whatever the baseline did, and flies no
+/// recheck: the start stays if its own steps were good, else the run's start.
+#[test]
+fn a_result_that_does_not_rise_is_not_kept() {
+    let run_start = Gains { d: 0.002, ..START };
+    // (case, the start's steps, every gain's within the limits but the start's, kept)
+    let rows: [(&str, Option<StepMetrics>, Gains); 4] = [
+        ("the start rises", Some(metrics(0.0, 0.0)), START),
+        ("the start doesn't rise", Some(unrisen()), run_start),
+        ("the start overshoots", Some(metrics(0.2, 0.0)), run_start),
+        ("the start aborts", None, run_start),
+    ];
+    for (case, start, kept) in rows {
+        let run = drive_from(SearchPlan::copter_rate(), run_start, |gains| {
+            if gains == START {
+                start
+            } else {
+                slow_below(f32::MAX, 1.2)(gains)
+            }
+        });
+        check!(
+            finished(&run) == (kept, Outcome::Kept(KeepReason::Worse)),
+            "{case}"
+        );
+        check!(run.flown.last() != Some(&START), "{case}: a recheck flew");
+    }
+}
+
+/// A trim offset that holds one way's steps short of 90% while the other way's rise doesn't make
+/// a gain too slow: its pairs pass, and the result is kept.
+#[test]
+fn steps_held_short_one_way_by_a_trim_pass() {
+    let steps = Cell::new(0);
+    let run = drive(SearchPlan::copter_rate(), |gains| {
+        steps.set(steps.get() + 1);
+        if gains.p <= 1.2 && steps.get() % 2 == 0 {
+            return Some(unrisen());
+        }
+        slow_below(0.0, 1.2)(gains)
+    });
+    let (kept, outcome) = finished(&run);
+    check!(outcome == Outcome::Tuned);
+    check!(kept.p > START.p, "{kept:?}");
+    for verdict in &run.verdicts {
+        let p = verdict.gains.p;
+        check!(verdict.passed == (p <= 1.2), "P {p}");
+    }
+}
+
+/// A verify is refused once more than half its four steps stop short.
+#[test]
+fn a_result_is_refused_past_half_its_steps_unrisen() {
+    for (unrisen_steps, refused) in [(2, false), (3, true)] {
+        let (kept, outcome) = verify_with_unrisen(unrisen_steps);
+        check!(
+            (outcome == Outcome::Kept(KeepReason::Worse)) == refused,
+            "{unrisen_steps} unrisen: {outcome:?}"
+        );
+        check!((kept == START) == refused, "{unrisen_steps} unrisen");
+    }
+}
+
+/// How a rate search from a start that rises ends when its verify's first `unrisen_steps` steps
+/// don't. They settle, so only the rise can refuse them.
+fn verify_with_unrisen(unrisen_steps: usize) -> (Gains, Outcome) {
+    let plan = SearchPlan::copter_rate();
+    let (verified, outcome) = finished(&drive(plan, slow_below(0.0, 1.2)));
+    check!(outcome == Outcome::Tuned);
+    let verify_steps = Cell::new(0);
+    let run = drive(plan, |gains| {
+        if gains == verified {
+            verify_steps.set(verify_steps.get() + 1);
+            if verify_steps.get() <= unrisen_steps {
+                return Some(StepMetrics {
+                    rise_time_s: None,
+                    ..metrics(0.0, 0.0)
+                });
+            }
+        }
+        slow_below(0.0, 1.2)(gains)
+    });
+    finished(&run)
+}
+
+/// A search whose steps are too slow at every P goes up to `max`, then keeps the run's start.
+#[test]
+fn too_slow_up_to_the_largest_gain_keeps_the_run_start() {
+    let plan = SearchPlan::copter_rate();
+    let run_start = Gains { d: 0.002, ..START };
+    let run = drive_from(plan, run_start, |_| Some(unrisen()));
+    check!(run.tried(Term::P).last() == Some(&plan.max));
+    check!(run.verdicts.iter().all(|verdict| !verdict.passed));
+    check!(finished(&run) == (run_start, Outcome::Kept(KeepReason::Worse)));
+}
+
+/// Start gains whose steps don't rise are no standard, as the baseline or as the recheck: a
+/// verify that rose is kept, though it settles slower than they do.
+#[test]
+fn unrisen_start_steps_are_no_standard_for_the_result() {
+    // They settle, sooner than the verify's 0.2 s, so only the rise can rule them out.
+    let short = StepMetrics {
+        rise_time_s: None,
+        ..metrics(0.0, 0.0)
+    };
+    let risen = metrics(0.0, 0.0);
+    let baseline_steps = 2 * SearchPlan::copter_rate().test.pairs;
+    // (case, the baseline's steps, the recheck's, the start's steps flown)
+    let rows = [
+        ("baseline", short, risen, baseline_steps),
+        ("recheck", risen, short, 2 * baseline_steps),
+    ];
+    for (case, baseline, recheck, expected_steps) in rows {
+        let start_steps = Cell::new(0);
+        let run = drive(SearchPlan::copter_rate(), |gains| {
+            if gains == START {
+                start_steps.set(start_steps.get() + 1);
+                return Some(if start_steps.get() > baseline_steps {
+                    recheck
+                } else {
+                    baseline
+                });
+            }
+            p_plan_reply(1.2, |_| 0.2)(gains)
+        });
+        check!(start_steps.get() == expected_steps, "{case}");
+        check!(finished(&run).1 == Outcome::Tuned, "{case}");
     }
 }
 

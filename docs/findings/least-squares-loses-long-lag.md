@@ -76,9 +76,8 @@ On the limit of 0.03 every other airframe's autotune completed too:
 - QuadCopterX: all four kept (excess at most 0.003); rate P 0.78 / 0.97, steps rising in 34–37 ms.
 - eXplora, three runs: all six roll fits read the lag (89–119 ms, 3–7 ticks), and five of six
   pitch fits kept the least squares (excess at most 0.013). Roll rate designed P 0.63–0.67, D
-  0.038–0.040, whose steps end at 0.76–0.79 without rising; the search, which accepts such steps
-  ([#1056](https://github.com/wboayue/lapwing/issues/1056)), raised it to P 0.90–0.96: rise
-  152–159 ms, final 0.96–0.99, no overshoot. Before, P 0.67–0.70 rose in 156–168 ms
+  0.038–0.040, whose steps end at 0.76–0.79 without rising; the search raised it to
+  P 0.90–0.96: rise 152–159 ms, final 0.96–0.99, no overshoot. Before, P 0.67–0.70 rose in 156–168 ms
   ([explora-roll-lag.md](explora-roll-lag.md)).
 
 **RealFlight's Quail X4 has about 20–24 ms of delay before its motor lag,** not the 40 ms the
