@@ -488,9 +488,10 @@ pub fn explora_vtol()
                     // step search then raised (`docs/findings/explora-roll-lag.md`). Higher P:
                     // faster rate steps, 5% over their target by 1.07 (#1053).
                     roll_gains: gains(0.949564, 0.189913, 0.040518),
-                    // Elevons (full range per unit moment): 19-20 rad/s² after 8-12 ms. Sinking,
-                    // the airflow pushes the nose over; the integral holds 0.28 of moment, and
-                    // P the rest: descents at 1.5 m/s hold the nose (#539).
+                    // Elevons (full range per unit moment): 17-23 rad/s² after 8-16 ms. Higher P:
+                    // faster steps, on a design whose delay reads a tick or two apart run to
+                    // run. Sinking, the airflow pushes the nose over; the integral holds 0.29 of
+                    // moment, and P the rest: descents at 2 m/s hold the nose (#1053).
                     pitch_gains: gains(1.429408, 0.285882, 0.0),
                     // The elevons apart (airplane roll). Three autotunes found P 1.66-1.89, but the
                     // elevons bite harder as the forward ramp gains airspeed: 1.655 rang them to
@@ -505,8 +506,8 @@ pub fn explora_vtol()
                     ..BodyRateControllerConfig::default()
                 },
                 attitude: AttitudeControllerConfig {
-                    // 5° steps rise in 546 ms in roll, 164 ms in pitch, without overshoot
-                    // (#539).
+                    // 5° steps rise in 0.41 s in roll, 0.17 s in pitch, at most 4% over
+                    // (#1053).
                     roll_gains: gains(2.872635, 0.0, 0.0),
                     pitch_gains: gains(9.0, 0.0, 0.0),
                     max_integral: 100.0,

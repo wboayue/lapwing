@@ -39,5 +39,20 @@ climbing faster than 1 m/s (`WindConfig::max_axial_speed_mps`), so on `explora_d
 with no hold at the top, it settled within `GUID_WND_HDG_SD` in time to turn a wingtip into
 the wind in 2 of 6 runs; the other 4 drifted belly first past 15 m before their descent.
 
+**Recheck, 2026-12-28 (#1053):** at 2 m/s on the hover gains retuned in roll and pitch (roll rate
+P 0.95, D 0.041; pitch rate P 1.43; roll angle P 2.87). The wind blew from about 280° at 2.3 m/s,
+belly on for the climb, and the hold turned a wingtip into it before the descent.
+
+| Route | Runs | Start | Mid | Arrive | Elevons, most mid |
+|---|---|---|---|---|---|
+| calm | 1 | 0.3° | 0.2° | 0.2° | 0.17 |
+| 5 km/h wind | 3 | 0.9° | 0.7° | 0.4° | 0.39–0.40 |
+| 5 km/h wind, the gains before the retune | 3 | 0.9–1.0° | 0.7° | 0.4–0.5° | 0.40–0.41 |
+| back transition | 1 | 4.9° | 0.2° | 0.6° | 0.26 |
+
+In wind the roll held within 0.6° of its lean on both sets of gains, and neither touched the tilt
+cap. The arrive peaks in wind are smaller than November's on the old gains too, so the retune isn't
+what shrank them; no calm or back-transition run flew the old gains beside these.
+
 **So:** `explora_vtol` descends at 2 m/s; 2.5 m/s is the step whose calm arrival lags past
 1.5 m/s's.
