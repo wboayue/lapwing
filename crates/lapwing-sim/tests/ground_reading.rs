@@ -77,6 +77,8 @@ fn rising_air(headwind_mps: f32, start_s: f32, up_mps: f32) -> Wind {
 struct Held {
     /// Longest unbroken time the setpoint idled, in s.
     idle_s: f32,
+    /// Longest unbroken time guidance read it landed, in s.
+    landed_s: f32,
     stayed_armed: bool,
     /// The lowest true height, in m.
     lowest_m: f32,
@@ -103,9 +105,10 @@ where
     let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, ());
     flight_loop.prime();
     let held_s = lost_s + failsafe.timeout_s;
-    let mut idle_s = 0.0;
+    let (mut idle_s, mut landed_s) = (0.0, 0.0);
     let mut held = Held {
         idle_s: 0.0,
+        landed_s: 0.0,
         stayed_armed: true,
         lowest_m: f32::INFINITY,
     };
@@ -119,7 +122,13 @@ where
         } else {
             0.0
         };
+        landed_s = if flight_loop.guidance().landed() == Some(true) {
+            landed_s + TICK.as_secs_f32()
+        } else {
+            0.0
+        };
         held.idle_s = held.idle_s.max(idle_s);
+        held.landed_s = held.landed_s.max(landed_s);
         held.stayed_armed &= flight_loop.armed();
         held.lowest_m = held.lowest_m.min(flight_loop.vehicle().truth_m());
     }
@@ -127,8 +136,8 @@ where
 }
 
 /// A copter whose throttle was chopped in the air, at the height it armed at and 20 m below,
-/// flies again as soon as the hold takes over, however it falls: its motors idle no longer than
-/// [`IDLE_IN_THE_AIR_S`] (#1067).
+/// flies again as soon as the hold takes over, however it falls: it idles, and guidance reads it
+/// landed, no longer than [`IDLE_IN_THE_AIR_S`] (#1067).
 #[test]
 fn a_copter_below_its_arming_height_flies_when_the_hold_takes_over() {
     const LOST_S: f32 = 50.0;
@@ -154,6 +163,7 @@ fn a_copter_below_its_arming_height_flies_when_the_hold_takes_over() {
                         airframe.mixer,
                     );
                     check!(held.idle_s <= IDLE_IN_THE_AIR_S, "{row}: {held:?}");
+                    check!(held.landed_s <= IDLE_IN_THE_AIR_S, "{row}: {held:?}");
                     check!(held.stayed_armed, "{row}: {held:?}");
                     check!(held.lowest_m > 10.0, "{row}: in the air: {held:?}");
                 }
@@ -232,6 +242,7 @@ fn a_vtol_below_its_arming_height_hands_over_to_flying_rotors() {
             for (name, held) in flown {
                 let row = format!("{name}, {to_m} m, {headwind_mps} m/s ahead, {up_mps} m/s up");
                 check!(held.idle_s == 0.0, "{row}: {held:?}");
+                check!(held.landed_s == 0.0, "{row}: {held:?}");
                 check!(held.stayed_armed, "{row}: {held:?}");
                 check!(held.lowest_m > 10.0, "{row}: in the air: {held:?}");
             }
@@ -459,5 +470,48 @@ fn an_estimates_noise_keeps_a_copter_idle_on_the_ground() {
                 "{row}"
             );
         }
+    }
+}
+
+/// Disarmed for a moment in the air and armed again, a copter flying to a waypoint goes back to
+/// its height: it doesn't take the height it armed at for ground to land on.
+#[test]
+fn a_copter_armed_again_in_the_air_goes_back_to_its_waypoint() {
+    const WAYPOINT_M: f32 = 20.0;
+    const OFF_AT_S: f32 = 30.0;
+    /// `quad_x` flying to the waypoint, disarmed for `off_s` at [`OFF_AT_S`].
+    struct DisarmsInTheAir {
+        off_s: f32,
+        elapsed_s: f32,
+    }
+    impl Commander for DisarmsInTheAir {
+        fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+            self.elapsed_s += dt;
+            let off = (OFF_AT_S..OFF_AT_S + self.off_s).contains(&self.elapsed_s);
+            Command::new(self.elapsed_s >= 1.0 && !off, waypoint(WAYPOINT_M))
+        }
+    }
+    let airframe = airframes::quad_x();
+    for off_s in [0.02, 0.1, 0.3] {
+        let mut flight_loop = FlightLoop::new(
+            DisarmsInTheAir {
+                off_s,
+                elapsed_s: 0.0,
+            },
+            Plant::clean(airframe).vehicle(),
+            CopterGuidance::new(airframe.guidance),
+            CopterStabilizer::new(airframe.stabilizer),
+            airframe.mixer,
+            (),
+        );
+        flight_loop.prime();
+        for _ in 0..common::ticks(60.0) {
+            flight_loop.step(TICK);
+        }
+        let off_m = flight_loop.state().position_m.z - WAYPOINT_M;
+        check!(
+            off_m.abs() < common::CALM_ALTITUDE_M,
+            "off {off_s} s: {off_m} m"
+        );
     }
 }

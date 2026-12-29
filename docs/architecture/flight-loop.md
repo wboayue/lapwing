@@ -351,7 +351,8 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise
   passes. Entering one of those flights, a vehicle whose last setpoint idled reads landed if it
   is at most 1 m (`airborne_height_m`) above the ground it last stood on, where it armed or last
-  landed; a VTOL its wing hands to the rotors never does. A vehicle read as landed that sinks
+  landed; a VTOL its wing hands to the rotors doesn't, unless a quadplane stands still with too
+  little airspeed for its wing to carry it. A vehicle read as landed that sinks
   faster than 0.5 m/s for 0.1 s is in the air
   ([#1067](https://github.com/wboayue/lapwing/issues/1067),
   [#718](https://github.com/wboayue/lapwing/issues/718)): a throttle chopped below the arming

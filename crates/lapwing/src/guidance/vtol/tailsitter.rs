@@ -72,8 +72,9 @@ impl TailsitterGuidanceConfig {
 ///    A ramp's pitch isn't held to the stabilizer's limits (hover tilt, plane pitch), which
 ///    would stop it short of completing.
 ///
-/// 4. On a handoff (`ToPlane` → `Plane`, `ToCopter` → `Copter`) the incoming guidance is
-///    primed, and thrust blends from its last value over
+/// 4. On a handoff (`ToPlane` → `Plane`, `ToCopter` → `Copter`) the plane guidance is primed,
+///    the hover guidance takes over in flight, keeping the wind and the known ground and
+///    reading airborne even if the vehicle lies on its belly, and thrust blends from its last value over
 ///    [`handoff_s`](TransitionConfig::handoff_s) ([`ThrustHandoff`]).
 /// 5. After the handoff into `Plane`, stick throttle (attitude or rate sticks) is held at
 ///    least at the plane's [`cruise_thrust`](PlaneGuidanceConfig::cruise_thrust) until the
@@ -174,7 +175,8 @@ impl TailsitterGuidance {
         }
     }
 
-    /// Primes the guidance taking over at a handoff and starts the thrust blend.
+    /// Starts the guidance taking over at a handoff, the plane's primed and the hover's in flight,
+    /// and the thrust blend.
     fn hand_off(&mut self, to: FlightMode, state: &VehicleState) {
         match to {
             FlightMode::Plane => {

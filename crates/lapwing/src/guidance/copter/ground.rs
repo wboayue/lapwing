@@ -103,8 +103,8 @@ pub struct GroundConfig {
     /// [`airborne_sink_s`](Self::airborne_sink_s) is in the air: the ground doesn't let one
     /// sink. Higher: a vehicle falls further before its motors spool up; lower: a noisy vertical
     /// speed at rest, or a barometer's jump, reads as flight, and the vehicle sits on the ground
-    /// at hover thrust until a flight asks it down. An unknown (NaN) speed reads as on the
-    /// ground. Finite, and above [`DESCENDING_MPS`], so clear of what
+    /// at hover thrust until a flight asks it down. An unknown (NaN or infinite) speed
+    /// reads as on the ground. Finite, and above [`DESCENDING_MPS`], so clear of what
     /// [`touchdown`](Self::touchdown) counts as still. Defaults to
     /// [`DEFAULT_AIRBORNE_SINK_MPS`].
     pub airborne_sink_mps: f32,
@@ -227,9 +227,14 @@ pub(super) struct GroundState {
     /// [`reset`](Self::reset), so a waypoint flown after any flight aims for it
     /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)). Each arming starts it over.
     known_ground_m: Option<f32>,
-    /// [`known_ground_m`](Self::known_ground_m) from before the last landed reading, put back
-    /// when that reading proves to be of a vehicle in the air.
+    /// [`known_ground_m`](Self::known_ground_m) from before the last landed reading, or from
+    /// before the arming it began at, put back when that reading proves to be of a vehicle in
+    /// the air. Kept across [`reset`](Self::reset).
     known_before_m: Option<f32>,
+    /// Nothing has flown since guidance was primed, so [`known_ground_m`](Self::known_ground_m)
+    /// is only where it was primed: in the air, if the vehicle was armed there. Kept across
+    /// [`reset`](Self::reset).
+    just_primed: bool,
     /// Where across, in meters, the waypoint is that waypoint flight began landing on
     /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)): that landing holds past the landing
     /// radius until the waypoint moves or leaves the ground's height.
@@ -265,6 +270,7 @@ impl Default for GroundState {
             outside_hover: false,
             known_ground_m: None,
             known_before_m: None,
+            just_primed: true,
             landing_on_m: None,
             leg: None,
         }
@@ -272,10 +278,17 @@ impl Default for GroundState {
 }
 
 impl GroundState {
-    /// Primed: on the ground, which is at `ground_m` when finite.
-    pub(super) fn primed(ground_m: f32) -> Self {
+    /// Primed again: on the ground, which is at `ground_m` when finite. The ground known until
+    /// now stays behind it, in case the vehicle turns out to be in the air.
+    pub(super) fn primed(&self, ground_m: f32) -> Self {
+        let known_before_m = if self.just_primed {
+            self.known_before_m
+        } else {
+            self.known_ground_m
+        };
         Self {
             known_ground_m: Some(ground_m).filter(|g| g.is_finite()),
+            known_before_m,
             ..Self::default()
         }
     }
@@ -293,6 +306,8 @@ impl GroundState {
             last_idle: self.last_idle,
             outside_hover: self.outside_hover,
             known_ground_m: self.known_ground_m,
+            known_before_m: self.known_before_m,
+            just_primed: self.just_primed,
             ..Self::default()
         };
     }
@@ -311,6 +326,7 @@ impl GroundState {
     /// Notes whether this tick's setpoint, of any flight, idled.
     pub(super) fn note_idle(&mut self, idle: bool) {
         self.last_idle = idle;
+        self.just_primed &= idle;
     }
 
     /// Reads the vehicle landed at `altitude_m`, and notes the ground there when it is finite.
@@ -318,7 +334,9 @@ impl GroundState {
         self.landed = Some(true);
         self.ground_altitude_m = altitude_m;
         self.sinking_s = 0.0;
-        self.known_before_m = self.known_ground_m;
+        if !self.just_primed {
+            self.known_before_m = self.known_ground_m;
+        }
         if altitude_m.is_finite() {
             self.known_ground_m = Some(altitude_m);
         }
@@ -329,8 +347,8 @@ impl GroundState {
     /// [`airborne_sink_s`](GroundConfig::airborne_sink_s): it is in the air, and the ground it
     /// was read on isn't there.
     fn falls(&mut self, dt: f32, climb_mps: f32, config: &GroundConfig) -> bool {
-        // `<` is false for a NaN speed: an unknown speed doesn't read as flight.
-        self.sinking_s = if climb_mps < -config.airborne_sink_mps {
+        // An unknown (non-finite) speed doesn't read as flight.
+        self.sinking_s = if climb_mps.is_finite() && climb_mps < -config.airborne_sink_mps {
             self.sinking_s + dt
         } else {
             0.0
