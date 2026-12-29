@@ -392,7 +392,11 @@ fn a_tip_disarms_until_a_fresh_arm_request() {
     commander.inner_mut().0 = true;
     check!(fly(&mut commander, 1, &rolled_at(0.0, 0.0)));
     check!(!commander.crashed());
-    check!(!fly(&mut commander, PAST_TICKS, &rolled_at(45.0, 0.1)));
+    // The tick that reads the tip is the first disarmed.
+    for _ in 0..PAST_TICKS {
+        let armed = fly(&mut commander, 1, &rolled_at(45.0, 0.1));
+        check!(armed != commander.crashed());
+    }
     check!(commander.crashed() && commander.holds_disarmed());
     check!(!fly(&mut commander, 2 * quiet_ticks, &rolled_at(0.0, 0.0)));
 
