@@ -217,10 +217,15 @@ impl LiftoffGuard {
             self.tipping_s = 0.0;
             return false;
         }
+        self.count_tipping(dt);
+        self.tipping_s >= self.config.trigger_s
+    }
+
+    /// Adds `dt` s of tipping, if it is a time.
+    fn count_tipping(&mut self, dt: f32) {
         if dt.is_finite() && dt > 0.0 {
             self.tipping_s += dt;
         }
-        self.tipping_s >= self.config.trigger_s
     }
 
     /// Follows the liftoff at `height_m` up, and returns whether the copter is still near the
