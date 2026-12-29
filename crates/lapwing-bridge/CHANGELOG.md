@@ -62,8 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** speaks link `PROTOCOL_VERSION` 32 (#408, #229, #322, #942, #820, #986); update the flight
-  controller with it.
+- **Breaking:** speaks link `PROTOCOL_VERSION` 32 (#243, #883, #658, #805, #148, #408, #229,
+  #322, #942, #820, #986); update the flight controller with it.
 - **Breaking:** `BridgeConfig::metadata` and `ComponentMetadata` are gone (#229): the bridge
   builds the metadata from `BridgeArgs::start` and rebuilds it with the flight controller's
   defaults. The metadata paths carry the CRC as 8 hex digits. `BridgeConfig` gains
