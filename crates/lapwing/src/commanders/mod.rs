@@ -10,6 +10,7 @@ pub mod crash;
 pub mod estimator_failsafe;
 pub mod failsafe;
 pub mod maneuver;
+mod tilt;
 pub mod touchdown;
 pub mod tune_hold;
 pub mod waypoint;

@@ -7,12 +7,13 @@
 
 use core::f32::consts::PI;
 
+use crate::commanders::tilt::{check_angle, lean_rad, tilt_error_rad};
 use crate::commanders::{
     ArmHold, DEFAULT_REARM_QUIET_S, EstimatorFailsafe, FailsafeCommander, Fallback, LinkedCommander,
 };
-use crate::controllers::{InvalidConfig, check, check_limit, check_positive};
+use crate::controllers::{InvalidConfig, check_limit, check_positive};
 use crate::estimation::EstimatorHealth;
-use crate::math::{DEG, attitude_error, lagged, tilt_cosine};
+use crate::math::{DEG, lagged};
 use crate::params::{ParamError, ParamTable, Params};
 use crate::{Command, Commander, ControlInput, FailsafeState, Setpoint, Vec3, VehicleState};
 
@@ -128,11 +129,6 @@ impl CrashCheckConfig {
         check_positive("trigger_s", self.trigger_s)?;
         check_limit("rearm_quiet_s", self.rearm_quiet_s)
     }
-}
-
-/// `Ok` when `value` is an angle in [0, π] rad.
-fn check_angle(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
-    check(field, (0.0..=PI).contains(&value), "in [0, π] rad")
 }
 
 /// Reads a copter as crashed: far off its attitude setpoint, leaning, and neither accelerating
@@ -274,7 +270,7 @@ impl CrashDetector {
         let Some(tilt_error_rad) = setpoint.and_then(|s| tilt_error_rad(s, state)) else {
             return false;
         };
-        let lean_rad = libm::acosf(tilt_cosine(&state.attitude).clamp(-1.0, 1.0));
+        let lean_rad = lean_rad(state);
         let speed_mps = state.velocity_mps.norm();
         // NaN compares false: an unreadable error, lean, or filter never counts. An unknown
         // speed passes.
@@ -283,23 +279,6 @@ impl CrashDetector {
             && self.filtered_accel_mps2.norm() < config.max_accel_mps2
             && (speed_mps.is_nan() || speed_mps < config.max_speed_mps)
     }
-}
-
-/// The angle, in rad from 0 to π, between the body's thrust axis and the one `setpoint` asks
-/// for, heading left out; `None` for a setpoint that isn't a copter attitude. A NaN roll or
-/// pitch target is level, as the stabilizer reads it; a non-finite attitude gives NaN.
-fn tilt_error_rad(setpoint: &Setpoint, state: &VehicleState) -> Option<f32> {
-    let Setpoint::Attitude(target) = setpoint else {
-        return None;
-    };
-    let level_if_nan = |rad: f32| if rad.is_nan() { 0.0 } else { rad };
-    let error = attitude_error(
-        &state.attitude,
-        level_if_nan(target.roll_rad),
-        level_if_nan(target.pitch_rad),
-        0.0,
-    );
-    Some(error.xy().norm())
 }
 
 /// Flies `inner`, disarming the vehicle once a [`CrashDetector`] reads it as crashed, and
