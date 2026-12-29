@@ -33,7 +33,7 @@ The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer,
 |---|---|---|---|---|
 | QuadCopterX quadcopter | RealFlight | Yes, or a Spektrum transmitter | Yes | Yes, autotune and missions included |
 | eXplora tailsitter | RealFlight | Hover, and stabilized plane flight with transitions both ways | Hover, or a mission with transitions, plane waypoint navigation, and aerobatics (doublets, rolls, loops) | Yes, transitions from the transition button |
-| Quail X4 quadcopter (the maiden-hover quad) | RealFlight | Not flown | A hover and its step tests; a figure-eight flew roughly on earlier gains ([#956](https://github.com/wboayue/lapwing/issues/956)) | Not flown |
+| Quail X4 quadcopter (the maiden-hover quad) | RealFlight | Not flown | Hover, step tests, figure-eights, and the hover autotune ([#956](https://github.com/wboayue/lapwing/issues/956), [#959](https://github.com/wboayue/lapwing/issues/959)) | Not flown |
 | Titan Cobra quadplane | RealFlight | No | Hover, copter legs with forward thrust, and a plane lap with transitions both ways | No |
 | Alia 250 eVTOL | X-Plane 12 | Hover | Transitions and plane legs | Hover |
 
@@ -41,7 +41,7 @@ The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer,
 
 - A QGroundControl mission flown in X-Plane ([mission-demo](https://github.com/wboayue/lapwing/milestone/7)).
 - The first board flying a physical quad: a tethered hover ([maiden-hover](https://github.com/wboayue/lapwing/milestone/11)), then one with no sticks ([autonomous-hover](https://github.com/wboayue/lapwing/milestone/12)) and GNSS waypoint legs ([quail-waypoint](https://github.com/wboayue/lapwing/milestone/3)).
-- For autonomy on the flight controller: a target horizon ([#658](https://github.com/wboayue/lapwing/issues/658)), a flight envelope, arm checks, and return to launch ([#657](https://github.com/wboayue/lapwing/issues/657), [#136](https://github.com/wboayue/lapwing/issues/136), [#468](https://github.com/wboayue/lapwing/issues/468)).
+- For autonomy on the flight controller: a flight envelope, arm checks, and return to launch ([#657](https://github.com/wboayue/lapwing/issues/657), [#136](https://github.com/wboayue/lapwing/issues/136), [#468](https://github.com/wboayue/lapwing/issues/468)).
 - For perception on the companion: measurements and timestamps ([#656](https://github.com/wboayue/lapwing/issues/656), [#655](https://github.com/wboayue/lapwing/issues/655)).
 
 ## How It Fits Together
