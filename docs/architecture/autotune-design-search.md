@@ -181,7 +181,7 @@ each loop from its design, so the search starts near its answer.
   window takes the noisy path, and a window that clips (below) aborts `Saturated`, which
   lowers the start. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8
   and the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan Cobra,
-  QuadCopterX, the eXplora's pitch, and HIL's true rates; one more HIL window leaves 0.045)
+  QuadCopterX, the eXplora's pitch, and HIL's true rates)
   ([finding](../findings/least-squares-loses-long-lag.md)). On a board the check spreads over
   ticks as the integrated fit does (about 160,000 rows on 3 s, 0.45 s at 1,400 a tick), the
   excitation going on meanwhile so an extended window has no gap.
@@ -189,8 +189,8 @@ each loop from its design, so the search starts near its answer.
   Rejected there (sim autotunes completed of 121, `main` 84, the check 119, 115 at a limit of 0.06): a fit at the
   delay ceiling read as noisy (90; the misread isn't always at the ceiling); the free run
   against a fixed 0.25 left unexplained (108, and it fails the sim eXplora's design search);
-  the free run past 2.0× what the grid leaves (104; RealFlight's misreads are 1.3–2.2× and
-  its Titan Cobra's right fits up to 1.35×); every window integrated (103, and it fails six sim
+  the free run past 2.0× what the grid leaves (104; RealFlight's misreads are 1.1–2.2× and
+  its Titan Cobra's right fits up to 1.54×); every window integrated (103, and it fails six sim
   tests and costs a board 16 s a fit); and the check with a clipped window keeping its least
   squares (106: a start that rings at the limit keeps the misread).
 

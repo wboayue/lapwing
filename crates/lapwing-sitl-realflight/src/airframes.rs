@@ -184,7 +184,7 @@ pub fn quail_x4() -> CopterAirframe {
     // pitch rate is 0.047–0.049 rad/s rms on these, 0.061 at P 1.08; at P 2.70 a hover wobbles at
     // 4–5 Hz, 0.22–0.29 rad/s rms (#956). Rate steps at P 1.08 rose in 164–168 ms (#956);
     // unmeasured at this P.
-    // A hand tune: RealFlight's autotune now reads this motor lag and tunes P 0.67–0.83 with
+    // A hand tune: RealFlight's autotune tunes P 0.67–0.83 with
     // D 0.030–0.040 (#959).
     let rate_roll_pitch = Gains {
         p: 0.756,

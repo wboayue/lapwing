@@ -3,7 +3,7 @@
 **Measured:** 2026-12-28, RealFlight, Quail X4, Eli Field, `copter-autotune-realflight
 --airframe quail-x4`: two runs on `main` a0ba26b6 (the second with `--rate-p-scale 1.43`), three
 on d831379a, the lag check at a limit of 0.06. On the limit of 0.03: the
-Titan Cobra once (e5516764), the eXplora three times, QuadCopterX once, and the Quail X4 once
+Titan Cobra once (e5516764 with docs uncommitted), the eXplora three times, QuadCopterX once, and the Quail X4 once
 more (9d690007). `lapwing-sim`'s `quail_x4()` with a delay and white gyro noise added.
 **Data:** #959. Core's fixtures `realflight_quail_x4_windows.csv` and
 `realflight_titan_cobra_windows.csv` (the Cobra's from #781's autotune) in
@@ -45,17 +45,18 @@ least squares doesn't.
 | Titan Cobra, 3 s and 8 s, ×8 | 9–10, 0–1.7, 23–31 | 0.14–0.25 | 0.10–0.24 (6½–9, 0–8, 23–30) | 0.005–0.023 |
 
 On core's other fixtures the excess is over 0.10 for the eXplora's roll (3 windows), which reads
-a 113 ms lag as 7–10 ticks ([explora-roll-lag.md](explora-roll-lag.md)), and at most 0.018 for
-QuadCopterX, the eXplora's pitch, and 11 of HIL's 12 true rates. HIL's other window leaves 0.045,
-its least squares 18% over the grid's acceleration. The Cobra's motors are
-nearly all delay, and its least squares reads them right.
+a 113 ms lag as 7–10 ticks ([explora-roll-lag.md](explora-roll-lag.md)), and at most 0.013 for
+QuadCopterX, the eXplora's pitch, and HIL's true rates (11 windows; the 12th reads noisy). Of the
+board estimate's three quiet HIL windows, one leaves 0.007 and two, 0.033 and 0.061, are sent on:
+their least squares read the acceleration 1.5× the integrated fit's. The Cobra's motors are nearly
+all delay, and its least squares reads them right.
 
-The ratio of the two shares doesn't tell them apart: 1.31–2.24 on the Quail's misreads, up to
-1.35 on the Cobra. Nor does the delay ceiling: one misread sits at 9 ticks, as two of the Cobra's
+The ratio of the two shares doesn't tell them apart: 1.08–2.24 on the Quail's misreads, up to
+1.54 on the Cobra. Nor does the delay ceiling: one misread sits at 9 ticks, as two of the Cobra's
 right fits do.
 
 **The limit is 0.03** (`LagCheck`): between the right fits' 0.023 and the misreads' 0.050. A right
-fit sent on costs 5 s of excitation; a misread kept flies a design that rings. On the check at
+fit sent on costs 5 s of excitation, and about 16 s of integrated fit on a board; a misread kept flies a design that rings. On the check at
 0.06 the three Quail X4 autotunes completed, one after a refit: run 3's first pitch rate fit is the
 0.050 above.
 
@@ -64,7 +65,6 @@ fit sent on costs 5 s of excitation; a misread kept flies a design that rings. O
 | 1 | ×1 | 6–7 ticks, 46–65 ms, 25–28 rad/s² | 0.76 / 0.79 | 88 / 87 ms | 0.00 / 0.01 |
 | 2 | ×1.43 | 6–8, 40–67, 20–25 | 0.83 / 0.71 | 85 / 93 ms | 0.00 / 0.04 |
 | 3 | ×1 | 6–8, 35–58, 17–26, and the misread | 0.78 / 0.83 | 85 / 89 ms | 0.00 / 0.01 |
-
 | 4, limit 0.03 | ×1 | 6–7, 45–69, 23–29 | 0.67 / 0.78 | 98 / 86 ms | 0.00 / 0.05 |
 
 Run 2 averaged 246.5 Hz with 41 s slow, the others 248.1 Hz and up.
@@ -91,3 +91,9 @@ completes 84 and the check 119 (115 at a limit of 0.06). The two it doesn't have
 lighter 34-part inertia ([quail-x4-parts-inertia.md](quail-x4-parts-inertia.md)) at 20 ms and
 0.002 rad/s. From P 0.756 it completes 55 of 57 (`main` 18, 49 at 0.06); the two are the 34-part
 inertia at 16 ms and 0.001 rad/s ([#1061](https://github.com/wboayue/lapwing/issues/1061)).
+
+Completing isn't reading the lag. From core's defaults with no delay and 0.002–0.005 rad/s of
+noise, the sim's Quail X4 completes, but its 8 s windows read the 60 ms lag as 1.0–1.5 ms behind
+7–8 ticks, leave 0.016–0.022, and are kept: rate P ends at 0.34 with D near 0, against 2.55 and
+0.1075 on the clean plant. Cautious, not ringing, as the sim QuadCopterX's are
+([#1055](https://github.com/wboayue/lapwing/issues/1055)). No RealFlight window has done this.
