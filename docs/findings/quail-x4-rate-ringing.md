@@ -55,12 +55,14 @@ hand tune is P 0.756, I 0.54, D 0.0981.
 
 - The rates' bands are over 2 s Hann windows averaging above 3 m/s. The hand tune's leave out its
   first run, which upset at liftoff (68°, #985), recovered, and averaged 246.1 Hz; the others
-  averaged 248.2 Hz and up.
+  averaged 248.2 Hz and up. That run's 0 on a motor is the upset, not a turn; the 0s on the
+  autotune's gains and at angle P 7 and 5 are in turns.
 - **The 10 Hz ringing falls with D and I:** the autotune's gains halve it at the same P. Between
   them and D 0.06 only D changes, and it rises again (moments at 7–12 Hz 0.06/0.07 to 0.09/0.10).
 - **Less D wobbles slower.** At 2–7 Hz the autotune's rates move about 75% more than the hand
   tune's, on tilt setpoints no larger there. In the third of the windows with the quietest
-  setpoints they still move more, so it isn't steering. D 0.06 brings it down to about 28%.
+  setpoints they still move more, so it isn't steering. D 0.06 brings it down to
+  about 28%, or 20–24% against four hand runs, counting two clean ones from 2026-12-25.
 - Hover shows none of it: moments above 5 Hz read at most 0.02 and the rates 0.02–0.04 rad/s rms on
   every tune.
 - Angle P 5 calms the wobble as D 0.06 does, but tracks the tilt worst.

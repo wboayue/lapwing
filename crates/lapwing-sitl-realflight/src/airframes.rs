@@ -180,7 +180,8 @@ pub fn quail_x4() -> CopterAirframe {
     // picked by flight, between that and a hand tune's 0.0981: in the figure-eight's fast turns,
     // higher D brings back the loop's 10 Hz ringing, and lower wobbles more at 2–7 Hz. Against the
     // hand tune (P 0.756, I 0.54), the moments above 5 Hz halve (SD 0.13 and 0.14 against 0.26 and
-    // 0.27, three runs each) and no motor reaches 0, but the rates move about 28% more at 2–7 Hz.
+    // 0.27, three runs each), but the rates move 20–28% more at 2–7 Hz. No motor reached 0 on it;
+    // on the autotune's D one did in turns, two runs of three.
     // Higher P: faster rate steps, more ringing (at 1.08, with the hand tune's D, SD 0.37 and a
     // motor at 0; at 2.70 a hover wobbles at 4–5 Hz, #956). Hover rate steps rise in 181–186 ms
     // to 0.92, against the autotune's D's 83–87 ms to 0.97 (#979).
