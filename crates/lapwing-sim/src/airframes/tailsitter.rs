@@ -232,6 +232,7 @@ pub fn tailsitter() -> TailsitterAirframe {
         stabilizer: TailsitterStabilizerConfig {
             hover: hover_stabilizer,
             plane: plane_stabilizer,
+            ..TailsitterStabilizerConfig::default()
         },
     }
 }

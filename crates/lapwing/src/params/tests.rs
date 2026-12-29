@@ -245,6 +245,18 @@ fn quadplane_tables_cover_every_config_field() {
     check!(names::<OffNoseSpeedConfig>().len() == 4);
 }
 
+/// Fails to compile when the yaw fade config gains a field, so its param table gets updated
+/// with it.
+#[test]
+fn yaw_fade_table_covers_every_config_field() {
+    use crate::stabilizers::vtol::YawFadeConfig;
+    let YawFadeConfig {
+        start_mps: _,
+        floor: _,
+    } = YawFadeConfig::default();
+    check!(names::<YawFadeConfig>() == ["STAB_FADE_ASPD", "STAB_FADE_MIN"]);
+}
+
 /// Fails to compile when the failsafe config gains a field, so its param table gets updated
 /// with it.
 #[test]
@@ -828,6 +840,7 @@ fn only_the_crash_check_switch_reads_as_a_switch() {
         switches::<crate::stabilizers::plane::PlaneStabilizerConfig>(),
         switches::<crate::guidance::vtol::TransitionConfig>(),
         switches::<LiftTransitionConfig>(),
+        switches::<crate::stabilizers::vtol::YawFadeConfig>(),
         switches::<OffNoseSpeedConfig>(),
         switches::<crate::guidance::vtol::ForwardThrustConfig>(),
         switches::<crate::estimation::mount::MountConfig>(),

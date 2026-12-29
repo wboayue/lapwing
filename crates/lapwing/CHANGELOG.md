@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `stabilizers::vtol::YawFade` (#1064): fades a tailsitter's hover yaw rate gains with the square
+  of the airspeed past `YawFadeConfig::start_mps`, down to `floor`, so gains tuned in a still
+  hover don't ring the elevons through the forward ramp. Without a usable airspeed it flies the
+  floor. Off by default; params `STAB_FADE_ASPD` and `STAB_FADE_MIN`.
 - `Commander::flown_instead` (#1001): an outer commander tells the one it wraps what it flies in
   place of its command, defaulted to ignore it; wrappers forward it. `AutotuneHold` tells it
   its hold, and `EstimatorFailsafe` judges it. `EstimatorFailsafeConfig::takeover_stick_delta`
@@ -139,6 +143,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `TailsitterStabilizerConfig` has a new field, `yaw_fade` (#1064): struct literals
+  add it or `..Default::default()`, which flies as before.
 - **Breaking:** `SearchPlan` has `must_rise` (#1056): with `Term::P`, at least half the steps must
   reach 90% of their size for their gains to be kept.
 - **Breaking (behavior):** a roll or pitch rate search no longer ends `Tuned` on steps that never

@@ -273,6 +273,10 @@ pub struct CopterStabilizer {
     /// The low-pass per body rate (roll, pitch, yaw) at
     /// [`gyro_cutoff_hz`](CopterStabilizerConfig::gyro_cutoff_hz).
     gyro_filters: [GyroFilter; 3],
+
+    /// The share of the yaw rate gains flown
+    /// ([`set_yaw_rate_gain_share`](Self::set_yaw_rate_gain_share)).
+    yaw_rate_gain_share: f32,
 }
 
 /// The integrals held out of a ground-idle tick: body-rate per axis (normalized moment),
@@ -318,7 +322,15 @@ impl CopterStabilizer {
             clipped: Clipped::default(),
             last_moments: Vec3::zeros(),
             gyro_filters: Default::default(),
+            yaw_rate_gain_share: 1.0,
         }
+    }
+
+    /// Flies `share` of the yaw rate gains (P, I, and D) from the next tick, for an owner that
+    /// schedules them; 1, the default, flies them in full. The I term keeps what it holds, so a
+    /// change of share doesn't step the moment by it.
+    pub(crate) fn set_yaw_rate_gain_share(&mut self, share: f32) {
+        self.yaw_rate_gain_share = share;
     }
 }
 
@@ -657,7 +669,8 @@ impl CopterStabilizer {
             self.config.body_rate.untrimmed()
         } else {
             self.config.body_rate
-        };
+        }
+        .with_yaw_gain_share(self.yaw_rate_gain_share);
         self.body_rate
             .control(&config, dt, desired_rates_radps, current_rates)
     }

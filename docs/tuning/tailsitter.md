@@ -139,8 +139,9 @@ The axes are the hover view's:
 |---|---|---|
 | `STAB_RATE_RLL_P`, `_I`, `_D` | `hover.body_rate.roll_gains` | 0.9496, 0.1899, 0.0405 |
 | `STAB_RATE_PIT_P`, `_I`, `_D` | `hover.body_rate.pitch_gains` | 1.4294, 0.2859, 0 |
-| `STAB_RATE_YAW_P`, `_I`, `_D` | `hover.body_rate.yaw_gains` | 1.0191, 0.3057, 0 |
-| `STAB_RATE_IMAX` | `hover.body_rate.max_integral` | 0.29 |
+| `STAB_RATE_YAW_P`, `_I`, `_D` | `hover.body_rate.yaw_gains` | 1.8871, 0.5661, 0 |
+| `STAB_FADE_ASPD`, `STAB_FADE_MIN` | `yaw_fade.start_mps`, `yaw_fade.floor` | 5 m/s, 0.5 (default 1: no fade) |
+| `STAB_RATE_IMAX`, `STAB_RATE_IMAX_Z` | `hover.body_rate.max_integral`, `yaw_max_integral` | 0.29, 0.57 |
 | `STAB_GYRO_FLT` | `hover.gyro_cutoff_hz` | 40 Hz (default) |
 | `STAB_NTCH_HZ`, `_BW`, `_ATT` | `hover.gyro_notch` | off (default) |
 
@@ -162,14 +163,22 @@ The axes are the hover view's:
     ending within 0.03 of their target.
   - **Pitch** (the elevons): 8–16 ms, then 17–23 rad/s². Its steps rise in about 65 ms with 3%
     overshoot. Its tuned P spreads more than roll's (1.32–1.47 over three runs).
-  - **Yaw** (the elevons apart): its steps end at 0.84 of the request within the step's window.
-    **Don't commit the autotune's yaw on a tailsitter unflown through a forward ramp:** it tunes
-    in still air, and the elevons bite harder as the ramp gains airspeed. The eXplora's
-    autotuned P, 1.66–1.89, ends its steps at 0.90–0.92, but 1.655 rang the elevons to 0.95 of
-    their travel by the handover, and at 1.2 the ringing was still growing there, so it keeps
-    1.019 ([#1064](https://github.com/wboayue/lapwing/issues/1064)). Fly
-    `flights/explora_transition_lap.csv` and read `elevon_left` − `elevon_right` in the
-    ToPlane ticks (`mode` 2): half of it peaks at 0.03 on a quiet ramp, at its start.
+  - **Yaw** (the elevons apart): the autotuned gains end its steps at 0.88 of the request
+    within the step's window, against 0.80 at P 1.02 (#1053).
+- **The yaw fade:** the autotune tunes yaw in still air, and the elevons bite harder as the
+  forward ramp gains airspeed: unfaded, P 1.655 rang them to 0.95 of their travel by the
+  handover, and at 1.2 the ringing was still growing there
+  ([#1064](https://github.com/wboayue/lapwing/issues/1064)). Past `STAB_FADE_ASPD` the yaw rate
+  gains fall with the square of the airspeed, down to the share `STAB_FADE_MIN`.
+  - **Start** (`STAB_FADE_ASPD`): just above the airspeed hover legs reach (3.8 m/s on the
+    eXplora's laps). On the sim, 5 m/s keeps the ramp quiet up to yaw P 2.5, 6 m/s to about
+    2.2, and 7 m/s rings on the tuned gains.
+  - **Floor** (`STAB_FADE_MIN`): tuned P times it at or under a P that flies the ramp quiet
+    unfaded (0.94 against 1.02). Without an airspeed the hover flies the floor too: on the sim
+    its yaw steps then end at 0.83 of the request, against 0.92.
+  - **Check:** fly `flights/explora_transition_lap.csv` and read `elevon_left` −
+    `elevon_right` in the ToPlane ticks (`mode` 2): half of it stays under 0.106, and doesn't
+    grow over the last 0.3 s.
 - **Runs:** commit the median of three that end in `complete`, each with no slow stretch in a
   fit's window. Fly extra: three of the eXplora's ten counted, most of the rest lost to the host
   slowing in a fit's window (#1053).
@@ -693,6 +702,7 @@ plane, transitions back, hovers over the start, and lands there. It prints the g
 | Symptom | Look at |
 |---|---|
 | Hover settles off its altitude, then creeps on | `GUID_ALT_HOVER` |
+| Elevons buzz apart late in the forward ramp | `STAB_FADE_ASPD` or `STAB_FADE_MIN` down |
 | A roll in hover won't stop | `STAB_RATE_RLL_*`, `GUID_BOOST_MAX` |
 | Roll cycles about 1 s in a descent in wind, larger than its request | `STAB_RATE_RLL_*`: autotune, or `_D` up |
 | Roll overshoots past the cap as a hover leg starts (after a back handover) | `GUID_LAT_ACC` |

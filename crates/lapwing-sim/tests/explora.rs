@@ -1,10 +1,13 @@
 //! The eXplora's hover ([`airframes::explora`]) in its nose-up view, calibrated to RealFlight's
 //! autotunes of it (#539, #1053): RealFlight's gains step here as they did there, and the design search
 //! designs the gains RealFlight's did; its hover descents hold or swing the nose as RealFlight's
-//! do (#647). Flown as RealFlight flew it: its exchange delay and gyro noise, and the gyro
+//! do (#647); its faded yaw gains keep the elevons quiet through a forward ramp (#1064). Flown as RealFlight flew it: its exchange delay and gyro noise, and the gyro
 //! low-pass at its 40 Hz default.
 
 mod common;
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use assert2::check;
 use lapwing::Vec3;
@@ -12,14 +15,19 @@ use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::controllers::Gains;
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::stabilizers::copter::{CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ, TunedLoop};
+use lapwing::stabilizers::vtol::YawFadeConfig;
 use lapwing::tuning::autotune::{
     AutotuneEvent, COPTER_TILT_STEP, Envelope, KeepReason, Method, Outcome, StagePlan,
 };
 use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, StepConfig, StepSummary};
+use lapwing::{FlightMode, TelemetryPublisher, TelemetryRecord};
 use lapwing_sim::airframes;
-use lapwing_sim::{GyroNoise, Perturbations};
+use lapwing_sim::{GyroNoise, Perturbations, Wind};
 
-use common::tailsitter::{TailsitterPlant, hover_view_loop, view_angles};
+use common::tailsitter::{
+    TailsitterPlant, forward, hover_view_loop, tailsitter_pipeline, view_angles,
+};
+use common::transition::{FORWARD_AT_S, FORWARD_TIMEOUT_S};
 use common::{AUTOTUNE_TIMEOUT_S, AutotuneRun, HOVER_SETTLE_S, spec};
 
 /// RealFlight as the autotune met it: the elevons' rates fit 2–3 ticks of delay, one of them
@@ -59,8 +67,7 @@ fn hand_tune() -> CopterStabilizerConfig {
     config
 }
 
-/// RealFlight's autotuned gains, which `explora()` flies: roll and pitch from #1053, yaw from
-/// #539.
+/// RealFlight's autotuned gains, which `explora()` flies (#1053).
 fn realflight_tune() -> CopterStabilizerConfig {
     airframes::explora().stabilizer.hover
 }
@@ -175,7 +182,7 @@ fn realflights_gains_step_as_in_realflight() {
             "tuned",
             realflight_tune(),
             TunedLoop::YawRate,
-            steps_were(0.84, 0.84, Rise::Unjudged),
+            steps_were(0.88, 0.88, Rise::Unjudged),
         ),
         (
             "tuned",
@@ -1057,4 +1064,90 @@ fn design_search_settles_pushed_along_the_belly() {
         AUTOTUNE_TIMEOUT_S,
     );
     check!(run.all_designed_and_searched(), "{:?}", run.stages);
+}
+
+/// Most the elevons may sit apart through the forward ramp, as half of left less right: twice
+/// `main`'s worst RealFlight ramp on yaw rate P 1.02, [`QUIET_APART`] (#1064).
+const MAX_APART: f32 = 2.0 * QUIET_APART;
+
+/// The elevons' peak on that worst ramp. Late in the ramp a peak growing below this is noise:
+/// `main`'s quiet calm ramp itself grows from 0.010 to 0.022 here.
+const QUIET_APART: f32 = 0.053;
+
+/// The end of the ramp, in s, whose two halves show whether the elevons are still ringing up.
+const RAMP_END_S: f32 = 0.3;
+
+/// The elevons apart on each tick of a forward ramp, left less right over two.
+#[derive(Clone, Default)]
+struct RampWatch(Rc<RefCell<Vec<f32>>>);
+
+impl TelemetryPublisher for RampWatch {
+    fn publish(&mut self, record: &TelemetryRecord) {
+        if record.flight_mode.mode == FlightMode::ToPlane {
+            let [left, right, ..] = record.actuators.servos;
+            self.0.borrow_mut().push((left - right) / 2.0);
+        }
+    }
+}
+
+/// The elevons apart through a forward ramp: the peak over it, and over each half of its last
+/// [`RAMP_END_S`].
+#[derive(Debug)]
+struct RampApart {
+    peak: f32,
+    late: [f32; 2],
+}
+
+/// `airframe` flown from a hover through a forward ramp in `wind_mps` (blowing toward, NEU).
+fn fly_ramp(airframe: airframes::TailsitterAirframe, wind_mps: Vec3) -> RampApart {
+    let plant = TailsitterPlant {
+        wind: Wind {
+            steady_mps: wind_mps,
+            ..Wind::default()
+        },
+        ..realflight_on(airframe)
+    };
+    let watch = RampWatch::default();
+    let mut flight_loop = tailsitter_pipeline(&plant, forward(&airframe), watch.clone());
+    common::fly(
+        &mut flight_loop,
+        FORWARD_AT_S + FORWARD_TIMEOUT_S,
+        |_, _| {},
+    );
+    let apart = watch.0.borrow();
+    let peak = |ticks: &[f32]| ticks.iter().fold(0.0, |peak: f32, a| peak.max(a.abs()));
+    let half = common::ticks(RAMP_END_S / 2.0);
+    assert!(
+        apart.len() > 4 * half,
+        "the ramp flew: {} ticks",
+        apart.len()
+    );
+    let (early, last) = apart.split_at(apart.len() - half);
+    RampApart {
+        peak: peak(&apart),
+        late: [peak(&early[early.len() - half..]), peak(last)],
+    }
+}
+
+/// On the autotuned yaw gains the elevons stay quiet through the forward ramp, in calm air and
+/// a crosswind; the same gains unfaded ring them, so the fade is what holds them.
+#[test]
+fn faded_yaw_gains_keep_the_elevons_quiet_through_the_forward_ramp() {
+    for (row, wind_mps) in [
+        ("calm", Vec3::zeros()),
+        ("1.4 m/s crosswind", Vec3::new(0.0, 1.4, 0.0)),
+    ] {
+        let faded = fly_ramp(airframes::explora(), wind_mps);
+        check!(faded.peak < MAX_APART, "{row}: {faded:?}");
+        let [early, last] = faded.late;
+        check!(last <= early.max(QUIET_APART), "{row}: {faded:?}");
+
+        let mut unfaded = airframes::explora();
+        unfaded.stabilizer.yaw_fade = YawFadeConfig::default();
+        let unfaded = fly_ramp(unfaded, wind_mps);
+        check!(
+            unfaded.peak > 5.0 * MAX_APART,
+            "{row}, unfaded: {unfaded:?}"
+        );
+    }
 }

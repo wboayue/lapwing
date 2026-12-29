@@ -237,6 +237,9 @@ Code comments and docs link here instead of redefining a term.
 - **Airspeed scaling:** a control surface's moment grows with dynamic pressure (airspeed
   squared), so plane rate gains are scaled by trim airspeed over current airspeed to keep the
   loop's response the same across speeds.
+- **Yaw fade:** airspeed scaling for a tailsitter's hover yaw: past a start airspeed its yaw rate
+  gains fall with the square of the airspeed, down to a floor, so the elevons don't ring through
+  the forward ramp (`stabilizers::vtol::YawFade`).
 - **Angle of attack (α):** the angle between the wing and the air it meets: pitch less the
   flight path's climb angle in wings-level flight. Lift grows with it up to the stall.
 - **Pitch stiffness / damping:** how a wing resists pitching. Stiffness is a nose-down moment

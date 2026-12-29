@@ -9,7 +9,7 @@ use lapwing::guidance::vtol::TransitionConfig;
 use lapwing::mixers::MixerConfig;
 use lapwing::stabilizers::copter::{CopterStabilizerConfig, DEFAULT_GYRO_CUTOFF_HZ};
 use lapwing::stabilizers::plane::PlaneStabilizerConfig;
-use lapwing::stabilizers::vtol::TailsitterStabilizerConfig;
+use lapwing::stabilizers::vtol::{TailsitterStabilizerConfig, YawFadeConfig};
 use lapwing::{Vec2, Vec3};
 
 use super::plane::{aerosonde_inertia, plane};
@@ -325,6 +325,13 @@ pub fn explora() -> TailsitterAirframe {
         guidance,
         stabilizer: TailsitterStabilizerConfig {
             hover: explora_hover(base.stabilizer.hover),
+            // `explora_vtol()`'s: quiet elevons through the forward ramp in calm air and a
+            // 1.4 m/s crosswind (`tests/explora.rs`). At start 5 m/s the ramp stays quiet up to
+            // yaw rate P 2.5, at 6 to about 2.2, and at 7 it rings on these gains (#1064).
+            yaw_fade: YawFadeConfig {
+                start_mps: 5.0,
+                floor: 0.5,
+            },
             plane: plane_stabilizer,
         },
     }
@@ -340,11 +347,11 @@ fn explora_hover(hover: CopterStabilizerConfig) -> CopterStabilizerConfig {
     };
     hover.body_rate.roll_gains = gains(0.949564, 0.189913, 0.040518);
     hover.body_rate.pitch_gains = gains(1.429408, 0.285882, 0.0);
-    hover.body_rate.yaw_gains = gains(1.0191, 0.3057, 0.0);
+    hover.body_rate.yaw_gains = gains(1.8871, 0.5661, 0.0);
     hover.attitude.roll_gains = gains(2.872635, 0.0, 0.0);
     hover.attitude.pitch_gains = gains(9.0, 0.0, 0.0);
     hover.body_rate.max_integral = 0.29;
-    hover.body_rate.yaw_max_integral = 0.31;
+    hover.body_rate.yaw_max_integral = 0.57;
     hover
 }
 

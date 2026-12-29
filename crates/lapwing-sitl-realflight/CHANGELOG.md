@@ -39,8 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `airframes::explora_vtol`'s hover roll and pitch gains are the medians
   of three RealFlight autotunes (#1053): roll rate P 0.950, I 0.190, D 0.041 (from 0.650, 0.130,
   0.002), pitch rate P 1.429, I 0.286 (from 1.422, 0.284), roll angle P 2.873 (from 2.355),
-  `max_integral` 0.29 (from 0.28). 5° roll steps settle in 0.56 s instead of 1.1 s. Yaw rate
-  keeps its gains until they fade with airspeed (#1064).
+  `max_integral` 0.29 (from 0.28). 5° roll steps settle in 0.56 s instead of 1.1 s.
+- **Breaking (behavior):** `airframes::explora_vtol`'s hover yaw rate gains are the medians of
+  the same autotunes, P 1.887, I 0.566, `yaw_max_integral` 0.57 (from 1.019, 0.306, 0.31), and
+  fade past 5 m/s of airspeed to half (core's `YawFade`), which keeps the elevons quiet through
+  the forward ramp (#1064).
 - **Breaking (behavior):** the companion examples land a vehicle whose link stays lost
   10 s into the failsafe's hold, and disarm it on touchdown (core's `FS_LAND_AFTER`, #1034).
 - **Breaking (behavior):** the copter examples (`copter-manual-realflight`,
