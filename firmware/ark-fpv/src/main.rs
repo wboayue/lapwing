@@ -1052,8 +1052,8 @@ fn poll_link(
 
 /// Hands the estimator failsafe what the estimate can be trusted for, the crash check the setpoint
 /// the last tick flew, and the link failsafe guidance's ground reading from it (this board flies
-/// copters, which alone may hand it over), as of the coming tick, dropping the link commander's latched arm
-/// request while either holds the vehicle disarmed
+/// copters, which alone may hand it over), as of the coming tick, dropping the link commander's
+/// latched arm request while either holds the vehicle disarmed
 /// ([`CrashDisarm::update`](lapwing::commanders::CrashDisarm::update)). Runs before the link is
 /// polled, as that method requires.
 #[cfg(feature = "link-native")]

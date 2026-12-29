@@ -20,8 +20,8 @@
 //!
 //! Stopping it (Ctrl-C) plays a companion that died: it just goes quiet, without disarming, so
 //! the flight controller's failsafe holds position, then lands after `FS_LAND_AFTER` (10 s) if
-//! it stays quiet, or disarms a copter on the ground after `FS_GND_DISARM` (4 s). Started again, it takes the vehicle's
-//! position at that moment as home and flies the script from there.
+//! it stays quiet, or disarms a copter on the ground after `FS_GND_DISARM` (4 s). Started again,
+//! it takes the vehicle's position at that moment as home and flies the script from there.
 //!
 //! With `--flip-degps` it flies no leg north either: after the hover it flips (the [`flip`]
 //! module: the full-scale rate raised, a body-rate stream for `--flip-s` from its first

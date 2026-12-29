@@ -1,8 +1,10 @@
 //! Flies the Alia 250 in X-Plane from the native link (`lapwing-link`, UDP), as a
 //! companion computer would: the link's commands fly it, and a failsafe holds position when
 //! the link goes quiet (or finishes a land it was flying), lands if it stays quiet
-//! (`FS_LAND_AFTER`), and hands control back once the link has been back for a second. It flies the quadplane controllers of [`airframes::alia250`] in
-//! the copter regime: the bridge asks for no other yet (#333).
+//! (`FS_LAND_AFTER`), and hands control back once the link has been back for a second. It flies
+//! the quadplane controllers of [`airframes::alia250`] in the copter regime: the bridge asks for
+//! no other yet (#333). A link lost for good on the ground leaves it armed there: a vehicle with
+//! a wing doesn't disarm at rest (#1069).
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
 //! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. A
