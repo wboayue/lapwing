@@ -225,7 +225,9 @@ pub(super) struct GroundState {
     /// The altitude, in meters, of the ground the vehicle last stood on: where guidance was
     /// primed on it, or where it last read landed. `None` until either. Kept across
     /// [`reset`](Self::reset), so a waypoint flown after any flight aims for it
-    /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)). Each arming starts it over.
+    /// ([`aim_waypoint`](CopterGuidance::aim_waypoint)). Each arming starts it over: armed in the
+    /// air under a target above it, a vehicle climbs away as from the ground, and that height
+    /// stays its known ground until it next lands.
     known_ground_m: Option<f32>,
     /// [`known_ground_m`](Self::known_ground_m) from before the last landed reading, or from
     /// before the arming it began at, put back when that reading proves to be of a vehicle in
@@ -359,6 +361,11 @@ impl GroundState {
         self.landed = Some(false);
         self.known_ground_m = self.known_before_m;
         true
+    }
+
+    /// How far `altitude_m` is above the known ground, in meters; `None` without one.
+    pub(super) fn off_known_ground_m(&self, altitude_m: f32) -> Option<f32> {
+        self.known_ground_m.map(|ground_m| altitude_m - ground_m)
     }
 
     /// Whether the last tick was lifting off: a climb already under way.

@@ -807,3 +807,28 @@ fn a_quadplane_standing_in_plane_flight_hands_over_to_an_idle_hover() {
         }
     }
 }
+
+/// A quadplane still over the ground, its airspeed sensor reading 0, stands only near the height
+/// it last stood at: a headwind can hold it still in the air.
+#[test]
+fn a_quadplane_stands_only_near_its_known_ground() {
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    // (height over the ground it armed on in m, stands): `airborne_height_m` is 1 m
+    let rows = [
+        (0.9, true),
+        (-0.9, true),
+        (1.0, true),
+        (1.1, false),
+        (-1.1, false),
+        (-20.0, false),
+        (60.0, false),
+        (f32::NAN, false),
+        (f32::INFINITY, false),
+    ];
+    for (height_m, stands) in rows {
+        let mut guidance = in_plane_with(&sticks(0.6));
+        guidance.guide(DT, FlightRegime::Copter, &hold, &at(height_m, 0.0));
+        check!(mode(&guidance) == FlightMode::ToCopter, "{height_m} m");
+        check!(guidance.landed() == Some(stands), "{height_m} m");
+    }
+}

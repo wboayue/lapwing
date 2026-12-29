@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and idling its motors (#1067, #718). A vehicle read as landed that sinks faster than
   `GroundConfig::airborne_sink_mps` (param `GUID_GND_EXIT_V`, 0.5 m/s) for `airborne_sink_s`
   (`GUID_GND_EXIT_T`, 0.1 s) flies again, and a VTOL whose wing hands it to its rotors isn't
-  read as landed for its height (a quadplane standing still with little airspeed is). A vehicle armed again, or landed, more than `airborne_height_m`
+  read as landed for its height (a quadplane standing still near its last ground's height, with little airspeed, is). A vehicle armed again, or landed, more than `airborne_height_m`
   above where it first armed reads landed there and idles, where altitude hold held it at hover
   thrust. Armed in the air, one now idles until its sink shows it flies.
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.

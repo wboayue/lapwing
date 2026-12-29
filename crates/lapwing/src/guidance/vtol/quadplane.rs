@@ -236,18 +236,21 @@ impl QuadPlaneGuidance {
     }
 
     /// Whether the vehicle leaving `Plane` stands on the ground, as after a landing on its wing:
-    /// it is slower than the hover side's
+    /// it is near the height of the ground it last stood on
+    /// ([`near_known_ground`](CopterGuidance::near_known_ground)), slower than the hover side's
     /// [`max_horizontal_mps`](crate::guidance::copter::GroundConfig::max_horizontal_mps) in any
     /// direction, and its airspeed is known and below half the transition's
     /// [`min_airspeed_mps`](LiftTransitionConfig::min_airspeed_mps). Lift goes with airspeed
     /// squared, so the wing carries under a quarter of what it does there: in the air the vehicle
     /// would be falling, which the hover side reads as flight within
-    /// [`airborne_sink_s`](crate::guidance::copter::GroundConfig::airborne_sink_s). An unknown
-    /// speed or airspeed, or a wind past that airspeed over a vehicle on the ground, reads as in
-    /// the air.
+    /// [`airborne_sink_s`](crate::guidance::copter::GroundConfig::airborne_sink_s). The height
+    /// covers an airspeed sensor that reads 0 in flight while a headwind stops the vehicle over
+    /// the ground. An unknown height, speed, or airspeed, ground at another height, or a wind past
+    /// that airspeed over a vehicle on the ground, reads as in the air.
     fn stands(&self, state: &VehicleState) -> bool {
         // `<` is false for a NaN speed.
-        state.velocity_mps.norm() < self.config.hover.ground.max_horizontal_mps
+        self.hover.near_known_ground(state)
+            && state.velocity_mps.norm() < self.config.hover.ground.max_horizontal_mps
             && state.valid_airspeed_mps().is_some_and(|airspeed_mps| {
                 airspeed_mps < 0.5 * self.config.transition.min_airspeed_mps
             })
