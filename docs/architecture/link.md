@@ -494,9 +494,10 @@ rules:
   A short dropout keeps the arm only if the link takes the vehicle back before the 4 s are up: a
   waypoint does once the link has been back for `recover_after_s`, so after a dropout under 4 s.
   Sticks left at idle, which the pilot's arm service sends, don't: the failsafe waits for them to
-  move, the hold flies on, and its time counts. Nor does a restarted pilot that sends only
-  heartbeats: the link stays stale. Both disarm 5 s after the last message before the dropout,
-  however short it was past `timeout_s`.
+  move, the hold flies on, and its time counts. Nor, after sticks, does a restarted pilot that
+  sends only heartbeats: the link stays stale (after a waypoint, heartbeats alone bring it back).
+  Both disarm 5 s after the last message before the dropout, however short it was past
+  `timeout_s`.
 
   Both conditions are needed. Guidance reads a vehicle at or below the height it took off at as
   landed when the fallback takes over from an idle throttle, over a valley hundreds of meters up
