@@ -758,25 +758,38 @@ fn too_slow_up_to_the_largest_gain_keeps_the_run_start() {
     check!(finished(&run) == (run_start, Outcome::Kept(KeepReason::Worse)));
 }
 
-/// A recheck that doesn't rise is no standard: a verify that rose, though it settles slower
-/// than the start, is kept.
+/// Start gains whose steps don't rise are no standard, as the baseline or as the recheck: a
+/// verify that rose is kept, though it settles slower than they do.
 #[test]
-fn an_unrisen_recheck_is_no_standard_for_the_result() {
-    let start_steps = Cell::new(0);
+fn unrisen_start_steps_are_no_standard_for_the_result() {
+    // They settle, sooner than the verify's 0.2 s, so only the rise can rule them out.
+    let short = StepMetrics {
+        rise_time_s: None,
+        ..metrics(0.0, 0.0)
+    };
+    let risen = metrics(0.0, 0.0);
     let baseline_steps = 2 * SearchPlan::copter_rate().test.pairs;
-    let run = drive(SearchPlan::copter_rate(), |gains| {
-        if gains == START {
-            start_steps.set(start_steps.get() + 1);
-            return Some(if start_steps.get() > baseline_steps {
-                unrisen()
-            } else {
-                metrics(0.0, 0.0)
-            });
-        }
-        p_plan_reply(1.2, |_| 0.2)(gains)
-    });
-    check!(start_steps.get() == 2 * baseline_steps, "a recheck flew");
-    check!(finished(&run).1 == Outcome::Tuned);
+    // (case, the baseline's steps, the recheck's, the start's steps flown)
+    let rows = [
+        ("baseline", short, risen, baseline_steps),
+        ("recheck", risen, short, 2 * baseline_steps),
+    ];
+    for (case, baseline, recheck, expected_steps) in rows {
+        let start_steps = Cell::new(0);
+        let run = drive(SearchPlan::copter_rate(), |gains| {
+            if gains == START {
+                start_steps.set(start_steps.get() + 1);
+                return Some(if start_steps.get() > baseline_steps {
+                    recheck
+                } else {
+                    baseline
+                });
+            }
+            p_plan_reply(1.2, |_| 0.2)(gains)
+        });
+        check!(start_steps.get() == expected_steps, "{case}");
+        check!(finished(&run).1 == Outcome::Tuned, "{case}");
+    }
 }
 
 /// A P search with `i_per_p` flies each candidate P with I at that share of it, and the

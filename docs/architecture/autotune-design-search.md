@@ -309,7 +309,7 @@ each loop from its design, so the search starts near its answer.
   roll rate steps rise within 176 ms and end at 0.93–0.94 with the cap, and within 168 ms
   ending at 0.96–0.98 at 50 ms; at 65 ms one seed's rise and two don't, at 70 ms the stage
   ends `Kept(Worse)` on all three, and uncapped none rise (0.69–0.72), nor at 90 or 75 ms
-  (0.71–0.77, 0.82–0.84) ([finding](../findings/explora-roll-lag.md)). The cap sits near
+  (0.71–0.77, 0.82–0.84), all by a search that didn't ask them to ([finding](../findings/explora-roll-lag.md)). The cap sits near
   that edge. 60 ms is the Quail X4's measured spin-up (42–68 ms, median 60), so every fit at
   or under 60 ms is cancelled whole as before. Rejected: a 30 ms cap, whose roll steps rise as
   well, but which lowers D on `heavy_quad`'s and the Quail X4's 50 and 60 ms lags and fails 7
@@ -352,9 +352,13 @@ each loop from its design, so the search starts near its answer.
   the limits that mostly don't rise still send P up, since a higher P speeds them up, but such a
   result isn't kept. Asking every step to rise was rejected: a trim offset holds one way short,
   and RealFlight's eXplora ended a pair of pitch rate steps at P 1.21 at 0.90 and 1.08, so a good
-  gain could be refused for its trim. The
-  eXplora depends on P going up: its designs start with every step unrisen, and the search
-  raises P until they rise (`docs/findings/explora-roll-lag.md`). Measured on the sim eXplora
+  gain could be refused for its trim. The eXplora depends on P going up: its designs start with
+  every step unrisen, and the search raises P until they rise
+  (`docs/findings/explora-roll-lag.md`). Limit: the verify flies 0.9 times the largest pass,
+  which can fall back below the P where steps rise, and the search doesn't try nearer the pass.
+  It then ends `Kept(Worse)`, keeping no gain it tried above its start. The sim eXplora with RealFlight's roll lag
+  does so with the cancelled lag capped at 65 ms (2 of 3 seeds, a P of 1.08 lost), not at the
+  60 ms it ships. Measured on the sim eXplora
   with RealFlight's 110 ms roll lag, 3 seeds, D cancelling the whole lag (#1056):
 
   | Candidate | Roll rate search | Why not |

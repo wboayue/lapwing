@@ -592,10 +592,12 @@ impl StepTestPlan {
 /// With [`must_rise`](Self::must_rise), steps that meet the criterion but mostly stop short of
 /// 90% are too slow. The bracket goes up from them, as from a pass, since a higher P speeds them
 /// up; but they report as not passed ([`AutotuneEvent::Tried`]), a verify like that isn't kept,
-/// and a baseline like that counts as one that missed the criterion.
+/// and a baseline like that counts as one that missed the criterion. The verify's back-off can
+/// itself fall below the P where steps rise: the search then keeps no result, though its largest
+/// pass rose.
 ///
-/// A search that keeps no result keeps its start gains if their steps met the criterion, and
-/// otherwise puts back the loop's gains at the run's start ([`Autotune::start`]): a start the
+/// A search that keeps no result keeps its start gains if their steps met the criterion (and
+/// rose, with [`must_rise`](Self::must_rise)), and otherwise puts back the loop's gains at the run's start ([`Autotune::start`]): a start the
 /// search was seeded with (a design, [`StagePlan::copter_design_search`]) that never passed
 /// doesn't outlive it. The run's start lowered to `max` stays lowered.
 ///

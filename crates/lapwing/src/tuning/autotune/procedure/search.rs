@@ -286,10 +286,10 @@ impl Search {
     /// 10% one way against its 6.5% (`quad_x`, combined perturbations, #761). The recheck
     /// flies in the verify's context.
     ///
-    /// A recheck that misses the criterion, or doesn't rise, is no standard to fly no worse than: the verify
-    /// must then meet the criterion, or miss it by no more than the recheck does, as against
-    /// a failing baseline ([`verified`](Self::verified)). The recheck flies the committed
-    /// gains, so a vehicle that won't settle before one of its steps fails the stage
+    /// A recheck that misses the criterion, or doesn't rise, is no standard to fly no worse
+    /// than: the verify must then meet the criterion, or miss it by no more than the recheck
+    /// does, as against a failing baseline ([`verified`](Self::verified)). The recheck flies
+    /// the committed gains, so a vehicle that won't settle before one of its steps fails the stage
     /// ([`AutotuneAbort::NotSettled`]), as it does before a verify step, and a breach during
     /// one fails it as on the baseline.
     fn rechecked(
@@ -376,8 +376,8 @@ impl Search {
     }
 
     /// The gains that stay when the search keeps no result: the start, if its steps met the
-    /// criterion and rose as the plan asks, else the fallback. A start the search was seeded with (a design) and never
-    /// saw pass doesn't outlive the search.
+    /// criterion and rose as the plan asks, else the fallback. A start the search was seeded
+    /// with (a design) and never saw pass doesn't outlive the search.
     fn kept(&self) -> Gains {
         if self.plan.meets(&self.baseline) {
             self.start
