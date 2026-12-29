@@ -247,6 +247,10 @@ fn yaw_fade_params_reach_the_config() {
     check!(stabilizer.param_name(first) == Some("STAB_FADE_ASPD"));
     check!(stabilizer.param_at(first) == Some(DEFAULT_YAW_FADE_START_MPS));
     check!(stabilizer.param_name(first + 2) == Some("PSTAB_RLL_P"));
+    // The count ends at the last param.
+    let count = stabilizer.param_count();
+    check!(stabilizer.param_name(count - 1) == Some("PSTAB_THR_EXPO"));
+    check!(stabilizer.param_name(count).is_none());
 
     check!(stabilizer.set_param("STAB_FADE_MIN", 0.5).is_ok());
     check!(stabilizer.config().yaw_fade.floor == 0.5);
