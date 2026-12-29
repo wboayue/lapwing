@@ -97,9 +97,20 @@ fn blend_of(setpoint: Setpoint) -> BlendSetpoint {
 
 /// Driven through the forward transition on `input`, up to its handoff into `Plane`.
 fn in_plane_with(input: &ControlInput) -> QuadPlaneGuidance {
+    in_plane_from(0.0, input)
+}
+
+/// As [`in_plane_with`], armed on ground at `ground_m`.
+fn in_plane_from(ground_m: f32, input: &ControlInput) -> QuadPlaneGuidance {
     let mut guidance = primed();
+    guidance.prime(&at(ground_m, 0.0));
     let entered = (0..1000).any(|_| {
-        guidance.guide(DT, FlightRegime::Plane, input, &fast());
+        guidance.guide(
+            DT,
+            FlightRegime::Plane,
+            input,
+            &at(ground_m + HIGH_M, FAST_MPS),
+        );
         mode(&guidance) == FlightMode::Plane
     });
     assert!(entered);
@@ -825,10 +836,19 @@ fn a_quadplane_stands_only_near_its_known_ground() {
         (f32::NAN, false),
         (f32::INFINITY, false),
     ];
-    for (height_m, stands) in rows {
-        let mut guidance = in_plane_with(&sticks(0.6));
-        guidance.guide(DT, FlightRegime::Copter, &hold, &at(height_m, 0.0));
-        check!(mode(&guidance) == FlightMode::ToCopter, "{height_m} m");
-        check!(guidance.landed() == Some(stands), "{height_m} m");
+    for ground_m in [0.0, 50.0, -50.0] {
+        for (height_m, stands) in rows {
+            let mut guidance = in_plane_from(ground_m, &sticks(0.6));
+            let state = at(ground_m + height_m, 0.0);
+            guidance.guide(DT, FlightRegime::Copter, &hold, &state);
+            check!(
+                mode(&guidance) == FlightMode::ToCopter,
+                "{height_m} m over {ground_m} m"
+            );
+            check!(
+                guidance.landed() == Some(stands),
+                "{height_m} m over {ground_m} m"
+            );
+        }
     }
 }
