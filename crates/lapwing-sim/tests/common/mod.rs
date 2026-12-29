@@ -18,7 +18,7 @@ pub mod yaw;
 
 use std::time::Duration;
 
-use lapwing::commanders::{RouteEnd, WaypointFollower};
+use lapwing::commanders::{CrashDisarm, RouteEnd, WaypointFollower};
 use lapwing::controllers::Gains;
 use lapwing::guidance::copter::{
     CopterGuidance, DEFAULT_HEADING_RATE_RADPS, DEFAULT_WAYPOINT_YAW_ACCEL_RADPS2,
@@ -206,6 +206,21 @@ pub fn fly<C, V, G, S, M, T>(
     T: TelemetryPublisher,
 {
     for tick in 1..=ticks(seconds) {
+        flight_loop.step(TICK);
+        each(flight_loop, self::seconds(tick));
+    }
+}
+
+/// Steps `flight_loop` for `seconds`, handing the crash check the last tick's setpoint before
+/// each tick, as an application does, then calling `each` with the seconds flown.
+pub fn fly_checked<C: Commander, T: TelemetryPublisher>(
+    flight_loop: &mut Pipeline<CrashDisarm<C>, T>,
+    seconds: f32,
+    mut each: impl FnMut(&Pipeline<CrashDisarm<C>, T>, f32),
+) {
+    for tick in 1..=ticks(seconds) {
+        let setpoint = flight_loop.limited_setpoint();
+        flight_loop.commander_mut().observe(setpoint);
         flight_loop.step(TICK);
         each(flight_loop, self::seconds(tick));
     }

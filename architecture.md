@@ -208,7 +208,8 @@ the mixer becomes 0, which cuts the motors; holding the last thrust could fly aw
 the stateless mixer can't choose better. Real failsafes act upstream: the
 [estimator failsafe](docs/architecture/flight-loop.md#estimator-failsafe) arms only on a trusted
 estimate, lands a waypoint that loses its position, and descends a flight that loses its height;
-the [crash check](docs/architecture/flight-loop.md#crash-check) disarms a copter left upside down.
+the [crash check](docs/architecture/flight-loop.md#crash-check) disarms a copter left upside down,
+and the [liftoff guard](docs/architecture/flight-loop.md#liftoff-guard) one that tips as it lifts off.
 
 ## Config Ownership
 

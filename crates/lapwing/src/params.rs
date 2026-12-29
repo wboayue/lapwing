@@ -220,6 +220,19 @@
 //! | `FS_CRASH_TIME` | `trigger_s` (s) |
 //! | `FS_CRASH_QUIET` | `rearm_quiet_s` (s) |
 //!
+//! # Liftoff guard ([`LiftoffGuardConfig`](crate::commanders::LiftoffGuardConfig))
+//!
+//! Served by a [`CrashDisarm`](crate::commanders::CrashDisarm) after the crash check's, whose
+//! `FS_CRASH_QUIET` also times the re-arm after a tip.
+//!
+//! | Name | Field |
+//! |---|---|
+//! | `FS_TKO_CHECK` | `enabled` (0 off, 1 on; no other value) |
+//! | `FS_TKO_ANGLE` | `max_tilt_error_rad` |
+//! | `FS_TKO_LEAN` | `min_lean_rad` |
+//! | `FS_TKO_TIME` | `trigger_s` (s) |
+//! | `FS_TKO_ALT` | `max_height_m` (m) |
+//!
 //! # Board rotation and magnetometer calibration ([`MountConfig`](crate::estimation::mount::MountConfig))
 //!
 //! Served by [`Mounted`](crate::estimation::mount::Mounted) sensors, a board's, after the

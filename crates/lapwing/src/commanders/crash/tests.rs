@@ -4,7 +4,10 @@ use std::rc::Rc;
 use assert2::check;
 
 use super::*;
-use crate::commanders::{EstimatorFailsafeConfig, FailsafeConfig, HoldCommander};
+use crate::commanders::{
+    DEFAULT_LIFTOFF_HEIGHT_M, DEFAULT_LIFTOFF_MIN_LEAN_RAD, DEFAULT_LIFTOFF_TILT_ERROR_RAD,
+    DEFAULT_LIFTOFF_TRIGGER_S, EstimatorFailsafeConfig, FailsafeConfig, HoldCommander,
+};
 use crate::math::tilt_cosine;
 use crate::nalgebra::UnitQuaternion;
 use crate::params::Param;
@@ -530,10 +533,20 @@ impl Commander for Scripted {
     }
 }
 
+/// The liftoff guard off, so a copter upside down on the ground tests the crash check alone.
+const UNGUARDED: LiftoffGuardConfig = LiftoffGuardConfig {
+    enabled: false,
+    max_tilt_error_rad: DEFAULT_LIFTOFF_TILT_ERROR_RAD,
+    min_lean_rad: DEFAULT_LIFTOFF_MIN_LEAN_RAD,
+    trigger_s: DEFAULT_LIFTOFF_TRIGGER_S,
+    max_height_m: DEFAULT_LIFTOFF_HEIGHT_M,
+};
+
 fn scripted() -> (CrashDisarm<Scripted>, Rc<Script>) {
     let script = Rc::new(Script::default());
-    let commander =
-        CrashDisarm::new(Scripted(script.clone()), CrashCheckConfig::default()).expect("valid");
+    let commander = CrashDisarm::new(Scripted(script.clone()), CrashCheckConfig::default())
+        .and_then(|commander| commander.with_liftoff_guard(UNGUARDED))
+        .expect("valid");
     (commander, script)
 }
 
@@ -656,8 +669,12 @@ fn set_config_takes_a_valid_config() {
     );
 }
 
-fn crash_names() -> Vec<&'static str> {
-    CrashCheckConfig::PARAMS.iter().map(Param::name).collect()
+/// The crash check's names, then the liftoff guard's.
+fn own_names() -> Vec<&'static str> {
+    let crash = CrashCheckConfig::PARAMS.iter().map(Param::name);
+    crash
+        .chain(LiftoffGuardConfig::PARAMS.iter().map(Param::name))
+        .collect()
 }
 
 #[test]
@@ -666,7 +683,7 @@ fn serves_its_params_after_none_from_an_inner_without_any() {
     let names: Vec<_> = (0..commander.param_count())
         .map(|i| commander.param_name(i).expect("in range"))
         .collect();
-    check!(names == crash_names());
+    check!(names == own_names());
     check!(
         names
             == [
@@ -677,7 +694,12 @@ fn serves_its_params_after_none_from_an_inner_without_any() {
                 "FS_CRASH_FILT",
                 "FS_CRASH_SPD",
                 "FS_CRASH_TIME",
-                "FS_CRASH_QUIET"
+                "FS_CRASH_QUIET",
+                "FS_TKO_CHECK",
+                "FS_TKO_ANGLE",
+                "FS_TKO_LEAN",
+                "FS_TKO_TIME",
+                "FS_TKO_ALT"
             ]
     );
     let end = commander.param_count();
@@ -807,7 +829,7 @@ impl Params for WithParams {
 fn serves_the_inner_commanders_params_first() {
     let mut commander =
         CrashDisarm::new(WithParams { value: 1.0 }, CrashCheckConfig::default()).expect("valid");
-    check!(commander.param_count() == 1 + crash_names().len());
+    check!(commander.param_count() == 1 + own_names().len());
     check!(commander.param_name(0) == Some("INNER"));
     check!(commander.param_name(1) == Some("FS_CRASH_CHECK"));
     check!(commander.param_at(0) == Some(1.0));

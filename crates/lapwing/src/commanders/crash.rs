@@ -1,5 +1,5 @@
 //! Disarming a copter that has crashed: see [`CrashDetector`] for the rule and [`CrashDisarm`]
-//! for the commander that acts on it.
+//! for the commander that acts on it, and on a liftoff that tips ([`LiftoffGuard`]).
 //!
 //! A copter that ends a crash upside down on the ground keeps its motors armed: guidance reads
 //! it as landed and idles them, and nothing else notices (#986). ArduCopter disarms it from
@@ -9,7 +9,8 @@ use core::f32::consts::PI;
 
 use crate::commanders::tilt::{check_angle, lean_rad, tilt_error_rad};
 use crate::commanders::{
-    ArmHold, DEFAULT_REARM_QUIET_S, EstimatorFailsafe, FailsafeCommander, Fallback, LinkedCommander,
+    ArmHold, DEFAULT_REARM_QUIET_S, EstimatorFailsafe, FailsafeCommander, Fallback, LiftoffGuard,
+    LiftoffGuardConfig, LinkedCommander,
 };
 use crate::controllers::{InvalidConfig, check_limit, check_positive};
 use crate::estimation::EstimatorHealth;
@@ -281,24 +282,25 @@ impl CrashDetector {
     }
 }
 
-/// Flies `inner`, disarming the vehicle once a [`CrashDetector`] reads it as crashed, and
-/// holding it disarmed until a fresh arm request.
+/// Flies `inner`, disarming the vehicle once a [`CrashDetector`] reads it as crashed or a
+/// [`LiftoffGuard`] reads its liftoff as tipping, and holding it disarmed until a fresh arm
+/// request.
 ///
 /// The application hands it the setpoint the last tick flew, at the stabilizer's limits, before
 /// each tick ([`observe`](Self::observe), from
 /// [`FlightLoop::limited_setpoint`](crate::FlightLoop::limited_setpoint)):
 /// the commander sees the state that setpoint was given for, but never the setpoint itself.
-/// Without one, it never reads a crash. Wrap the whole commander stack, outermost, so it acts
+/// Without one, it never reads a crash or a tip. Wrap the whole commander stack, outermost, so it acts
 /// whoever flies.
 ///
-/// - **On a crash** the vehicle disarms, [`crashed`](Commander::crashed) reads `true` until it
+/// - **On a crash, or a liftoff that tips,** the vehicle disarms, [`crashed`](Commander::crashed) reads `true` until it
 ///   next arms, and it stays disarmed until the inner commander's arm request has stayed
 ///   dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s) and comes back: a script or
 ///   a switch held at arm, or a companion repeating its request, never re-arms the wreck.
 ///   ArduCopter disarms the same way (`AP_Arming::Method::CRASH`) and needs a new arm.
 /// - **Otherwise** the inner commander's command passes through, and so do its
-///   [`failsafe`](Commander::failsafe) state and params, followed by its own `FS_CRASH_` params
-///   ([`params`](Commander::params)).
+///   [`failsafe`](Commander::failsafe) state and params, followed by its own `FS_CRASH_` and
+///   `FS_TKO_` params ([`params`](Commander::params)).
 ///
 /// An inner commander that latches its arm request (a link's) only drops it on the next disarm
 /// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
@@ -335,18 +337,21 @@ impl CrashDetector {
 pub struct CrashDisarm<C> {
     inner: C,
     detector: CrashDetector,
+    liftoff: LiftoffGuard,
     /// The setpoint the last tick flew, from [`observe`](Self::observe).
     setpoint: Option<Setpoint>,
-    /// Holds the vehicle disarmed after a crash until the arm request has stayed dropped.
+    /// Holds the vehicle disarmed after a crash or a tip until the arm request has stayed dropped.
     hold: ArmHold,
     /// Whether the last command flown was armed.
     armed: bool,
-    /// Disarmed by a crash, and not armed since.
+    /// Disarmed by a crash or a tip, and not armed since.
     crashed: bool,
 }
 
 impl<C: Commander> CrashDisarm<C> {
-    /// Flies `inner`, disarming it on a crash per `config`.
+    /// Flies `inner`, disarming it on a crash per `config`, and on a liftoff that tips per the
+    /// default [`LiftoffGuardConfig`] ([`with_liftoff_guard`](Self::with_liftoff_guard) for
+    /// another).
     ///
     /// # Errors
     ///
@@ -355,11 +360,37 @@ impl<C: Commander> CrashDisarm<C> {
         Ok(Self {
             inner,
             detector: CrashDetector::new(config)?,
+            liftoff: LiftoffGuard::new(LiftoffGuardConfig::default())?,
             setpoint: None,
             hold: ArmHold::default(),
             armed: false,
             crashed: false,
         })
+    }
+
+    /// This commander guarding liftoffs per `config`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`LiftoffGuardConfig::validate`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::commanders::{CrashCheckConfig, CrashDisarm, LiftoffGuardConfig};
+    /// use lapwing::testing::ConstantCommander;
+    /// use lapwing::Command;
+    ///
+    /// let off = LiftoffGuardConfig { enabled: false, ..LiftoffGuardConfig::default() };
+    /// let inner = ConstantCommander::new(Command::default());
+    /// let commander =
+    ///     CrashDisarm::new(inner, CrashCheckConfig::default())?.with_liftoff_guard(off)?;
+    /// assert!(!commander.liftoff_config().enabled);
+    /// # Ok::<(), lapwing::controllers::InvalidConfig>(())
+    /// ```
+    pub fn with_liftoff_guard(mut self, config: LiftoffGuardConfig) -> Result<Self, InvalidConfig> {
+        self.set_liftoff_config(config)?;
+        Ok(self)
     }
 
     /// Takes the setpoint the last tick flew, at the stabilizer's limits
@@ -380,7 +411,7 @@ impl<C: Commander> CrashDisarm<C> {
         &mut self.inner
     }
 
-    /// The config it checks by.
+    /// The config it checks for a crash by.
     pub fn config(&self) -> &CrashCheckConfig {
         self.detector.config()
     }
@@ -395,7 +426,22 @@ impl<C: Commander> CrashDisarm<C> {
         self.detector.set_config(config)
     }
 
-    /// Whether the vehicle is held disarmed after a crash, until the inner commander's arm
+    /// The config it guards liftoffs by.
+    pub fn liftoff_config(&self) -> &LiftoffGuardConfig {
+        self.liftoff.config()
+    }
+
+    /// Replaces the liftoff guard's config if valid, between ticks.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`LiftoffGuardConfig::validate`]; the config is then
+    /// unchanged.
+    pub fn set_liftoff_config(&mut self, config: LiftoffGuardConfig) -> Result<(), InvalidConfig> {
+        self.liftoff.set_config(config)
+    }
+
+    /// Whether the vehicle is held disarmed after a crash or a tip, until the inner commander's arm
     /// request has stayed dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s).
     pub fn holds_disarmed(&self) -> bool {
         self.hold.is_held()
@@ -439,10 +485,13 @@ impl<C: Commander> Commander for CrashDisarm<C> {
         let mut arm = command.arm && !refused;
         // The setpoint and the state are the last tick's: they count only if it flew armed.
         let flew_armed = self.armed && arm;
-        if self
+        let setpoint = self.setpoint.as_ref();
+        // Both run every tick: each follows the flight from one to the next.
+        let crashed = self
             .detector
-            .update(dt, flew_armed, self.setpoint.as_ref(), current_state)
-        {
+            .update(dt, flew_armed, setpoint, current_state);
+        let tipped = self.liftoff.update(dt, flew_armed, setpoint, current_state);
+        if crashed || tipped {
             arm = false;
             self.crashed = true;
             self.hold.start(self.config().rearm_quiet_s);
@@ -475,25 +524,30 @@ impl<C: Commander> Commander for CrashDisarm<C> {
     }
 }
 
-/// The inner commander's params, then [`CrashCheckConfig`]'s (`FS_CRASH_`).
+/// The inner commander's params, then [`CrashCheckConfig`]'s (`FS_CRASH_`), then
+/// [`LiftoffGuardConfig`]'s (`FS_TKO_`).
 impl<C: Commander> Params for CrashDisarm<C> {
     fn param_count(&self) -> usize {
-        self.inner_count() + CrashCheckConfig::PARAMS.len()
+        self.inner_count() + CrashCheckConfig::PARAMS.len() + LiftoffGuardConfig::PARAMS.len()
     }
 
     fn param_name(&self, index: usize) -> Option<&'static str> {
         match self.split(index) {
             Part::Inner(i) => self.inner.params()?.param_name(i),
-            Part::Own(i) => CrashCheckConfig::PARAMS.get(i).map(|p| p.name()),
+            Part::Crash(i) => CrashCheckConfig::PARAMS.get(i).map(|p| p.name()),
+            Part::Liftoff(i) => LiftoffGuardConfig::PARAMS.get(i).map(|p| p.name()),
         }
     }
 
     fn param_at(&self, index: usize) -> Option<f32> {
         match self.split(index) {
             Part::Inner(i) => self.inner.params()?.param_at(i),
-            Part::Own(i) => CrashCheckConfig::PARAMS
+            Part::Crash(i) => CrashCheckConfig::PARAMS
                 .get(i)
                 .map(|p| p.get(self.config())),
+            Part::Liftoff(i) => LiftoffGuardConfig::PARAMS
+                .get(i)
+                .map(|p| p.get(self.liftoff_config())),
         }
     }
 
@@ -503,7 +557,10 @@ impl<C: Commander> Params for CrashDisarm<C> {
                 .inner
                 .params()
                 .is_some_and(|params| params.requires_disarmed(i)),
-            Part::Own(i) => CrashCheckConfig::PARAMS
+            Part::Crash(i) => CrashCheckConfig::PARAMS
+                .get(i)
+                .is_some_and(|p| p.is_disarmed_only()),
+            Part::Liftoff(i) => LiftoffGuardConfig::PARAMS
                 .get(i)
                 .is_some_and(|p| p.is_disarmed_only()),
         }
@@ -516,11 +573,19 @@ impl<C: Commander> Params for CrashDisarm<C> {
                 .params_mut()
                 .ok_or(ParamError::Unknown)?
                 .set_param_at(i, value),
-            Part::Own(i) => {
+            Part::Crash(i) => {
                 let param = CrashCheckConfig::PARAMS.get(i).ok_or(ParamError::Unknown)?;
                 let mut config = *self.config();
                 param.write(&mut config, value)?;
                 self.set_config(config).map_err(ParamError::Invalid)
+            }
+            Part::Liftoff(i) => {
+                let param = LiftoffGuardConfig::PARAMS
+                    .get(i)
+                    .ok_or(ParamError::Unknown)?;
+                let mut config = *self.liftoff_config();
+                param.write(&mut config, value)?;
+                self.set_liftoff_config(config).map_err(ParamError::Invalid)
             }
         }
     }
@@ -529,7 +594,8 @@ impl<C: Commander> Params for CrashDisarm<C> {
 /// Which part of a [`CrashDisarm`]'s params an index falls in, and the index within it.
 enum Part {
     Inner(usize),
-    Own(usize),
+    Crash(usize),
+    Liftoff(usize),
 }
 
 impl<C: Commander> CrashDisarm<C> {
@@ -538,13 +604,17 @@ impl<C: Commander> CrashDisarm<C> {
         self.inner.params().map_or(0, |params| params.param_count())
     }
 
-    /// Where `index` falls: the inner commander's params first.
+    /// Where `index` falls: the inner commander's params first, then the crash check's, then
+    /// the liftoff guard's (an index past the end falls there too).
     fn split(&self, index: usize) -> Part {
         let inner = self.inner_count();
+        let crash_end = inner + CrashCheckConfig::PARAMS.len();
         if index < inner {
             Part::Inner(index)
+        } else if index < crash_end {
+            Part::Crash(index - inner)
         } else {
-            Part::Own(index - inner)
+            Part::Liftoff(index - crash_end)
         }
     }
 }

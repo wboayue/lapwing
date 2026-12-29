@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use crc::{CRC_32_ISO_HDLC, Crc};
-use lapwing::commanders::{CrashCheckConfig, FailsafeConfig};
+use lapwing::commanders::{CrashCheckConfig, FailsafeConfig, LiftoffGuardConfig};
 use lapwing::estimation::mount::MountConfig;
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::params::metadata::{ParamMeta, ParamMetadata};
@@ -37,7 +37,7 @@ const COMP_METADATA_TYPE_PARAMETER: u32 = 1;
 pub(crate) const MAX_URI_LEN: usize = 100;
 
 /// Every param a copter flight controller serves: its stabilizer's, its guidance's, its link
-/// failsafe's and crash check's (`FS_`), then a board's rotation and magnetometer calibration (`SENS_BOARD_ROT`,
+/// failsafe's, crash check's, and liftoff guard's (`FS_`), then a board's rotation and magnetometer calibration (`SENS_BOARD_ROT`,
 /// `MAG_`), which a simulator doesn't serve: QGC describes only the params a flight controller lists. A second airframe will pick
 /// its components' tables here.
 pub(crate) fn copter_params() -> impl Iterator<Item = &'static ParamMeta> {
@@ -46,6 +46,7 @@ pub(crate) fn copter_params() -> impl Iterator<Item = &'static ParamMeta> {
         .chain(CopterGuidanceConfig::METADATA)
         .chain(FailsafeConfig::METADATA)
         .chain(CrashCheckConfig::METADATA)
+        .chain(LiftoffGuardConfig::METADATA)
         .chain(MountConfig::METADATA)
 }
 

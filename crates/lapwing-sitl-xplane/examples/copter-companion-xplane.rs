@@ -9,7 +9,8 @@
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
 //! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. A
 //! `CrashDisarm` around it disarms a copter that stays far off its attitude setpoint, leaning and
-//! still, for 2 s (upside down after a crash), and holds it disarmed until the link asks to arm
+//! still, for 2 s (upside down after a crash), or tips while lifting off (`LiftoffGuard`), and
+//! holds it disarmed until the link asks to arm
 //! again after 1 s without a request; plane setpoints count nothing. Params
 //! and telemetry go over the same link. The link binds `--link-bind` and talks to the companion
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with QGC through

@@ -88,7 +88,7 @@ An event is one JSON object, `{"seq": 1, "time_s": 0.4, "event": "<name>", ...}`
 | `mode` | `mode`, `flight_mode` | the control mode or the flight mode changed |
 | `landed` | `landed` | guidance reads the vehicle on the ground, or in the air |
 | `link_failsafe` | `active` | the flight controller stopped hearing the companion and its failsafe flies, or hears it again |
-| `crashed` | | the flight controller's crash check disarmed the vehicle: it stayed far off its attitude setpoint, leaning and still, for 2 s ([crash check](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md#crash-check)) |
+| `crashed` | | the flight controller's crash check disarmed the vehicle: it stayed far off its attitude setpoint, leaning and still, for 2 s ([crash check](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md#crash-check)), or tipped over while lifting off ([liftoff guard](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md#liftoff-guard)) |
 | `mission` | `item`, `total`, `state` | a mission started, moved to another item, or changed state: `active`, `paused`, `complete` (flew to the plan's end, holding or landed), or `stopped` (the ground station took over, the vehicle disarmed, or a start didn't arm it); `item` counts from 0, as QGC numbers them |
 | `source` | `from`, `to` | the active source changed |
 

@@ -9,7 +9,8 @@
 //! `EstimatorFailsafe` around it arms only once the state flown on is trusted, lands a
 //! waypoint that loses its position, and descends a flight that loses its height; a
 //! `CrashDisarm` around that disarms a copter that stays far off its attitude setpoint, leaning
-//! and still, for 2 s (upside down after a crash), and holds it disarmed until the link asks to
+//! and still, for 2 s (upside down after a crash), or tips while lifting off
+//! (`LiftoffGuard`), and holds it disarmed until the link asks to
 //! arm again after 1 s without a request. Params
 //! and telemetry go over the same link. The link binds `--link-bind` and talks to the companion
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with

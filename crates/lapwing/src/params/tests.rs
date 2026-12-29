@@ -6,7 +6,8 @@ use assert2::check;
 use super::*;
 use crate::commanders::{
     AutotuneHold, AutotuneHoldConfig, CrashCheckConfig, CrashDisarm, EstimatorFailsafe,
-    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander, TouchdownConfig,
+    EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander, LiftoffGuardConfig,
+    TouchdownConfig,
 };
 use crate::controllers::{
     AltitudeControllerConfig, AttitudeControllerConfig, BodyRateControllerConfig, Gains,
@@ -295,11 +296,25 @@ fn crash_check_table_covers_every_config_field() {
     check!(names::<CrashCheckConfig>().len() == 8);
 }
 
+/// As [`crash_check_table_covers_every_config_field`], for the liftoff guard's.
+#[test]
+fn liftoff_guard_table_covers_every_config_field() {
+    let LiftoffGuardConfig {
+        enabled: _,
+        max_tilt_error_rad: _,
+        min_lean_rad: _,
+        trigger_s: _,
+        max_height_m: _,
+    } = LiftoffGuardConfig::default();
+    check!(names::<LiftoffGuardConfig>().len() == 5);
+}
+
 #[test]
 fn names_fit_mavlink_and_are_unique() {
     let mut all = all_names();
     all.extend(names::<FailsafeConfig>());
     all.extend(names::<CrashCheckConfig>());
+    all.extend(names::<LiftoffGuardConfig>());
     for name in &all {
         check!(name.len() <= MAX_NAME_LEN, "{name}");
         check!(
@@ -316,6 +331,7 @@ fn names_fit_mavlink_and_are_unique() {
     for name in names::<FailsafeConfig>()
         .into_iter()
         .chain(names::<CrashCheckConfig>())
+        .chain(names::<LiftoffGuardConfig>())
     {
         check!(name.starts_with("FS_"), "{name}");
     }
@@ -566,10 +582,12 @@ fn flight_loop_serves_the_commanders_params_last() {
     let own = all_names().len();
     let failsafe = names::<FailsafeConfig>();
     let crash = names::<CrashCheckConfig>();
-    let end = own + failsafe.len() + crash.len();
+    let liftoff = names::<LiftoffGuardConfig>();
+    let end = own + failsafe.len() + crash.len() + liftoff.len();
     check!(flight_loop.param_count() == end);
     check!(flight_loop.param_name(own) == Some("FS_TIMEOUT"));
     check!(flight_loop.param_name(own + failsafe.len()) == Some("FS_CRASH_CHECK"));
+    check!(flight_loop.param_name(end - liftoff.len()) == Some("FS_TKO_CHECK"));
     check!(flight_loop.param_name(end) == None);
     check!(flight_loop.param_at(end) == None);
     check!(flight_loop.set_param_at(end, 1.0) == Err(ParamError::Unknown));
@@ -667,8 +685,10 @@ fn flight_loop_serves_the_vehicles_params_after_the_commanders() {
         mixer,
         telemetry,
     );
-    let before =
-        all_names().len() + names::<FailsafeConfig>().len() + names::<CrashCheckConfig>().len();
+    let before = all_names().len()
+        + names::<FailsafeConfig>().len()
+        + names::<CrashCheckConfig>().len()
+        + names::<LiftoffGuardConfig>().len();
     check!(flight_loop.param_count() == before + 1);
     check!(flight_loop.param_name(all_names().len()) == Some("FS_TIMEOUT"));
     check!(flight_loop.param_name(before) == Some("TEST_TRIM"));
@@ -716,13 +736,18 @@ fn sensors_and_sources_without_params_serve_none() {
     check!(StateSource::params_mut(&mut source).is_none());
 }
 
-/// Each failsafe and crash check default sits inside its range: 90% of it writes and reads
-/// back. The crash check's switch takes only 0 or 1.
+/// Each failsafe, crash check, and liftoff guard default sits inside its range: 90% of it
+/// writes and reads back. The switches take only 0 or 1.
 #[test]
 fn failsafe_defaults_sit_inside_their_ranges() {
     let mut flight_loop = failsafe_flight_loop();
     let crash = names::<CrashCheckConfig>().into_iter().skip(1);
-    for name in names::<FailsafeConfig>().into_iter().chain(crash) {
+    let liftoff = names::<LiftoffGuardConfig>().into_iter().skip(1);
+    for name in names::<FailsafeConfig>()
+        .into_iter()
+        .chain(crash)
+        .chain(liftoff)
+    {
         let value = flight_loop.param(name).unwrap() * 0.9;
         flight_loop
             .set_param(name, value)
@@ -820,10 +845,10 @@ impl Params for NoArm {
     }
 }
 
-/// The crash check's switch is the one switch among the tables: no other param refuses
+/// The crash check's switch and the liftoff guard's are the only ones: no other param refuses
 /// values other than 0 or 1.
 #[test]
-fn only_the_crash_check_switch_reads_as_a_switch() {
+fn only_the_crash_check_and_liftoff_guard_switches_read_as_switches() {
     fn switches<C: ParamTable>() -> Vec<&'static str> {
         C::PARAMS
             .iter()
@@ -836,6 +861,7 @@ fn only_the_crash_check_switch_reads_as_a_switch() {
         switches::<CopterGuidanceConfig>(),
         switches::<FailsafeConfig>(),
         switches::<CrashCheckConfig>(),
+        switches::<LiftoffGuardConfig>(),
         switches::<PlaneGuidanceConfig>(),
         switches::<crate::stabilizers::plane::PlaneStabilizerConfig>(),
         switches::<crate::guidance::vtol::TransitionConfig>(),
@@ -846,7 +872,7 @@ fn only_the_crash_check_switch_reads_as_a_switch() {
         switches::<crate::estimation::mount::MountConfig>(),
     ]
     .concat();
-    check!(all == ["FS_CRASH_CHECK"]);
+    check!(all == ["FS_CRASH_CHECK", "FS_TKO_CHECK"]);
 }
 
 /// A switch over a `bool` field, `TEST_SWITCH`.

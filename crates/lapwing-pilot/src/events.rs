@@ -52,7 +52,7 @@ pub enum Event {
         active: bool,
     },
     /// The flight controller's crash check disarmed the vehicle: it stayed far off its attitude
-    /// setpoint, leaning and still, as after a crash.
+    /// setpoint, leaning and still, as after a crash, or tipped over while lifting off.
     Crashed,
     /// A mission started, moved to another item, or changed state.
     Mission {
