@@ -1876,7 +1876,7 @@ fn design_plan_rate_i_validation() {
 #[test]
 fn search_plan_validation() {
     let good = SearchPlan::copter_rate();
-    let rows: [(SearchPlan, &str); 14] = [
+    let rows: [(SearchPlan, &str); 15] = [
         (SearchPlan { confirm: 0, ..good }, "confirm"),
         (
             SearchPlan {
@@ -1961,6 +1961,14 @@ fn search_plan_validation() {
                 ..good
             },
             "margin",
+        ),
+        (
+            SearchPlan {
+                term: Term::D,
+                i_per_p: None,
+                ..good
+            },
+            "must_rise",
         ),
         (SearchPlan { min: 0.0, ..good }, "min"),
         (

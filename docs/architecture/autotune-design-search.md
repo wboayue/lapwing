@@ -347,6 +347,21 @@ each loop from its design, so the search starts near its answer.
   spec 4 times each in 443–763 s, against none in 305–338 s. Also rejected: D/P kept only
   when the search lowers a start above `max`. No robustness row or noise seed reaches that
   path (0 of 72 runs changed), since every design on those plants sits under `max` (#683).
+* Roll and pitch rate steps must rise (`SearchPlan::must_rise`): a step that stops short of 90%
+  never overshoots, so the criterion alone passes it. Steps within the limits that don't rise
+  still send P up, since a higher P speeds them up, but a result with one isn't kept. The
+  eXplora depends on P going up: its designs start with every step unrisen, and the search
+  raises P until they rise (`docs/findings/explora-roll-lag.md`). Measured on the sim eXplora
+  with RealFlight's 110 ms roll lag, 3 seeds, D cancelling the whole lag (#1056):
+
+  | Candidate | Roll rate search | Why not |
+  |---|---|---|
+  | overshoot alone | `Tuned`, steps ending at 0.69–0.73, none risen | |
+  | unrisen steps fail | `Kept(NoPass)` | P goes down, slower still; also at the 60 ms cap, where the search otherwise tunes |
+  | unrisen steps raise P, never kept | `Kept(Worse)`, back on the run's start | chosen |
+  | the same, then D halved and P searched again | `Tuned`, P 0.96, D 0.046, all risen | 440–463 s against 306–316 s, for about the gains the 60 ms cap designs |
+
+  Yaw rate steps needn't rise: their 0.25 s window can end mid-rise (#558).
 * The design search searches yaw rate before roll and pitch: their settles leave yaw out,
   so a yaw start that rings spoils their steps instead. On `racer` with 25 ms of delay,
   core's default yaw gains ring, the design's rate gains overshoot by 0–23% from one step

@@ -139,6 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** `SearchPlan` has `must_rise` (#1056): with `Term::P`, every step must reach 90% of
+  its size for its gains to be kept.
+- **Breaking (behavior):** a roll or pitch rate search no longer ends `Tuned` on steps that never
+  rise (#1056). Steps within the overshoot limits that stop short of 90% still raise P, but
+  report as not passed (`AutotuneEvent::Tried`), and a result with one is `Kept(Worse)`.
 - **Breaking (behavior):** a link lost for good ends in a land (#1034): once
   `FailsafeCommander`'s fallback has flown an armed vehicle for `FailsafeConfig::land_after_s`
   (10 s by default, `DEFAULT_LAND_AFTER_S`, PX4's `COM_DL_LOSS_T`; param `FS_LAND_AFTER`; 0

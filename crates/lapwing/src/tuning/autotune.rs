@@ -589,6 +589,11 @@ impl StepTestPlan {
 ///    after it, `test.pairs` pairs: under a trim, the steps before a step change how it flies,
 ///    and the baseline flew before the bracket.
 ///
+/// With [`must_rise`](Self::must_rise), steps that meet the criterion but stop short of 90% are
+/// too slow. The bracket goes up from them, as from a pass, since a higher P speeds them up;
+/// but they report as not passed ([`AutotuneEvent::Tried`]), a verify with one isn't kept, and
+/// a baseline with one counts as one that missed the criterion.
+///
 /// A search that keeps no result keeps its start gains if their steps met the criterion, and
 /// otherwise puts back the loop's gains at the run's start ([`Autotune::start`]): a start the
 /// search was seeded with (a design, [`StagePlan::copter_design_search`]) that never passed
@@ -630,6 +635,11 @@ pub struct SearchPlan {
     /// baseline flies the start's gains as they are, so from a start whose I isn't at this
     /// share, a candidate differs from the baseline in I as well as P. Non-negative and finite.
     pub i_per_p: Option<f32>,
+    /// With [`Term::P`] only: whether every step must rise (reach 90% of its size within the
+    /// window) for its gains to be kept. Steps that stop short never overshoot, so the
+    /// criterion alone passes them however slow they are. Off for a window that may end
+    /// mid-rise (a 0.25 s yaw rate step).
+    pub must_rise: bool,
 }
 
 /// `gains` with I at `i_per_p` of P, in 1/s; unchanged for `None`
@@ -654,7 +664,9 @@ impl SearchPlan {
     /// and the verify; a bracket point passes on two pairs in a row; brackets of `× 1.3`
     /// bisected to 10%, a 0.9 margin. Steps clip for up to 10 ticks ([`StepTestPlan::copter`]):
     /// with 5, clipping rather than overshoot caps P on QuadCopterX, and a 0.5 rad/s step
-    /// doubles the noise relative to the step (#304).
+    /// doubles the noise relative to the step (#304). Every step must rise
+    /// ([`must_rise`](Self::must_rise)): RealFlight's eXplora, its D cancelling a 113 ms motor
+    /// lag, ended its roll rate steps at 0.78, none risen and none overshooting (#1056).
     ///
     /// ArduPilot's D search (largest D before bounce-back) doesn't bound D on closed-loop
     /// steps: with the rate I, overshoot decays without falling back, so D climbs until the
@@ -688,6 +700,7 @@ impl SearchPlan {
             max: 3.0,
             acceptance: Acceptance::default(),
             i_per_p: Some(RATE_I_PER_P),
+            must_rise: true,
         }
     }
 
@@ -723,6 +736,7 @@ impl SearchPlan {
             min: COPTER_ANGLE_P_MIN,
             max: COPTER_ANGLE_P_MAX,
             i_per_p: None,
+            must_rise: false,
             ..Self::copter_rate()
         }
     }
@@ -738,6 +752,7 @@ impl SearchPlan {
     /// A bracket point must pass 3 pairs in a row (`confirm`), toward ArduPilot's 4 passing
     /// twitches (`AUTOTUNE_SUCCESS_COUNT`): under gyro noise, a gain on the edge of the
     /// criterion can pass 2 by luck, and the result then overshoots past the spec (#604).
+    /// Steps needn't rise ([`must_rise`](Self::must_rise)): their window can end mid-rise.
     ///
     /// # Examples
     ///
@@ -756,6 +771,7 @@ impl SearchPlan {
             },
             i_per_p: Some(YAW_RATE_I_PER_P),
             confirm: 3,
+            must_rise: false,
             ..Self::copter_rate()
         }
     }
@@ -800,8 +816,19 @@ impl SearchPlan {
         }
     }
 
+    /// Whether `steps` met the criterion and rose as the plan asks: gains worth keeping.
+    fn meets(&self, steps: &StepSummary) -> bool {
+        self.criterion.passes(steps) && self.rises(steps)
+    }
+
+    /// Whether every one of `steps` rose, or the plan doesn't ask it
+    /// ([`must_rise`](Self::must_rise)).
+    fn rises(&self, steps: &StepSummary) -> bool {
+        !self.must_rise || steps.not_risen == 0
+    }
+
     /// Checks the steps ([`StepTestPlan::validate`]), the criterion, the bracket's factors and
-    /// bounds, the acceptance, and `i_per_p`.
+    /// bounds, the acceptance, `i_per_p`, and `must_rise`.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check(
             "i_per_p",
@@ -809,6 +836,11 @@ impl SearchPlan {
             "None unless term is P",
         )?;
         check_i_per_p("i_per_p", self.i_per_p)?;
+        check(
+            "must_rise",
+            !self.must_rise || self.term == Term::P,
+            "false unless term is P",
+        )?;
         self.test.validate()?;
         self.criterion.validate()?;
         check("confirm", self.confirm >= 1, "at least 1")?;
@@ -1414,7 +1446,8 @@ pub enum AutotuneEvent<T = TunedLoop, G = Gains> {
         target: T,
         /// The gains the steps flew.
         gains: G,
-        /// Whether they met the criterion.
+        /// Whether they met the criterion and rose as the plan asks
+        /// ([`SearchPlan::must_rise`]).
         passed: bool,
         /// The valid steps.
         steps: StepSummary,
@@ -1471,7 +1504,8 @@ pub enum AutotuneEvent<T = TunedLoop, G = Gains> {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Outcome {
     /// Set them from its measurements. A search's result meets its criterion, or, from a
-    /// start that failed it, flies closer to it than the start ([`SearchPlan`]).
+    /// start that failed it, flies closer to it than the start ([`SearchPlan`]); its steps
+    /// rise if the plan asks ([`SearchPlan::must_rise`]).
     Tuned,
     /// Measured only; they didn't change.
     Measured,
@@ -1489,8 +1523,8 @@ pub enum KeepReason {
     /// No gain down to the search's `min` passed.
     NoPass,
     /// The result flew worse than the start ([`Acceptance`]), missed the criterion without
-    /// flying closer to it than a start that also missed, or its steps aborted or kept
-    /// clipping.
+    /// flying closer to it than a start that also missed, or its steps aborted, kept
+    /// clipping, or didn't rise as the plan asks ([`SearchPlan::must_rise`]).
     Worse,
 }
 

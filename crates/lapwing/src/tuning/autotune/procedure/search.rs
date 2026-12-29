@@ -20,7 +20,7 @@ pub(in crate::tuning::autotune) struct Search {
     /// What stays when the search keeps no result and the start's steps missed the criterion:
     /// the loop's gains at the run's start, lowered to `max` when the stage starts from them.
     fallback: Gains,
-    /// The largest gain that passed.
+    /// The largest gain whose steps met the criterion, risen or not.
     pass: Option<f32>,
     /// The smallest gain that failed.
     fail: Option<f32>,
@@ -175,9 +175,13 @@ impl Search {
     /// Judges the batch on the gain under test (`complete`: every step ran; else one
     /// aborted, too many were invalid, or the vehicle breached the envelope, which fails it)
     /// and moves on. A bracket point needs `confirm` passing pairs in a row.
+    ///
+    /// Steps that meet the criterion but don't rise as the plan asks
+    /// ([`must_rise`](SearchPlan::must_rise)) are too slow: they report as not passed, but
+    /// move the bracket up as passing ones do, since a higher P is what speeds them up.
     fn judge(&mut self, complete: bool) -> Action {
         let steps = self.pairs.summary;
-        let passed = complete && self.plan.criterion.passes(&steps);
+        let within_limits = complete && self.plan.criterion.passes(&steps);
         let (gains, bracketed) = match self.leg {
             // The baseline is the first bracket point. Incomplete, it's no baseline: the start
             // gains aborted or clipped.
@@ -197,12 +201,12 @@ impl Search {
         };
         self.verdict = Some(Verdict {
             gains,
-            passed,
+            passed: within_limits && self.plan.rises(&steps),
             steps,
         });
-        // A passing pair short of `confirm` in a row: another pair on the same gain.
+        // A pair within the limits short of `confirm` in a row: another pair on the same gain.
         if let Leg::Try { gain, passes } = self.leg
-            && passed
+            && within_limits
             && passes + 1 < self.plan.confirm
         {
             self.leg = Leg::Try {
@@ -214,7 +218,7 @@ impl Search {
         }
         if bracketed {
             let gain = self.plan.term.get(gains);
-            if passed {
+            if within_limits {
                 self.pass = Some(self.pass.map_or(gain, |pass| pass.max(gain)));
             } else {
                 self.fail = Some(self.fail.map_or(gain, |fail| fail.min(gain)));
@@ -232,6 +236,9 @@ impl Search {
     /// - with no baseline (the start's steps weren't flown, aborted, or kept clipping), meet
     ///   the criterion.
     ///
+    /// Steps that don't rise as the plan asks ([`must_rise`](SearchPlan::must_rise)) are never
+    /// kept, and need no recheck; a baseline whose steps don't is one that failed.
+    ///
     /// Else the [`kept`](Self::kept) gains stay. A start that fails the criterion isn't a
     /// standard to hold the result's settling to: a too-high rate P settles fast because it
     /// overshoots within the settle band (#361). Nor is it a gain to go back to over a result
@@ -242,8 +249,9 @@ impl Search {
     fn verified(&mut self, gain: f32, complete: bool, steps: StepSummary) -> Action {
         let criterion = self.plan.criterion;
         // An empty baseline doesn't pass the criterion, nor is a verify closer than it.
-        let baseline_passed = criterion.passes(&self.baseline);
-        let accepted = complete
+        let baseline_passed = self.plan.meets(&self.baseline);
+        let usable = complete && self.plan.rises(&steps);
+        let accepted = usable
             && if baseline_passed {
                 self.acceptance_at(gain)
                     .accepts(&criterion, &self.baseline, &steps)
@@ -253,7 +261,7 @@ impl Search {
         if accepted {
             return self.finish(self.with(gain), Outcome::Tuned, Some(steps), self.baseline);
         }
-        if complete && baseline_passed {
+        if usable && baseline_passed {
             self.leg = Leg::Recheck {
                 gain,
                 verify: steps,
@@ -278,7 +286,7 @@ impl Search {
     /// 10% one way against its 6.5% (`quad_x`, combined perturbations, #761). The recheck
     /// flies in the verify's context.
     ///
-    /// A recheck that misses the criterion is no standard to fly no worse than: the verify
+    /// A recheck that misses the criterion, or doesn't rise, is no standard to fly no worse than: the verify
     /// must then meet the criterion, or miss it by no more than the recheck does, as against
     /// a failing baseline ([`verified`](Self::verified)). The recheck flies the committed
     /// gains, so a vehicle that won't settle before one of its steps fails the stage
@@ -293,7 +301,7 @@ impl Search {
     ) -> Action {
         let criterion = self.plan.criterion;
         let accepted = complete
-            && if criterion.passes(&recheck) {
+            && if self.plan.meets(&recheck) {
                 self.acceptance_at(gain)
                     .accepts(&criterion, &recheck, &verify)
             } else {
@@ -368,10 +376,10 @@ impl Search {
     }
 
     /// The gains that stay when the search keeps no result: the start, if its steps met the
-    /// criterion, else the fallback. A start the search was seeded with (a design) and never
+    /// criterion and rose as the plan asks, else the fallback. A start the search was seeded with (a design) and never
     /// saw pass doesn't outlive the search.
     fn kept(&self) -> Gains {
-        if self.plan.criterion.passes(&self.baseline) {
+        if self.plan.meets(&self.baseline) {
             self.start
         } else {
             self.fallback
