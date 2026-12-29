@@ -539,34 +539,46 @@ fn announces_each_failsafe_change_once() {
 #[test]
 fn announces_each_disarm_by_the_failsafe_once() {
     use FailsafeState::{AwaitingSticks, Fallback, Primary};
-    const DISARMED: &str = "Link quiet: disarmed";
-    // (case, failsafe, crashed, whether the disarm is announced)
+    const QUIET: &str = "Link quiet: disarmed";
+    const BACK: &str = "Link back: disarmed";
+    // (case, failsafe, crashed, the text announcing the disarm)
     let rows = [
-        ("the fallback flies", Some(Fallback), false, true),
-        ("waiting for sticks", Some(AwaitingSticks), false, true),
-        ("the link flies", Some(Primary), false, false),
-        ("no failsafe", None, false, false),
-        ("a crash", Some(Fallback), true, false),
+        ("the fallback flies", Some(Fallback), false, Some(QUIET)),
+        (
+            "waiting for sticks",
+            Some(AwaitingSticks),
+            false,
+            Some(BACK),
+        ),
+        ("the link flies", Some(Primary), false, None),
+        ("no failsafe", None, false, None),
+        ("a crash", Some(Fallback), true, None),
+        ("a crash, waiting", Some(AwaitingSticks), true, None),
     ];
-    for (case, failsafe, crashed, announced) in rows {
+    for (case, failsafe, crashed, expected) in rows {
         let loopback = Loopback::<64>::new();
         let (fc, mut companion) = loopback.split();
         let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
-        let mut announces = |armed: bool, crashed: bool| {
+        // The failsafe's disarm texts a tick sends.
+        let mut announces = |armed: bool, crashed: bool| -> Vec<String> {
             let mut record = tick(MS(4), armed);
             record.failsafe = failsafe;
             record.crashed = crashed;
             publisher.publish(&record.telemetry());
-            status_texts(&mut companion).contains(&DISARMED.into())
+            let mut texts = status_texts(&mut companion);
+            texts.retain(|text| [QUIET, BACK].contains(&text.as_str()));
+            texts
         };
-        check!(!announces(false, false), "{case}: starts disarmed");
+        check!(
+            announces(false, false) == [""; 0],
+            "{case}: starts disarmed"
+        );
         for flight in 0..2 {
-            check!(!announces(true, false), "{case}: flight {flight}: armed");
-            check!(
-                announces(false, crashed) == announced,
-                "{case}: flight {flight}: disarmed"
-            );
-            check!(!announces(false, crashed), "{case}: flight {flight}: once");
+            let row = format!("{case}: flight {flight}");
+            check!(announces(true, false) == [""; 0], "{row}: armed");
+            let disarmed = announces(false, crashed);
+            check!(disarmed == Vec::from_iter(expected), "{row}: disarmed");
+            check!(announces(false, crashed) == [""; 0], "{row}: once");
         }
     }
 }
