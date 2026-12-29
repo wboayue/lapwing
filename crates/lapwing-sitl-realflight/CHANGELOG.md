@@ -10,8 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `airframes::quail_x4` (#956): Quail X4, the maiden-hover quad, from its `.RFX`, liftoff
-  thrust runs and hover, a hand tune of its rate loops flown in RealFlight (#959, #979) and the
-  sim autotune's angle gains; `--airframe quail-x4` on `copter-auto-realflight`,
+  thrust runs and hover, RealFlight's autotune's rate P and I with D picked on figure-eights
+  (#959, #979) and the sim autotune's angle gains; `--airframe quail-x4` on `copter-auto-realflight`,
   `copter-manual-realflight`, `copter-companion-realflight` and `copter-autotune-realflight`.
   `airframes::CopterAirframe` names a quad's airframe type.
 - `copter-auto-realflight --param NAME=VALUE` (#979, repeatable): sets a param before takeoff,

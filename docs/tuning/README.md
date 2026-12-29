@@ -22,9 +22,10 @@ The copter rate and angle loops can also be tuned automatically, by a step searc
 loop-shaping design:
 `just fly-autotune` ([`docs/architecture/autotune.md`](../architecture/autotune.md#autotune)),
 or from QGroundControl through the bridge ([copter-autotune-qgc.md](copter-autotune-qgc.md)). The
-Quail X4's rate loops are a hand tune flown in RealFlight, where the autotune gives rate P
-0.67–0.83 and D 0.030–0.040 ([#959](https://github.com/wboayue/lapwing/issues/959)), its P set where the loop's 9 Hz
-ringing in fast turns is calm, and D, its damping, kept
+Quail X4's rate P and I are RealFlight's autotune's
+([#959](https://github.com/wboayue/lapwing/issues/959)). Its D, 0.06, is picked by flying the
+figure-eight: the step tests, in hover, don't show what D trades in fast turns. The autotune's
+0.035 wobbles there at 2–7 Hz, and a hand tune's 0.0981 rings at 10 Hz
 ([finding](../findings/quail-x4-rate-ringing.md)).
 To try a rate gain on a scripted RealFlight run, pass it to `copter-auto-realflight` as
 `--param` (`STAB_RATE_RLL_P`, `STAB_RATE_PIT_P`); compare runs on the moments above 5 Hz. On the plane side,

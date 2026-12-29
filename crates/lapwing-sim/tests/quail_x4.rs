@@ -94,8 +94,8 @@ fn holds_a_hover_on_realflights_hover_motor() {
     );
 }
 
-/// RealFlight's Quail X4 as its autotune meets it: its rate gains (P 0.756, I 0.54, D 0.0981),
-/// times `p_scale` on P, `delay_s` of delay before the motors' 60 ms lag, and 0.002 rad/s of
+/// RealFlight's Quail X4 as the autotunes that lost its lag met it (#959): on a hand tune (P 0.756,
+/// I 0.54, D 0.0981), times `p_scale` on P, `delay_s` of delay before the motors' 60 ms lag, and 0.002 rad/s of
 /// gyro noise, well under what makes a window read noisy. RealFlight's own windows fit 5.5–8.5
 /// ticks of delay, a tick of it the hold's
 /// (`docs/findings/least-squares-loses-long-lag.md`).
