@@ -783,8 +783,9 @@ fn a_hover_whose_link_is_lost_disarms_only_once_down() {
     }
 }
 
-/// On the ground a short dropout keeps the arm. A longer one disarms; the link's return arms
-/// nothing by itself, and a new request arms and climbs (#1047).
+/// On the ground, under a waypoint, a short dropout keeps the arm: the link flies again. A longer
+/// one disarms; the link's return arms nothing by itself, and a new request arms and climbs
+/// (#1047).
 #[test]
 fn a_dropout_on_the_ground_disarms_only_past_the_ground_disarm() {
     let grounded = |silent_s, later| {
@@ -816,6 +817,52 @@ fn a_dropout_on_the_ground_disarms_only_past_the_ground_disarm() {
         (height_m - ALTITUDE_M).abs() < common::CALM_ALTITUDE_M,
         "{again:?}"
     );
+}
+
+/// A dropout shorter than the ground disarm still ends in it when no command takes the copter
+/// back: with sticks at idle (what the pilot's arm service sends) the failsafe waits for them to
+/// move once they stream again, and with no stream the link stays stale though it heartbeats.
+/// Either way the hold flies on, and its time counts (#1047).
+#[test]
+fn a_short_dropout_with_idle_sticks_disarms_on_the_ground_all_the_same() {
+    let idle = ControlInput::Attitude(AttitudeCommand::default());
+    let command = |s: f32| (s, Control::Command(Command::new(true, idle)));
+    for silent_s in [1.5, 3.0] {
+        // (the idle sticks stream again, the text announcing the disarm)
+        for (streams, text) in [
+            (true, "Link back: disarmed"),
+            (false, "Link quiet: disarmed"),
+        ] {
+            let later = if streams {
+                stream(idle, 40.0 - silent_s)
+                    .into_iter()
+                    .map(|(at_s, _)| command(silent_s + at_s))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let flown = fly_loss(Loss {
+                plan: stream(idle, 3.0),
+                talk_s: 3.0,
+                silent_s: Some(silent_s),
+                later,
+                ..Loss::default()
+            });
+            let row = format!("silent {silent_s} s, streams again: {streams}: {flown:?}");
+            check!(
+                flown.disarmed_s.is_some_and(|s| s <= GROUND_DISARM_BY_S),
+                "{row}"
+            );
+            // Not sooner than the wait: from the timeout, a heartbeat's slack before it.
+            let failsafe = FailsafeConfig::default();
+            let wait_s = failsafe.timeout_s + failsafe.ground_disarm_after_s;
+            let from_s = wait_s - HEARTBEAT.as_secs_f32();
+            check!(flown.disarmed_s.is_some_and(|s| s >= from_s), "{row}");
+            check!(flown.stayed_disarmed, "{row}");
+            let texts = flown.statuses.iter().filter(|t| t.ends_with(": disarmed"));
+            check!(texts.collect::<Vec<_>>() == [text], "{row}");
+        }
+    }
 }
 
 /// The throttle chopped just above the ground as the link is lost: guidance takes the copter for
