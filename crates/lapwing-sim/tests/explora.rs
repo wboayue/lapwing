@@ -1070,7 +1070,8 @@ fn design_search_settles_pushed_along_the_belly() {
 /// `main`'s worst RealFlight ramp on yaw rate P 1.02, [`QUIET_APART`] (#1064).
 const MAX_APART: f32 = 2.0 * QUIET_APART;
 
-/// The elevons' peak on that worst ramp. Late in the ramp a peak growing below this is noise:
+/// The elevons' peak on that worst ramp: RealFlight's `flights/explora_transition.csv` in calm air
+/// peaked at 0.053, 0.024, and 0.021 (#1064). Late in the ramp a peak growing below this is noise:
 /// `main`'s quiet calm ramp itself grows from 0.010 to 0.022 here.
 const QUIET_APART: f32 = 0.053;
 
