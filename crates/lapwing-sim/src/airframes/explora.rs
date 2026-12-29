@@ -331,19 +331,19 @@ pub fn explora() -> TailsitterAirframe {
 }
 
 /// The eXplora's hover gains, as `explora_vtol()` flies them: RealFlight's autotune of its
-/// hover at the default 40 Hz gyro filter (#539).
+/// hover at the default 40 Hz gyro filter: roll and pitch from #1053, yaw from #539.
 fn explora_hover(hover: CopterStabilizerConfig) -> CopterStabilizerConfig {
     let gains = |p, i, d| Gains { p, i, d };
     let mut hover = CopterStabilizerConfig {
         gyro_cutoff_hz: DEFAULT_GYRO_CUTOFF_HZ,
         ..hover
     };
-    hover.body_rate.roll_gains = gains(0.6504, 0.1301, 0.0017);
-    hover.body_rate.pitch_gains = gains(1.4217, 0.2844, 0.0);
+    hover.body_rate.roll_gains = gains(0.949564, 0.189913, 0.040518);
+    hover.body_rate.pitch_gains = gains(1.429408, 0.285882, 0.0);
     hover.body_rate.yaw_gains = gains(1.0191, 0.3057, 0.0);
-    hover.attitude.roll_gains = gains(2.3554, 0.0, 0.0);
+    hover.attitude.roll_gains = gains(2.872635, 0.0, 0.0);
     hover.attitude.pitch_gains = gains(9.0, 0.0, 0.0);
-    hover.body_rate.max_integral = 0.28;
+    hover.body_rate.max_integral = 0.29;
     hover.body_rate.yaw_max_integral = 0.31;
     hover
 }
