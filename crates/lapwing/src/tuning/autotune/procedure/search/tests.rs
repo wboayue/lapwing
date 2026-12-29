@@ -663,7 +663,7 @@ fn unrisen_steps_pass_a_search_that_does_not_ask_a_rise() {
     check!(run.verdicts.iter().any(|verdict| verdict.passed));
 }
 
-/// A result whose steps don't all rise is never kept, whatever the baseline did, and flies no
+/// A result whose steps don't rise is never kept, whatever the baseline did, and flies no
 /// recheck: the start stays if its own steps were good, else the run's start.
 #[test]
 fn a_result_that_does_not_rise_is_not_kept() {
@@ -691,9 +691,43 @@ fn a_result_that_does_not_rise_is_not_kept() {
     }
 }
 
-/// One step of a verify's four stopping short is enough to refuse it.
+/// A trim offset that holds one way's steps short of 90% while the other way's rise doesn't make
+/// a gain too slow: its pairs pass, and the result is kept.
 #[test]
-fn one_unrisen_step_refuses_the_result() {
+fn steps_held_short_one_way_by_a_trim_pass() {
+    let steps = Cell::new(0);
+    let run = drive(SearchPlan::copter_rate(), |gains| {
+        steps.set(steps.get() + 1);
+        if gains.p <= 1.2 && steps.get() % 2 == 0 {
+            return Some(unrisen());
+        }
+        slow_below(0.0, 1.2)(gains)
+    });
+    let (kept, outcome) = finished(&run);
+    check!(outcome == Outcome::Tuned);
+    check!(kept.p > START.p, "{kept:?}");
+    for verdict in &run.verdicts {
+        let p = verdict.gains.p;
+        check!(verdict.passed == (p <= 1.2), "P {p}");
+    }
+}
+
+/// A verify is refused once more than half its four steps stop short.
+#[test]
+fn a_result_is_refused_past_half_its_steps_unrisen() {
+    for (unrisen_steps, refused) in [(2, false), (3, true)] {
+        let (kept, outcome) = verify_with_unrisen(unrisen_steps);
+        check!(
+            (outcome == Outcome::Kept(KeepReason::Worse)) == refused,
+            "{unrisen_steps} unrisen: {outcome:?}"
+        );
+        check!((kept == START) == refused, "{unrisen_steps} unrisen");
+    }
+}
+
+/// How a rate search from a start that rises ends when its verify's first `unrisen_steps` steps
+/// don't. They settle, so only the rise can refuse them.
+fn verify_with_unrisen(unrisen_steps: usize) -> (Gains, Outcome) {
     let plan = SearchPlan::copter_rate();
     let (verified, outcome) = finished(&drive(plan, slow_below(0.0, 1.2)));
     check!(outcome == Outcome::Tuned);
@@ -701,13 +735,16 @@ fn one_unrisen_step_refuses_the_result() {
     let run = drive(plan, |gains| {
         if gains == verified {
             verify_steps.set(verify_steps.get() + 1);
-            if verify_steps.get() == 3 {
-                return Some(unrisen());
+            if verify_steps.get() <= unrisen_steps {
+                return Some(StepMetrics {
+                    rise_time_s: None,
+                    ..metrics(0.0, 0.0)
+                });
             }
         }
         slow_below(0.0, 1.2)(gains)
     });
-    check!(finished(&run) == (START, Outcome::Kept(KeepReason::Worse)));
+    finished(&run)
 }
 
 /// A search whose steps are too slow at every P goes up to `max`, then keeps the run's start.

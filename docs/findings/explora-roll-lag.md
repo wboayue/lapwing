@@ -44,7 +44,7 @@ lag, so the PD's zero cancels the motor's pole. D acts on the measured rate and 
 setpoint, so the setpoint meets that pole: a 113 ms lag on a 0.25 s step. The PR's design, D
 0.135, ended its steps at 0.78 and the search's at 0.77, none risen. That build's step search
 judged overshoot and bounce-back alone, which such steps pass; a roll or pitch rate search
-keeps only steps that rise (`SearchPlan::must_rise`, #1056).
+keeps no result whose steps mostly don't rise (`SearchPlan::must_rise`, #1056).
 
 The same step on the lag model, per D/P, each at the P that keeps the 65° margin, as designed
 and before the step search moves P:

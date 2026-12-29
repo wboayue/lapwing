@@ -347,9 +347,12 @@ each loop from its design, so the search starts near its answer.
   spec 4 times each in 443–763 s, against none in 305–338 s. Also rejected: D/P kept only
   when the search lowers a start above `max`. No robustness row or noise seed reaches that
   path (0 of 72 runs changed), since every design on those plants sits under `max` (#683).
-* Roll and pitch rate steps must rise (`SearchPlan::must_rise`): a step that stops short of 90%
-  never overshoots, so the criterion alone passes it. Steps within the limits that don't rise
-  still send P up, since a higher P speeds them up, but a result with one isn't kept. The
+* At least half of a roll or pitch rate search's steps must rise (`SearchPlan::must_rise`): a
+  step that stops short of 90% never overshoots, so the criterion alone passes it. Steps within
+  the limits that mostly don't rise still send P up, since a higher P speeds them up, but such a
+  result isn't kept. Asking every step to rise was rejected: a trim offset holds one way short,
+  and RealFlight's eXplora ended a pair of pitch rate steps at P 1.21 at 0.90 and 1.08, so a good
+  gain could be refused for its trim. The
   eXplora depends on P going up: its designs start with every step unrisen, and the search
   raises P until they rise (`docs/findings/explora-roll-lag.md`). Measured on the sim eXplora
   with RealFlight's 110 ms roll lag, 3 seeds, D cancelling the whole lag (#1056):

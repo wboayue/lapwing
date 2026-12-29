@@ -589,10 +589,10 @@ impl StepTestPlan {
 ///    after it, `test.pairs` pairs: under a trim, the steps before a step change how it flies,
 ///    and the baseline flew before the bracket.
 ///
-/// With [`must_rise`](Self::must_rise), steps that meet the criterion but stop short of 90% are
-/// too slow. The bracket goes up from them, as from a pass, since a higher P speeds them up;
-/// but they report as not passed ([`AutotuneEvent::Tried`]), a verify with one isn't kept, and
-/// a baseline with one counts as one that missed the criterion.
+/// With [`must_rise`](Self::must_rise), steps that meet the criterion but mostly stop short of
+/// 90% are too slow. The bracket goes up from them, as from a pass, since a higher P speeds them
+/// up; but they report as not passed ([`AutotuneEvent::Tried`]), a verify like that isn't kept,
+/// and a baseline like that counts as one that missed the criterion.
 ///
 /// A search that keeps no result keeps its start gains if their steps met the criterion, and
 /// otherwise puts back the loop's gains at the run's start ([`Autotune::start`]): a start the
@@ -635,10 +635,12 @@ pub struct SearchPlan {
     /// baseline flies the start's gains as they are, so from a start whose I isn't at this
     /// share, a candidate differs from the baseline in I as well as P. Non-negative and finite.
     pub i_per_p: Option<f32>,
-    /// With [`Term::P`] only: whether every step must rise (reach 90% of its size within the
-    /// window) for its gains to be kept. Steps that stop short never overshoot, so the
-    /// criterion alone passes them however slow they are. Off for a window that may end
-    /// mid-rise (a 0.25 s yaw rate step).
+    /// With [`Term::P`] only: whether at least half the steps must rise (reach 90% of their size
+    /// within the window) for their gains to be kept. Steps that stop short never overshoot, so
+    /// the criterion alone passes them however slow they are. Half, since a trim offset can hold
+    /// every step one way short while the other way's go past: RealFlight's eXplora ended a pair
+    /// of pitch rate steps at 0.90 and 1.08 (#1056). Off for a window that may end mid-rise (a
+    /// 0.25 s yaw rate step).
     pub must_rise: bool,
 }
 
@@ -664,7 +666,7 @@ impl SearchPlan {
     /// and the verify; a bracket point passes on two pairs in a row; brackets of `× 1.3`
     /// bisected to 10%, a 0.9 margin. Steps clip for up to 10 ticks ([`StepTestPlan::copter`]):
     /// with 5, clipping rather than overshoot caps P on QuadCopterX, and a 0.5 rad/s step
-    /// doubles the noise relative to the step (#304). Every step must rise
+    /// doubles the noise relative to the step (#304). At least half the steps must rise
     /// ([`must_rise`](Self::must_rise)): RealFlight's eXplora, its D cancelling a 113 ms motor
     /// lag, ended its roll rate steps at 0.78, none risen and none overshooting (#1056).
     ///
@@ -821,10 +823,10 @@ impl SearchPlan {
         self.criterion.passes(steps) && self.rises(steps)
     }
 
-    /// Whether every one of `steps` rose, or the plan doesn't ask it
+    /// Whether at least half of `steps` rose, or the plan doesn't ask it
     /// ([`must_rise`](Self::must_rise)).
     fn rises(&self, steps: &StepSummary) -> bool {
-        !self.must_rise || steps.not_risen == 0
+        !self.must_rise || 2 * steps.not_risen <= steps.count()
     }
 
     /// Checks the steps ([`StepTestPlan::validate`]), the criterion, the bracket's factors and
