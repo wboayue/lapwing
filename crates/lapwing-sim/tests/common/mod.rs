@@ -14,6 +14,7 @@ pub mod roll;
 pub mod spec;
 pub mod tailsitter;
 pub mod transition;
+pub mod valley;
 pub mod yaw;
 
 use std::time::Duration;
