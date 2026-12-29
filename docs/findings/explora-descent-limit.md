@@ -50,7 +50,7 @@ belly on for the climb, and the hold turned a wingtip into it before the descent
 | 5 km/h wind, the gains before the retune | 3 | 0.9–1.0° | 0.7° | 0.4–0.5° | 0.40–0.41 |
 | back transition | 1 | 4.9° | 0.2° | 0.6° | 0.26 |
 
-In wind the roll held within 0.6° of its lean on both sets of gains, and neither touched the tilt
+In wind the roll held within 0.7° of its lean on both sets of gains, and neither touched the tilt
 cap. The arrive peaks in wind are smaller than November's on the old gains too, so the retune isn't
 what shrank them; no calm or back-transition run flew the old gains beside these.
 

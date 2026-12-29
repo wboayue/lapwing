@@ -322,7 +322,7 @@ RealFlight's roll reads 4–5 ticks and a 107–114 ms lag (every window of #105
 autotunes), which predicts its flown roll steps better
 ([explora-roll-lag](../../docs/findings/explora-roll-lag.md)). On `explora()` the rate design
 cancels a short lag and its roll steps rise whatever cap the design puts on a cancelled lag, and
-RealFlight's roll gains, whose D is for the longer lag, step slower than in RealFlight (two of six
+RealFlight's roll gains, whose D is for the longer lag, step slower than in RealFlight (four of six
 rate steps not risen). So the cap's test and the tuned roll rate's fly a copy with the lag
 (`tests/explora.rs`'s `realflight_lagged`), not `explora()`
 ([#1057](https://github.com/wboayue/lapwing/issues/1057)).

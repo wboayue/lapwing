@@ -129,7 +129,7 @@ const RISE_FACTOR: f32 = 2.0;
 /// hand tune's rate steps never rise and end short, and the tuned ones rise in about RealFlight's
 /// time (yaw excepted: it didn't rise in RealFlight's window). The tuned roll rate flies
 /// [`realflight_lagged`]: its D cancels RealFlight's motor lag, which `explora()`'s motors don't
-/// have, so there it only slows the steps (two of six not risen; #1057).
+/// have, so there it only slows the steps (four of six not risen; #1057).
 #[test]
 fn realflights_gains_step_as_in_realflight() {
     let steps_were = |final_min, final_max, rise| RealFlightSteps {
