@@ -464,9 +464,11 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
 16. Link lost on the ground, the board still, a card in: arm through the pilot (`just fc-diag
     arm`), stop the pilot (Ctrl-C), wait 10 s, and start it again: `just fc-diag health` and `curl
     http://127.0.0.1:14580/status` read disarmed (`fc.armed` false). In the card's flight log
-    (`log_to_csv`), `failsafe` reads 1 for the last 4 s, `landed` 1 throughout, and the file ends
-    there: a disarmed tick isn't logged. Then the same with the pilot down for 3 s: still armed
-    (`just fc-diag disarm` after).
+    (`log_to_csv`), `failsafe` reads 1 for the last 4 s, `landed` is empty until then and 1 from
+    there on, and the file ends there: a disarmed tick isn't logged. Then the same with the pilot
+    down for 3 s: `fc.armed` reads true right after it's back, then false with no command sent,
+    5 s after the pilot stopped (no waypoint or moved stick takes the vehicle back, so the
+    failsafe's 4 s run on), and the log ends as before.
 
 ### Magnetometer calibration
 

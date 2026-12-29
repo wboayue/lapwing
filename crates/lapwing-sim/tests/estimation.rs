@@ -590,7 +590,8 @@ impl LinkedCommander for ArmsOnTheGround {
 fn a_link_lost_for_good_on_the_ground_disarms_on_an_estimate() {
     /// The longest from the last message to the disarm, in s: ArduPilot's `FS_GCS_TIMEOUT` (5 s),
     /// when `Copter::should_disarm_on_failsafe` disarms a landed copter, and 0.1 s of margin
-    /// (measured 5.004 s on every row).
+    /// (measured 5.004 s on every row). These seeds' climb rate settles at once; a noisier one
+    /// takes longer (2 of `FusionNav`'s seeds 0 to 99 pass 5.1 s, 12.4 s at worst).
     const DISARM_BY_S: f32 = 5.1;
 
     fn disarm_s<E: Estimator>(estimator: E, seed: u64, arm_s: f32) -> (Option<(f32, f32)>, bool) {
