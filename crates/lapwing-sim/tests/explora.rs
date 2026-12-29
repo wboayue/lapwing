@@ -57,14 +57,23 @@ fn hand_tune() -> CopterStabilizerConfig {
     config
 }
 
-/// RealFlight run 3's design search result, which `explora()` flies (#539).
+/// RealFlight's autotuned gains, which `explora()` flies: roll and pitch from #1053, yaw from
+/// #539.
 fn realflight_tune() -> CopterStabilizerConfig {
     airframes::explora().stabilizer.hover
 }
 
 /// Runs `plan` on the [`realflight`] eXplora settled in a hover on `hover`.
 fn autotune(hover: CopterStabilizerConfig, plan: &[StagePlan]) -> AutotuneRun {
-    let plant = realflight();
+    autotune_from(realflight(), hover, plan)
+}
+
+/// Runs `plan` on `plant` settled in a hover on `hover`.
+fn autotune_from(
+    plant: TailsitterPlant,
+    hover: CopterStabilizerConfig,
+    plan: &[StagePlan],
+) -> AutotuneRun {
     let mut flight_loop = hover_view_loop(&plant, hover, common::hover_follower());
     common::fly(&mut flight_loop, HOVER_SETTLE_S, |_, _| {});
     common::autotune_on(
@@ -75,9 +84,9 @@ fn autotune(hover: CopterStabilizerConfig, plan: &[StagePlan]) -> AutotuneRun {
     )
 }
 
-/// `target`'s step test on `hover`.
-fn steps(hover: CopterStabilizerConfig, target: TunedLoop) -> StepSummary {
-    let run = autotune(hover, &[StagePlan::copter_step_test(target)]);
+/// `target`'s step test on `plant` flying `hover`.
+fn steps(plant: TailsitterPlant, hover: CopterStabilizerConfig, target: TunedLoop) -> StepSummary {
+    let run = autotune_from(plant, hover, &[StagePlan::copter_step_test(target)]);
     match run.stages.as_slice() {
         [
             AutotuneEvent::StageDone {
@@ -117,7 +126,9 @@ const RISE_FACTOR: f32 = 2.0;
 
 /// The hand tune's and RealFlight's tuned gains' step tests fly as they did in RealFlight: the
 /// hand tune's rate steps never rise and end short, and the tuned ones rise in about RealFlight's
-/// time (yaw excepted: it didn't rise in RealFlight's window).
+/// time (yaw excepted: it didn't rise in RealFlight's window). The tuned roll rate flies
+/// [`realflight_lagged`]: its D cancels RealFlight's motor lag, which `explora()`'s motors don't
+/// have, so there it only slows the steps (two of six not risen; #1057).
 #[test]
 fn realflights_gains_step_as_in_realflight() {
     let steps_were = |final_min, final_max, rise| RealFlightSteps {
@@ -176,16 +187,19 @@ fn realflights_gains_step_as_in_realflight() {
             steps_were(1.01, 1.02, Rise::Within(0.164)),
         ),
     ];
-    for (gains, hover, target, realflight) in cases {
+    for (gains, hover, target, flown) in cases {
         let row = format!("{gains} {target:?}");
-        let steps = steps(hover, target);
+        let plant = match (gains, target) {
+            ("tuned", TunedLoop::RollRate) => realflight_lagged(),
+            _ => realflight(),
+        };
+        let steps = steps(plant, hover, target);
         let (final_min, final_max) = (steps.final_value.min, steps.final_value.max);
         check!(
-            final_min >= realflight.final_min - FINAL_BAND
-                && final_max <= realflight.final_max + FINAL_BAND,
+            final_min >= flown.final_min - FINAL_BAND && final_max <= flown.final_max + FINAL_BAND,
             "{row}: final {final_min}–{final_max}"
         );
-        match realflight.rise {
+        match flown.rise {
             Rise::Never => {
                 check!(
                     steps.not_risen == steps.final_value.count,
@@ -236,39 +250,20 @@ fn hovers_on_realflights_elevon_trim() {
 /// `alia.rs`'s agreement).
 const AGREEMENT: f32 = 0.25;
 
-/// RealFlight's designs: roll and pitch rate P, roll and pitch angle P. Pitch rate's is from the
-/// one design run on the square-root thrust curve that designed it (#759); the rest are from run
-/// 3 (#539), on the squared curve, which the curve leaves within [`AGREEMENT`]. RealFlight's
-/// pitch-rate designs spread wider than [`AGREEMENT`] from run to run (1.69 in #539, 3.17 and
-/// 2.48 in #759), so this row holds the sim near one run's, not RealFlight's spread.
-const REALFLIGHT_DESIGNS: [(TunedLoop, f32); 4] = [
-    (TunedLoop::RollRate, 0.9394),
-    (TunedLoop::PitchRate, 2.4818),
-    (TunedLoop::Roll, 3.8791),
-    (TunedLoop::Pitch, 9.0),
-];
+/// RealFlight's pitch designs, rate P and angle P: the medians of three runs that kept their tick
+/// rate, whose rate designs were 1.64, 1.79, and 1.81 (#1053).
+const REALFLIGHT_DESIGNS: [(TunedLoop, f32); 2] =
+    [(TunedLoop::PitchRate, 1.7911), (TunedLoop::Pitch, 9.0)];
 
-/// The loops the searched gains meet [`spec`] on: every loop the autotune tunes but yaw rate
-/// (view yaw, the elevons apart), whose searched gains settle short at 0.87 on one step, as
-/// RealFlight's tuned yaw rate ends short at 0.84 ([`realflights_gains_step_as_in_realflight`],
-/// #539): the wash damps the elevons' roll.
-const SPEC_HELD: [TunedLoop; 4] = [
-    TunedLoop::RollRate,
-    TunedLoop::PitchRate,
-    TunedLoop::Roll,
-    TunedLoop::Pitch,
-];
+/// RealFlight's roll designs, rate P and angle P, the same runs' medians: 0.67–0.69 and
+/// 2.42–2.46 (#1053). They're designed on the 110 ms motor lag, which only
+/// [`realflight_lagged`] flies.
+const REALFLIGHT_LAGGED_DESIGNS: [(TunedLoop, f32); 2] =
+    [(TunedLoop::RollRate, 0.6753), (TunedLoop::Roll, 2.4552)];
 
-/// From the hand tune, the design search runs every stage as planned, each loop's design lands
-/// within [`AGREEMENT`] of RealFlight's, and the gains it ends on meet ArduPilot's and PX4's
-/// step bands ([`spec`]) both ways on [`SPEC_HELD`].
-#[test]
-fn design_search_designs_realflights_gains() {
-    let run = autotune(hand_tune(), &StagePlan::copter_design_search());
-    check!(run.all_designed_and_searched(), "{:?}", run.stages);
-    let misses = spec_misses(run.config, &SPEC_HELD);
-    check!(misses.is_empty(), "{misses:#?}");
-    for (target, realflight_p) in REALFLIGHT_DESIGNS {
+/// Checks that each of `designs` is within [`AGREEMENT`] of what `run` designed.
+fn check_designs(run: &AutotuneRun, designs: &[(TunedLoop, f32)]) {
+    for &(target, realflight_p) in designs {
         let designed_p = run.stages.iter().find_map(|event| match event {
             AutotuneEvent::StageDone {
                 target: done,
@@ -289,6 +284,29 @@ fn design_search_designs_realflights_gains() {
     }
 }
 
+/// The loops the searched gains meet [`spec`] on: every loop the autotune tunes but yaw rate
+/// (view yaw, the elevons apart), whose searched gains settle short at 0.87 on one step, as
+/// RealFlight's tuned yaw rate ends short at 0.84 ([`realflights_gains_step_as_in_realflight`],
+/// #539): the wash damps the elevons' roll.
+const SPEC_HELD: [TunedLoop; 4] = [
+    TunedLoop::RollRate,
+    TunedLoop::PitchRate,
+    TunedLoop::Roll,
+    TunedLoop::Pitch,
+];
+
+/// From the hand tune, the design search runs every stage as planned, each pitch design lands
+/// within [`AGREEMENT`] of RealFlight's, and the gains it ends on meet ArduPilot's and PX4's
+/// step bands ([`spec`]) both ways on [`SPEC_HELD`].
+#[test]
+fn design_search_designs_realflights_gains() {
+    let run = autotune(hand_tune(), &StagePlan::copter_design_search());
+    check!(run.all_designed_and_searched(), "{:?}", run.stages);
+    let misses = spec_misses(run.config, &SPEC_HELD);
+    check!(misses.is_empty(), "{misses:#?}");
+    check_designs(&run, &REALFLIGHT_DESIGNS);
+}
+
 /// RealFlight's eXplora roll as one of its extended identify windows fit it: differential thrust
 /// through a 110 ms motor lag after 8 ms, where `explora()`'s motors reach the 10-tick delay
 /// its 3 s window fits (`docs/findings/explora-roll-lag.md`; the sim's motor model, #1057).
@@ -299,19 +317,19 @@ fn realflight_lagged() -> TailsitterPlant {
     realflight_on(airframe)
 }
 
-/// RealFlight's tuned roll rate steps on `main`'s design (#1051's flight check): final 0.95,
-/// risen in 163 ms.
+/// RealFlight's autotuned roll rate steps, three runs' means (#1053): final 0.94–0.98, risen in
+/// 154–162 ms.
 const REALFLIGHT_TUNED_ROLL_RATE: RealFlightSteps = RealFlightSteps {
-    final_min: 0.95,
-    final_max: 0.95,
-    rise: Rise::Within(0.163),
+    final_min: 0.94,
+    final_max: 0.98,
+    rise: Rise::Within(0.158),
 };
 
 /// On the lagged eXplora the design search's roll rate steps rise and end near their target, as
 /// RealFlight's tuned roll rate's do: the design's D cancels at most
 /// [`COPTER_MAX_CANCELLED_LAG_S`](lapwing::tuning::autotune::COPTER_MAX_CANCELLED_LAG_S) of the
 /// lag. Cancelling all 110 ms, D acts as the same lag on the setpoint and every step ends near
-/// 0.7, none risen.
+/// 0.7, none risen. Its roll designs land within [`AGREEMENT`] of RealFlight's.
 #[test]
 fn design_search_on_the_lagged_roll_steps_up_to_its_target() {
     let plant = realflight_lagged();
@@ -323,6 +341,7 @@ fn design_search_on_the_lagged_roll_steps_up_to_its_target() {
         Envelope::default(),
         AUTOTUNE_TIMEOUT_S,
     );
+    check_designs(&run, &REALFLIGHT_LAGGED_DESIGNS);
     let tuned = run.stages.iter().find_map(|event| match event {
         AutotuneEvent::StageDone {
             target: TunedLoop::RollRate,

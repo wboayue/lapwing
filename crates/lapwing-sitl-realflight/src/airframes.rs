@@ -479,29 +479,35 @@ pub fn explora_vtol()
                 body_rate: BodyRateControllerConfig {
                     // The rate and angle gains are RealFlight's autotune of the hover at the
                     // default 40 Hz gyro filter (`copter-autotune-realflight --airframe
-                    // explora`, #539).
+                    // explora`): roll's and pitch's the medians of three runs (#1053), yaw's
+                    // one run's (#539).
                     //
                     // Differential thrust (the mixer's airplane yaw, 0.25 per unit moment):
-                    // weak and slow, 10-11 rad/s² per unit moment after 36-40 ms. A 40 m
-                    // descent in RealFlight's 5 km/h wind held within ±3° of its lean, without
-                    // the roll cycle the hand tune showed at D 0 (#476, #539).
-                    roll_gains: gains(0.6504, 0.1301, 0.0017),
+                    // weak and slow, 14 rad/s² per unit moment after 16-20 ms and a 107-114 ms
+                    // motor lag. D cancels 60 ms of that lag at the design's P 0.67, which the
+                    // step search then raised (`docs/findings/explora-roll-lag.md`). Higher P:
+                    // faster rate steps, 5% over their target by 1.07 (#1053).
+                    roll_gains: gains(0.949564, 0.189913, 0.040518),
                     // Elevons (full range per unit moment): 19-20 rad/s² after 8-12 ms. Sinking,
                     // the airflow pushes the nose over; the integral holds 0.28 of moment, and
                     // P the rest: descents at 1.5 m/s hold the nose (#539).
-                    pitch_gains: gains(1.4217, 0.2844, 0.0),
-                    // The elevons apart (airplane roll).
+                    pitch_gains: gains(1.429408, 0.285882, 0.0),
+                    // The elevons apart (airplane roll). Three autotunes found P 1.66-1.89, but the
+                    // elevons bite harder as the forward ramp gains airspeed: 1.655 rang them to
+                    // the stops at 8.4 m/s, and at 1.2 the ringing was still growing at the
+                    // handover (#1064).
+                    // TODO(#1064): fade these with airspeed, then fly the autotune's.
                     yaw_gains: gains(1.0191, 0.3057, 0.0),
                     // The trim each I term held when it was tuned: its I gain × 1 rad of
                     // error, the larger of roll's and pitch's (#374).
-                    max_integral: 0.28,
+                    max_integral: 0.29,
                     yaw_max_integral: 0.31,
                     ..BodyRateControllerConfig::default()
                 },
                 attitude: AttitudeControllerConfig {
                     // 5° steps rise in 546 ms in roll, 164 ms in pitch, without overshoot
                     // (#539).
-                    roll_gains: gains(2.3554, 0.0, 0.0),
+                    roll_gains: gains(2.872635, 0.0, 0.0),
                     pitch_gains: gains(9.0, 0.0, 0.0),
                     max_integral: 100.0,
                     // 30° of view roll and pitch; the forward ramp flies past it, to 80°, which
