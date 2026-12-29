@@ -332,13 +332,13 @@ fn a_quiet_window_with_a_cancelled_lag_takes_the_integrated_fit() {
 
 /// A quiet window whose lag its weights cancel and whose moments clip only once the extension
 /// doubles its excitation keeps the least squares over the extended window, as one clipped
-/// from the start does. A 70 ms delay before a 40 ms lag, past the fit's reach, reads as a
-/// cancelled lag the lag check keeps; at rate P 0.6 its 3 s window clips no tick and the
-/// extended 8 s 410 of 2000.
+/// from the start does. A 55 ms delay, past the fit's reach, before a 50 ms lag reads as a
+/// cancelled lag, which extends the 3 s window; over the 8 s the lag check keeps it, a tenth of
+/// the way to its limit.
 #[test]
 fn a_cancelled_window_that_clips_once_extended_keeps_the_least_squares() {
-    let rate_p = 0.6;
-    let mut plant = Plant::new(single_lag(20.0, 0.04, 0.07), DT);
+    let rate_p = 0.8;
+    let mut plant = Plant::new(single_lag(20.0, 0.05, 0.055), DT);
     let (mut angle_rad, mut last_moment) = (0.0f32, 0.0f32);
     let mut probe = IdentifyProbe::new(EXTENDED, test_buffer());
     while matches!(probe.status(), IdentifyStatus::Running { .. }) {
@@ -360,6 +360,12 @@ fn a_cancelled_window_that_clips_once_extended_keeps_the_least_squares() {
     };
     check!(samples.len.abs_diff(2000) <= 1, "{} ticks", samples.len);
     check!(!clipped(&samples.moments[..750]));
+    let first = fit_recorded(&Samples {
+        len: 751,
+        ..samples
+    })
+    .expect("recorded fit");
+    check!(first.model.lag_is_cancelled(), "{first:?}");
     check!(clipped(&samples.moments[..samples.len]));
     let recorded = fit_recorded(&samples).expect("recorded fit");
     check!(!recorded.is_noisy(), "{recorded:?}");
@@ -1174,6 +1180,31 @@ fn a_window_that_lost_the_lag_and_clips_aborts() {
         }
         let (checked, _) = check_lag(&mut window, model, usize::MAX);
         check!(checked == expected, "{clipped_ticks} ticks clipped");
+        // The probe, its extension still to come.
+        let ticks: Vec<(f32, f32)> = quail[0].iter().map(|&(r, m)| (r, m * scale)).collect();
+        let config = IdentifyConfig {
+            duration_s: (ticks.len() as f32 - 0.5) * DT,
+            noisy: Some(extension_to(10.0)),
+            ..crate::tuning::autotune::COPTER_IDENTIFY
+        };
+        let status = identify_recorded(config, &ticks, DT).status();
+        let aborted = status == IdentifyStatus::Aborted(IdentifyAbort::Saturated);
+        check!(aborted == (expected == Checked::Clipped), "{status:?}");
+    }
+}
+
+/// The free run settles whatever pole was fitted: one under 0, no lag, runs as 0 and one at or
+/// past 1, which never settles, just under it.
+#[test]
+fn a_free_run_holds_the_pole_to_a_lag() {
+    let fitted = RateModel::lagged_integrator(27.0, 0.05, 6, DT);
+    for (pole, least, most) in [(-0.3, 0.0, 0.0), (0.5, 0.5, 0.5), (1.01, 0.999, 0.99999)] {
+        let model = RateModel {
+            rate_weights: [1.0 + pole, -pole],
+            ..fitted
+        };
+        let run = Pass::free_run(&model).pole();
+        check!((least..=most).contains(&run), "pole {pole}: {run}");
     }
 }
 
@@ -1379,8 +1410,10 @@ fn fit_hil_window(window: &[HilTick], truth: bool) -> (RecordedFit, IdentifyStat
 /// designing rate P 0.87–2.95. They read noisy, as does the ringing window run 1 flew its
 /// pitch rate P 1.23 from (0.90), and the integrated fit designs within their true rates'
 /// least-squares designs (0.60–0.87) and the 35% over them it runs on RealFlight's windows
-/// (`docs/architecture/autotune-design-search.md`). Their true rates, and the estimate's
-/// windows at rate P 0.94, leave at most 0.66 and stay on the least squares
+/// (`docs/architecture/autotune-design-search.md`). Their true rates leave at most 0.66
+/// and stay on the least squares. So do the estimate's windows at rate P 0.94, but the lag check
+/// sends window 10 on (it leaves 0.061, its least squares reading the acceleration 1.5× high)
+/// and keeps 9 (0.007); 8, at 0.033, is too near the limit to hold to either
 /// (`docs/findings/hil-noise-dominated-windows.md`).
 #[test]
 fn hil_windows_under_the_gyro_noise_read_noisy() {
@@ -1399,6 +1432,11 @@ fn hil_windows_under_the_gyro_noise_read_noisy() {
         let noisy = HIL_START_WINDOWS.contains(&index) || index == HIL_RINGING_WINDOW;
         if !noisy {
             check!(!estimate.is_noisy(), "window {index}: {estimate:?}");
+            let kept = status == IdentifyStatus::Done(estimate.model);
+            check!(
+                index == 8 || kept == (index == 9),
+                "window {index}: {status:?}"
+            );
             continue;
         }
         check!(

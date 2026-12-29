@@ -97,9 +97,10 @@ const CANCELLED_LAG_SHARE: f32 = 0.5;
 /// tick, but reads a 50 ms motor lag as 10 ticks of delay and a third of the acceleration, and
 /// the design from it rings at the moment's limit. RealFlight's windows that lost the lag leave
 /// 0.050–0.22 (the Quail X4's and the eXplora's roll, 11 windows), and those that read it 0.023
-/// at most (Titan Cobra, QuadCopterX, the eXplora's pitch, HIL's true rates, 33 windows; one
-/// more HIL window leaves 0.045 and is sent on). A window sent on wrongly costs 5 s of
-/// excitation; one kept wrongly flies a design that rings
+/// at most (Titan Cobra, QuadCopterX, the eXplora's pitch, HIL's true rates, 33 windows).
+/// A window sent on wrongly costs 5 s of excitation and, still sent on at 8 s, the integrated
+/// fit (about 16 s on a board); one kept wrongly flies a design that rings. On the sim a misread
+/// can leave as little as 0.016: its design is cautious, not ringing (#1055)
 /// (`docs/findings/least-squares-loses-long-lag.md`).
 const LOST_LAG_SHARE: f64 = 0.03;
 
@@ -184,13 +185,14 @@ pub struct IdentifyConfig {
     pub washout_tc_s: f32,
     /// How an [`IdentifyProbe`] goes on exciting a window that reads noisy, or close to it
     /// ([`IdentifyProbe`] says when), at `duration_s`, or whose fitted lag its own moment
-    /// weights cancel; `None` fits such a window as it stands (a noisy or cancelled one by the
-    /// integrated fit). A [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe) doesn't
+    /// weights cancel or the lag check finds lost; `None` fits such a window as it stands (a
+    /// noisy, cancelled, or lost one by the integrated fit). A [`WingIdentifyProbe`](crate::tuning::WingIdentifyProbe) doesn't
     /// extend.
     pub noisy: Option<IdentifyExtension>,
-    /// Rows of the window the integrated fit works through per [`IdentifyProbe::step`] once
-    /// the excitation ends, the probe running meanwhile; `None` fits it on the tick the
-    /// excitation ends. A row is one tick of the window through one lag or one delay's sums:
+    /// Rows of the window the lag check, then the integrated fit, work through per
+    /// [`IdentifyProbe::step`], the probe running meanwhile; `None` does both on the tick the
+    /// excitation ends. The check of a quiet window takes about 160,000 rows on 3 s and 420,000
+    /// on 8 s. A row is one tick of the window through one lag or one delay's sums:
     /// a noisy 8 s window takes about 5.5 million, the M7 at 400 MHz about 0.35 µs each (derived
     /// from the whole fit's time)
     /// (`docs/findings/ark-fpv-autotune-timing.md`), so a board that has 0.5 ms of its tick
@@ -407,8 +409,9 @@ pub enum IdentifyAbort {
     /// moment enough to tell its terms apart.
     Unexcited,
     /// Over a fifth of the window's moments sat at the rate loop's limit, and the least squares
-    /// left it noisy or lost its motor lag: a clipped moment isn't the one the airframe felt, so the integrated fit can't
-    /// read it, and the least squares reads the noise as the airframe. Lower gains unclip it.
+    /// left it noisy or lost its motor lag: a clipped moment isn't the one the airframe felt, so
+    /// the integrated fit can't read it, and the least squares reads the noise as the airframe.
+    /// Lower gains unclip it.
     Saturated,
 }
 
@@ -420,7 +423,8 @@ pub enum IdentifyStatus {
         /// Time since the excitation began, in s.
         elapsed_s: f32,
         /// Whether the excitation has ended and the integrated fit runs over ticks
-        /// ([`IdentifyConfig::fit_rows_per_tick`]), the probe offsetting nothing.
+        /// ([`IdentifyConfig::fit_rows_per_tick`]), the probe offsetting nothing. The lag check
+        /// runs over ticks before that, with this `false`.
         fitting: bool,
     },
     /// The fitted model.
@@ -452,7 +456,7 @@ pub enum IdentifyStatus {
 /// model is checked before it's kept: run on the recorded moments alone (a
 /// [free run](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md)), it must explain
 /// the rate about as well as the best plain lag and delay on a coarse grid. When the lag
-/// explains over 0.06 more of the variance of the rate's change, the probe treats the window as
+/// explains over 0.03 more of the variance of the rate's change, the probe treats the window as
 /// noisy, or aborts one whose moments clip.
 ///
 /// In closed loop, though, the gyro noise is in the measured rate, and the moment carries the
