@@ -54,7 +54,7 @@ mod metadata {
             TOUCHDOWN
                 .param(
                     "FS_TD_SPD",
-                    "Vertical speed that counts as stopped on the ground",
+                    "Vertical speed that counts as stopped, after a land or at rest on the ground",
                 )
                 .with_units("m/s")
                 .above(0.0)
@@ -62,7 +62,7 @@ mod metadata {
             TOUCHDOWN
                 .param(
                     "FS_TD_HOLD",
-                    "Time stopped after a descent before it disarms",
+                    "Time stopped, after a land or at rest on the ground, before it disarms",
                 )
                 .with_units("s")
                 .above(0.0),

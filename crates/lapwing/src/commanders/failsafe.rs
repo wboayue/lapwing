@@ -94,6 +94,9 @@ pub const DEFAULT_LAND_AFTER_S: f32 = 10.0;
 /// landed copter. The wait alone doesn't tell the ground from the air: guidance can read a copter
 /// in the air as landed for longer (6.8 s on the sim, over ground below the launch height, #1067),
 /// so the vehicle must have come to rest too ([`FailsafeCommander`]'s **Disarms on the ground**).
+/// A noisy climb rate delays that rest: on `FusionNav` at the sim's default 0.06 m/s GNSS velocity
+/// error, 2 of 100 seeds disarm later than 5.1 s after the last message (12.4 s at worst), and at
+/// 0.2 m/s 62 do (19.2 s) (#1047).
 pub const DEFAULT_GROUND_DISARM_AFTER_S: f32 = 4.0;
 
 /// When a [`FailsafeCommander`] falls back, and when it returns.
@@ -117,7 +120,9 @@ pub struct FailsafeConfig {
     /// armed vehicle from the fallback, so a forgotten joystick resending the same positions
     /// can't drop the vehicle out of a hold. Must be positive and finite.
     pub takeover_stick_delta: f32,
-    /// When a land the primary flies has touched down, and the vehicle disarms.
+    /// When a land the primary flies has touched down, and the vehicle disarms. Its thresholds
+    /// also set the rest on the ground that [`ground_disarm_after_s`](Self::ground_disarm_after_s)
+    /// needs.
     pub touchdown: TouchdownConfig,
     /// How long, in s, the primary's arm request must stay dropped after a land touches down
     /// before a new one arms the vehicle. Higher: a companion repeating its arm request at

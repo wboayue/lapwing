@@ -481,11 +481,22 @@ rules:
   (`DEFAULT_MAX_HORIZONTAL_MPS`, PX4's `LNDMC_XY_VEL_MAX`; an estimate with no ground speed still
   disarms). With the 1 s `timeout_s` that is 5 s after the last message, ArduPilot's
   `FS_GCS_TIMEOUT`, when its `Copter::should_disarm_on_failsafe` disarms a landed copter; PX4
-  disarms one that hasn't taken off `COM_DISARM_PRFLT` (10 s) after arming, link or not. A
-  dropout under 4 s keeps the arm (the hold flies on for the `recover_after_s` the link is
-  back). The application hands the reading over before each tick
-  (`FailsafeCommander::set_landed`, through `CrashDisarm::update` on the board's stack), as it
-  does the estimator failsafe's health; without it the vehicle stays armed.
+  disarms one that hasn't taken off `COM_DISARM_PRFLT` (10 s) after arming, link or not. The
+  application hands the reading over before each tick (`FailsafeCommander::set_landed`, through
+  `CrashDisarm::update` on the board's stack), as it does the estimator failsafe's health;
+  without it the vehicle stays armed.
+
+  The rest waits for a lull in a noisy climb rate, so on an estimate the disarm can come later.
+  On `FusionNav`, over 100 seeds of the sim, all disarm: with a GNSS velocity error of 0.03 m/s
+  each by 5.1 s, at 0.06 m/s (the sim's default) all but 2 (12.4 s at worst), at 0.1 m/s all but
+  20 (13.8 s), at 0.2 m/s all but 62 (19.2 s).
+
+  A short dropout keeps the arm only if the link takes the vehicle back before the 4 s are up: a
+  waypoint does once the link has been back for `recover_after_s`, so after a dropout under 4 s.
+  Sticks left at idle, which the pilot's arm service sends, don't: the failsafe waits for them to
+  move, the hold flies on, and its time counts. Nor does a restarted pilot that sends only
+  heartbeats: the link stays stale. Both disarm 5 s after the last message before the dropout,
+  however short it was past `timeout_s`.
 
   Both conditions are needed. Guidance reads a vehicle at or below the height it took off at as
   landed when the fallback takes over from an idle throttle, over a valley hundreds of meters up

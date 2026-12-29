@@ -23,7 +23,9 @@ pub const DEFAULT_STOPPED_MPS: f32 = 0.1;
 /// `LAND_DETECTOR_TRIGGER_SEC` both wait 1 s.
 pub const DEFAULT_TOUCHDOWN_HOLD_S: f32 = 1.0;
 
-/// What counts as stopped on the ground for a [`TouchdownDetector`].
+/// What counts as stopped on the ground: for a [`TouchdownDetector`] after a descent, and for a
+/// [`FailsafeCommander`](crate::commanders::FailsafeCommander) disarming a vehicle that never
+/// left the ground.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TouchdownConfig {
     /// Vertical speed below this, in m/s either way, counts as stopped. Wider: a landing gear
@@ -32,10 +34,13 @@ pub struct TouchdownConfig {
     /// rest must sit well inside it, or touchdown waits for a lull in the noise. On `FusionNav`
     /// at its defaults with a 0.06 m/s GNSS velocity error, a landed copter disarms 1.05 s after
     /// touchdown on most seeds, but 2 lands from 5 m in 100 wait past 1.5 s (1.86 s at worst);
-    /// waits grow from about 0.07 m/s (3.8 s at worst), to 12.6 s at 0.2 m/s (#923).
+    /// waits grow from about 0.07 m/s (3.8 s at worst), to 12.6 s at 0.2 m/s (#923). The noise
+    /// delays the link failsafe's disarm on the ground the same way
+    /// ([`DEFAULT_GROUND_DISARM_AFTER_S`](crate::commanders::failsafe::DEFAULT_GROUND_DISARM_AFTER_S)).
     /// Must be positive and below [`DESCENDING_MPS`]. Defaults to [`DEFAULT_STOPPED_MPS`].
     pub stopped_mps: f32,
-    /// How long, in seconds, the vehicle must stay stopped after descending to count as down.
+    /// How long, in seconds, the vehicle must stay stopped to count as down after descending, or
+    /// as at rest on the ground under the link failsafe.
     /// Longer: a bounce or a pause in the sink is less likely to disarm in the air, but the
     /// motors run longer on the ground. Must be positive and finite. Defaults to
     /// [`DEFAULT_TOUCHDOWN_HOLD_S`].
