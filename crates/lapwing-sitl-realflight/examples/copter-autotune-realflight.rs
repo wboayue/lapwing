@@ -40,9 +40,9 @@
 //! The run ends with exit status 1 and RC handed back when the vehicle stays inverted for 3 s
 //! (in any phase: it never touches down to end the run) or RealFlight doesn't reset the aircraft
 //! before arming, so unattended back-to-back runs don't wait on a crash. A `CrashDisarm` disarms
-//! a copter that stays far off its attitude setpoint, leaning and still, for 2 s before that
-//! and one that tips while lifting off (`crash check: disarmed`); not the eXplora, whose
-//! setpoint is in the viewed frame.
+//! a copter sooner (`crash check: disarmed`): one that stays far off its attitude setpoint,
+//! leaning and still, for 2 s, or that tips while lifting off. Not the eXplora, whose setpoint
+//! is in the viewed frame.
 //!
 //! `--airframe` picks the model: `quadcopter-x` (the default), `quail-x4`, `titan-cobra`, whose lift
 //! rotors fly on `TableMixer::quad_x` with its hover gains, the pusher stopped and the surfaces

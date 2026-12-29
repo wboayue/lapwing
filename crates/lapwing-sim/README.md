@@ -342,6 +342,11 @@ about half a real build's of the same size. `initial_gains` scales its prop fit 
 yaw torque for its tests, so they test the design's tolerance of the fit's spread, not the fit
 ([#1003](https://github.com/wboayue/lapwing/issues/1003)).
 
+Not modeled: prop wash on the barometer at liftoff. The liftoff guard ends for that arming if the
+height reads more than 0.5 m below where the copter stood, so a dip that deep would leave the
+liftoff unguarded; to check in the board's log on the first hover
+([#411](https://github.com/wboayue/lapwing/issues/411)).
+
 Out of scope: blade-element props, ground effect, battery sag, estimator and filter models
 (the true state is exact and its gyro noisy; flights on an estimate get noisy sensors from
 core's `estimation::synthetic`), terrain, visuals, real-time pacing, and multiple vehicles.
