@@ -378,7 +378,8 @@ stateDiagram-v2
 ```
 
 The fallback flies in `Fallback` and `AwaitingSticks`; after `land_after_s` of it over an armed
-vehicle, it lands. The rules:
+vehicle, it lands, and after `ground_disarm_after_s` it disarms a copter at rest on the ground. The
+rules:
 
 * The primary is a `LinkedCommander`, which reports `since_update_s`: time since its last valid
   message, measured on the flight controller from the `dt` it is given, so no clock sync with
@@ -455,10 +456,7 @@ vehicle, it lands. The rules:
   `land_after_s` (10 s, `FS_LAND_AFTER`; 0 never lands), counted from when it took over, the
   failsafe tells it to land (`Fallback::land`), and `HoldCommander` lands at its hold point
   (level where it is, without a horizontal position); the land disarms on touchdown (below). A
-  vehicle armed on the ground stays armed: its land never descends, so it never reads as touched
-  down, where ArduPilot disarms a landed vehicle on any failsafe
-  (`Copter::should_disarm_on_failsafe`; [#1047](https://github.com/wboayue/lapwing/issues/1047)).
-  With the 1 s `timeout_s` the descent starts 11 s after the last message. Both upstream stacks
+  copter already on the ground disarms sooner (next rule). With the 1 s `timeout_s` the descent starts 11 s after the last message. Both upstream stacks
   end a lost ground link in a land or return too, after a wait: ArduPilot Copter after
   `FS_GCS_TIMEOUT` (5 s) takes the `FS_GCS_ENABLE` action (`Copter::failsafe_gcs_on_event`;
   its land pauses 4 s before descending), PX4 after `COM_DL_LOSS_T` (10 s, the default here)
@@ -474,10 +472,49 @@ vehicle, it lands. The rules:
   rewriting the fallback's input into a land (wrong for a fallback that isn't a waypoint hold),
   and a return to home first (no trusted home reaches the commander: `HomeTracker` lives in
   the link's publisher; [#1048](https://github.com/wboayue/lapwing/issues/1048)).
+* **Disarms a copter on the ground:** a vehicle armed on the ground never descends, so no land
+  reads as touched down there. Once the fallback has flown it armed for `ground_disarm_after_s`
+  (4 s, `FS_GND_DISARM`), it disarms, held for the re-arm quiet as after a land, if it has also
+  rested without a break for the touchdown hold (`FS_TD_HOLD`, 1 s): guidance reads it landed,
+  its vertical speed is under `FS_TD_SPD` (0.1 m/s; an unknown one doesn't count as still), and
+  its speed across the ground isn't known to reach 1.5 m/s, guidance's own landed limit
+  (`DEFAULT_MAX_HORIZONTAL_MPS`, PX4's `LNDMC_XY_VEL_MAX`; an estimate with no ground speed still
+  disarms). With the 1 s `timeout_s` that is 5 s after the last message, ArduPilot's
+  `FS_GCS_TIMEOUT`, when its `Copter::should_disarm_on_failsafe` disarms a landed copter; PX4
+  disarms one that hasn't taken off `COM_DISARM_PRFLT` (10 s) after arming, link or not. A
+  dropout under 4 s keeps the arm (the hold flies on for the `recover_after_s` the link is
+  back). The application hands the reading over before each tick
+  (`FailsafeCommander::set_landed`, through `CrashDisarm::update` on the board's stack), as it
+  does the estimator failsafe's health; without it the vehicle stays armed.
+
+  Both conditions are needed. Guidance reads a vehicle at or below the height it took off at as
+  landed when the fallback takes over from an idle throttle, over a valley hundreds of meters up
+  ([#1067](https://github.com/wboayue/lapwing/issues/1067)): for up to 6.8 s on the sim
+  (`heavy_quad`, a fifth weak). A copter it reads so falls, so it is never at rest for long:
+  0.072 s at most of the 1 s, over 1,344 rows of four quads (weak motors, updrafts to 10 m/s,
+  ground speed known or not), none disarmed.
+
+  **Copters only.** A vehicle with a wing hands over nothing and stays armed on the ground after
+  a lost link ([#1069](https://github.com/wboayue/lapwing/issues/1069)). A wing can hold it level
+  in rising air while guidance wrongly reads it landed, which looks like rest: with the reading
+  handed over, the sim's quadplane disarmed in the air at 90–102 m in 14 of 1,060 rows with its
+  ground speed known and 35 of 2,180 without.
+
+  Rejected ([#1047](https://github.com/wboayue/lapwing/issues/1047)):
+  - Guidance's reading and the 4 s, without the rest: 92 of the 1,344 copter rows disarm in the
+    air, at 280 m or more.
+  - The reading as the fallback takes over, as ArduPilot disarms at once: 9 of 79 rows disarm in
+    the air (a throttle chopped in a hover under 1 m, on a `timeout_s` of 0.2 s or less), and any
+    dropout past the timeout ends the arm.
+  - Rest without the reading: every hover disarms (45 of the 79 rows).
+  - The touchdown detector without its descent, on the fallback's land: 12 s, and never with
+    `FS_LAND_AFTER` 0.
+  - `FlightLoop` pushing the reading through a `Commander` method: a wider trait, and a wrapper
+    that forgets to forward it fails as silently as a missed hand-off.
 * **Params:** `FailsafeConfig` is `FS_` params (`FS_TIMEOUT`, `FS_RATE_TIMEOUT`, `FS_RECOVER`,
-  `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`, `FS_REARM_QUIET`, `FS_LAND_AFTER`). `FailsafeCommander` serves
-  them through `Commander::params`, which a wrapping commander forwards, and `FlightLoop` lists
-  them after its guidance's and stabilizer's.
+  `FS_STICK_DELTA`, `FS_TD_SPD`, `FS_TD_HOLD`, `FS_REARM_QUIET`, `FS_LAND_AFTER`,
+  `FS_GND_DISARM`). `FailsafeCommander` serves them through `Commander::params`, which a wrapping
+  commander forwards, and `FlightLoop` lists them after its guidance's and stabilizer's.
 * **Returns** only after the primary has been fresh for `recover_after_s` without a break, and
   the fallback allows it (`can_release`; `HoldCommander` always does, mid-land included).
 * **Arming:** the fallback may keep the vehicle armed or disarm it but never arms it; a fresh
@@ -497,8 +534,8 @@ vehicle, it lands. The rules:
   [#134](https://github.com/wboayue/lapwing/issues/134)).
 * The state reaches telemetry through `Commander::failsafe` → `TelemetryRecord::failsafe`
   (`Primary`, `Fallback`, or `AwaitingSticks`); the link heartbeat's `link_ok` is `false` while
-  the fallback flies, and each change, and the fallback's hold turning into a land, is announced
-  once as status text, which the bridge shows in QGC (`STATUSTEXT`).
+  the fallback flies, and each change, the fallback's hold turning into a land, and a disarm while
+  it flies, is announced once as status text, which the bridge shows in QGC (`STATUSTEXT`).
 * **Landing:** while an armed `ControlInput::Land` flies, from the primary or the fallback, the
   failsafe watches it with a `TouchdownDetector` and, on touchdown, disarms and syncs the
   primary's arm. The detector lives here, not in the primary, because the primary runs every

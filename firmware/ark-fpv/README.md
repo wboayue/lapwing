@@ -96,7 +96,8 @@ just pilot --link serial:/dev/cu.usbmodem14101:921600   # macOS: ls /dev/cu.usbm
 The baud rate is ignored. The board boots into its failsafe hold (disarmed) and takes the
 companion's commands once its frames have flowed for a second; when they stop for a second it holds
 again (`FailsafeConfig::default`), and the heartbeat's `link_ok` reads `false`; armed, it lands after
-10 s of the hold (`FS_LAND_AFTER`) and disarms on touchdown. The pilot passes
+10 s of the hold (`FS_LAND_AFTER`) and disarms on touchdown, or, at rest on the ground, disarms after
+4 s of it (`FS_GND_DISARM`). The pilot passes
 the bridge's heartbeats, which it sends only while a ground station is connected ([bridge
 README](../../crates/lapwing-bridge/README.md)): the board holds until a ground station (QGC)
 connects, however long the pilot has run, and takes commands a second after
@@ -460,6 +461,12 @@ Bench check, over USB through `just pilot --link serial:<port>:921600`:
     rate failed: host stalled" (`StageFailed { reason: Stalled }`), and `just fc-diag autotune stop`
     exits 0 (`stopped: start gains back`). Disarmed, `autotune start` exits 1 (`refused:
     NotArmed`). Reflash the default build after.
+16. Link lost on the ground, the board still, a card in: arm through the pilot (`just fc-diag
+    arm`), stop the pilot (Ctrl-C), wait 10 s, and start it again: `just fc-diag health` and `curl
+    http://127.0.0.1:14580/status` read disarmed (`fc.armed` false). In the card's flight log
+    (`log_to_csv`), `failsafe` reads 1 for the last 4 s, `landed` 1 throughout, and the file ends
+    there: a disarmed tick isn't logged. Then the same with the pilot down for 3 s: still armed
+    (`just fc-diag disarm` after).
 
 ### Magnetometer calibration
 

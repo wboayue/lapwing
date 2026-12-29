@@ -19,8 +19,8 @@ use lapwing::commanders::{
 use lapwing::stabilizers::copter::TunedLoop;
 use lapwing::tuning::autotune::{Autotune, Envelope, StagePlan};
 use lapwing::{
-    AttitudeCommand, Command, Commander as _, Configurable, ControlInput, FailsafeState, Vec3,
-    WaypointCommand,
+    AttitudeCommand, Command, Commander as _, Configurable, ControlInput, FailsafeState,
+    Guidance as _, Vec3, WaypointCommand,
 };
 use lapwing_link::autotune::{self, AutotuneProgress, AutotuneReport, AutotuneRequest};
 use lapwing_link::commander::LinkCommander;
@@ -141,6 +141,10 @@ impl Flight {
             self.send(Uplink::Control(Control::Command(sticks)));
         }
         self.ticks += 1;
+        // Guidance's ground reading, for the link failsafe, as a copter's application hands it over.
+        let landed = self.flight_loop.guidance().landed();
+        let failsafe = self.flight_loop.commander_mut().inner_mut();
+        failsafe.set_landed(landed);
         self.flight_loop.step(TICK);
         self.poller
             .poll(&mut self.flight_loop)

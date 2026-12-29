@@ -256,7 +256,8 @@ when the horizon runs out. Details: [`link.md`](docs/architecture/link.md); the 
 
 `FailsafeCommander` flies a fallback (a hold) when the link goes stale, sooner for a body-rate
 stream, which keeps turning the vehicle until then, lands it if the link stays lost
-(`FS_LAND_AFTER`), and hands back only after the link has been fresh for a while; the fallback never arms the vehicle, and after a hold a stick
+(`FS_LAND_AFTER`), disarms a copter already at rest on the ground (`FS_GND_DISARM`; a winged vehicle
+stays armed there), and hands back only after the link has been fresh for a while; the fallback never arms the vehicle, and after a hold a stick
 takes over only once it moves. A hold that takes over an overturned copter rights it on the
 copter loops: the attitude loop turns faster past a large tilt and tilt error. Details:
 [`link.md#link-failsafe`](docs/architecture/link.md#link-failsafe).

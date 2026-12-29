@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking (behavior):** `copter-companion-realflight` disarms a quad on the ground 5 s after a
+  lost link's last message (core's `FS_GND_DISARM`, #1047). The tailsitter's stays armed there
+  (#1069).
 - `channel-sweep-realflight` runs on when RealFlight answers "Preexisting controller reference"
   (the Link still in control after a run that didn't hand RC back), as the flight examples do,
   instead of stopping (#956).

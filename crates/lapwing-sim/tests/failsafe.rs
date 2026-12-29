@@ -1,23 +1,28 @@
 //! Failsafe handover: a companion flies the vehicle over the link (`FcLink::wire_linked`), goes
 //! silent, and comes back. `FailsafeCommander` hands over to `HoldCommander`, which holds the
 //! vehicle where it was, armed, and back to the link once it's heard again, in the regime the
-//! hold flew. A body-rate stream that stops hands over sooner, so the vehicle stops turning.
+//! hold flew. A body-rate stream that stops hands over sooner, so the vehicle stops turning. A
+//! link lost for good ends in a land, or, for a copter already on the ground, in a disarm there.
 
 mod common;
 
 use std::time::Duration;
 
 use assert2::check;
-use lapwing::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander};
+use lapwing::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander};
+use lapwing::guidance::copter::CopterGuidance;
+use lapwing::mixers::TableMixer;
+use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::{
-    AbsoluteRateCommand, Command, Commander, ControlInput, ControlMode, FailsafeState, FlightMode,
-    FlightRegime, Vec3, WaypointCommand,
+    AbsoluteRateCommand, Actuator, ActuatorCommand, AltitudeHoldCommand, AttitudeCommand, Command,
+    Commander, ControlInput, ControlMode, FailsafeState, FlightLoop, FlightMode, FlightRegime,
+    Guidance, StateSource, TelemetryPublisher, Vec3, Vehicle, VehicleState, WaypointCommand,
 };
 use lapwing_link::fc::{FcLink, FcLinkConfig};
 use lapwing_link::loopback::{Loopback, LoopbackLink};
 use lapwing_link::publisher::LinkPublisherConfig;
 use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
-use lapwing_sim::airframes;
+use lapwing_sim::{Gust, Wind, airframes};
 
 use common::quadplane::{QuadPlanePlant, quadplane_pipeline};
 use common::{Plant, TICK};
@@ -135,6 +140,7 @@ fn holds_position_through_a_link_outage_and_hands_back() {
             if talking == Companion::Talks && tick % heartbeat_ticks == 0 {
                 send(&mut companion, Control::Heartbeat);
             }
+            hand_over_landed(&mut flight_loop);
             poller.poll(&mut flight_loop).expect("loopback receives");
             flight_loop.step(TICK);
             tick += 1;
@@ -336,6 +342,7 @@ fn cut_rate_stream(period_s: f32, stream_s: f32) -> RateStream {
                 .send_message(&Uplink::Control(control), &mut buf)
                 .expect("loopback has room");
         }
+        hand_over_landed(&mut flight_loop);
         poller.poll(&mut flight_loop).expect("loopback receives");
         flight_loop.step(TICK);
         tick += 1;
@@ -417,9 +424,65 @@ fn a_slow_body_rate_stream_keeps_flying() {
     check!(!flown.fell_back_while_streaming, "{flown:?}");
 }
 
-/// What a hover on the link at [`ALTITUDE_M`] flew after the companion went silent.
+/// Hands the failsafe guidance's ground reading before a tick, as a copter's application does.
+fn hand_over_landed<P: LinkedCommander, V: Vehicle, T: TelemetryPublisher>(
+    flight_loop: &mut FlightLoop<
+        FailsafeCommander<P, HoldCommander>,
+        V,
+        CopterGuidance,
+        CopterStabilizer,
+        TableMixer<4>,
+        T,
+    >,
+) {
+    let landed = flight_loop.guidance().landed();
+    flight_loop.commander_mut().set_landed(landed);
+}
+
+/// Inputs a companion sends, each by the seconds after it arms.
+type Plan = Vec<(f32, ControlInput)>;
+
+/// A flight on the link that loses it.
+struct Loss {
+    wind: Wind,
+    failsafe: FailsafeConfig,
+    plan: Plan,
+    /// How long the companion talks after it arms, then how long it is silent (`None`: for
+    /// good), and how long the vehicle flies from the silence, in s.
+    talk_s: f32,
+    silent_s: Option<f32>,
+    fly_s: f32,
+    /// What the companion sends once, by the seconds from the silence.
+    later: Vec<(f32, Control)>,
+}
+
+impl Default for Loss {
+    /// A hover at [`ALTITUDE_M`], settled, then silent for good.
+    fn default() -> Self {
+        Self {
+            wind: Wind::default(),
+            failsafe: FailsafeConfig::default(),
+            plan: vec![(0.0, waypoint(ALTITUDE_M))],
+            talk_s: 15.0,
+            silent_s: None,
+            fly_s: 40.0,
+            later: Vec::new(),
+        }
+    }
+}
+
+fn waypoint(altitude_m: f32) -> ControlInput {
+    ControlInput::Waypoint(WaypointCommand {
+        altitude_m,
+        ..Default::default()
+    })
+}
+
+/// What a [`Loss`] flew after the companion went silent.
 #[derive(Debug, Default)]
 struct LostLink {
+    /// The height when the silence began, in m.
+    lost_at_m: f32,
     /// Seconds from the silence to the hold flying (`link_ok` false), and to the hold's land.
     held_s: Option<f32>,
     landing_s: Option<f32>,
@@ -437,10 +500,19 @@ struct LostLink {
     end: (Option<FailsafeState>, bool, f32),
 }
 
-/// `quad_x` hovering at [`ALTITUDE_M`] on the link (connect, arm, climb and settle), then the
-/// companion silent for `silent_s` (`None`: for good), flown `fly_s` from the silence at the
-/// default failsafe config.
+/// `quad_x` hovering at [`ALTITUDE_M`], silent for `silent_s` (`None`: for good), flown `fly_s`
+/// from the silence.
 fn lose_the_link(silent_s: Option<f32>, fly_s: f32) -> LostLink {
+    fly_loss(Loss {
+        silent_s,
+        fly_s,
+        ..Loss::default()
+    })
+}
+
+/// `quad_x` flying `loss` over the link: connected for 2 s (the failsafe trusts the link after its
+/// recovery time), armed, and flown.
+fn fly_loss(loss: Loss) -> LostLink {
     let loopback = Loopback::<DEPTH>::new();
     let (mut companion, fc_end) = loopback.split();
     let (rx, tx) = fc_end.into_halves();
@@ -453,35 +525,23 @@ fn lose_the_link(silent_s: Option<f32>, fly_s: f32) -> LostLink {
         ..FcLinkConfig::default()
     };
     let (mut poller, telemetry, link_commander) = fc_link.wire_linked(rx, tx, config);
-    let commander = FailsafeCommander::new(
-        link_commander,
-        HoldCommander::default(),
-        FailsafeConfig::default(),
-    )
-    .expect("valid config");
-    let mut flight_loop =
-        common::pipeline(&Plant::clean(airframes::quad_x()), commander, telemetry);
+    let commander = FailsafeCommander::new(link_commander, HoldCommander::default(), loss.failsafe)
+        .expect("valid config");
+    let plant = Plant::in_wind(airframes::quad_x(), loss.wind);
+    let mut flight_loop = common::pipeline(&plant, commander, telemetry);
 
     let mut buf = [0u8; MAX_FRAME_LEN];
     let mut recv = [0u8; MAX_FRAME_LEN];
-    let hover = Command::new(
-        true,
-        ControlInput::Waypoint(WaypointCommand {
-            altitude_m: ALTITUDE_M,
-            ..Default::default()
-        }),
-    );
     let mut send = |companion: &mut LoopbackLink<'_, DEPTH>, control: Control| {
         companion
             .send_message(&Uplink::Control(control), &mut buf)
             .expect("loopback has room");
     };
     let heartbeat_ticks = common::ticks(HEARTBEAT.as_secs_f32());
-    // Connect for 2 s (the failsafe trusts the link after its recovery time), then arm, climb,
-    // and settle for 15 s.
-    let (connect_ticks, talk_ticks) = (common::ticks(2.0), common::ticks(17.0));
-    let fly_ticks = common::ticks(fly_s);
-    let silent_ticks = silent_s.map_or(fly_ticks, common::ticks);
+    let connect_ticks = common::ticks(2.0);
+    let talk_ticks = connect_ticks + common::ticks(loss.talk_s);
+    let fly_ticks = common::ticks(loss.fly_s);
+    let silent_ticks = loss.silent_s.map_or(fly_ticks, common::ticks);
     let mut flown = LostLink {
         stayed_disarmed: true,
         ..LostLink::default()
@@ -490,12 +550,22 @@ fn lose_the_link(silent_s: Option<f32>, fly_s: f32) -> LostLink {
     for tick in 0..talk_ticks + fly_ticks {
         if tick == connect_ticks {
             send(&mut companion, Control::Arm(true));
-            send(&mut companion, Control::Command(hover));
+        }
+        for &(from_s, input) in &loss.plan {
+            if tick == connect_ticks + common::ticks(from_s) {
+                send(&mut companion, Control::Command(Command::new(true, input)));
+            }
+        }
+        for (at_s, control) in &loss.later {
+            if tick == talk_ticks + common::ticks(*at_s) {
+                send(&mut companion, control.clone());
+            }
         }
         let silent = (talk_ticks..talk_ticks + silent_ticks).contains(&tick);
         if !silent && tick % heartbeat_ticks == 0 {
             send(&mut companion, Control::Heartbeat);
         }
+        hand_over_landed(&mut flight_loop);
         poller.poll(&mut flight_loop).expect("loopback receives");
         flight_loop.step(TICK);
         let downlink: Vec<_> = std::iter::from_fn(|| {
@@ -511,6 +581,7 @@ fn lose_the_link(silent_s: Option<f32>, fly_s: f32) -> LostLink {
         }
         if tick == talk_ticks {
             assert!(flight_loop.armed(), "armed on the link");
+            flown.lost_at_m = start.z;
         }
         let since_s = common::seconds(tick + 1 - talk_ticks);
         for message in downlink {
@@ -613,4 +684,338 @@ fn a_link_back_before_or_during_the_land_flies_on() {
             "{case}: {flown:?}"
         );
     }
+}
+
+/// Longest a copter armed on the ground may stay armed after the link's last message, in s:
+/// ArduPilot's `FS_GCS_TIMEOUT` (5 s), when `Copter::should_disarm_on_failsafe` disarms a landed
+/// copter, plus the heartbeat the last message may be ahead of the silence by (measured 4.9 s
+/// from the silence).
+const GROUND_DISARM_BY_S: f32 = 5.0 + HEARTBEAT.as_secs_f32();
+
+/// `input` sent with every heartbeat for `for_s`, as a joystick's is: the link goes stale without
+/// commands while it flies sticks.
+fn stream(input: ControlInput, for_s: f32) -> Plan {
+    (0..common::ticks(for_s) / common::ticks(HEARTBEAT.as_secs_f32()))
+        .map(|i| (i as f32 * HEARTBEAT.as_secs_f32(), input))
+        .collect()
+}
+
+/// What `quad_x` flew when the link was lost with it on the ground: (case, plan, talk s).
+fn on_the_ground() -> [(&'static str, Plan, f32); 4] {
+    let spooling = ControlInput::AltitudeHold(AltitudeHoldCommand {
+        climb: 0.1,
+        ..Default::default()
+    });
+    let idle = ControlInput::Attitude(AttitudeCommand::default());
+    [
+        ("a waypoint at 0 m", vec![(0.0, waypoint(0.0))], 3.0),
+        ("sticks at zero throttle", stream(idle, 3.0), 3.0),
+        ("altitude hold, spooling up", vec![(0.0, spooling)], 0.1),
+        (
+            "back on the ground after a hover",
+            vec![(0.0, waypoint(5.0)), (10.0, waypoint(0.0))],
+            30.0,
+        ),
+    ]
+}
+
+/// A copter armed on the ground whose link is lost for good disarms there within
+/// [`GROUND_DISARM_BY_S`], with no sticks, and stays disarmed, whether or not the hold lands a
+/// link lost in flight (#1047).
+#[test]
+fn an_armed_copter_on_the_ground_disarms_when_the_link_stays_lost() {
+    for land_after_s in [FailsafeConfig::default().land_after_s, 0.0] {
+        for (case, plan, talk_s) in on_the_ground() {
+            let case = format!("{case}, FS_LAND_AFTER {land_after_s}");
+            let flown = fly_loss(Loss {
+                plan,
+                talk_s,
+                failsafe: FailsafeConfig {
+                    land_after_s,
+                    ..FailsafeConfig::default()
+                },
+                fly_s: 65.0,
+                ..Loss::default()
+            });
+            check!(flown.lost_at_m < 0.05, "{case}: {flown:?}");
+            check!(
+                flown.disarmed_s.is_some_and(|s| s <= GROUND_DISARM_BY_S),
+                "{case}: {flown:?}"
+            );
+            check!(flown.disarmed_at_m < 0.05, "{case}: {flown:?}");
+            check!(flown.stayed_disarmed, "{case}: {flown:?}");
+            let texts = flown
+                .statuses
+                .iter()
+                .filter(|text| *text == "Link quiet: disarmed");
+            check!(texts.count() == 1, "{case}: {flown:?}");
+        }
+    }
+}
+
+/// A hover whose link is lost never disarms before its land touches down, however low (#1047).
+#[test]
+fn a_hover_whose_link_is_lost_disarms_only_once_down() {
+    let crosswind = Wind {
+        steady_mps: Vec3::new(0.0, 8.0, 0.0),
+        gust: None,
+    };
+    // (hover height in m, wind)
+    let cases = [
+        (0.3, Wind::default()),
+        (1.0, Wind::default()),
+        (5.0, Wind::default()),
+        (5.0, crosswind),
+    ];
+    for (height_m, wind) in cases {
+        let flown = fly_loss(Loss {
+            plan: vec![(0.0, waypoint(height_m))],
+            wind,
+            ..Loss::default()
+        });
+        let case = format!("{height_m} m, {wind:?}: {flown:?}");
+        check!((flown.lost_at_m - height_m).abs() < 0.1, "{case}");
+        // The hold flies out its time first.
+        let land_s = flown.landing_s.expect("lands");
+        check!(flown.disarmed_s.is_some_and(|s| s > land_s), "{case}");
+        check!(flown.disarmed_at_m < 0.05, "{case}");
+        check!(flown.stayed_disarmed, "{case}");
+    }
+}
+
+/// On the ground a short dropout keeps the arm. A longer one disarms; the link's return arms
+/// nothing by itself, and a new request arms and climbs (#1047).
+#[test]
+fn a_dropout_on_the_ground_disarms_only_past_the_ground_disarm() {
+    let grounded = |silent_s, later| {
+        fly_loss(Loss {
+            plan: vec![(0.0, waypoint(0.0))],
+            talk_s: 3.0,
+            silent_s: Some(silent_s),
+            later,
+            ..Loss::default()
+        })
+    };
+    let short = grounded(3.0, vec![]);
+    check!(short.disarmed_s.is_none(), "{short:?}");
+    check!(short.end.0 == Some(FailsafeState::Primary), "{short:?}");
+
+    let long = grounded(6.0, vec![]);
+    check!(
+        long.disarmed_s.is_some_and(|s| s <= GROUND_DISARM_BY_S),
+        "{long:?}"
+    );
+    check!(long.stayed_disarmed, "{long:?}");
+    check!(long.end.0 == Some(FailsafeState::Primary), "{long:?}");
+
+    let hover = Control::Command(Command::new(true, waypoint(ALTITUDE_M)));
+    let again = grounded(6.0, vec![(10.0, Control::Arm(true)), (10.0, hover)]);
+    let (state, armed, height_m) = again.end;
+    check!(state == Some(FailsafeState::Primary) && armed, "{again:?}");
+    check!(
+        (height_m - ALTITUDE_M).abs() < common::CALM_ALTITUDE_M,
+        "{again:?}"
+    );
+}
+
+/// The throttle chopped just above the ground as the link is lost: guidance takes the copter for
+/// landed while it falls, and it isn't disarmed until it is down (#1047).
+#[test]
+fn a_throttle_chop_near_the_ground_never_disarms_in_the_air() {
+    let idle = ControlInput::Attitude(AttitudeCommand::default());
+    let failsafe = FailsafeConfig {
+        timeout_s: 0.1,
+        ..FailsafeConfig::default()
+    };
+    for ground_disarm_after_s in [failsafe.ground_disarm_after_s, 0.0] {
+        let flown = fly_loss(Loss {
+            plan: vec![(0.0, waypoint(0.9)), (15.0, idle)],
+            talk_s: 15.1,
+            failsafe: FailsafeConfig {
+                ground_disarm_after_s,
+                ..failsafe
+            },
+            ..Loss::default()
+        });
+        check!(flown.lost_at_m > 0.5, "{flown:?}");
+        check!(
+            flown.disarmed_s.is_some() && flown.disarmed_at_m < 0.05,
+            "{flown:?}"
+        );
+    }
+}
+
+/// A link that arms at [`ARM_S`](Self::ARM_S), climbs to 0.5 m and holds that reported height,
+/// chops the throttle `chop_s` before [`LOST_S`](Self::LOST_S), and is last heard then.
+struct ChopsThenQuiet {
+    elapsed_s: f32,
+    chop_s: f32,
+}
+
+impl ChopsThenQuiet {
+    const ARM_S: f32 = 1.5;
+    const LOST_S: f32 = 130.0;
+}
+
+impl Commander for ChopsThenQuiet {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        let chopped = self.elapsed_s >= Self::LOST_S - self.chop_s;
+        let input = if chopped {
+            ControlInput::Attitude(AttitudeCommand::default())
+        } else {
+            waypoint(0.5)
+        };
+        Command::new(self.elapsed_s >= Self::ARM_S, input)
+    }
+}
+
+impl LinkedCommander for ChopsThenQuiet {
+    fn since_update_s(&self) -> Option<f32> {
+        Some((self.elapsed_s - Self::LOST_S).max(0.0))
+    }
+
+    fn sync_arm(&mut self, _armed: bool) {}
+
+    fn sync_regime(&mut self, _regime: FlightRegime) {}
+}
+
+/// `inner` over ground falling away into a valley [`DEPTH_M`](Self::DEPTH_M) deep: the sim's
+/// ground is flat, so the height the vehicle reports sinks instead, and it climbs to hold it.
+struct OverValley<V> {
+    inner: V,
+    elapsed_s: f32,
+    /// The height over the sim's ground, in m.
+    truth_m: f32,
+    ground_speed_known: bool,
+}
+
+impl<V> OverValley<V> {
+    const DEPTH_M: f32 = 500.0;
+    const FROM_S: f32 = 5.0;
+    const OVER_S: f32 = 115.0;
+}
+
+impl<V: StateSource> StateSource for OverValley<V> {
+    fn state(&mut self, dt: Duration) -> VehicleState {
+        let mut state = self.inner.state(dt);
+        self.elapsed_s += dt.as_secs_f32();
+        self.truth_m = state.position_m.z;
+        let share = ((self.elapsed_s - Self::FROM_S) / Self::OVER_S).clamp(0.0, 1.0);
+        state.position_m.z -= Self::DEPTH_M * share;
+        if !self.ground_speed_known {
+            for i in 0..2 {
+                state.position_m[i] = f32::NAN;
+                state.velocity_mps[i] = f32::NAN;
+            }
+        }
+        state
+    }
+}
+
+impl<V: Actuator> Actuator for OverValley<V> {
+    fn actuate(&mut self, command: &ActuatorCommand) {
+        self.inner.actuate(command);
+    }
+}
+
+/// `heavy_quad`, its motors a fifth weak, over a valley: below the height it took off at, guidance
+/// reads a copter whose throttle was chopped as landed for seconds after the hold takes over, past
+/// the 4 s `ground_disarm_after_s` (#1067). It falls all the while, so it isn't at rest, and the
+/// failsafe doesn't disarm it: in calm, in rising air that slows the fall, and with no ground
+/// speed known.
+#[test]
+fn a_copter_falling_over_a_valley_is_never_disarmed_as_landed() {
+    /// Flown past the hold taking over, in s: longer than the longest wrong reading here (6.9 s
+    /// measured), and before the 10 s `land_after_s`.
+    const FLY_S: f32 = 9.0;
+    for updraft_mps in [0.0, 3.0, 6.0] {
+        for chop_s in [3.0, 8.0] {
+            for ground_speed_known in [true, false] {
+                let row = format!(
+                    "updraft {updraft_mps} m/s, chopped {chop_s} s before, ground speed known: \
+                     {ground_speed_known}"
+                );
+                let flown = fall_over_a_valley(updraft_mps, chop_s, ground_speed_known, FLY_S);
+                let wait_s = FailsafeConfig::default().ground_disarm_after_s;
+                check!(
+                    flown.read_landed_s > wait_s,
+                    "{row}: tests nothing: {flown:?}"
+                );
+                check!(flown.disarmed_at_m.is_none(), "{row}: {flown:?}");
+                check!(flown.end_m > 10.0, "{row}: in the air: {flown:?}");
+            }
+        }
+    }
+}
+
+/// What a fall over a valley flew after the hold took over.
+#[derive(Debug)]
+struct Fall {
+    /// How long guidance went on reading landed, in s.
+    read_landed_s: f32,
+    /// The height it disarmed at, and the height at the end, in m.
+    disarmed_at_m: Option<f32>,
+    end_m: f32,
+}
+
+/// `heavy_quad` flown by [`ChopsThenQuiet`] over a valley ([`OverValley`]), in an updraft peaking
+/// at `updraft_mps` 10 s after the link is lost, for `fly_s` after the hold takes over.
+fn fall_over_a_valley(updraft_mps: f32, chop_s: f32, ground_speed_known: bool, fly_s: f32) -> Fall {
+    let failsafe = FailsafeConfig::default();
+    let airframe = airframes::heavy_quad();
+    let updraft = Gust {
+        start_s: ChopsThenQuiet::LOST_S - 10.0,
+        duration_s: 40.0,
+        peak_mps: Vec3::new(0.0, 0.0, updraft_mps),
+    };
+    let wind = Wind {
+        steady_mps: Vec3::zeros(),
+        gust: Some(updraft),
+    };
+    let mut plant = Plant::in_wind(airframe, wind);
+    plant.perturbations.motor_thrust_scale = [0.8; 8];
+    let link = ChopsThenQuiet {
+        elapsed_s: 0.0,
+        chop_s,
+    };
+    let commander =
+        FailsafeCommander::new(link, HoldCommander::default(), failsafe).expect("valid config");
+    let vehicle = OverValley {
+        inner: plant.vehicle(),
+        elapsed_s: 0.0,
+        truth_m: 0.0,
+        ground_speed_known,
+    };
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        vehicle,
+        CopterGuidance::new(airframe.guidance),
+        CopterStabilizer::new(airframe.stabilizer),
+        airframe.mixer,
+        (),
+    );
+    flight_loop.prime();
+    let held_s = ChopsThenQuiet::LOST_S + failsafe.timeout_s;
+    let mut fall = Fall {
+        read_landed_s: 0.0,
+        disarmed_at_m: None,
+        end_m: f32::NAN,
+    };
+    for tick in 1..=common::ticks(held_s + fly_s) {
+        hand_over_landed(&mut flight_loop);
+        flight_loop.step(TICK);
+        let since_s = common::seconds(tick) - held_s;
+        fall.end_m = flight_loop.vehicle().truth_m;
+        if since_s <= 0.0 {
+            continue;
+        }
+        if flight_loop.guidance().landed() == Some(true) {
+            fall.read_landed_s = since_s;
+        }
+        if !flight_loop.armed() && fall.disarmed_at_m.is_none() {
+            fall.disarmed_at_m = Some(fall.end_m);
+        }
+    }
+    fall
 }

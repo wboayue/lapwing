@@ -133,7 +133,8 @@ supplies pacing.
   ours to build, for the same bound).
 * <a id="estimator-failsafe"></a>**Estimator failsafe**: `commanders::EstimatorFailsafe` wraps any
   commander, and the application hands it the health between ticks (`Sensed::health` in
-  simulation), as it does the autotune's stale state. It refuses an arm request until the tilt,
+  simulation), as it does the autotune's stale state and a copter's ground reading
+  ([link failsafe](link.md#link-failsafe)). It refuses an arm request until the tilt,
   heading, and height are trusted, as ArduPilot's and PX4's arming checks do, and holds disarmed
   until the request drops; once armed it never disarms on health. Rejected: holding the request
   and arming once trusted (the bridge had already told QGC the arm failed, so the vehicle armed

@@ -374,7 +374,7 @@ fn board_stack() -> (BoardStack, Rc<Cell<f32>>) {
     let state = state_at(3.0, 10.0);
     // Past the link failsafe's 1 s recovery, so the link flies.
     for _ in 0..300 {
-        hold.inner_mut().update(level(), TRUSTED);
+        hold.inner_mut().update(level(), None, TRUSTED);
         hold.next_command(DT, &state);
     }
     assert!(hold.failsafe() == Some(FailsafeState::Primary));
@@ -446,7 +446,7 @@ fn on_the_board_stack_a_lost_estimate_or_link_ends_the_hold() {
         let mut ticks = 0;
         let mut command = Command::default();
         while ticks < 400 && hold.is_engaged() {
-            hold.inner_mut().update(level(), health);
+            hold.inner_mut().update(level(), None, health);
             command = hold.next_command(DT, &state);
             ticks += 1;
         }

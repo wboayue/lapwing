@@ -324,7 +324,7 @@ fn tilt_error_rad(setpoint: &Setpoint, state: &VehicleState) -> Option<f32> {
 /// An inner commander that latches its arm request (a link's) only drops it on the next disarm
 /// request: while [`holds_disarmed`](Self::holds_disarmed), the application syncs it to
 /// disarmed, so the next request counts. Over the board's stack,
-/// [`update`](CrashDisarm::update) does both hand-offs and the sync.
+/// [`update`](CrashDisarm::update) does every hand-off and the sync.
 ///
 /// # Examples
 ///
@@ -425,7 +425,10 @@ impl<C: Commander> CrashDisarm<C> {
 
 impl<P: LinkedCommander, F: Fallback> CrashDisarm<EstimatorFailsafe<FailsafeCommander<P, F>>> {
     /// Before each tick, over the board's commander stack: takes the last tick's `setpoint`
-    /// ([`observe`](Self::observe)) and the estimator's `health`
+    /// ([`observe`](Self::observe)), guidance's ground reading from it `landed`
+    /// ([`Guidance::landed`](crate::Guidance::landed); `None` for a vehicle with a wing, which can
+    /// hold it level in the air on a wrong reading, [`FailsafeCommander::set_landed`]), and the
+    /// estimator's `health`
     /// ([`EstimatorFailsafe::update_health`]), and, while either holds the vehicle disarmed,
     /// drops the primary commander's latched arm request
     /// ([`LinkedCommander::sync_arm`]), so its next request is a fresh one. Returns whether
@@ -433,8 +436,14 @@ impl<P: LinkedCommander, F: Fallback> CrashDisarm<EstimatorFailsafe<FailsafeComm
     ///
     /// Call it once per tick, before the primary's source is polled, as
     /// [`EstimatorFailsafe::update_health`] requires.
-    pub fn update(&mut self, setpoint: Setpoint, health: EstimatorHealth) -> bool {
+    pub fn update(
+        &mut self,
+        setpoint: Setpoint,
+        landed: Option<bool>,
+        health: EstimatorHealth,
+    ) -> bool {
         self.observe(setpoint);
+        self.inner.inner_mut().set_landed(landed);
         let estimator_held = self.inner.update_health(health);
         let crash_held = self.holds_disarmed();
         if crash_held {

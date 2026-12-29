@@ -144,7 +144,8 @@ cargo run -p lapwing-sitl-realflight --example surface-probe-realflight -- --rec
 
 # Flown from the native link, holding position when it goes quiet and landing if it stays quiet
 # (FS_LAND_AFTER, 10 s); link_pilot plays the companion (in place of the bridge). Stop the pilot
-# mid-flight and the quad holds, then lands. Or: just fly-companion, just link-pilot
+# mid-flight and the quad holds, then lands; stop it with the quad armed on the ground and it
+# disarms 5 s later (FS_GND_DISARM). Or: just fly-companion, just link-pilot
 cargo run -p lapwing-sitl-realflight --example copter-companion-realflight
 cargo run --bin link_pilot
 # The same on the reference estimator, flown from QGC's virtual joystick through the bridge; a hold
