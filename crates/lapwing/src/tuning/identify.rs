@@ -422,9 +422,9 @@ pub enum IdentifyStatus {
     Running {
         /// Time since the excitation began, in s.
         elapsed_s: f32,
-        /// Whether the excitation has ended and the integrated fit runs over ticks
-        /// ([`IdentifyConfig::fit_rows_per_tick`]), the probe offsetting nothing. The lag check
-        /// runs over ticks before that, with this `false`.
+        /// Whether the excitation has ended and a check or fit of the window runs over ticks
+        /// ([`IdentifyConfig::fit_rows_per_tick`]), the probe offsetting nothing. While an
+        /// extension is left, the lag check runs with this `false`, the excitation going on.
         fitting: bool,
     },
     /// The fitted model.
