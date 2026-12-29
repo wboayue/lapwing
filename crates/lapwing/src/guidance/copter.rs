@@ -747,6 +747,14 @@ impl CopterGuidance {
         self.ground.take_over_in_flight();
     }
 
+    /// Whether `state` is within [`airborne_height_m`](CopterGuidanceConfig::airborne_height_m)
+    /// of the ground the vehicle last stood on, above or below. An unknown height or ground isn't.
+    pub(crate) fn near_known_ground(&self, state: &VehicleState) -> bool {
+        self.ground
+            .off_known_ground_m(state.position_m.z)
+            .is_some_and(|off_m| off_m.abs() <= self.config.airborne_height_m)
+    }
+
     /// Clears the loops and what they hold, and latches the current heading as the yaw-hold
     /// target. The wind and the ground reading are the caller's.
     fn restart(&mut self, state: &VehicleState) {
