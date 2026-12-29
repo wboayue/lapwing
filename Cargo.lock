@@ -900,7 +900,6 @@ dependencies = [
  "assert2",
  "fusion-nav",
  "libm",
- "log",
  "nalgebra",
  "serde",
  "thiserror",
