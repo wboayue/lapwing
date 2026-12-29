@@ -326,8 +326,8 @@ pub fn explora() -> TailsitterAirframe {
         stabilizer: TailsitterStabilizerConfig {
             hover: explora_hover(base.stabilizer.hover),
             // `explora_vtol()`'s: quiet elevons through the forward ramp in calm air and a
-            // 1.4 m/s crosswind (`tests/explora.rs`). At start 5 m/s the ramp stays quiet up to
-            // yaw rate P 2.5, at 6 to about 2.2, and at 7 it rings on these gains (#1064).
+            // 1.4 m/s crosswind (`tests/explora.rs`). Here a start of 5 m/s is as quiet, where
+            // RealFlight's ramp rings to 0.13 (README, Limits); at 7 m/s it rings here too (#1064).
             yaw_fade: YawFadeConfig {
                 start_mps: 4.0,
                 floor: 0.5,

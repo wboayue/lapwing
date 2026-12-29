@@ -140,7 +140,7 @@ The axes are the hover view's:
 | `STAB_RATE_RLL_P`, `_I`, `_D` | `hover.body_rate.roll_gains` | 0.9496, 0.1899, 0.0405 |
 | `STAB_RATE_PIT_P`, `_I`, `_D` | `hover.body_rate.pitch_gains` | 1.4294, 0.2859, 0 |
 | `STAB_RATE_YAW_P`, `_I`, `_D` | `hover.body_rate.yaw_gains` | 1.8871, 0.5661, 0 |
-| `STAB_FADE_ASPD`, `STAB_FADE_MIN` | `yaw_fade.start_mps`, `yaw_fade.floor` | 5 m/s, 0.5 (default 1: no fade) |
+| `STAB_FADE_ASPD`, `STAB_FADE_MIN` | `yaw_fade.start_mps`, `yaw_fade.floor` | 4 m/s, 0.5 (default 1: no fade) |
 | `STAB_RATE_IMAX`, `STAB_RATE_IMAX_Z` | `hover.body_rate.max_integral`, `yaw_max_integral` | 0.29, 0.57 |
 | `STAB_GYRO_FLT` | `hover.gyro_cutoff_hz` | 40 Hz (default) |
 | `STAB_NTCH_HZ`, `_BW`, `_ATT` | `hover.gyro_notch` | off (default) |
@@ -170,9 +170,11 @@ The axes are the hover view's:
   handover, and at 1.2 the ringing was still growing there
   ([#1064](https://github.com/wboayue/lapwing/issues/1064)). Past `STAB_FADE_ASPD` the yaw rate
   gains fall with the square of the airspeed, down to the share `STAB_FADE_MIN`.
-  - **Start** (`STAB_FADE_ASPD`): just above the airspeed hover legs reach (on the
-    eXplora 3.8 m/s in calm air, 4.45 m/s descending in a 2.3 m/s wind). On the sim, 5 m/s keeps the ramp quiet up to yaw P 2.5, 6 m/s to about
-    2.2, and 7 m/s rings on the tuned gains.
+  - **Start** (`STAB_FADE_ASPD`): just above the airspeed calm hover legs reach
+    (3.8 m/s on the eXplora). Three RealFlight ramps each on the tuned gains peaked at 0.040,
+    0.038, and 0.036 from 4 m/s, and at 0.035, 0.059, and 0.129 from 5 m/s, ringing at 16 Hz
+    near 5.5 m/s. The sim doesn't show that ringing, so judge the start in flight. A descent in
+    a 2.3 m/s wind reaches 4.45 m/s, where yaw flies 0.81 of its gains.
   - **Floor** (`STAB_FADE_MIN`): tuned P times it at or under a P that flies the ramp quiet
     unfaded (0.94 against 1.02). Without an airspeed the hover flies the floor too: on the sim
     its yaw steps then end at 0.83 of the request, against 0.92.

@@ -328,6 +328,12 @@ rate steps not risen). So the cap's test and the tuned roll rate's fly a copy wi
 (`tests/explora.rs`'s `realflight_lagged`), not `explora()`
 ([#1057](https://github.com/wboayue/lapwing/issues/1057)).
 
+`explora()`'s forward ramp rings its elevons apart later than RealFlight's. With the yaw fade
+from 5 m/s it peaks at 0.032 in calm air, where one of RealFlight's three ramps rang to 0.129 at
+16 Hz near 5.5 m/s; from 4 m/s neither rings (0.032, and 0.036–0.040). So a yaw gain or fade
+start quiet here needs a RealFlight ramp
+([#1064](https://github.com/wboayue/lapwing/issues/1064)).
+
 The multirotors' yaw torque per thrust (0.016 m on a 5-inch prop, 0.126 per meter of
 diameter) is about twice what UIUC's static prop tests give, 0.0618 at the median
 ([finding](../../docs/findings/prop-yaw-torque-per-diameter.md)), so their yaw rate P comes out
