@@ -14,9 +14,9 @@ use lapwing::guidance::copter::CopterGuidance;
 use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::{
-    AbsoluteRateCommand, Actuator, ActuatorCommand, AltitudeHoldCommand, AttitudeCommand, Command,
-    Commander, ControlInput, ControlMode, FailsafeState, FlightLoop, FlightMode, FlightRegime,
-    Guidance, StateSource, TelemetryPublisher, Vec3, Vehicle, VehicleState, WaypointCommand,
+    AbsoluteRateCommand, AltitudeHoldCommand, AttitudeCommand, Command, Commander, ControlInput,
+    ControlMode, FailsafeState, FlightLoop, FlightMode, FlightRegime, Guidance, TelemetryPublisher,
+    Vec3, Vehicle, WaypointCommand,
 };
 use lapwing_link::fc::{FcLink, FcLinkConfig};
 use lapwing_link::loopback::{Loopback, LoopbackLink};
@@ -25,6 +25,7 @@ use lapwing_link::{Control, Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, U
 use lapwing_sim::{Gust, Wind, airframes};
 
 use common::quadplane::{QuadPlanePlant, quadplane_pipeline};
+use common::valley::{ChopsThrottle, HeardUntil, OverValley};
 use common::{Plant, TICK};
 
 /// Loopback queue depth, in frames.
@@ -892,88 +893,17 @@ fn a_throttle_chop_near_the_ground_never_disarms_in_the_air() {
     }
 }
 
-/// A link that arms at [`ARM_S`](Self::ARM_S), climbs to 0.5 m and holds that reported height,
-/// chops the throttle `chop_s` before [`LOST_S`](Self::LOST_S), and is last heard then.
-struct ChopsThenQuiet {
-    elapsed_s: f32,
-    chop_s: f32,
-}
+/// When the link goes quiet over the valley, in s.
+const VALLEY_LOST_S: f32 = 130.0;
 
-impl ChopsThenQuiet {
-    const ARM_S: f32 = 1.5;
-    const LOST_S: f32 = 130.0;
-}
-
-impl Commander for ChopsThenQuiet {
-    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
-        self.elapsed_s += dt;
-        let chopped = self.elapsed_s >= Self::LOST_S - self.chop_s;
-        let input = if chopped {
-            ControlInput::Attitude(AttitudeCommand::default())
-        } else {
-            waypoint(0.5)
-        };
-        Command::new(self.elapsed_s >= Self::ARM_S, input)
-    }
-}
-
-impl LinkedCommander for ChopsThenQuiet {
-    fn since_update_s(&self) -> Option<f32> {
-        Some((self.elapsed_s - Self::LOST_S).max(0.0))
-    }
-
-    fn sync_arm(&mut self, _armed: bool) {}
-
-    fn sync_regime(&mut self, _regime: FlightRegime) {}
-}
-
-/// `inner` over ground falling away into a valley [`DEPTH_M`](Self::DEPTH_M) deep: the sim's
-/// ground is flat, so the height the vehicle reports sinks instead, and it climbs to hold it.
-struct OverValley<V> {
-    inner: V,
-    elapsed_s: f32,
-    /// The height over the sim's ground, in m.
-    truth_m: f32,
-    ground_speed_known: bool,
-}
-
-impl<V> OverValley<V> {
-    const DEPTH_M: f32 = 500.0;
-    const FROM_S: f32 = 5.0;
-    const OVER_S: f32 = 115.0;
-}
-
-impl<V: StateSource> StateSource for OverValley<V> {
-    fn state(&mut self, dt: Duration) -> VehicleState {
-        let mut state = self.inner.state(dt);
-        self.elapsed_s += dt.as_secs_f32();
-        self.truth_m = state.position_m.z;
-        let share = ((self.elapsed_s - Self::FROM_S) / Self::OVER_S).clamp(0.0, 1.0);
-        state.position_m.z -= Self::DEPTH_M * share;
-        if !self.ground_speed_known {
-            for i in 0..2 {
-                state.position_m[i] = f32::NAN;
-                state.velocity_mps[i] = f32::NAN;
-            }
-        }
-        state
-    }
-}
-
-impl<V: Actuator> Actuator for OverValley<V> {
-    fn actuate(&mut self, command: &ActuatorCommand) {
-        self.inner.actuate(command);
-    }
-}
-
-/// `heavy_quad`, its motors a fifth weak, over a valley: below the height it took off at, guidance
-/// reads a copter whose throttle was chopped as landed for seconds after the hold takes over, past
-/// the 4 s `ground_disarm_after_s` (#1067). It falls all the while, so it isn't at rest, and the
-/// failsafe doesn't disarm it: in calm, in rising air that slows the fall, and with no ground
-/// speed known.
+/// `heavy_quad`, its motors a fifth weak, over a valley: below the height it took off at, its
+/// throttle chopped, it goes on falling for seconds after the hold takes over, past the 4 s
+/// `ground_disarm_after_s`. Told all the way down that guidance reads it landed, as guidance once
+/// did (#1067), the failsafe doesn't disarm it, since it isn't at rest: in calm, in rising air
+/// that slows the fall, and with no ground speed known (#1047).
 #[test]
 fn a_copter_falling_over_a_valley_is_never_disarmed_as_landed() {
-    /// Flown past the hold taking over, in s: longer than the longest wrong reading here (6.9 s
+    /// Flown past the hold taking over, in s: longer than the longest fall here (6.9 s
     /// measured), and before the 10 s `land_after_s`.
     const FLY_S: f32 = 9.0;
     for updraft_mps in [0.0, 3.0, 6.0] {
@@ -985,10 +915,7 @@ fn a_copter_falling_over_a_valley_is_never_disarmed_as_landed() {
                 );
                 let flown = fall_over_a_valley(updraft_mps, chop_s, ground_speed_known, FLY_S);
                 let wait_s = FailsafeConfig::default().ground_disarm_after_s;
-                check!(
-                    flown.read_landed_s > wait_s,
-                    "{row}: tests nothing: {flown:?}"
-                );
+                check!(flown.fell_s > wait_s, "{row}: tests nothing: {flown:?}");
                 check!(flown.disarmed_at_m.is_none(), "{row}: {flown:?}");
                 check!(flown.end_m > 10.0, "{row}: in the air: {flown:?}");
             }
@@ -999,20 +926,21 @@ fn a_copter_falling_over_a_valley_is_never_disarmed_as_landed() {
 /// What a fall over a valley flew after the hold took over.
 #[derive(Debug)]
 struct Fall {
-    /// How long guidance went on reading landed, in s.
-    read_landed_s: f32,
+    /// How long it went on before it climbed, the failsafe told it was landed, in s.
+    fell_s: f32,
     /// The height it disarmed at, and the height at the end, in m.
     disarmed_at_m: Option<f32>,
     end_m: f32,
 }
 
-/// `heavy_quad` flown by [`ChopsThenQuiet`] over a valley ([`OverValley`]), in an updraft peaking
-/// at `updraft_mps` 10 s after the link is lost, for `fly_s` after the hold takes over.
+/// `heavy_quad` flown by [`ChopsThrottle`] over a 500 m valley, in an updraft peaking at
+/// `updraft_mps` 10 s after the link is lost, for `fly_s` after the hold takes over, the failsafe
+/// told it is landed until it climbs.
 fn fall_over_a_valley(updraft_mps: f32, chop_s: f32, ground_speed_known: bool, fly_s: f32) -> Fall {
     let failsafe = FailsafeConfig::default();
     let airframe = airframes::heavy_quad();
     let updraft = Gust {
-        start_s: ChopsThenQuiet::LOST_S - 10.0,
+        start_s: VALLEY_LOST_S - 10.0,
         duration_s: 40.0,
         peak_mps: Vec3::new(0.0, 0.0, updraft_mps),
     };
@@ -1022,18 +950,15 @@ fn fall_over_a_valley(updraft_mps: f32, chop_s: f32, ground_speed_known: bool, f
     };
     let mut plant = Plant::in_wind(airframe, wind);
     plant.perturbations.motor_thrust_scale = [0.8; 8];
-    let link = ChopsThenQuiet {
-        elapsed_s: 0.0,
-        chop_s,
-    };
-    let commander =
-        FailsafeCommander::new(link, HoldCommander::default(), failsafe).expect("valid config");
-    let vehicle = OverValley {
-        inner: plant.vehicle(),
-        elapsed_s: 0.0,
-        truth_m: 0.0,
-        ground_speed_known,
-    };
+    let link = ChopsThrottle::new(waypoint(0.5), VALLEY_LOST_S - chop_s);
+    let commander = FailsafeCommander::new(
+        HeardUntil::new(link, VALLEY_LOST_S),
+        HoldCommander::default(),
+        failsafe,
+    )
+    .expect("valid config");
+    let vehicle = OverValley::new(plant.vehicle(), 500.0, 5.0, 115.0)
+        .with_ground_speed_known(ground_speed_known);
     let mut flight_loop = FlightLoop::new(
         commander,
         vehicle,
@@ -1043,22 +968,26 @@ fn fall_over_a_valley(updraft_mps: f32, chop_s: f32, ground_speed_known: bool, f
         (),
     );
     flight_loop.prime();
-    let held_s = ChopsThenQuiet::LOST_S + failsafe.timeout_s;
+    let held_s = VALLEY_LOST_S + failsafe.timeout_s;
+    /// Climbing faster than this, in m/s, guidance reads a landed copter airborne.
+    const CLIMBS_MPS: f32 = 0.2;
+    let mut climbed = false;
     let mut fall = Fall {
-        read_landed_s: 0.0,
+        fell_s: 0.0,
         disarmed_at_m: None,
         end_m: f32::NAN,
     };
     for tick in 1..=common::ticks(held_s + fly_s) {
-        hand_over_landed(&mut flight_loop);
-        flight_loop.step(TICK);
         let since_s = common::seconds(tick) - held_s;
-        fall.end_m = flight_loop.vehicle().truth_m;
+        climbed |= since_s > 0.0 && flight_loop.state().velocity_mps.z > CLIMBS_MPS;
+        flight_loop.commander_mut().set_landed(Some(!climbed));
+        flight_loop.step(TICK);
+        fall.end_m = flight_loop.vehicle().truth_m();
         if since_s <= 0.0 {
             continue;
         }
-        if flight_loop.guidance().landed() == Some(true) {
-            fall.read_landed_s = since_s;
+        if !climbed {
+            fall.fell_s = since_s;
         }
         if !flight_loop.armed() && fall.disarmed_at_m.is_none() {
             fall.disarmed_at_m = Some(fall.end_m);
