@@ -1,7 +1,8 @@
 //! Flies a quadcopter in RealFlight from the native link (`lapwing-link`, UDP), as a
 //! companion computer would: the link's commands fly it, and a failsafe holds position when the
 //! link goes quiet (or finishes a land it was flying), lands if it stays quiet (`FS_LAND_AFTER`),
-//! disarms a quad on the ground (`FS_GND_DISARM`), and hands control back once the link has been back for a second.
+//! disarms a quad on the ground (`FS_GND_DISARM`), and hands control back once the link has been
+//! back for a second.
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
 //! disarms (`Control::Arm`) and says what to fly (`Control::Command`); a hold never arms. An

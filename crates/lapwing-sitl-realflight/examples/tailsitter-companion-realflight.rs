@@ -3,7 +3,8 @@
 //! requests (`Control::Regime`, e.g. QGC's transition button through the bridge) transition it
 //! between hover and plane, and a failsafe holds position in hover when the link goes quiet,
 //! lands if it stays quiet (`FS_LAND_AFTER`), and hands control back once the link has been
-//! back for a second.
+//! back for a second. A link lost for good on the ground leaves it armed there: only copters
+//! disarm at rest (#1069).
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`; the pipeline is
 //! `tailsitter-manual-realflight`'s ([`airframes::explora_vtol`]), so asking for plane starts
