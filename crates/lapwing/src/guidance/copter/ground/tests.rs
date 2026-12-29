@@ -743,7 +743,9 @@ fn a_landed_vehicle_that_sinks_flies() {
 fn a_landed_vehicle_that_does_not_sink_idles_on() {
     type ClimbByTick = fn(usize) -> f32;
     // (case, vertical speed by tick in m/s)
-    let cases: [(&str, ClimbByTick); 7] = [
+    let cases: [(&str, ClimbByTick); 8] = [
+        // Exactly representable, so no rounding decides the row.
+        ("at the limit", |_| -DEFAULT_AIRBORNE_SINK_MPS),
         ("slower than the limit", |_| -0.45),
         ("jolts shorter than the hold", |tick| {
             if tick % 8 == 7 { 0.0 } else { -3.0 }
@@ -799,6 +801,23 @@ fn the_sink_that_reads_as_flight_is_configurable() {
     };
     check!(idle_ticks(1.9) == 100);
     check!((29..=30).contains(&idle_ticks(2.1)));
+}
+
+/// The sink reads as flight on the tick it has lasted `airborne_sink_s`, not one later: at a
+/// quarter second a tick, which adds up exactly, on the second of 0.5 s.
+#[test]
+fn a_sink_reads_as_flight_once_it_has_lasted() {
+    let mut config = CopterGuidanceConfig::default();
+    config.ground.airborne_sink_s = 0.5;
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
+    let mut idles = || {
+        guidance
+            .guide(0.25, FlightRegime::Copter, &hold(), &at(0.0, -1.0))
+            .idle()
+    };
+    check!(idles());
+    check!(!idles());
 }
 
 /// A vehicle taken for landed in the air doesn't leave that height behind as the known ground:
