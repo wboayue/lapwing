@@ -534,6 +534,43 @@ fn announces_each_failsafe_change_once() {
     }
 }
 
+/// A disarm while the fallback flies is announced once; one the link asked for, or a crash's
+/// (announced as such), isn't (#1047).
+#[test]
+fn announces_each_disarm_by_the_failsafe_once() {
+    use FailsafeState::{AwaitingSticks, Fallback, Primary};
+    const DISARMED: &str = "Link quiet: disarmed";
+    // (case, failsafe, crashed, whether the disarm is announced)
+    let rows = [
+        ("the fallback flies", Some(Fallback), false, true),
+        ("waiting for sticks", Some(AwaitingSticks), false, true),
+        ("the link flies", Some(Primary), false, false),
+        ("no failsafe", None, false, false),
+        ("a crash", Some(Fallback), true, false),
+    ];
+    for (case, failsafe, crashed, announced) in rows {
+        let loopback = Loopback::<64>::new();
+        let (fc, mut companion) = loopback.split();
+        let mut publisher = LinkPublisher::new(fc, LinkPublisherConfig::default());
+        let mut announces = |armed: bool, crashed: bool| {
+            let mut record = tick(MS(4), armed);
+            record.failsafe = failsafe;
+            record.crashed = crashed;
+            publisher.publish(&record.telemetry());
+            status_texts(&mut companion).contains(&DISARMED.into())
+        };
+        check!(!announces(false, false), "{case}: starts disarmed");
+        for flight in 0..2 {
+            check!(!announces(true, false), "{case}: flight {flight}: armed");
+            check!(
+                announces(false, crashed) == announced,
+                "{case}: flight {flight}: disarmed"
+            );
+            check!(!announces(false, crashed), "{case}: flight {flight}: once");
+        }
+    }
+}
+
 /// A crash disarm is announced once, when `crashed` starts reading `true`, and again after the
 /// vehicle armed and crashed once more (#986).
 #[test]

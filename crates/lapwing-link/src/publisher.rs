@@ -73,11 +73,12 @@ impl Default for LinkPublisherConfig {
 /// of failsafe state, and the fallback turning from a hold to a land, is announced once as
 /// [`Downlink::Status`] text for the pilot ("Link quiet: holding position", "Link quiet:
 /// landing", "Link back: move the sticks to take control", "Link back: landing; move sticks to
-/// take control", "Flying from the link"),
-/// and each new [`ModeRefusal`] in the record's [`flight_mode`](TelemetryRecord::flight_mode)
+/// take control", "Flying from the link"). A disarm while the fallback flies, on the ground or
+/// after its land, is announced once, "Link quiet: disarmed". Each new [`ModeRefusal`] in the record's [`flight_mode`](TelemetryRecord::flight_mode)
 /// the same way ("Transition refused: too low"), except `Unsupported`, the airframe's own. The
 /// heartbeat's `crashed` follows the record's [`crashed`](TelemetryRecord::crashed), and a crash
-/// disarm is announced once, "Crash: disarmed", when it starts reading `true`.
+/// disarm is announced once, "Crash: disarmed", when it starts reading `true` (and in place of
+/// "Link quiet: disarmed").
 ///
 /// # Examples
 ///
@@ -117,6 +118,8 @@ pub struct LinkPublisher<'a, T, L = NoLog> {
     fallback_lands: bool,
     /// The mode refusal last seen, to send [`Downlink::Status`] when a new one appears.
     refusal: Option<ModeRefusal>,
+    /// Whether the last record was armed, to send [`Downlink::Status`] when the failsafe disarms.
+    armed: bool,
     /// Whether the last record read crashed, to send [`Downlink::Status`] when a crash disarms.
     crashed: bool,
     /// Limits hit since the last [`Downlink::Output`].
@@ -148,6 +151,7 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
             failsafe: None,
             fallback_lands: false,
             refusal: None,
+            armed: false,
             crashed: false,
             saturation: Saturation::default(),
             home: HomeTracker::default(),
@@ -195,6 +199,7 @@ impl<'a, T: LinkTx> LinkPublisher<'a, T> {
             failsafe: self.failsafe,
             fallback_lands: self.fallback_lands,
             refusal: self.refusal,
+            armed: self.armed,
             crashed: self.crashed,
             saturation: self.saturation,
             home: self.home,
@@ -305,6 +310,11 @@ impl<T: LinkTx, L: LinkTx> TelemetryPublisher for LinkPublisher<'_, T, L> {
                 self.send(&Downlink::Status(text));
             }
         }
+        let disarmed = self.armed && !record.armed;
+        self.armed = record.armed;
+        if disarmed && fallback_flies(record.failsafe) && !record.crashed {
+            self.send(&Downlink::Status(failsafe_disarm_status()));
+        }
         if record.crashed != self.crashed {
             self.crashed = record.crashed;
             if record.crashed {
@@ -385,15 +395,30 @@ fn failsafe_status(state: FailsafeState, mode: ControlMode) -> Option<StatusText
     StatusText::try_from(text).ok()
 }
 
-/// Whether the failsafe in `state` flies its fallback (the link quiet, or back but waiting for
-/// the sticks to move), and the fallback comes down in `mode`. A descend comes down without a
-/// height: the ground station shows it as a land.
+/// Whether the failsafe in `state` flies its fallback, and the fallback comes down in `mode`. A
+/// descend comes down without a height: the ground station shows it as a land.
 fn fallback_lands(state: Option<FailsafeState>, mode: ControlMode) -> bool {
+    fallback_flies(state) && matches!(mode, ControlMode::Land | ControlMode::Descend)
+}
+
+/// Whether the failsafe in `state` flies its fallback: the link quiet, or back but waiting for
+/// the sticks to move.
+fn fallback_flies(state: Option<FailsafeState>) -> bool {
     matches!(
         state,
         Some(FailsafeState::Fallback | FailsafeState::AwaitingSticks)
-    ) && matches!(mode, ControlMode::Land | ControlMode::Descend)
+    )
 }
+
+/// What a ground station tells the pilot when the vehicle disarms while the fallback flies: at
+/// rest on the ground, or down from its land.
+fn failsafe_disarm_status() -> StatusText {
+    StatusText::try_from(FAILSAFE_DISARM_STATUS)
+        .unwrap_or_else(|_| unreachable!("well under MAX_STATUS_LEN"))
+}
+
+/// [`failsafe_disarm_status`]'s text.
+const FAILSAFE_DISARM_STATUS: &str = "Link quiet: disarmed";
 
 /// What a ground station tells the pilot when the crash check disarms the vehicle
 /// ([`TelemetryRecord::crashed`]), as ArduCopter's "Crash: Disarming" does.
