@@ -146,6 +146,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lands at its hold point and disarms on touchdown. A link lost mid-autotune ends the same way.
 - **Breaking:** `FailsafeConfig` has a new field, `land_after_s`: a struct literal without
   `..Default::default()` needs it (#1034).
+- **Breaking:** `FailsafeConfig` has a new field, `ground_disarm_after_s`: a struct literal
+  without `..Default::default()` needs it (#1047).
+- **Breaking:** `CrashDisarm::update` takes guidance's ground reading between the setpoint and the
+  health: `flight_loop.guidance().landed()` for a copter, `None` for a vehicle with a wing (#1047).
 - **Breaking:** `InvalidConfig` keeps every section an error passes through (#1015): the
   `section` field is gone, `sections()` iterates them outermost first, and the text reads the
   full path (`hover.body_rate.roll_gains.p must be ...`), where a tailsitter's or quadplane's
@@ -347,6 +351,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking (behavior):** a copter armed on the ground whose link stays lost disarms (#1047):
+  once `FailsafeCommander`'s fallback has flown it for `FailsafeConfig::ground_disarm_after_s` (4 s
+  by default, `DEFAULT_GROUND_DISARM_AFTER_S`; param `FS_GND_DISARM`) and it has rested on the
+  ground for the touchdown hold (1 s), 5 s after the last message, as ArduPilot's
+  `Copter::should_disarm_on_failsafe` does. It stayed armed for good. The application hands over
+  guidance's ground reading before each tick, `FailsafeCommander::set_landed` or
+  `CrashDisarm::update`, on copters only: a vehicle with a wing stays armed on the ground after a
+  lost link (#1069).
 - **Breaking (behavior):** a copter's rate identification under a little gyro noise no longer
   reads a long motor lag as delay, which designed a loop that rang at the moment's limit
   (RealFlight's Quail X4, whose rate stages failed `NotSettled`). Before `IdentifyProbe` keeps a

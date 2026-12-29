@@ -260,9 +260,10 @@ fn failsafe_table_covers_every_config_field() {
         },
         rearm_quiet_s: _,
         land_after_s: _,
+        ground_disarm_after_s: _,
     } = FailsafeConfig::default();
     // one param per scalar in the destructuring above
-    check!(names::<FailsafeConfig>().len() == 8);
+    check!(names::<FailsafeConfig>().len() == 9);
 }
 
 /// Fails to compile when the crash check's config gains a field, so its param table gets

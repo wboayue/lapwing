@@ -862,7 +862,7 @@ fn update_drops_a_latched_arm_request_after_a_crash() {
     let guarded = EstimatorFailsafe::new(link, EstimatorFailsafeConfig::default()).expect("valid");
     let mut commander = CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid");
     let tick = |commander: &mut CrashDisarm<_>, state: &VehicleState| {
-        let held = commander.update(level(), TRUSTED);
+        let held = commander.update(level(), None, TRUSTED);
         (held, commander.next_command(DT, state).arm)
     };
     // The link failsafe hands the fresh link control.
@@ -905,13 +905,54 @@ fn update_reports_the_estimator_failsafes_hold() {
     let guarded = EstimatorFailsafe::new(link, EstimatorFailsafeConfig::default()).expect("valid");
     let mut commander = CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid");
     for _ in 0..QUIET_TICKS {
-        commander.update(level(), TRUSTED);
+        commander.update(level(), None, TRUSTED);
         commander.next_command(DT, &VehicleState::default());
     }
     // Asked to arm on an estimate it can't trust: refused, and held.
     commander.inner_mut().inner_mut().primary_mut().0 = true;
-    commander.update(level(), EstimatorHealth::default());
+    commander.update(level(), None, EstimatorHealth::default());
     check!(!commander.next_command(DT, &VehicleState::default()).arm);
-    check!(commander.update(level(), EstimatorHealth::default()));
+    check!(commander.update(level(), None, EstimatorHealth::default()));
     check!(!commander.holds_disarmed() && !commander.crashed());
+}
+
+/// `update` hands the link failsafe guidance's ground reading: a link lost for good on the ground
+/// disarms with it, and stays armed without one (a winged vehicle) (#1047).
+#[test]
+fn update_hands_the_link_failsafe_the_ground_reading() {
+    /// Asks to arm, last heard `.0` s ago.
+    struct Quiet(f32);
+    impl Commander for Quiet {
+        fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+            Command::new(true, ControlInput::Waypoint(Default::default()))
+        }
+    }
+    impl LinkedCommander for Quiet {
+        fn since_update_s(&self) -> Option<f32> {
+            Some(self.0)
+        }
+        fn sync_arm(&mut self, _armed: bool) {}
+        fn sync_regime(&mut self, _regime: FlightRegime) {}
+    }
+    const TICK_S: f32 = 0.1;
+    // (guidance's reading, armed 7 s after the link was lost)
+    for (landed, armed) in [(Some(true), false), (Some(false), true), (None, true)] {
+        let config = FailsafeConfig::default();
+        let link = FailsafeCommander::new(Quiet(0.0), HoldCommander::default(), config);
+        let guard =
+            EstimatorFailsafe::new(link.expect("valid"), EstimatorFailsafeConfig::default());
+        let mut commander =
+            CrashDisarm::new(guard.expect("valid"), CrashCheckConfig::default()).expect("valid");
+        let mut fly = |since_s, ticks| {
+            commander.inner_mut().inner_mut().primary_mut().0 = since_s;
+            let mut armed = false;
+            for _ in 0..ticks {
+                commander.update(level(), landed, TRUSTED);
+                armed = commander.next_command(TICK_S, &VehicleState::default()).arm;
+            }
+            armed
+        };
+        assert!(fly(0.0, 20), "{landed:?}: armed by the link");
+        check!(fly(2.0, 70) == armed, "{landed:?}");
+    }
 }

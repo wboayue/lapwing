@@ -97,8 +97,9 @@ impl Fallback for Recorder {
     }
 }
 
-/// A 0.5 s timeout (0.2 s for a rate stream), 0.3 s recovery, a 0.3 s re-arm quiet, and no
-/// land: the tables that judge the hold alone run past any `land_after_s`.
+/// A 0.5 s timeout (0.2 s for a rate stream), 0.3 s recovery, a 0.3 s re-arm quiet, a ground
+/// disarm after 2 s, and no land: the tables that judge the hold alone run past any
+/// `land_after_s`. None hands over a ground reading but the ground disarm's own.
 const CONFIG: FailsafeConfig = FailsafeConfig {
     timeout_s: 0.5,
     rate_stream_timeout_s: 0.2,
@@ -110,6 +111,7 @@ const CONFIG: FailsafeConfig = FailsafeConfig {
     },
     rearm_quiet_s: 0.3,
     land_after_s: 0.0,
+    ground_disarm_after_s: 2.0,
 };
 
 /// A failsafe over the scripted link and recorder, per [`CONFIG`].
@@ -486,6 +488,281 @@ fn a_new_land_after_applies_to_the_time_flown() {
     }
 }
 
+/// A tick of a ground disarm scenario, flown armed.
+#[derive(Clone, Copy)]
+struct GroundTick {
+    dt: f32,
+    since_s: f32,
+    /// Guidance's reading handed over before the tick.
+    landed: Option<bool>,
+    velocity_mps: Vec3,
+}
+
+/// Link lost, at rest on the ground.
+const RESTS: GroundTick = GroundTick {
+    dt: HALF_S,
+    since_s: 0.6,
+    landed: Some(true),
+    velocity_mps: Vec3::new(0.0, 0.0, 0.0),
+};
+
+/// [`RESTS`] with the link back.
+const HEARD: GroundTick = GroundTick {
+    since_s: 0.0,
+    ..RESTS
+};
+
+/// [`RESTS`] at `(x, y, z)` m/s.
+const fn at_mps(x: f32, y: f32, z: f32) -> GroundTick {
+    GroundTick {
+        velocity_mps: Vec3::new(x, y, z),
+        ..RESTS
+    }
+}
+
+/// [`RESTS`], read `landed`.
+const fn read(landed: Option<bool>) -> GroundTick {
+    GroundTick { landed, ..RESTS }
+}
+
+fn ground_tick(commander: &mut FailsafeCommander<Link, Recorder>, tick: GroundTick) -> Command {
+    commander.set_landed(tick.landed);
+    let state = VehicleState {
+        velocity_mps: tick.velocity_mps,
+        ..Default::default()
+    };
+    commander.next_command(tick.dt, &state)
+}
+
+/// A failsafe per `config` whose link armed the vehicle on the ground flying `input`, followed by
+/// `ticks`. Returns the first tick that disarmed it, if any, checking it stays disarmed after.
+fn grounded(
+    config: FailsafeConfig,
+    input: ControlInput,
+    ticks: &[GroundTick],
+) -> (
+    Option<usize>,
+    FailsafeCommander<Link, Recorder>,
+    Rc<LinkScript>,
+) {
+    let (mut commander, link, _) = failsafe_with(config);
+    link.since_s.set(Some(0.0));
+    link.input.set(Some(input));
+    ground_tick(&mut commander, HEARD);
+    link.arm.set(true);
+    assert!(ground_tick(&mut commander, HEARD).arm);
+    let mut disarmed = None;
+    for (i, &tick) in ticks.iter().enumerate() {
+        link.since_s.set(Some(tick.since_s));
+        let armed = ground_tick(&mut commander, tick).arm;
+        if !armed && disarmed.is_none() {
+            disarmed = Some(i);
+        }
+        check!(armed == disarmed.is_none(), "tick {i}: stays disarmed");
+    }
+    (disarmed, commander, link)
+}
+
+/// `ticks`, then at rest for `rests` ticks.
+fn then_rests(ticks: &[GroundTick], rests: usize) -> Vec<GroundTick> {
+    ticks.iter().copied().chain([RESTS].repeat(rests)).collect()
+}
+
+/// A copter armed on the ground whose link is lost disarms once the fallback has flown it for
+/// `ground_disarm_after_s` (2 s: the fourth 0.5 s tick) and it has rested for the touchdown hold
+/// (1 s: two ticks) without a break (#1047).
+#[test]
+fn disarms_a_copter_at_rest_on_the_ground_once_the_link_stays_lost() {
+    let at_once = FailsafeConfig {
+        ground_disarm_after_s: 0.0,
+        ..CONFIG
+    };
+    let lands = FailsafeConfig {
+        land_after_s: 1.0,
+        ..CONFIG
+    };
+    let dt = |dt| GroundTick { dt, ..RESTS };
+    // Three ticks at rest, then `tick`: one that breaks the rest needs two more.
+    let broken = |tick| then_rests(&[RESTS, RESTS, RESTS, tick], 4);
+    let falling = at_mps(0.0, 0.0, -3.0);
+    // (case, config, link's input, ticks after arming, the tick that disarms)
+    type Case = (
+        &'static str,
+        FailsafeConfig,
+        ControlInput,
+        Vec<GroundTick>,
+        Option<usize>,
+    );
+    let waypoint = hover_at(0.0);
+    let mut cases: Vec<Case> = vec![
+        ("a waypoint", CONFIG, waypoint, vec![RESTS; 6], Some(3)),
+        ("sticks", CONFIG, sticks(0.0, 0.0), vec![RESTS; 6], Some(3)),
+        ("landing", lands, waypoint, vec![RESTS; 6], Some(3)),
+        (
+            "read in the air",
+            CONFIG,
+            waypoint,
+            vec![read(Some(false)); 120],
+            None,
+        ),
+        ("not read", CONFIG, waypoint, vec![read(None); 120], None),
+        (
+            "falls, then rests",
+            CONFIG,
+            waypoint,
+            then_rests(&[falling; 6], 4),
+            Some(7),
+        ),
+        (
+            "back before the time, waypoint: the wait starts over",
+            CONFIG,
+            waypoint,
+            then_rests(&[RESTS, RESTS, RESTS, HEARD], 6),
+            Some(7),
+        ),
+        (
+            "back before the time: the rest starts over",
+            at_once,
+            waypoint,
+            then_rests(&[RESTS, HEARD], 4),
+            Some(3),
+        ),
+        (
+            "back, waiting for sticks to move: counts on",
+            CONFIG,
+            sticks(0.0, 0.0),
+            vec![RESTS, HEARD, HEARD, HEARD],
+            Some(3),
+        ),
+        (
+            "0 waits for the rest alone",
+            at_once,
+            waypoint,
+            vec![RESTS; 4],
+            Some(1),
+        ),
+    ];
+    // At rest or not, on the fourth tick alone: (case, tick, still at rest).
+    let edges = [
+        ("read in the air", read(Some(false)), false),
+        ("not read", read(None), false),
+        ("just under stopped", at_mps(0.0, 0.0, 0.09), true),
+        ("just under stopped, sinking", at_mps(0.0, 0.0, -0.09), true),
+        ("at stopped", at_mps(0.0, 0.0, DEFAULT_STOPPED_MPS), false),
+        (
+            "sinking at it",
+            at_mps(0.0, 0.0, -DEFAULT_STOPPED_MPS),
+            false,
+        ),
+        ("unknown vertical", at_mps(0.0, 0.0, f32::NAN), false),
+        ("infinite climb", at_mps(0.0, 0.0, f32::INFINITY), false),
+        ("infinite sink", at_mps(0.0, 0.0, f32::NEG_INFINITY), false),
+        ("just under across", at_mps(0.0, -1.49, 0.0), true),
+        (
+            "at the most across",
+            at_mps(DEFAULT_MAX_HORIZONTAL_MPS, 0.0, 0.0),
+            false,
+        ),
+        ("fast across", at_mps(0.0, -20.0, 0.0), false),
+        ("unknown across", at_mps(f32::NAN, f32::NAN, 0.0), true),
+        ("infinite across", at_mps(f32::INFINITY, 0.0, 0.0), false),
+        ("infinite back", at_mps(0.0, f32::NEG_INFINITY, 0.0), false),
+    ];
+    for (case, tick, rests) in edges {
+        let disarms = if rests { 3 } else { 5 };
+        cases.push((case, CONFIG, waypoint, broken(tick), Some(disarms)));
+    }
+    // A tick of no time counts toward neither the wait nor the rest, and doesn't break it.
+    let no_time = [
+        ("a NaN dt", f32::NAN),
+        ("an infinite dt", f32::INFINITY),
+        ("a negative infinite dt", f32::NEG_INFINITY),
+        ("a zero dt", 0.0),
+        ("a negative dt", -HALF_S),
+    ];
+    for (case, dt_s) in no_time {
+        let ticks = then_rests(&[RESTS, dt(dt_s)], 4);
+        cases.push((case, CONFIG, waypoint, ticks.clone(), Some(4)));
+        cases.push((case, at_once, waypoint, ticks, Some(2)));
+    }
+    for (case, config, input, ticks, expected) in cases {
+        let (disarmed, _, link) = grounded(config, input, &ticks);
+        check!(disarmed == expected, "{case}");
+        if expected.is_some() {
+            check!(
+                link.synced.get() == Some(false),
+                "{case}: the primary synced"
+            );
+        }
+    }
+}
+
+/// A ground reading holds for one tick: an application that stops handing them over leaves the
+/// copter armed.
+#[test]
+fn a_ground_reading_counts_for_one_tick() {
+    let (_, mut commander, link) = grounded(CONFIG, hover_at(0.0), &[]);
+    link.since_s.set(Some(0.6));
+    commander.set_landed(Some(true));
+    for i in 0..120 {
+        let command = commander.next_command(HALF_S, &VehicleState::default());
+        check!(command.arm, "tick {i}");
+    }
+}
+
+/// Ground readings handed over while disarmed neither hold the vehicle disarmed nor shorten the
+/// wait of a later loss.
+#[test]
+fn ground_readings_while_disarmed_change_nothing() {
+    let config = FailsafeConfig {
+        rearm_quiet_s: 60.0, // a hold wrongly started would refuse the arm below
+        ..CONFIG
+    };
+    let (mut commander, link, _) = failsafe_with(config);
+    link.since_s.set(None);
+    for _ in 0..20 {
+        check!(!ground_tick(&mut commander, RESTS).arm);
+    }
+    check!(link.synced.get().is_none(), "nothing to disarm");
+    link.since_s.set(Some(0.0));
+    link.input.set(Some(hover_at(0.0)));
+    ground_tick(&mut commander, HEARD);
+    link.arm.set(true);
+    check!(ground_tick(&mut commander, HEARD).arm);
+    link.since_s.set(Some(0.6));
+    let armed = [(); 4].map(|()| ground_tick(&mut commander, RESTS).arm);
+    check!(armed == [true, true, true, false]);
+}
+
+/// Disarmed on the ground, the vehicle is held as after a touchdown: a link back still asking to
+/// arm is refused until its request has stayed dropped for `rearm_quiet_s` (#933).
+#[test]
+fn re_arms_after_a_ground_disarm_only_on_a_request_after_the_quiet() {
+    let config = FailsafeConfig {
+        rearm_quiet_s: 1.0,
+        ..CONFIG
+    };
+    // (case, the arm message each 0.5 s tick once the link is back, whether the last arms)
+    let rows: [(&str, &[Option<bool>], bool); 3] = [
+        ("requested throughout", &[Some(true); 8], false),
+        ("dropped 0.5 s", &[Some(true), None, Some(true)], false),
+        ("dropped 1.5 s", &[None, None, None, Some(true)], true),
+    ];
+    for (case, messages, arms) in rows {
+        let (disarmed, mut commander, link) = grounded(config, hover_at(0.0), &[RESTS; 4]);
+        assert!(disarmed == Some(3) && !link.arm.get(), "{case}");
+        link.since_s.set(Some(0.0));
+        let mut armed = false;
+        for &message in messages {
+            if let Some(arm) = message {
+                link.arm.set(arm);
+            }
+            armed = ground_tick(&mut commander, HEARD).arm;
+        }
+        check!(armed == arms, "{case}");
+    }
+}
+
 #[test]
 fn rejects_invalid_config() {
     // (config, valid)
@@ -618,11 +895,19 @@ fn rejects_invalid_config() {
         rearm_quiet_s,
         ..FailsafeConfig::default()
     };
+    let ground_disarm = |ground_disarm_after_s| FailsafeConfig {
+        ground_disarm_after_s,
+        ..FailsafeConfig::default()
+    };
     let cases = cases.into_iter().chain([
         (rearm_quiet(0.0), true),
         (rearm_quiet(-1.0), false),
         (rearm_quiet(f32::NAN), false),
         (rearm_quiet(f32::INFINITY), false),
+        (ground_disarm(0.0), true),
+        (ground_disarm(-1.0), false),
+        (ground_disarm(f32::NAN), false),
+        (ground_disarm(f32::INFINITY), false),
     ]);
     for (config, valid) in cases {
         check!(config.validate().is_ok() == valid, "{config:?}");
@@ -1784,6 +2069,7 @@ fn serves_its_config_as_params() {
         ("FS_TD_HOLD", DEFAULT_TOUCHDOWN_HOLD_S),
         ("FS_REARM_QUIET", 0.3),
         ("FS_LAND_AFTER", 0.0),
+        ("FS_GND_DISARM", 2.0),
     ];
     let params = commander.params().expect("has params");
     check!(params.param_count() == reads.len());
@@ -1799,8 +2085,11 @@ fn serves_its_config_as_params() {
     check!(params.set_param("FS_REARM_QUIET", -1.0).is_err());
     check!(params.set_param("FS_LAND_AFTER", 30.0).is_ok());
     check!(params.set_param("FS_LAND_AFTER", -1.0).is_err());
+    check!(params.set_param("FS_GND_DISARM", 6.0).is_ok());
+    check!(params.set_param("FS_GND_DISARM", -1.0).is_err());
     check!(commander.config().rearm_quiet_s == 2.0);
     check!(commander.config().land_after_s == 30.0);
+    check!(commander.config().ground_disarm_after_s == 6.0);
     check!(commander.config().rate_stream_timeout_s == 0.3);
     check!(commander.config().touchdown.stopped_mps == DEFAULT_STOPPED_MPS);
 }

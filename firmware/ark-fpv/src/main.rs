@@ -102,6 +102,8 @@ use lapwing::{
 };
 
 #[cfg(feature = "link-native")]
+use lapwing::Guidance;
+#[cfg(feature = "link-native")]
 use lapwing::commanders::{
     AutotuneHold, AutotuneHoldConfig, CrashCheckConfig, CrashDisarm, EstimatorFailsafe,
     EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
@@ -1048,8 +1050,9 @@ fn poll_link(
 ) {
 }
 
-/// Hands the estimator failsafe what the estimate can be trusted for, and the crash check the
-/// setpoint the last tick flew, as of the coming tick, dropping the link commander's latched arm
+/// Hands the estimator failsafe what the estimate can be trusted for, the crash check the setpoint
+/// the last tick flew, and the link failsafe guidance's ground reading from it (this board flies
+/// copters, which alone may hand it over), as of the coming tick, dropping the link commander's latched arm
 /// request while either holds the vehicle disarmed
 /// ([`CrashDisarm::update`](lapwing::commanders::CrashDisarm::update)). Runs before the link is
 /// polled, as that method requires.
@@ -1057,7 +1060,11 @@ fn poll_link(
 fn guard_estimate(flight: &mut Flight) {
     let health = flight.vehicle().source().estimator().health();
     let setpoint = flight.limited_setpoint();
-    flight.commander_mut().inner_mut().update(setpoint, health);
+    let landed = flight.guidance().landed();
+    flight
+        .commander_mut()
+        .inner_mut()
+        .update(setpoint, landed, health);
 }
 
 #[cfg(not(feature = "link-native"))]
