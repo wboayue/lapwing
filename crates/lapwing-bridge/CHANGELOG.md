@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 
 - `POST /autotune/start` and `POST /autotune/stop` (#306): start or stop the flight controller's
@@ -16,7 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The crash check's `FS_CRASH_*` params in the QGC param metadata (#986).
 - `GET /diagnostics/raw-sensors` carries the gyro's rate, `gyro_radps`, before its bias is
   removed (#820).
-
 - QGC's param metadata covers a board's rotation, `SENS_BOARD_ROT`, listing its rotations by
   name (`values`) and saying a change needs a reboot (`rebootRequired`) (#843).
 - QGC's param metadata covers a board's magnetometer calibration, the nine `MAG_` params, with
@@ -47,7 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Its `estimate_parts` split the estimate stage by the estimator's parts (#942).
 - `POST /diagnostics/stages/reset` (#942): the stage timing as it stood, then zeroed on the
   flight controller; allowed armed.
-
 - QGC's param metadata carries each param's airframe default (#229), as the flight controller
   reports it: QGC highlights a value off its default and its "Reset To Default" restores it.
   Each listing with other defaults rebuilds the files at new CRC-versioned paths; while the
@@ -62,8 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** speaks link `PROTOCOL_VERSION` 30 (#408, #229, #322, #942); update the flight controller with
-  it.
+- **Breaking:** speaks link `PROTOCOL_VERSION` 32 (#408, #229, #322, #942, #820, #986); update the flight
+  controller with it.
 - **Breaking:** `BridgeConfig::metadata` and `ComponentMetadata` are gone (#229): the bridge
   builds the metadata from `BridgeArgs::start` and rebuilds it with the flight controller's
   defaults. The metadata paths carry the CRC as 8 hex digits. `BridgeConfig` gains
@@ -236,7 +236,8 @@ First release.
   served to QGC as component metadata (plain JSON over HTTP at CRC-versioned paths;
   `--http-bind`, `--http-url`, `--no-metadata`).
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-bridge-v0.5.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-bridge-v0.6.0...HEAD
+[0.6.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-bridge-v0.6.0
 [0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-bridge-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-bridge-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-bridge-v0.3.0

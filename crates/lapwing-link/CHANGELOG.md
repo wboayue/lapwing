@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 
 - `hil` (#243): hardware in the loop over the link. `Uplink::Sensors` (`HilSensors`) carries a
@@ -53,7 +55,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longest run, and its time in the longest tick. `MAX_ESTIMATE_PARTS` is 10.
 - `DiagnosticsRequest::StageTimingReset` (#942): answered with the stage timing as it stood,
   then zeroed, so the next read covers only the ticks since; allowed armed.
-
 - `ParamServer::snapshot_defaults` and `FcPoller::snapshot_defaults` (#229): copy the params'
   values when the flight loop is built from its airframe, before saved params load over it;
   every `ParamValue` then carries them as its `default`. `params::MAX_DEFAULTS` (256) params
@@ -68,9 +69,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disarmed", or "Link back: disarmed" while the link is back but waits for the sticks (#1047).
 - `autotune::serve` reports `AutotuneProgress::Reverted` when the link is lost mid-run: core's
   `AutotuneHold` ends on the link failsafe's fallback and the run reverts (#1001).
-- **Breaking:** `PROTOCOL_VERSION` 32 (#986): `Downlink::Heartbeat::crashed` and
-  `Record::crashed` carry the crash check's disarm, and `LinkPublisher` sends "Crash: disarmed"
-  once as status text when it starts.
 - **Breaking (behavior):** a `LinkCommander` under a `FailsafeCommander` no longer re-arms a
   vehicle whose land touched down while its `Arm(true)` repeats: the request must stop for
   core's `FailsafeConfig::rearm_quiet_s` (1 s, `FS_REARM_QUIET`) and come again (#933). No
@@ -101,6 +99,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DiagnosticsRequest::StageTimingReset` is a new variant. Both ends must be rebuilt.
 - **Breaking:** `PROTOCOL_VERSION` 31 (#820): `RawSensors` carries `gyro_radps`, the gyro's
   rate before its bias is taken off, for the board suite's bias check. Both ends must be rebuilt.
+- **Breaking:** `PROTOCOL_VERSION` 32 (#986): `Downlink::Heartbeat::crashed` and
+  `Record::crashed` carry the crash check's disarm, and `LinkPublisher` sends "Crash: disarmed"
+  once as status text when it starts.
 
 ### Fixed
 
@@ -295,7 +296,8 @@ First release.
   `loopback::FailingLink` for error paths.
 - **`no_std`** (without `std`), allocation-free; builds for `thumbv7em-none-eabihf`.
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-link-v0.5.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-link-v0.6.0...HEAD
+[0.6.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-link-v0.6.0
 [0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-link-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-link-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-link-v0.3.0

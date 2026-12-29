@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 
 - `stabilizers::vtol::YawFade` (#1064): fades a tailsitter's hover yaw rate gains with the square
@@ -116,7 +118,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bisector). `PlaneGuidanceConfig::max_turn_distance_m` (`PGUID_TURN_MAX`,
   `DEFAULT_MAX_TURN_DISTANCE_M`, 1000 m, at most `horizon::MAX_TURN_DISTANCE_M`) caps the turn
   distance (#899).
-
 - `SensorFrame`, `ImuSample`, `BaroSample`, and `MagSample` implement serde's `Serialize` and
   `Deserialize` with the `serde` feature, as `GnssSample` does, so a frame can cross the link
   (#243).
@@ -1556,7 +1557,8 @@ First release.
 - **`no_std`**, including the `testing` feature; builds for `thumbv7em-none-eabihf`. The tick
   never panics on bad input (saturate, NaN as neutral), only on `dt <= 0`.
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-v0.5.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-v0.6.0...HEAD
+[0.6.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-v0.6.0
 [0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-v0.3.0

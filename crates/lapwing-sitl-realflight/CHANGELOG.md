@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 
 - `airframes::quail_x4` (#956): Quail X4, the maiden-hover quad, from its `.RFX`, liftoff
@@ -449,7 +451,8 @@ First release.
   - `exchange-latency-realflight`: times the RealFlight round trip alone, through the proxy or
     directly (`--local`).
 
-[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-sitl-realflight-v0.5.0...HEAD
+[unreleased]: https://github.com/wboayue/lapwing/compare/lapwing-sitl-realflight-v0.6.0...HEAD
+[0.6.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-sitl-realflight-v0.6.0
 [0.5.0]: https://github.com/wboayue/lapwing/releases/tag/lapwing-sitl-realflight-v0.5.0
 [0.4.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-realflight-v0.4.0
 [0.3.0]: https://github.com/wboayue/lapwing/releases/tag/stable-flight-sitl-realflight-v0.3.0

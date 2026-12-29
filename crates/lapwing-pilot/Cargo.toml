@@ -12,9 +12,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-lapwing-bridge = { path = "../lapwing-bridge", version = "0.5.0" }
-lapwing-link = { path = "../lapwing-link", version = "0.5.0", features = ["serial"] }
-lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.5.0" }
+lapwing-bridge = { path = "../lapwing-bridge", version = "0.6.0" }
+lapwing-link = { path = "../lapwing-link", version = "0.6.0", features = ["serial"] }
+lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.6.0" }
 clap.workspace = true
 log.workspace = true
 # MAVLink commands and frames from their numbers in a plan file; mavlink's own dependency.
@@ -30,7 +30,7 @@ thiserror.workspace = true
 lapwing-link = { path = "../lapwing-link", features = ["serial", "testing"] }
 # The flight controller's flight loop on a vehicle that reports nothing, for the arm routes' tests.
 lapwing = { path = "../lapwing", features = ["testing"] }
-lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.5.0", features = ["testing"] }
+lapwing-mavlink = { path = "../lapwing-mavlink", version = "0.6.0", features = ["testing"] }
 assert2.workspace = true
 # The serial link test's pseudo-terminal pair.
 serialport = { version = "4.10", default-features = false }
