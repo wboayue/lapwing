@@ -17,7 +17,6 @@ exclude = ["src/**/*.csv"]
 # f32 math that `core` lacks (`powf`).
 libm.workspace = true
 nalgebra.workspace = true
-log.workspace = true
 thiserror.workspace = true
 serde = { workspace = true, optional = true }
 fusion-nav = { workspace = true, optional = true }
