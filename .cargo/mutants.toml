@@ -53,4 +53,7 @@ exclude_re = [
     # The two differ only for a request of exactly the last one's size turned in direction, a
     # pair no f32 flight lands on.
     'controllers/lateral\.rs:.*replace > with >= in grows',
+    # `LiftTransition` starts `ToCopter` only out of `Plane`, and `enter` runs only as the mode
+    # changes, so the guard always holds.
+    'vtol/quadplane\.rs:.*replace match guard self\.mode == FlightMode::Plane with true in QuadPlaneGuidance::enter',
 ]
