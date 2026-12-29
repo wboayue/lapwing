@@ -26,7 +26,7 @@ contract:
   non-negative and finite: a negative one is positive feedback, and the vehicle flips (#1010).
   Gains have no upper bound: ArduPilot's `ATC_RAT_RLL_P` range (0.01–0.5) is a ground-station
   hint its `GCS_MAVLINK::handle_param_set` doesn't enforce (it refuses only NaN and ±inf), the
-  Quail X4's rate P, 0.756 (RealFlight's `airframes::quail_x4`), sits past it, and a stable
+  Quail X4's rate P, 0.77 (RealFlight's `airframes::quail_x4`), sits past it, and a stable
   ceiling is a property of each airframe, which autotune's search bounds and design margins
   already hold.
 * **Bad config still never panics the tick.** Limits go through `math::clamp_symmetric`, under

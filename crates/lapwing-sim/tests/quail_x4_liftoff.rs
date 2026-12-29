@@ -42,11 +42,16 @@ const WATCH_S: f32 = 3.0;
 const CLIMB_TO_M: f32 = 5.0;
 
 /// The Quail X4's roll and pitch rate gains in RealFlight, `lapwing-sitl-realflight`'s
-/// `airframes::quail_x4` (#979): the sim crate can't depend on that crate, so they are copied.
-const REALFLIGHT_RATE: Gains = Gains {
-    p: 0.756,
-    i: 0.54,
-    d: 0.0981,
+/// `airframes::quail_x4` (#959, #979): the sim crate can't depend on that crate, so they are copied.
+const REALFLIGHT_ROLL_RATE: Gains = Gains {
+    p: 0.772971,
+    i: 0.154594,
+    d: 0.06,
+};
+const REALFLIGHT_PITCH_RATE: Gains = Gains {
+    p: 0.785888,
+    i: 0.157178,
+    d: 0.06,
 };
 
 /// RealFlight's nose-up pitch trim on the Quail X4, in N·m: its open-loop liftoffs' pitch
@@ -58,8 +63,8 @@ const REALFLIGHT_TRIM_NM: f32 = 0.11;
 fn airframe(realflight_rates: bool) -> Airframe {
     let mut airframe = airframes::quail_x4_on_box();
     if realflight_rates {
-        airframe.stabilizer.body_rate.roll_gains = REALFLIGHT_RATE;
-        airframe.stabilizer.body_rate.pitch_gains = REALFLIGHT_RATE;
+        airframe.stabilizer.body_rate.roll_gains = REALFLIGHT_ROLL_RATE;
+        airframe.stabilizer.body_rate.pitch_gains = REALFLIGHT_PITCH_RATE;
     }
     airframe
 }

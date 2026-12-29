@@ -699,18 +699,24 @@ fn titan_cobra_plane_gains_are_the_designed_medians() {
     assert_eq!(plane.time_constant_s, Vec2::new(0.257, 0.226));
 }
 
-/// Pins Quail X4's RealFlight-flown rate gains (#956, #979), the sim autotune's angle P
-/// (#956), and the angle D both flew with, so a retune or a core default change shows here.
+/// Pins Quail X4's rate P and I from RealFlight's autotune (#959), the rate D picked on its
+/// figure-eights (#979), the sim autotune's angle P (#956), and the angle D they flew with, so a
+/// retune or a core default change shows here.
 #[test]
 fn quail_x4_gains_are_the_flight_checked_set() {
     let stabilizer = quail_x4().stabilizer;
-    let rate = Gains {
-        p: 0.756,
-        i: 0.54,
-        d: 0.0981,
+    let roll_rate = Gains {
+        p: 0.772971,
+        i: 0.154594,
+        d: 0.06,
     };
-    check!(stabilizer.body_rate.roll_gains == rate);
-    check!(stabilizer.body_rate.pitch_gains == rate);
+    let pitch_rate = Gains {
+        p: 0.785888,
+        i: 0.157178,
+        d: 0.06,
+    };
+    check!(stabilizer.body_rate.roll_gains == roll_rate);
+    check!(stabilizer.body_rate.pitch_gains == pitch_rate);
     check!(stabilizer.attitude.roll_gains.p == 9.0);
     check!(stabilizer.attitude.pitch_gains.p == 9.0);
     check!(stabilizer.attitude.roll_gains.d == 1.0);

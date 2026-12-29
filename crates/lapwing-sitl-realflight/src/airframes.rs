@@ -157,9 +157,9 @@ pub fn quadcopter_x() -> CopterAirframe {
 /// Its channels and spins are the [`quadcopter_x`]'s, so it shares that airframe's mixer and
 /// mapping. Its props give thrust as command^1.50
 /// ([`quail-x4-thrust`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-thrust.md)),
-/// so the stabilizer's `thrust_curve_exponent` is 1/1.50. Its roll and pitch rate gains are a
-/// hand tune flown in RealFlight, since RealFlight's design search rings on this model, its P
-/// set where the loop's 9 Hz ringing in fast turns is calm
+/// so the stabilizer's `thrust_curve_exponent` is 1/1.50. Its roll and pitch rate P and I are
+/// RealFlight's autotune's, and their D is picked on RealFlight figure-eights, between the loop's
+/// 10 Hz ringing in fast turns and a slower wobble
 /// ([`quail-x4-rate-ringing`](https://github.com/wboayue/lapwing/blob/main/docs/findings/quail-x4-rate-ringing.md)); its
 /// angle gains are the sim autotune's on `lapwing-sim`'s `airframes::quail_x4`, a model sized
 /// from the `.RFX` and those measurements; yaw and heading are the sim quads' (`quad_x`'s). The
@@ -176,22 +176,26 @@ pub fn quadcopter_x() -> CopterAirframe {
 /// ```
 pub fn quail_x4() -> CopterAirframe {
     let defaults = CopterStabilizerConfig::default();
-    // Flown in RealFlight. At P 1.08 the loop rings at 9 Hz: on the figure-eight its moments
-    // above 5 Hz have an SD of 0.37 above 3 m/s, and with a turn's yaw a motor reaches 0. P 0.756
-    // cuts that to 0.26–0.29 over three runs (0.07–0.16 to 0.03 in hover) with no motor at 0 from
-    // it; P 0.648 cuts no more (#979). Lower: less ringing, slower rate response. D is the loop's
-    // damping here, not the ringing's source: the sim's delayed loop rings harder on less D. Hover
-    // pitch rate is 0.047–0.049 rad/s rms on these, 0.061 at P 1.08; at P 2.70 a hover wobbles at
-    // 4–5 Hz, 0.22–0.29 rad/s rms (#956). Rate steps at P 1.08 rose in 164–168 ms (#956);
-    // unmeasured at this P.
-    // A hand tune: RealFlight's autotune tunes P 0.67–0.83 with
-    // D 0.030–0.040 (#959).
-    let rate_roll_pitch = Gains {
-        p: 0.756,
-        i: 0.54,
-        d: 0.0981,
+    // P and I: the medians of four RealFlight autotunes (#959), which tune D 0.030–0.040. D 0.06 is
+    // picked by flight, between that and a hand tune's 0.0981: in the figure-eight's fast turns,
+    // higher D brings back the loop's 10 Hz ringing, and lower wobbles more at 2–7 Hz. Against the
+    // hand tune (P 0.756, I 0.54), the moments above 5 Hz halve (SD 0.13 and 0.14 against 0.26 and
+    // 0.27, three runs each) and no motor reaches 0, but the rates move about 28% more at 2–7 Hz.
+    // Higher P: faster rate steps, more ringing (at 1.08, with the hand tune's D, SD 0.37 and a
+    // motor at 0; at 2.70 a hover wobbles at 4–5 Hz, #956). Hover rate steps rise in 181–186 ms
+    // to 0.92, against the autotune's D's 83–87 ms to 0.97 (#979).
+    let roll_rate = Gains {
+        p: 0.772971,
+        i: 0.154594,
+        d: 0.06,
     };
-    // Angle D 1.0: the one these rate gains and angle P flew with in RealFlight (#956, #979).
+    let pitch_rate = Gains {
+        p: 0.785888,
+        i: 0.157178,
+        d: 0.06,
+    };
+    // Angle D 1.0: the one these rate gains and angle P flew with in RealFlight (#956, #979). Angle P 5
+    // wobbles less in fast turns but tracks the tilt worst; 7 barely helps (#979).
     let angle_roll_pitch = Gains {
         p: 9.0,
         d: 1.0,
@@ -214,8 +218,8 @@ pub fn quail_x4() -> CopterAirframe {
         stabilizer: CopterStabilizerConfig {
             thrust_curve_exponent: 1.0 / 1.50,
             body_rate: BodyRateControllerConfig {
-                roll_gains: rate_roll_pitch,
-                pitch_gains: rate_roll_pitch,
+                roll_gains: roll_rate,
+                pitch_gains: pitch_rate,
                 yaw_gains: Gains {
                     p: 1.5,
                     ..defaults.body_rate.yaw_gains
