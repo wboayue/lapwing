@@ -111,6 +111,163 @@ fn params_chain_the_parts() {
     check!(stabilizer.config().plane.trim_airspeed_mps == 12.0);
 }
 
+/// [`fading`]'s fade: a quarter of the gains at the floor.
+const FADE: YawFadeConfig = YawFadeConfig {
+    start_mps: 5.0,
+    floor: 0.25,
+};
+
+/// A tailsitter's stabilizer that fades its hover yaw gains.
+fn fading() -> TailsitterStabilizer {
+    TailsitterStabilizer::new(TailsitterStabilizerConfig {
+        yaw_fade: FADE,
+        ..Default::default()
+    })
+}
+
+/// Hovering nose up at `airspeed_mps`.
+fn at_airspeed(airspeed_mps: Option<f32>) -> VehicleState {
+    VehicleState {
+        attitude: crate::view::tailsitter_rotation().inverse(),
+        airspeed_mps,
+        ..Default::default()
+    }
+}
+
+/// Rates about all three hover axes, small enough that no moment clips.
+fn hover_turn() -> Setpoint {
+    Setpoint::BodyRate(BodyRateSetpoint {
+        roll_radps: 0.5,
+        pitch_radps: 0.5,
+        yaw_radps: 1.0,
+        thrust: 0.5,
+        ..Default::default()
+    })
+}
+
+/// Airspeed fades the hover's yaw moment, the elevons apart (airplane roll), and leaves the
+/// other two axes and the thrust as they are.
+#[test]
+fn airspeed_fades_the_hover_yaw_alone() {
+    let in_full = fading().stabilize(DT, &hover_turn(), &at_airspeed(Some(0.0)));
+    // (airspeed, share of the yaw gains)
+    for (airspeed_mps, share) in [
+        (Some(4.0), 1.0),
+        (Some(6.25), 0.64),
+        (Some(20.0), 0.25),
+        (Some(f32::INFINITY), 0.25),
+        (Some(f32::NAN), 0.25),
+        (None, 0.25),
+    ] {
+        let output = fading().stabilize(DT, &hover_turn(), &at_airspeed(airspeed_mps));
+        let flown = output.moments.x / in_full.moments.x;
+        check!((flown - share).abs() < 1e-5, "{airspeed_mps:?}: {flown}");
+        // The view's rotation rounds a little of the yaw onto the others.
+        let others = output.moments.yz() - in_full.moments.yz();
+        check!(others.amax() < 1e-6, "{airspeed_mps:?}: {others}");
+        check!(output.thrust == in_full.thrust, "{airspeed_mps:?}");
+    }
+}
+
+/// The yaw trim the I term holds stays through the fade: on zero rate error the moment doesn't
+/// step as the airspeed comes and goes.
+#[test]
+fn fading_keeps_the_yaw_trim_held() {
+    let mut stabilizer = fading();
+    for _ in 0..100 {
+        stabilizer.stabilize(DT, &hover_turn(), &at_airspeed(Some(0.0)));
+    }
+    let hold = Setpoint::BodyRate(BodyRateSetpoint {
+        thrust: 0.5,
+        ..Default::default()
+    });
+    let held = stabilizer
+        .stabilize(DT, &hold, &at_airspeed(Some(0.0)))
+        .moments
+        .x;
+    check!(held.abs() > 0.01);
+    for airspeed_mps in [Some(20.0), None, Some(0.0)] {
+        let moment = stabilizer
+            .stabilize(DT, &hold, &at_airspeed(airspeed_mps))
+            .moments
+            .x;
+        check!(moment == held, "{airspeed_mps:?}");
+    }
+}
+
+/// An autotune probe in a hover flies the yaw gains in full with no airspeed; the forward ramp
+/// fades them with a probe running, and so does a hover once the probe has ended.
+#[test]
+fn a_hover_probe_flies_the_yaw_gains_in_full() {
+    let attitude = |transition| {
+        Setpoint::Attitude(AttitudeSetpoint {
+            heading_rad: 0.2,
+            thrust: 0.5,
+            transition,
+            ..Default::default()
+        })
+    };
+    let yaw_moment = |probe: bool, stop: bool, setpoint: Setpoint, airspeed_mps| {
+        let mut stabilizer = fading();
+        if probe {
+            // On roll: it leaves the yaw setpoint alone.
+            let step = ProbeConfig::Step(crate::tuning::autotune::COPTER_RATE_STEP);
+            stabilizer.start_probe(TunedLoop::RollRate, step, test_buffer());
+        }
+        if stop {
+            // Plane flight interrupts it, still held for its owner to collect.
+            stabilizer.stabilize(DT, &plane_setpoint(), &VehicleState::default());
+        }
+        stabilizer
+            .stabilize(DT, &setpoint, &at_airspeed(airspeed_mps))
+            .moments
+            .x
+    };
+    let in_full = yaw_moment(false, false, attitude(false), Some(0.0));
+    // (row, probe, interrupted, forward ramp, share)
+    for (row, probe, stop, ramp, share) in [
+        ("no probe", false, false, false, 0.25),
+        ("probe", true, false, false, 1.0),
+        ("probe on the ramp", true, false, true, 0.25),
+        ("ended probe", true, true, false, 0.25),
+    ] {
+        let flown = yaw_moment(probe, stop, attitude(ramp), None) / in_full;
+        check!((flown - share).abs() < 1e-5, "{row}: {flown}");
+    }
+}
+
+/// The yaw fade's params sit between the hover's and the plane's, and a write lands in
+/// `config()` and flies.
+#[test]
+fn yaw_fade_params_reach_the_config() {
+    let mut stabilizer = TailsitterStabilizer::new(TailsitterStabilizerConfig::default());
+    let state = VehicleState::default();
+    let in_full = stabilizer.stabilize(DT, &hover_turn(), &state).moments.x;
+    let first = CopterStabilizer::new(CopterStabilizerConfig::default()).param_count();
+    check!(stabilizer.param_name(first) == Some("STAB_FADE_ASPD"));
+    check!(stabilizer.param_at(first) == Some(DEFAULT_YAW_FADE_START_MPS));
+    check!(stabilizer.param_name(first + 2) == Some("PSTAB_RLL_P"));
+
+    check!(stabilizer.set_param("STAB_FADE_MIN", 0.5).is_ok());
+    check!(stabilizer.config().yaw_fade.floor == 0.5);
+    check!(stabilizer.set_param("STAB_FADE_MIN", 0.0).is_err());
+    check!(stabilizer.config().yaw_fade.floor == 0.5);
+
+    stabilizer.prime(&state);
+    let faded = stabilizer.stabilize(DT, &hover_turn(), &state).moments.x;
+    check!((faded / in_full - 0.5).abs() < 1e-5);
+
+    // The whole config at once reaches the fade too.
+    let config = TailsitterStabilizerConfig {
+        yaw_fade: FADE,
+        ..Default::default()
+    };
+    check!(stabilizer.set_config(config).is_ok());
+    stabilizer.prime(&state);
+    let faded = stabilizer.stabilize(DT, &hover_turn(), &state).moments.x;
+    check!((faded / in_full - 0.25).abs() < 1e-5);
+}
+
 /// Autotune probes the hover side in its view, where nose-up hover is level to the
 /// supervisor, and the plane side in the airplane frame.
 #[test]
@@ -173,7 +330,7 @@ fn probes_fly_only_on_their_side() {
     }
 }
 
-/// Guidance and stabilizer param names are unique across the tailsitter's five tables, and
+/// Guidance and stabilizer param names are unique across the tailsitter's six tables, and
 /// fit MAVLink's 16 bytes.
 #[test]
 fn tailsitter_param_names_are_unique_and_short() {
@@ -207,7 +364,7 @@ fn tailsitter_stabilizer_reports_no_disarmed_only_params() {
 fn validate_names_the_full_path_of_a_bad_value() {
     type Corrupt = fn(&mut TailsitterStabilizerConfig);
     // (corrupt, path)
-    let cases: [(Corrupt, &str); 3] = [
+    let cases: [(Corrupt, &str); 4] = [
         (
             |c| c.hover.body_rate.roll_gains.p = -1.0,
             "hover.body_rate.roll_gains.p must be non-negative and finite",
@@ -215,6 +372,10 @@ fn validate_names_the_full_path_of_a_bad_value() {
         (
             |c| c.hover.attitude.roll_gains.p = -1.0,
             "hover.attitude.roll_gains.p must be non-negative and finite",
+        ),
+        (
+            |c| c.yaw_fade.floor = 0.0,
+            "yaw_fade.floor must be in (0, 1]",
         ),
         (
             |c| c.plane.rate.roll.p = -1.0,

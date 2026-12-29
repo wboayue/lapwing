@@ -46,6 +46,24 @@ deliberately. The pieces:
   the incoming guidance primed at the handoff. `TailsitterStabilizer` flies each setpoint on
   the side its variant names and primes the incoming side, so the mixer never sees the regime.
   Each composite's params chain its parts' tables.
+* **The hover yaw gains fade through the forward ramp.** The hover side flies the ramp on gains
+  tuned in still air, while the elevons bite harder with the square of the airspeed: unfaded,
+  the eXplora's autotuned yaw rate gains rang them to 0.95 of their travel before the handover
+  (#1064). `YawFade` multiplies the yaw rate gains by (`start_mps` / airspeed)² past
+  `start_mps`, down to `floor`; the I term keeps what it holds, so the moment doesn't step.
+  - It lives in `TailsitterStabilizer`, since only a tailsitter's hover loop drives surfaces,
+    and is off (`floor` 1) by default.
+  - Without a usable airspeed it flies the floor, in a hover too: weak yaw there is safe,
+    ringing isn't. While an autotune probe runs in a hover the gains fly in full, or a vehicle
+    with no airspeed would tune gains too high by one over the floor.
+  - Pitch rate, the elevons together, isn't faded: on the sim the ramp stays quiet to 1.6 times
+    the eXplora's pitch gains.
+  - ArduPilot scales the surfaces' output, by throttle, tilt, or the outflow over them from
+    airspeed and disc loading (`Tailsitter::speed_scaling`, `Q_TAILSIT_GSCMSK`), down to
+    `Q_TAILSIT_GSCMIN` (0.4). PX4's multicopter rate loop has no airspeed scaling
+    (`MulticopterRateControl`). Rejected: the outflow form, 1 / (1 + (airspeed / v)²), which
+    already weakens yaw in a hover's wind and quiets the ramp no better; a linear fade, with
+    less room above the tuned gains; and scaling the output, which would step the held trim.
 * **Ramps fly past the cruise limits.** A ramp's setpoint is marked `transition`, and the
   stabilizer saturates its pitch at ±90° instead of the hover tilt or plane pitch limit, which
   sit below the handover angles (a plane's 30° cap against a 45° back handover): capped, a ramp

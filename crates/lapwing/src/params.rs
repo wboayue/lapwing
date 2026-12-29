@@ -50,6 +50,15 @@
 //! | `STAB_NTCH_BW` | `gyro_notch.bandwidth_hz` |
 //! | `STAB_NTCH_ATT` | `gyro_notch.attenuation_db` |
 //!
+//! # Yaw fade ([`YawFadeConfig`](crate::stabilizers::vtol::YawFadeConfig))
+//!
+//! A tailsitter's, between its hover and plane stabilizers' params.
+//!
+//! | Name | Field |
+//! |---|---|
+//! | `STAB_FADE_ASPD` | `start_mps` |
+//! | `STAB_FADE_MIN` | `floor` |
+//!
 //! # Copter guidance ([`CopterGuidanceConfig`](crate::guidance::copter::CopterGuidanceConfig))
 //!
 //! | Name | Field |

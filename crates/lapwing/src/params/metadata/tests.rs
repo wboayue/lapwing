@@ -16,6 +16,7 @@ use crate::guidance::vtol::{
 use crate::params::Params;
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
 use crate::stabilizers::plane::{PlaneStabilizer, PlaneStabilizerConfig};
+use crate::stabilizers::vtol::{YawFade, YawFadeConfig};
 use crate::testing::ConstantCommander;
 
 /// Names in `T::METADATA`, then in `T::PARAMS`.
@@ -30,7 +31,7 @@ fn names<T: ParamMetadata>() -> (Vec<&'static str>, Vec<&'static str>) {
 fn describes_every_param_in_table_order() {
     // (table, (metadata names, param names), metadata). Every `ParamMetadata` impl gets a row
     // here and in `ranges_match_what_validation_accepts`.
-    let cases: [(&str, _, &[ParamMeta]); 11] = [
+    let cases: [(&str, _, &[ParamMeta]); 12] = [
         (
             "stabilizer",
             names::<CopterStabilizerConfig>(),
@@ -40,6 +41,11 @@ fn describes_every_param_in_table_order() {
             "guidance",
             names::<CopterGuidanceConfig>(),
             CopterGuidanceConfig::METADATA,
+        ),
+        (
+            "yaw fade",
+            names::<YawFadeConfig>(),
+            YawFadeConfig::METADATA,
         ),
         (
             "plane stabilizer",
@@ -179,6 +185,9 @@ fn ranges_match_what_validation_accepts() {
     });
     check_ranges(PlaneStabilizerConfig::METADATA, || {
         PlaneStabilizer::new(PlaneStabilizerConfig::default())
+    });
+    check_ranges(YawFadeConfig::METADATA, || {
+        YawFade::new(YawFadeConfig::default())
     });
     check_ranges(PlaneGuidanceConfig::METADATA, || {
         PlaneGuidance::new(PlaneGuidanceConfig::default())

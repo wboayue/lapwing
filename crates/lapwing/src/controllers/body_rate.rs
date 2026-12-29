@@ -146,6 +146,19 @@ impl BodyRateControllerConfig {
         }
     }
 
+    /// This config with `share` of its yaw gains.
+    pub(crate) fn with_yaw_gain_share(&self, share: f32) -> Self {
+        let Gains { p, i, d } = self.yaw_gains;
+        Self {
+            yaw_gains: Gains {
+                p: share * p,
+                i: share * i,
+                d: share * d,
+            },
+            ..*self
+        }
+    }
+
     /// Gains per axis: roll, pitch, yaw.
     fn axis_gains(&self) -> [Gains; 3] {
         [self.roll_gains, self.pitch_gains, self.yaw_gains]

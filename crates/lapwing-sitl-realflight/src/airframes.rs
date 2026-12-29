@@ -23,7 +23,9 @@ use lapwing::mixers::{MixerConfig, TableMixer};
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
 use lapwing::stabilizers::plane::PlaneStabilizerConfig;
-use lapwing::stabilizers::vtol::{QuadPlaneStabilizerConfig, TailsitterStabilizerConfig};
+use lapwing::stabilizers::vtol::{
+    QuadPlaneStabilizerConfig, TailsitterStabilizerConfig, YawFadeConfig,
+};
 use lapwing::{Vec2, Vec3};
 
 use crate::ActuatorMapping;
@@ -479,8 +481,7 @@ pub fn explora_vtol()
                 body_rate: BodyRateControllerConfig {
                     // The rate and angle gains are RealFlight's autotune of the hover at the
                     // default 40 Hz gyro filter (`copter-autotune-realflight --airframe
-                    // explora`): roll's and pitch's the medians of three runs (#1053), yaw's
-                    // one run's (#539).
+                    // explora`), each the median of three runs (#1053).
                     //
                     // Differential thrust (the mixer's airplane yaw, 0.25 per unit moment):
                     // weak and slow, 14 rad/s² per unit moment after 16-20 ms and a 107-114 ms
@@ -493,16 +494,14 @@ pub fn explora_vtol()
                     // run. Sinking, the airflow pushes the nose over; the integral holds 0.29 of
                     // moment, and P the rest: descents at 2 m/s hold the nose (#1053).
                     pitch_gains: gains(1.429408, 0.285882, 0.0),
-                    // The elevons apart (airplane roll). Three autotunes found P 1.66-1.89, but
-                    // the elevons bite harder as the forward ramp gains airspeed: 1.655 rang them
-                    // to 0.95 of their travel at 8.4 m/s, and at 1.2 the ringing was still growing
-                    // at the handover (#1064).
-                    // TODO(#1064): fade these with airspeed, then fly the autotune's.
-                    yaw_gains: gains(1.0191, 0.3057, 0.0),
+                    // The elevons apart (airplane roll), firm in a still hover and faded by
+                    // `yaw_fade` through the forward ramp. Higher P: yaw rate steps end nearer
+                    // their request, 0.80 of it at 1.02 and 0.88 here (#1053).
+                    yaw_gains: gains(1.8871, 0.5661, 0.0),
                     // The trim each I term held when it was tuned: its I gain × 1 rad of
                     // error, the larger of roll's and pitch's (#374).
                     max_integral: 0.29,
-                    yaw_max_integral: 0.31,
+                    yaw_max_integral: 0.57,
                     ..BodyRateControllerConfig::default()
                 },
                 attitude: AttitudeControllerConfig {
@@ -521,6 +520,14 @@ pub fn explora_vtol()
                 // `docs/findings/vtol-thrust-curves.md`).
                 // The default 40 Hz gyro low-pass, which the autotune tuned on (#539).
                 ..Default::default()
+            },
+            // The elevons bite harder as the forward ramp gains airspeed: unfaded, yaw rate P
+            // 1.655 rang them to 0.95 of their travel by 8.4 m/s (#1064). The start clears the
+            // 3.8 m/s its hover legs reach. At the floor yaw flies P 0.94, under the 1.02 that
+            // flew the ramp quiet unfaded.
+            yaw_fade: YawFadeConfig {
+                start_mps: 5.0,
+                floor: 0.5,
             },
             plane: PlaneStabilizerConfig {
                 // The plane design's (`StagePlan::plane_design`), each gain the median of
