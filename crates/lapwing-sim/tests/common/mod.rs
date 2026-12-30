@@ -31,7 +31,7 @@ use lapwing::testing::RecordingTelemetry;
 use lapwing::tuning::autotune::{
     Autotune, AutotuneAbort, AutotuneEvent, CopterTunable, Envelope, Outcome, StagePlan,
 };
-use lapwing::tuning::{ProbeConfig, ProbeStatus};
+use lapwing::tuning::{Measurement, ProbeConfig, ProbeStatus, RateModel};
 use lapwing::{
     Command, Commander, ControlInput, FlightLoop, Guidance, Mixer, Stabilizer, TelemetryPublisher,
     Vec2, Vec3, Vehicle, VehicleState, WaypointCommand,
@@ -389,6 +389,12 @@ pub const AUTOTUNE_TIMEOUT_S: f32 = 1200.0;
 pub struct AutotuneRun {
     /// Every `StageDone` and `StageFailed` event, in order.
     pub stages: Vec<AutotuneEvent>,
+    /// Every identify window's fit, in order: the loop whose stage it was for, and the model.
+    pub fits: Vec<(TunedLoop, RateModel)>,
+    /// Every `Lowered` start, in order: the loop, and the gains it was lowered to.
+    pub lowered: Vec<(TunedLoop, Gains)>,
+    /// The loop of every design that didn't hold its settle (`Unsettled`), in order.
+    pub unsettled: Vec<TunedLoop>,
     /// The stabilizer config at the end.
     pub config: CopterStabilizerConfig,
     /// Simulated seconds the autotune ran.
@@ -396,6 +402,28 @@ pub struct AutotuneRun {
 }
 
 impl AutotuneRun {
+    /// The motor lag of each roll and pitch rate stage's fit, in order, in ms (NaN for none).
+    pub fn rate_lags_ms(&self) -> Vec<f32> {
+        self.fits
+            .iter()
+            .filter(|(target, _)| target.is_rate())
+            .map(|(_, model)| 1000.0 * model.lag_s().unwrap_or(f32::NAN))
+            .collect()
+    }
+
+    /// The rate P `target`'s design stage committed, before the step search.
+    pub fn designed_p(&self, target: TunedLoop) -> Option<f32> {
+        self.stages.iter().find_map(|event| match event {
+            AutotuneEvent::StageDone {
+                target: done,
+                gains,
+                outcome: Outcome::Designed,
+                ..
+            } if *done == target => Some(gains.p),
+            _ => None,
+        })
+    }
+
     /// Each stage's loop and outcome, in order, or why it failed.
     pub fn outcomes(&self) -> Vec<(TunedLoop, Result<Outcome, AutotuneAbort>)> {
         self.stages
@@ -496,16 +524,23 @@ where
     flight_loop.lend_probe_buffer(Box::leak(Box::default()));
     let mut autotune = Autotune::new(plan, envelope).expect("valid plan");
     autotune.start(flight_loop).expect("armed, idle");
-    let mut stages = Vec::new();
+    let (mut stages, mut fits) = (Vec::new(), Vec::new());
+    let (mut lowered, mut unsettled) = (Vec::new(), Vec::new());
     let mut duration_s = 0.0;
     for tick in 1..=ticks(timeout_s) {
         flight_loop.step(TICK);
         duration_s = seconds(tick);
-        let event = autotune.update(flight_loop, TICK.as_secs_f32());
-        if let Some(event @ (AutotuneEvent::StageDone { .. } | AutotuneEvent::StageFailed { .. })) =
-            event
-        {
-            stages.push(event);
+        match autotune.update(flight_loop, TICK.as_secs_f32()) {
+            Some(event @ (AutotuneEvent::StageDone { .. } | AutotuneEvent::StageFailed { .. })) => {
+                stages.push(event);
+            }
+            Some(AutotuneEvent::Measured {
+                target,
+                measurement: Measurement::Identify(model),
+            }) => fits.push((target, model)),
+            Some(AutotuneEvent::Lowered { target, gains }) => lowered.push((target, gains)),
+            Some(AutotuneEvent::Unsettled { target, .. }) => unsettled.push(target),
+            _ => {}
         }
         if !autotune.is_running() {
             break;
@@ -513,6 +548,9 @@ where
     }
     AutotuneRun {
         stages,
+        fits,
+        lowered,
+        unsettled,
         config: *flight_loop.stabilizer().config(),
         duration_s,
     }
