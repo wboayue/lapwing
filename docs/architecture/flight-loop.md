@@ -347,8 +347,24 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   than 1.5 m/s, as PX4's ground contact requires (`LNDMC_XY_VEL_MAX`): at full tilt, a fast
   leg down to a low waypoint can't follow its target either, and idled at 0.66 m on the sim
   ([#720](https://github.com/wboayue/lapwing/issues/720)). Only the start: gated
-  throughout, a landing in a 12 m/s crosswind slid past the limit and never idled. Rejected
-  for the fast leg: no large tilt request, as ArduPilot's land detector requires
+  throughout, a landing in a 12 m/s crosswind slid past the limit and never idled. A target
+  descends when it sinks faster than 0.02 m/s (half `max_descent_mps`, if that is less), or while
+  the flight lands, on a land or a waypoint at the known ground's height, unless it rises
+  (`CopterGuidance::climb_asked`,
+  [#1088](https://github.com/wboayue/lapwing/issues/1088)). A target easing onto a waypoint never
+  quite stops, and counting that creep as a descent read a vehicle holding its waypoint as landed
+  once lift floated it 0.25 m up: X-Plane's Alia idled 23 times in one hover in wind, falling
+  0.65–1.4 m each time. The landing half is for a target that reaches its aim before the vehicle
+  touches down. The cost: a waypoint a little under ground the vehicle hasn't stood on stops its
+  target before the second is up, and the vehicle stands there flying, its moments winding up in
+  wind, until a land or a waypoint further below the ground than the altitude leash (1 m). So
+  does one lowered in steps or slower than 0.02 m/s. A vehicle floated over a held waypoint looks
+  the same, so land on unknown ground with a land. Two cases still read landed in the air: lift
+  past the leash, and a waypoint at the takeoff's height over lower ground
+  ([#1091](https://github.com/wboayue/lapwing/issues/1091)). Rejected: ending the ease 1 mm from
+  the waypoint, which leaves the creep before it (3 of 289 holds), or 5 mm, which steps the target
+  and touched down at 0.86 m/s against 0.8. Rejected for the fast leg: no large tilt request, as
+  ArduPilot's land detector requires
   (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
   idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise
   passes. Entering one of those flights, a vehicle whose last setpoint idled reads landed if it

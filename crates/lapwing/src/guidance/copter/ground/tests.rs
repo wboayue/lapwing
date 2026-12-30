@@ -1,6 +1,7 @@
 use assert2::check;
 
 use super::*;
+use crate::controllers::AltitudeTarget;
 use crate::guidance::copter::CopterGuidanceConfig;
 use crate::{
     AltitudeHoldCommand, AttitudeCommand, ControlInput, FlightRegime, Guidance, LandCommand,
@@ -269,6 +270,98 @@ fn a_level_target_or_flight_outside_hover_never_lands() {
         let idle_s = seconds_to_idle(&mut guidance, &input, &at(3.0, -0.05), 5.0);
         check!(idle_s.is_none(), "{case}: {idle_s:?}");
         check!(guidance.landed() == Some(false), "{case}");
+    }
+}
+
+/// Held at a waypoint it came down to, a vehicle that lift floats half a meter over it never reads
+/// a touchdown, though the target, easing onto the waypoint, still sinks a hair above it (#1088).
+#[test]
+fn a_vehicle_floated_over_a_held_waypoint_never_lands() {
+    let mut guidance = armed_on_ground();
+    let input = waypoint_at(60.0);
+    guide(&mut guidance, &flying(), &at(65.0, 0.0));
+    // Following its target down, and 30 s at the waypoint.
+    let mut altitude_m = 65.0;
+    for _ in 0..(40.0 / DT) as usize {
+        guide(&mut guidance, &input, &at(altitude_m, 0.0));
+        altitude_m = guidance.altitude_target_m.unwrap_or(altitude_m);
+    }
+    check!((altitude_m - 60.0).abs() < 0.01, "arrived: {altitude_m}");
+    let idle_s = seconds_to_idle(&mut guidance, &input, &at(60.5, 0.0), 30.0);
+    check!(guidance.descent_speed_mps > 0.0, "the target still sinks");
+    check!(idle_s.is_none(), "{idle_s:?}");
+    check!(guidance.landed() == Some(false));
+}
+
+/// Standing on unknown ground 0.4 m over a waypoint, where the target has stopped, a vehicle flies
+/// on; a land counts toward the touchdown from its first tick, its target still slow (#1088).
+#[test]
+fn a_land_after_a_stopped_waypoint_counts_from_its_first_tick() {
+    let mut guidance = armed_on_ground();
+    let standing = at(5.0, 0.0);
+    guide(&mut guidance, &flying(), &standing);
+    let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(4.6), &standing, 20.0);
+    check!(idle_s.is_none(), "{idle_s:?}");
+    check!(guidance.ground.grounded_s == 0.0);
+    guide(&mut guidance, &land(), &standing);
+    check!(guidance.ground.grounded_s > 0.0);
+}
+
+/// On a descent limited under the creep speed, the ground still reads as holding the vehicle up
+/// (#1088).
+#[test]
+fn a_descent_slower_than_the_creep_lands() {
+    let mut config = CopterGuidanceConfig::default();
+    config.max_descent_mps = 0.015;
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
+    guide(&mut guidance, &flying(), &at(3.0, 0.0));
+    let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(-3.0), &at(3.0, 0.0), 30.0);
+    // A quarter of the 1 m leash at 0.015 m/s takes 16.7 s, then the 1 s hold.
+    check!(idle_s.is_some_and(|s| s < 18.5), "{idle_s:?}");
+}
+
+/// A flight asks a vehicle down only with its target sinking faster than the creep (half the limit
+/// on a slower descent), or landing with it not rising. An unknown target asks neither way.
+#[test]
+fn a_flight_asks_down_past_the_creep_or_landing() {
+    const FROM_M: f32 = 10.0;
+    // (target's climb m/s, landing, descent limit m/s, goal m, asks)
+    let rows = [
+        (-0.7, false, 3.0, 9.0, Climb::Down),
+        (-0.021, false, 3.0, 9.0, Climb::Down),
+        (-0.02, false, 3.0, 9.0, Climb::Hold),
+        (-0.0005, false, 3.0, 9.0, Climb::Hold),
+        (0.0, false, 3.0, 9.0, Climb::Hold),
+        (f32::NEG_INFINITY, false, 3.0, 9.0, Climb::Down),
+        (f32::INFINITY, false, 3.0, 9.0, Climb::Hold),
+        (f32::NAN, false, 3.0, f32::NAN, Climb::Hold),
+        // Half of a 0.015 m/s limit is 0.0075.
+        (-0.008, false, 0.015, 9.0, Climb::Down),
+        (-0.007, false, 0.015, 9.0, Climb::Hold),
+        (-0.0005, true, 3.0, 9.0, Climb::Down),
+        (0.0, true, 3.0, 9.0, Climb::Down),
+        (0.01, true, 3.0, 9.0, Climb::Hold),
+        (f32::NAN, true, 3.0, f32::NAN, Climb::Hold),
+        // A goal past the ground margin (0.25 m) above asks up, whatever the target does.
+        (-0.7, true, 3.0, 10.3, Climb::Up),
+        (-0.7, false, 3.0, 10.2, Climb::Down),
+        (0.0, false, 3.0, f32::INFINITY, Climb::Up),
+    ];
+    for (velocity_mps, landing, max_descent_mps, goal_m, asks) in rows {
+        let mut config = CopterGuidanceConfig::default();
+        config.max_descent_mps = max_descent_mps;
+        let mut guidance = CopterGuidance::new(config);
+        guidance.prime(&at(0.0, 0.0));
+        let target = AltitudeTarget {
+            altitude_m: goal_m,
+            velocity_mps,
+        };
+        let climb = guidance.climb_asked(target, goal_m, landing, &at(FROM_M, 0.0));
+        check!(
+            climb == asks,
+            "{velocity_mps} m/s, landing {landing}, limit {max_descent_mps}, to {goal_m} m"
+        );
     }
 }
 

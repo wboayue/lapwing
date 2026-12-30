@@ -2744,6 +2744,7 @@ fn to_waypoint(guidance: &CopterGuidance, altitude_m: f32) -> WaypointAim {
     WaypointAim {
         altitude_m,
         max_descent_mps: guidance.config.max_descent_mps,
+        landing: false,
     }
 }
 

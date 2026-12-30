@@ -49,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copter on the ground disarms 1 s after `FS_LAND_AFTER` starts the land, though `FS_GND_DISARM` is
   longer, and one whose link drops during a land there doesn't wait for `FS_GND_DISARM`. A vehicle
   with a wing stays armed (#1069).
+- **Breaking (behavior):** a vehicle holding a waypoint it came down to no longer reads landed, and
+  idles its motors, when lift floats it 0.25 m up (#1088): to read a touchdown its altitude target
+  must sink faster than 0.02 m/s (half `max_descent_mps`, if less), or the flight be a landing. In
+  exchange, a waypoint up to about 0.6 m under ground the vehicle hasn't stood on, or one lowered
+  onto it in steps or slower than that, no longer idles it: use a land there. Lift past the
+  altitude leash, and a waypoint at the takeoff's height over lower ground, can still read landed
+  in the air (#1091).
 
 ## [0.6.0] - 2026-12-29
 

@@ -183,6 +183,8 @@ pub(super) struct WaypointAim {
     pub(super) altitude_m: f32,
     /// The target's fastest descent, in m/s.
     pub(super) max_descent_mps: f32,
+    /// The waypoint is at the known ground's height, and the vehicle lands on it.
+    pub(super) landing: bool,
 }
 
 /// Which way a flight asks the vehicle to go, for [`update_ground`].
@@ -487,6 +489,7 @@ impl CopterGuidance {
         let as_given = WaypointAim {
             altitude_m: waypoint_m,
             max_descent_mps: self.config.max_descent_mps,
+            landing: false,
         };
         let Some(ground_m) = self.ground.known_ground_m else {
             return as_given;
@@ -523,6 +526,7 @@ impl CopterGuidance {
         WaypointAim {
             altitude_m: ground_m - AIM_BELOW_GROUND_MARGINS * margin_m,
             max_descent_mps: self.config.land_speed_mps,
+            landing: true,
         }
     }
 

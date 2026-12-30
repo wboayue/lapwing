@@ -12,8 +12,9 @@ use lapwing::estimation::Estimator;
 use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::fusion_nav::FusionNav;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
-use lapwing::guidance::copter::CopterGuidance;
+use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use lapwing::guidance::vtol::{QuadPlaneGuidance, TailsitterGuidance};
+use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::stabilizers::vtol::{QuadPlaneStabilizer, TailsitterStabilizer};
 use lapwing::{
@@ -421,6 +422,267 @@ fn a_copter_landed_off_its_arming_height_idles_there() {
             check!(idled, "{row}: holding on the ground");
             check!(flight_loop.vehicle().truth_m() < 0.05, "{row}");
         }
+    }
+}
+
+/// Arms at 1.5 s and flies `program`'s input for the time since the start, in s.
+struct Flown<F> {
+    program: F,
+    elapsed_s: f32,
+}
+
+impl<F: FnMut(f32) -> ControlInput> Commander for Flown<F> {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        Command::new(self.elapsed_s >= 1.5, (self.program)(self.elapsed_s))
+    }
+}
+
+/// Flies `program` for `fly_s`, calling `each` after every tick with the time in s, the true
+/// height in m, and whether the setpoint idles.
+fn fly<V, G: Guidance, S: Stabilizer, M: Mixer>(
+    program: impl FnMut(f32) -> ControlInput,
+    vehicle: OverValley<V>,
+    (guidance, stabilizer, mixer): (G, S, M),
+    fly_s: f32,
+    mut each: impl FnMut(f32, f32, bool),
+) where
+    V: StateSource + Actuator,
+{
+    let commander = Flown {
+        program,
+        elapsed_s: 0.0,
+    };
+    let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, ());
+    flight_loop.prime();
+    for tick in 1..=common::ticks(fly_s) {
+        flight_loop.step(TICK);
+        let height_m = flight_loop.vehicle().truth_m();
+        each(
+            common::seconds(tick),
+            height_m,
+            flight_loop.setpoint().idle(),
+        );
+    }
+}
+
+/// `airframe`'s guidance, stabilizer, and mixer.
+fn copter_parts(airframe: &Airframe) -> (CopterGuidance, CopterStabilizer, TableMixer<4>) {
+    (
+        CopterGuidance::new(airframe.guidance),
+        CopterStabilizer::new(airframe.stabilizer),
+        airframe.mixer,
+    )
+}
+
+/// Holds 60 m, steps up 5 m at 60 s, and back down at 80 s.
+fn steps_down_to_60_m(t_s: f32) -> ControlInput {
+    let up = (60.0..80.0).contains(&t_s);
+    waypoint(if up { 65.0 } else { 60.0 })
+}
+
+/// A wind that builds from 40 s to `peak_mps` (north, east, up) at 95 s and is gone at 150 s.
+fn slow_gust(peak_mps: Vec3) -> Wind {
+    Wind {
+        steady_mps: Vec3::zeros(),
+        gust: Some(Gust {
+            start_s: 40.0,
+            duration_s: 110.0,
+            peak_mps,
+        }),
+    }
+}
+
+/// Flies the step down to 60 m, returning how long the setpoint idled once up there, in s, and
+/// the highest the vehicle floated over the waypoint once back at it, in m.
+fn hold_in_lift<V, G: Guidance, S: Stabilizer, M: Mixer>(vehicle: V, parts: (G, S, M)) -> (f32, f32)
+where
+    V: StateSource + Actuator,
+{
+    let (mut idle_s, mut highest_m) = (0.0, 0.0_f32);
+    let vehicle = OverValley::new(vehicle, 0.0, 0.0, 1.0);
+    fly(
+        steps_down_to_60_m,
+        vehicle,
+        parts,
+        160.0,
+        |t_s, height_m, idle| {
+            if t_s > 30.0 && idle {
+                idle_s += TICK.as_secs_f32();
+            }
+            if t_s > 90.0 {
+                highest_m = highest_m.max(height_m - 60.0);
+            }
+        },
+    );
+    (idle_s, highest_m)
+}
+
+/// Holding a waypoint it stepped down to, a vehicle that lift floats past the ground margin over
+/// it never idles: X-Plane's Alia did, 23 times in one flight, and fell 0.65 to 1.4 m each time
+/// (#1088).
+#[test]
+fn a_waypoint_hold_in_lift_never_idles_in_the_air() {
+    // The Alia on core's altitude gains, whose hold gives way to the lift of its wing.
+    let mut alia = airframes::alia250();
+    alia.guidance.hover.altitude.gains = CopterGuidanceConfig::default().altitude.gains;
+    let vehicle = SimQuadPlane::new(alia.model, &alia.mixer)
+        .expect("valid airframe")
+        .with_wind(slow_gust(Vec3::new(-25.0, 0.0, 0.0)));
+    let parts = (
+        QuadPlaneGuidance::new(alia.guidance),
+        QuadPlaneStabilizer::new(alia.stabilizer),
+        alia.mixer,
+    );
+    let alia_held = hold_in_lift(vehicle, parts);
+
+    // A copter with three times its drag, in air rising at 8 m/s.
+    let mut quad_x = airframes::quad_x();
+    quad_x.model.drag_n_per_mps *= 3.0;
+    let plant = Plant::in_wind(quad_x, slow_gust(Vec3::new(0.0, 0.0, 8.0)));
+    let quad_x_held = hold_in_lift(plant.vehicle(), copter_parts(&quad_x));
+
+    for (name, (idle_s, highest_m)) in [("alia250", alia_held), ("quad_x", quad_x_held)] {
+        check!(idle_s == 0.0, "{name}");
+        // Past the ground margin, 0.25 m, or the hold couldn't have read a touchdown.
+        check!(highest_m > 0.25, "{name}: {highest_m} m");
+    }
+}
+
+/// A waypoint at the height it took off from, over ground lower than that, doesn't idle a vehicle
+/// that rising air holds up there.
+#[test]
+#[ignore = "guidance lands on a waypoint at the known ground's height, and lift reads as that ground (#1091)"]
+fn a_waypoint_at_takeoff_height_over_lower_ground_never_idles_in_the_air() {
+    let mut airframe = airframes::quad_x();
+    airframe.model.drag_n_per_mps *= 3.0;
+    for lower_m in [1.0, 30.0] {
+        for up_mps in [5.0, 8.0, 11.0] {
+            let wind = Wind {
+                steady_mps: Vec3::zeros(),
+                gust: Some(Gust {
+                    start_s: 60.0,
+                    duration_s: 60.0,
+                    peak_mps: Vec3::new(0.0, 0.0, up_mps),
+                }),
+            };
+            let vehicle = Plant::in_wind(airframe, wind).vehicle();
+            let mut idle_s = 0.0;
+            fly(
+                |t_s| waypoint(if t_s < 25.0 { 5.0 } else { 0.0 }),
+                OverValley::new(vehicle, lower_m, 12.0, 8.0),
+                copter_parts(&airframe),
+                160.0,
+                |t_s, height_m, idle| {
+                    if t_s > 25.0 && height_m > 0.05 && idle {
+                        idle_s += TICK.as_secs_f32();
+                    }
+                },
+            );
+            check!(idle_s == 0.0, "{lower_m} m lower, {up_mps} m/s up");
+        }
+    }
+}
+
+/// Seconds from first touching the ground to idling there, if it does.
+#[derive(Debug, Default)]
+struct Touchdown {
+    touched_s: Option<f32>,
+    idle_s: Option<f32>,
+}
+
+impl Touchdown {
+    fn see(&mut self, t_s: f32, height_m: f32, idle: bool) {
+        if height_m < 0.005 {
+            self.touched_s.get_or_insert(t_s);
+        }
+        if idle {
+            self.idle_s.get_or_insert(t_s);
+        }
+    }
+
+    fn idles_after_s(&self) -> Option<f32> {
+        Some(self.idle_s? - self.touched_s?)
+    }
+}
+
+/// Landing on a waypoint at its takeoff height, a copter idles once the target has run the ground
+/// margin (0.25 m) below it at the land speed and the 1 s hold is up, though a fast land has the
+/// target at its aim by then (#1088).
+#[test]
+fn a_waypoint_landing_idles_whether_or_not_its_target_has_arrived() {
+    // Past the run and the hold, in s: the vehicle settling still. Measured 0.02 s at most.
+    const SETTLES_WITHIN_S: f32 = 0.2;
+    for land_speed_mps in [0.21, 0.3, 0.7] {
+        for gain in [1.0, 4.0] {
+            let mut airframe = airframes::quad_x();
+            airframe.guidance.land_speed_mps = land_speed_mps;
+            let gains = &mut airframe.guidance.altitude.gains;
+            (gains.p, gains.i, gains.d) = (gains.p * gain, gains.i * gain, gains.d * gain);
+            let vehicle = OverValley::new(Plant::clean(airframe).vehicle(), 0.0, 0.0, 1.0);
+            let mut touchdown = Touchdown::default();
+            fly(
+                |t_s| waypoint(if t_s < 25.0 { 3.0 } else { 0.0 }),
+                vehicle,
+                copter_parts(&airframe),
+                70.0,
+                |t_s, height_m, idle| {
+                    if t_s > 26.0 {
+                        touchdown.see(t_s, height_m, idle);
+                    }
+                },
+            );
+            let row = format!("{land_speed_mps} m/s, gains x{gain}: {touchdown:?}");
+            let within_s = 0.25 / land_speed_mps + 1.0 + SETTLES_WITHIN_S;
+            check!(
+                touchdown.idles_after_s().is_some_and(|s| s < within_s),
+                "{row}"
+            );
+        }
+    }
+}
+
+/// A limit of telling a floated hold from the ground by its target's descent (#1088): a waypoint
+/// lowered 0.1 m once a second onto ground the vehicle hasn't stood on stops its target between
+/// steps, before the 1 s hold is up, so the vehicle stands there flying until the waypoint is
+/// further under it than the altitude leash (1 m), and the target sinks without a stop. A land
+/// idles it.
+#[test]
+fn a_waypoint_stepped_down_onto_unknown_ground_flies_on_until_past_the_leash_or_a_land() {
+    const GROUND_M: f32 = 5.0;
+    const LANDS_S: f32 = 80.0;
+    let airframe = airframes::quad_x();
+    // (how far under the ground the waypoint ends, m; idles there)
+    for (deep_m, idles) in [(0.3, false), (1.0, false), (2.0, true)] {
+        // The ground rises 5 m under the vehicle, and the waypoint starts 0.5 m over it.
+        let program = |t_s: f32| {
+            let lowered_m = (0.1 * (t_s - 25.0).floor()).clamp(0.0, 0.5 + deep_m);
+            if t_s < LANDS_S {
+                waypoint(GROUND_M + 0.5 - lowered_m)
+            } else {
+                land()
+            }
+        };
+        let mut touchdown = Touchdown::default();
+        let mut landed_s = None;
+        fly(
+            program,
+            OverValley::new(Plant::clean(airframe).vehicle(), -GROUND_M, 12.0, 8.0),
+            copter_parts(&airframe),
+            LANDS_S + 5.0,
+            |t_s, height_m, idle| {
+                if t_s > 25.0 && t_s < LANDS_S {
+                    touchdown.see(t_s, height_m, idle);
+                } else if t_s > LANDS_S && idle {
+                    landed_s.get_or_insert(t_s - LANDS_S);
+                }
+            },
+        );
+        let row = format!("{deep_m} m under: {touchdown:?}, a land after {landed_s:?}");
+        check!(touchdown.touched_s.is_some(), "{row}");
+        check!(touchdown.idle_s.is_some() == idles, "{row}");
+        // The 1 s hold and a margin. Measured 1.03 s at most.
+        check!(landed_s.is_some_and(|s| s < 1.5), "{row}");
     }
 }
 

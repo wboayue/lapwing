@@ -197,6 +197,14 @@ pub const DEFAULT_WIND_HEADING_MAX_SD_RAD: f32 = 15.0_f32.to_radians();
 /// wanders within 3.3° of RealFlight's wind (#473).
 pub const DEFAULT_WIND_HEADING_DEADBAND_RAD: f32 = 10.0_f32.to_radians();
 
+/// The slowest altitude target that counts as descending, in m/s, on descents limited to twice it
+/// or more; half the limit on slower ones ([`CopterGuidance::climb_asked`]). A target eases onto
+/// its waypoint at a share of the gap a second and never quite arrives: 60 m up it stops 0.3 mm
+/// above, still sinking at 0.5 mm/s, and read as a descent for good that made a vehicle floated by
+/// lift read landed in the air (#1088). A tenth of [`DESCENDING_MPS`], which every land sinks
+/// faster than.
+const CREEP_MPS: f32 = 0.02;
+
 /// Configuration for [CopterGuidance]: the altitude and lateral position loops and the
 /// waypoint-flight limits.
 ///
@@ -1098,7 +1106,8 @@ impl CopterGuidance {
         // `max` drops a NaN: a NaN waypoint leaves a NaN target too, which neither climbs nor
         // descends.
         let goal_m = target.altitude_m.max(aim.altitude_m);
-        self.fly_to(dt, waypoint_command, target, goal_m, estimated_state)
+        let climb = self.climb_asked(target, goal_m, aim.landing, estimated_state);
+        self.fly_to(dt, waypoint_command, target, climb, estimated_state)
     }
 
     /// Lands at the command's position: flies there as to a waypoint, heading held or turned to
@@ -1151,7 +1160,8 @@ impl CopterGuidance {
             estimated_state,
         );
         self.set_heading_target(heading_rad, estimated_state);
-        self.fly_to(dt, &waypoint, target, target.altitude_m, estimated_state)
+        let climb = self.climb_asked(target, target.altitude_m, true, estimated_state);
+        self.fly_to(dt, &waypoint, target, climb, estimated_state)
     }
 
     /// The altitude loop's target on the way to the `aim`'s altitude (the waypoint): the
@@ -1337,25 +1347,23 @@ impl CopterGuidance {
             .min(max_mps)
     }
 
-    /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
-    /// target; `goal_m` is the highest altitude the flight is headed for (a climb's waypoint, above
-    /// its slewed target), which reads whether a landed vehicle lifts off. A descending target that
-    /// the vehicle doesn't follow reads a touchdown; a target stopped at a waypoint doesn't, so
-    /// waypoint flight aims a waypoint at the known ground's height below it
-    /// ([`aim_waypoint`](Self::aim_waypoint)). On the ground
-    /// ([`update_ground`](Self::update_ground)), a target within the ground margin above the
-    /// vehicle idles the motors, and one past it lifts the vehicle off.
-    fn fly_to(
-        &mut self,
-        dt: f32,
-        waypoint_command: &WaypointCommand,
+    /// Which way a flight toward the altitude `target` asks the vehicle to go; `goal_m` is the
+    /// highest altitude it is headed for (a climb's waypoint, above its slewed target).
+    ///
+    /// - **Up** with the goal more than the ground margin above the vehicle.
+    /// - **Down**, where a vehicle that stops following reads a touchdown, with the target sinking
+    ///   faster than [`CREEP_MPS`]. Slower, it is easing onto a waypoint to hold, and a vehicle
+    ///   that lift floats over a held waypoint isn't on the ground (#1088).
+    /// - **Down** too in a `landing` (a land, or a waypoint at the known ground's height,
+    ///   [`aim_waypoint`](Self::aim_waypoint)), unless the target rises: its target can reach its
+    ///   aim before the vehicle touches down.
+    fn climb_asked(
+        &self,
         target: AltitudeTarget,
         goal_m: f32,
+        landing: bool,
         estimated_state: &VehicleState,
-    ) -> AttitudeSetpoint {
-        self.set_heading_target(self.heading, estimated_state);
-        let tilt_rad = self.tilt_toward(dt, waypoint_command, estimated_state);
-
+    ) -> Climb {
         // A climb starts with the goal the ground margin above the vehicle (a quarter of the
         // leash): read from the goal, since a slewed climb's target starts on the vehicle and is
         // dropped each tick the vehicle idles. A landed vehicle under a waypoint within it idles on
@@ -1365,20 +1373,40 @@ impl CopterGuidance {
         // margin and fall back (verifier's probe: a 0.28 m waypoint flipped 59 times). Only a
         // descending target reads a touchdown: a level one below the vehicle is an overshoot it
         // sinks back from, slower than `stopped_mps` when something else holds it up (a
-        // tailsitter's wing in wind on its belly). `>` and `<` are false for NaN: an unknown target
-        // or altitude neither takes off nor touches down.
+        // tailsitter's wing in wind on its belly). `>`, `<`, and `<=` are false for NaN: an unknown
+        // target or altitude neither takes off nor touches down.
         let margin_m = if self.ground.lifting_off() {
             0.0
         } else {
             self.ground_margin_m()
         };
-        let climb = if goal_m > estimated_state.position_m.z + margin_m {
+        // A descent limited to less than twice the creep sinks faster than half its limit until it
+        // nears its waypoint.
+        let creep_mps = CREEP_MPS.min(0.5 * self.config.max_descent_mps);
+        if goal_m > estimated_state.position_m.z + margin_m {
             Climb::Up
-        } else if target.velocity_mps < 0.0 {
+        } else if target.velocity_mps < -creep_mps || (landing && target.velocity_mps <= 0.0) {
             Climb::Down
         } else {
             Climb::Hold
-        };
+        }
+    }
+
+    /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
+    /// target. `climb` is which way that asks the vehicle to go
+    /// ([`climb_asked`](Self::climb_asked)), which reads the ground
+    /// ([`update_ground`](Self::update_ground)): there, asked up the vehicle lifts off, and
+    /// otherwise its motors idle.
+    fn fly_to(
+        &mut self,
+        dt: f32,
+        waypoint_command: &WaypointCommand,
+        target: AltitudeTarget,
+        climb: Climb,
+        estimated_state: &VehicleState,
+    ) -> AttitudeSetpoint {
+        self.set_heading_target(self.heading, estimated_state);
+        let tilt_rad = self.tilt_toward(dt, waypoint_command, estimated_state);
         let ground = self.update_ground(dt, climb, estimated_state);
         let thrust = if ground == Ground::Idle {
             0.0
