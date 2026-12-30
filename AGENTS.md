@@ -332,6 +332,8 @@ A behavior only a simulator flight or the board has shown isn't verified.
 - Keep each row's values clear of the thresholds they test, so `f32` rounding can't decide the
   row: three 0.1 s ticks may not reach 0.3 s (use a 0.35 s timeout), and an input whose
   windowed mean lands on a limit passes or fails by rounding (move the input until it clears).
+- Give a test of a relative value (height over the ground, offset from home) rows with a nonzero
+  reference, above and below 0: at 0, adding and subtracting it agree, and a flipped sign passes.
 - A test that raises a process-wide signal gets its own `tests/*.rs` binary, one signal each.
 - `proptest` and `criterion` aren't dependencies; add one only with a test or benchmark using it.
 - A new `ParamTable` gets a `ParamMetadata` table in the same file and a row in core

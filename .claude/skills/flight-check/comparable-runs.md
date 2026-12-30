@@ -39,6 +39,11 @@ at 170°/s: the gap was at 170°/s
 
 ## Tick rate
 
+- Before launching, confirm the machine is quiet: stopping `just cover` or `cargo mutants` can
+  leave its children running (one held a flight at 195 Hz).
+  `ps -axo pid=,args= | grep -E "llvm-cov-target|mutants|cargo|rustc" | grep -v grep` should list
+  none of yours, and the 1-minute load (`sysctl -n vm.loadavg`) should be under about 5. Ask other
+  sessions to hold theirs.
 - Screen each run from its summary, `run-N.summary.json` beside the CSV:
   `jq '{average_hz, nominal_hz, skipped_ticks, slow_stretches, slow_s}' run-*.summary.json`.
   `slow_stretches` counts the stretches under 225 Hz (over 0.5 s, until back over 240 Hz), and

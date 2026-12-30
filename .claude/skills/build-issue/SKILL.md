@@ -34,7 +34,10 @@ on Opus. Main spawns you with `model: opus`, and hands you the plan when it has 
    with their source, a **Validation** placeholder, and `Closes #n` only if every Done-when box
    is ticked.
 6. Report to main and stop. Fix what main relays from the verifier as follow-up commits (not
-   amends), push, and report each new head. A PR with follow-up commits is rebase-merged, so
+   amends), push, and report each new head. In a High file, run the mutants on the follow-up's
+   own diff before pushing (`git diff <last-verified-sha> > fix.diff`, then `--in-diff
+   fix.diff`): deleting the fix by hand doesn't show a flipped sign or comparison, and a survivor
+   costs another recheck. A PR with follow-up commits is rebase-merged, so
    each commit must pass format and lint alone: before pushing, run
    `git rebase -x 'cargo fmt --all --check && just lint' "$(git merge-base origin/main HEAD)"`
    (keeps the base) and squash a failing unpushed commit into the one that fixes it. A failing
