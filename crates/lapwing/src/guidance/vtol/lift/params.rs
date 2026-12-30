@@ -8,6 +8,7 @@ use crate::params::{Param, ParamTable, param};
 impl ParamTable for LiftTransitionConfig {
     const PARAMS: &'static [Param<Self>] = &[
         param!("TRAN_ASPD_MIN", min_airspeed_mps),
+        param!("TRAN_ASPD_HOLD", airspeed_hold_s),
         param!("TRAN_FW_RAMP", lift_ramp_s),
         param!("TRAN_TIMEOUT", timeout_s),
         param!("TRAN_MIN_HGT", min_height_m),
@@ -37,8 +38,18 @@ mod metadata {
     impl ParamMetadata for LiftTransitionConfig {
         const METADATA: &'static [ParamMeta] = &[
             FORWARD
-                .param("TRAN_ASPD_MIN", "Airspeed that starts the lift ramp-down")
+                .param(
+                    "TRAN_ASPD_MIN",
+                    "Airspeed that starts the lift ramp; a land disarms in wind under half",
+                )
                 .with_units("m/s")
+                .at_least(0.0),
+            LIMITS
+                .param(
+                    "TRAN_ASPD_HOLD",
+                    "Time a lost airspeed is held in hover; keep well under FS_TD_HOLD",
+                )
+                .with_units("s")
                 .at_least(0.0),
             FORWARD
                 .param(

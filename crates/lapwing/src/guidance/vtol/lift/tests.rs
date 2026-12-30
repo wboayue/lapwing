@@ -607,11 +607,17 @@ fn validates_each_config_field() {
     check!(good.validate() == Ok(()));
     type Edit = fn(&mut LiftTransitionConfig, f32);
     // (field, edit, rejected values, accepted edge)
-    let cases: [(&str, Edit, &[f32], f32); 15] = [
+    let cases: [(&str, Edit, &[f32], f32); 16] = [
         (
             "min_airspeed_mps",
             |c, v| c.min_airspeed_mps = v,
             &[-0.1, f32::NAN],
+            0.0,
+        ),
+        (
+            "airspeed_hold_s",
+            |c, v| c.airspeed_hold_s = v,
+            &[-0.1, f32::INFINITY, f32::NAN],
             0.0,
         ),
         (

@@ -918,6 +918,121 @@ fn the_wing_limit_follows_the_configured_airspeed() {
     }
 }
 
+/// Through a gap in the airspeed readings the last one stands for the hold (0.25 s); past it the
+/// airspeed is unknown (#1068).
+#[test]
+fn a_gap_in_the_airspeed_holds_the_last_reading() {
+    let hover = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    let reading = |airspeed_mps| VehicleState {
+        airspeed_mps,
+        ..at(HIGH_M, 0.0)
+    };
+    // (last reading in m/s, gap in s, may carry once back from the wing, and having never left
+    // hover)
+    let rows = [
+        (0.0, 0.2, false, false),
+        (0.0, 0.3, true, false),
+        (9.0, 0.2, true, true),
+        (9.0, 0.3, true, false),
+        (f32::INFINITY, 0.2, true, true),
+    ];
+    for missing in [None, Some(f32::NAN), Some(-1.0), Some(f32::NEG_INFINITY)] {
+        for (last_mps, gap_s, returned, never_left) in rows {
+            for (mut guidance, expected) in [
+                (in_plane_with(&sticks(0.6)), returned),
+                (primed(), never_left),
+            ] {
+                let last = reading(Some(last_mps));
+                fly(&mut guidance, 60.0, FlightRegime::Copter, &hover, &last);
+                check!(mode(&guidance) == FlightMode::Copter);
+                fly(
+                    &mut guidance,
+                    gap_s,
+                    FlightRegime::Copter,
+                    &hover,
+                    &reading(missing),
+                );
+                check!(
+                    guidance.wing_may_carry() == expected,
+                    "{last_mps} m/s, then {missing:?} for {gap_s} s"
+                );
+            }
+        }
+    }
+
+    // Each reading starts the hold over, so short gaps never add up to a failed sensor.
+    let mut guidance = in_plane_with(&sticks(0.6));
+    fly(
+        &mut guidance,
+        60.0,
+        FlightRegime::Copter,
+        &hover,
+        &at(HIGH_M, 0.0),
+    );
+    for gap in 0..10 {
+        fly(
+            &mut guidance,
+            0.2,
+            FlightRegime::Copter,
+            &hover,
+            &reading(None),
+        );
+        check!(!guidance.wing_may_carry(), "gap {gap}");
+        guidance.guide(DT, FlightRegime::Copter, &hover, &reading(Some(0.0)));
+    }
+
+    // Armed again, the last flight's reading is gone.
+    let mut guidance = primed();
+    let windy = reading(Some(9.0));
+    fly(&mut guidance, 1.0, FlightRegime::Copter, &hover, &windy);
+    check!(guidance.wing_may_carry());
+    guidance.prime(&at(0.0, 0.0));
+    guidance.guide(DT, FlightRegime::Copter, &hover, &reading(None));
+    check!(!guidance.wing_may_carry());
+}
+
+/// The hold follows its config: at 0 one tick without a reading is an unknown airspeed.
+#[test]
+fn the_airspeed_hold_follows_the_configured_time() {
+    // (hold in s, ticks without a reading, may carry)
+    for (airspeed_hold_s, ticks, expected) in [
+        (0.0, 1, true),
+        (DT, 1, false),
+        (DT, 2, true),
+        (1.0, 90, false),
+    ] {
+        let mut guidance = in_plane_with(&sticks(0.6));
+        guidance
+            .set_config(QuadPlaneGuidanceConfig {
+                transition: LiftTransitionConfig {
+                    airspeed_hold_s,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .expect("valid config");
+        let hover = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+        fly(
+            &mut guidance,
+            60.0,
+            FlightRegime::Copter,
+            &hover,
+            &at(HIGH_M, 0.0),
+        );
+        let missing = VehicleState {
+            airspeed_mps: None,
+            ..at(HIGH_M, 0.0)
+        };
+        for _ in 0..ticks {
+            guidance.guide(DT, FlightRegime::Copter, &hover, &missing);
+        }
+        check!(
+            guidance.wing_may_carry() == expected,
+            "{ticks} ticks, held {airspeed_hold_s} s"
+        );
+    }
+}
+
 /// A land the wing may hold level never reads landed, so the lift rotors fly on; with the wind
 /// gone it does, and they idle (#1068).
 #[test]
