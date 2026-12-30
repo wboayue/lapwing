@@ -293,14 +293,14 @@ fn a_vehicle_floated_over_a_held_waypoint_never_lands() {
     check!(guidance.landed() == Some(false));
 }
 
-/// Standing on unknown ground 0.4 m over a waypoint, where the target has stopped, a vehicle flies
+/// Standing on unknown ground 0.3 m over a waypoint, where the target has stopped, a vehicle flies
 /// on; a land counts toward the touchdown from its first tick, its target still slow (#1088).
 #[test]
 fn a_land_after_a_stopped_waypoint_counts_from_its_first_tick() {
     let mut guidance = armed_on_ground();
     let standing = at(5.0, 0.0);
     guide(&mut guidance, &flying(), &standing);
-    let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(4.6), &standing, 20.0);
+    let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(4.7), &standing, 20.0);
     check!(idle_s.is_none(), "{idle_s:?}");
     check!(guidance.ground.grounded_s == 0.0);
     guide(&mut guidance, &land(), &standing);
@@ -311,8 +311,10 @@ fn a_land_after_a_stopped_waypoint_counts_from_its_first_tick() {
 /// (#1088).
 #[test]
 fn a_descent_slower_than_the_creep_lands() {
-    let mut config = CopterGuidanceConfig::default();
-    config.max_descent_mps = 0.015;
+    let config = CopterGuidanceConfig {
+        max_descent_mps: 0.015,
+        ..Default::default()
+    };
     let mut guidance = CopterGuidance::new(config);
     guidance.prime(&at(0.0, 0.0));
     guide(&mut guidance, &flying(), &at(3.0, 0.0));
@@ -349,8 +351,10 @@ fn a_flight_asks_down_past_the_creep_or_landing() {
         (0.0, false, 3.0, f32::INFINITY, Climb::Up),
     ];
     for (velocity_mps, landing, max_descent_mps, goal_m, asks) in rows {
-        let mut config = CopterGuidanceConfig::default();
-        config.max_descent_mps = max_descent_mps;
+        let config = CopterGuidanceConfig {
+            max_descent_mps,
+            ..Default::default()
+        };
         let mut guidance = CopterGuidance::new(config);
         guidance.prime(&at(0.0, 0.0));
         let target = AltitudeTarget {
