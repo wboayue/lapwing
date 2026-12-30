@@ -1106,8 +1106,14 @@ impl CopterGuidance {
         // `max` drops a NaN: a NaN waypoint leaves a NaN target too, which neither climbs nor
         // descends.
         let goal_m = target.altitude_m.max(aim.altitude_m);
-        let climb = self.climb_asked(target, goal_m, aim.landing, estimated_state);
-        self.fly_to(dt, waypoint_command, target, climb, estimated_state)
+        self.fly_to(
+            dt,
+            waypoint_command,
+            target,
+            goal_m,
+            aim.landing,
+            estimated_state,
+        )
     }
 
     /// Lands at the command's position: flies there as to a waypoint, heading held or turned to
@@ -1160,8 +1166,14 @@ impl CopterGuidance {
             estimated_state,
         );
         self.set_heading_target(heading_rad, estimated_state);
-        let climb = self.climb_asked(target, target.altitude_m, true, estimated_state);
-        self.fly_to(dt, &waypoint, target, climb, estimated_state)
+        self.fly_to(
+            dt,
+            &waypoint,
+            target,
+            target.altitude_m,
+            true,
+            estimated_state,
+        )
     }
 
     /// The altitude loop's target on the way to the `aim`'s altitude (the waypoint): the
@@ -1347,6 +1359,42 @@ impl CopterGuidance {
             .min(max_mps)
     }
 
+    /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
+    /// target; `goal_m` is the highest altitude the flight is headed for (a climb's waypoint, above
+    /// its slewed target), and a `landing` is on its way to the ground. Which way they ask the
+    /// vehicle to go ([`climb_asked`](Self::climb_asked)) reads the ground
+    /// ([`update_ground`](Self::update_ground)): there, asked up the vehicle lifts off, and
+    /// otherwise its motors idle.
+    fn fly_to(
+        &mut self,
+        dt: f32,
+        waypoint_command: &WaypointCommand,
+        target: AltitudeTarget,
+        goal_m: f32,
+        landing: bool,
+        estimated_state: &VehicleState,
+    ) -> AttitudeSetpoint {
+        self.set_heading_target(self.heading, estimated_state);
+        let tilt_rad = self.tilt_toward(dt, waypoint_command, estimated_state);
+        let climb = self.climb_asked(target, goal_m, landing, estimated_state);
+        let ground = self.update_ground(dt, climb, estimated_state);
+        let thrust = if ground == Ground::Idle {
+            0.0
+        } else {
+            self.altitude_thrust(dt, target, estimated_state)
+        };
+        self.saturation.tilt = self.tilt_capped;
+
+        AttitudeSetpoint {
+            roll_rad: tilt_rad.x,
+            pitch_rad: tilt_rad.y,
+            heading_rad: self.heading,
+            thrust,
+            transition: false,
+            idle: ground.idle(),
+        }
+    }
+
     /// Which way a flight toward the altitude `target` asks the vehicle to go; `goal_m` is the
     /// highest altitude it is headed for (a climb's waypoint, above its slewed target).
     ///
@@ -1389,39 +1437,6 @@ impl CopterGuidance {
             Climb::Down
         } else {
             Climb::Hold
-        }
-    }
-
-    /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
-    /// target. `climb` is which way that asks the vehicle to go
-    /// ([`climb_asked`](Self::climb_asked)), which reads the ground
-    /// ([`update_ground`](Self::update_ground)): there, asked up the vehicle lifts off, and
-    /// otherwise its motors idle.
-    fn fly_to(
-        &mut self,
-        dt: f32,
-        waypoint_command: &WaypointCommand,
-        target: AltitudeTarget,
-        climb: Climb,
-        estimated_state: &VehicleState,
-    ) -> AttitudeSetpoint {
-        self.set_heading_target(self.heading, estimated_state);
-        let tilt_rad = self.tilt_toward(dt, waypoint_command, estimated_state);
-        let ground = self.update_ground(dt, climb, estimated_state);
-        let thrust = if ground == Ground::Idle {
-            0.0
-        } else {
-            self.altitude_thrust(dt, target, estimated_state)
-        };
-        self.saturation.tilt = self.tilt_capped;
-
-        AttitudeSetpoint {
-            roll_rad: tilt_rad.x,
-            pitch_rad: tilt_rad.y,
-            heading_rad: self.heading,
-            thrust,
-            transition: false,
-            idle: ground.idle(),
         }
     }
 
