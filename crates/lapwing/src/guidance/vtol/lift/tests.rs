@@ -617,8 +617,8 @@ fn validates_each_config_field() {
         (
             "airspeed_hold_s",
             |c, v| c.airspeed_hold_s = v,
-            &[-0.1, f32::INFINITY, f32::NAN],
-            0.0,
+            &[-0.1, 1.1, f32::INFINITY, f32::NAN],
+            1.0,
         ),
         (
             "lift_ramp_s",

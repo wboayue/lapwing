@@ -611,10 +611,11 @@ rules:
   732 with a sensor that works, and 732 with the hold. In the air a sensor that dies on a low
   reading reads as calm for the hold, so it is a quarter of `FS_TD_HOLD`. None of the 2,016 rows
   disarms in the air with the sensor dying as it first reads low, as the airspeed rises back
-  through the limit, or 0.75 s into a stop, nor do 2,808 with a short 8 m/s gust; none did on
-  holds up to 0.9 s either, so the margin is by reasoning, not measured. A negative reading counts as missing, not as 0:
-  airspeed is a magnitude, so one is noise, which the hold bridges, or a forward-only sensor with
-  the wind behind it, which 0 would hide.
+  through the limit, or 0.75 s into a stop, nor do 2,808 with a short 8 m/s gust. With it dying as
+  the airspeed rises, none does on holds up to 1.5 s, and 2 do on 3 s (9 of the 2,808), so the
+  param stops at 1 s. A negative reading counts as missing, not as 0: airspeed is a magnitude, so
+  one is noise, which the hold bridges, or a forward-only sensor with the wind behind it, which 0
+  would hide.
 
   The cost is a land in wind: a quadplane down in a steady wind above half its
   `TRAN_ASPD_MIN` stays armed, its lift rotors turning, until the wind drops or someone disarms

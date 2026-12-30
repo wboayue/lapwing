@@ -14,7 +14,8 @@ Code comments and docs link here instead of redefining a term.
   whatever its rotors do, so a descent that stops isn't proof of the ground
   (`Guidance::wing_may_carry`): outside copter flight, and for a quadplane also in copter flight
   at half its least transition airspeed (`TRAN_ASPD_MIN`) or more, or at an unknown airspeed
-  (no reading for `TRAN_ASPD_HOLD`) once it has left copter flight since it armed. Wider than wing-borne, which is plane flight.
+  (no reading for `TRAN_ASPD_HOLD`) once it has left copter flight since it armed. Wider than
+  wing-borne, which is plane flight.
 - **Tailsitter:** a VTOL that hovers nose-up on its propellers and pitches 90° over to fly as
   a plane (the eXplora). `View::tailsitter` flies its hover on the copter controllers in a
   rotated frame.

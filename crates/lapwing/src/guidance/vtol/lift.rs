@@ -24,6 +24,11 @@ pub const DEFAULT_FORWARD_PITCH_MAX_RAD: f32 = 3.0 * DEG;
 /// ([`TouchdownConfig::hold_s`](crate::commanders::TouchdownConfig::hold_s)).
 pub const DEFAULT_AIRSPEED_HOLD_S: f32 = 0.25;
 
+/// Longest [`LiftTransitionConfig::airspeed_hold_s`], in s: the default touchdown hold. On the
+/// sim a sensor dying as the wind rises disarms no land in the air on holds up to 1.5 s, and 2 of
+/// 2,016 on 3 s (#1068).
+const MAX_AIRSPEED_HOLD_S: f32 = 1.0;
+
 /// [`LiftTransition`] settings, and the pusher, handoff, pitch, and roll limits a quadplane
 /// guidance flies the transitions with ([`QuadPlaneGuidance`](super::QuadPlaneGuidance)).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,8 +46,8 @@ pub struct LiftTransitionConfig {
     /// the airspeed is unknown. Higher: rides out longer gaps, so a landed quadplane with an
     /// intermittent sensor disarms. Keep it well under the touchdown hold
     /// ([`TouchdownConfig::hold_s`](crate::commanders::TouchdownConfig::hold_s)): a sensor that
-    /// dies on a low reading in the air reads as calm for this long. `0`: unknown from the first
-    /// tick without a reading.
+    /// dies on a low reading in the air reads as calm for this long. In `[0, 1]`; `0`: unknown
+    /// from the first tick without a reading.
     pub airspeed_hold_s: f32,
     /// How long the forward ramp takes the lift share from 1 to 0, in seconds.
     pub lift_ramp_s: f32,
@@ -91,16 +96,21 @@ pub struct LiftTransitionConfig {
 }
 
 impl LiftTransitionConfig {
-    /// `Ok` when every field is in range: times, ramps, and the slew positive, airspeed and its
-    /// hold, speed, height, deceleration and its gain, and handoff non-negative, all finite; the
-    /// thrust in `[0, 1]`, the forward pitch limit in `(0, π/2)`, and the roll limit in `(0, π]`.
+    /// `Ok` when every field is in range: times, ramps, and the slew positive, airspeed, speed,
+    /// height, deceleration and its gain, and handoff non-negative, all finite; the airspeed hold
+    /// and the thrust in `[0, 1]`, the forward pitch limit in `(0, π/2)`, and the roll limit in
+    /// `(0, π]`.
     ///
     /// # Errors
     ///
     /// [`InvalidConfig`] naming the first field out of range.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_limit("min_airspeed_mps", self.min_airspeed_mps)?;
-        check_limit("airspeed_hold_s", self.airspeed_hold_s)?;
+        check(
+            "airspeed_hold_s",
+            (0.0..=MAX_AIRSPEED_HOLD_S).contains(&self.airspeed_hold_s),
+            "in [0, 1] s",
+        )?;
         check_positive("lift_ramp_s", self.lift_ramp_s)?;
         check_positive("timeout_s", self.timeout_s)?;
         check_limit("min_height_m", self.min_height_m)?;

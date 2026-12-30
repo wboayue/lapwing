@@ -463,6 +463,20 @@ fn a_dead_airspeed_sensor_does_not_disarm_in_the_air() {
     }
 }
 
+/// A sensor that dies on a low reading reads as calm only for the airspeed hold (0.25 s), not for
+/// the rest of the land: in rising air that starts 6 s after the loss, and stops the descent,
+/// the last reading kept for good disarms it 28 m up (#1068).
+#[test]
+fn a_low_airspeed_reading_expires_before_it_disarms_in_the_air() {
+    let row = Row {
+        wind: rising(0.0, 2.5, (6.0, 14.0)),
+        airspeed: Airspeed::DiesAsItRises,
+        ..Row::default()
+    };
+    let landing = quadplane(airframes::quadplane(), &row);
+    check!(!landing.disarmed_in_the_air(), "{landing:?}");
+}
+
 /// Nor does one that misses readings, or reads noise: the last reading is held through a gap no
 /// longer than it stays true (#1068).
 #[test]
