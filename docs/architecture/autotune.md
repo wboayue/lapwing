@@ -145,7 +145,8 @@ feedback and a search from the start gains were rejected (see the [design search
   nothing better passes or the stage fails, since a gain that high can ring once disturbed and
   never settle (#375). A start whose steps keep clipping leaves no baseline rather than ending
   the stage. Each loop's search starts from its design (`SearchPlan::copter`):
-  * Rate: D as designed, P searched on overshoot ≤ 0.05 and
+  * Rate: D as designed (from a design above the search's `max` it falls with P:
+    [weak axis](autotune-design-search.md#search)), P searched on overshoot ≤ 0.05 and
     bounce-back ≤ 0.1 (ArduPilot's default aggressiveness). Rate P has a sharp limit
     (QuadCopterX: P 1.14 flew clean, 1.22 overshot 0.18; #298), so a bracket point passes only on
     two pairs in a row (ArduPilot's `ignore_next`). Above the start
@@ -244,7 +245,10 @@ feedback and a search from the start gains were rejected (see the [design search
   stage keeps only its own loop's gains. A search that keeps no result keeps its start only
   if the start's steps met the criterion (and, in a roll or pitch rate search, at least half
   of them rose), else the run's start: a design that never passed
-  doesn't outlive its search.
+  doesn't outlive its search. A rate search that puts back the run's start puts the angle loop
+  over it back too: an angle P designed for the fast rate loop rings on the slow one, and the next
+  stage never settles (#1084). No event says so: the rate stage's `StageDone` names only its own
+  loop.
   Disarming before completion reverts to the config at start. The caller owns the trigger and the
   logging (`AutotuneEvent`s); the executor has no clock. The envelope and settle read tilt and
   per-axis rates in the frame the probed loops fly (`Tunable::probe_frame`): a `View`'s, so a

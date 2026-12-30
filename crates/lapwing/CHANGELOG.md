@@ -41,9 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to 8 s and takes the integrated fit. A little gyro noise used to make it read the lag as delay,
   and tune rate P at a fraction of a quiet gyro's or fail the stage. Tunes on such airframes come
   out faster, with less gain margin, and on a board each fit takes about 21 s longer (computed, not
-  timed), about 84 s over a run's four, refits aside. An axis with little authority for its motor
-  lag can now fail where the misread completed with slow steps (the sim Quail X4 from 1.8 times its
-  inertia), as it does with no noise (#1084).
+  timed), about 84 s over a run's four, refits aside. An axis with too little authority for its
+  motor lag can still end slow or fail, as with no noise (#1084, under Fixed).
 - **Breaking:** `CrashDisarm::update` takes `wing_may_carry`
   (`flight_loop.guidance().wing_may_carry()`) after `landed` (#1068).
 - **Breaking:** `LiftTransitionConfig` has another field, `airspeed_hold_s` (param
@@ -82,7 +81,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wing may carry it in rests, instead of winding its loops up, and a vehicle whose height reads up
   to about 0.4 m low, or that lands on ground that much lower than where it armed, idles instead of
   standing there flying. Landed so on a waypoint at the known ground, up to 0.5 m low, it takes off
-  again only for a waypoint more than 0.25 m over the ground it knew, not over where it stands.
+  again only for a waypoint more than 0.25 m over the ground it knew, not over where it stands. On core's altitude
+  gains a craft with a big wing still may not rest there in a strong wind, as after a land.
+- **Breaking (behavior):** the copter design search tunes an axis too weak for its motor lag, where
+  it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
+  `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now
+  meets the step spec at twice its roll and pitch inertia. A design just under the maximum, twice
+  the inertia with 10 ms of delay, or more than twice can still end slow, reported `Tuned`
+  (#1100). Other tunes are unchanged.
+- **Breaking (behavior):** a copter rate search that puts back the run's start gains puts the angle
+  loop designed over it back too (#1084). Left on, the angle P rang on the slow rate loop until the
+  next stage failed `NotSettled`.
 
 ## [0.6.0] - 2026-12-29
 

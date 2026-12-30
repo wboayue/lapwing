@@ -1,6 +1,7 @@
 use crate::controllers::GyroFilters;
 use std::cell::{Cell, RefCell};
 
+use approx::relative_eq;
 use assert2::check;
 
 use super::*;
@@ -817,6 +818,63 @@ fn candidates_carry_i_at_the_plans_share_of_p() {
         check!(outcome == Outcome::Tuned, "{i_per_p:?}");
         check!(kept.i == candidate_i(kept.p), "{i_per_p:?}: {kept:?}");
     }
+}
+
+/// The D of [`START`] on a weak axis with its P lowered to `p`: `D × (p ÷ P)^1.5`.
+fn weak_axis_d(p: f32) -> f32 {
+    START.d * (p / START.p).powf(1.5)
+}
+
+/// D falls with P only from a design whose P is above `max` (a weak axis): on the lowered
+/// start, every gain flown, and the result. The run's own start, and a design at `max` or under
+/// it, keep their D (#1084).
+#[test]
+fn d_falls_with_p_only_from_a_design_above_max() {
+    let run_start = Gains {
+        p: 0.15,
+        i: 0.03,
+        d: 0.003,
+    };
+    // (case, max, run's start, D at P)
+    type DAtP = fn(f32) -> f32;
+    let rows: [(&str, f32, Gains, DAtP); 4] = [
+        ("a design above max", 0.4, run_start, weak_axis_d),
+        ("the run's own start above max", 0.4, START, |_| START.d),
+        ("a design at max", START.p, run_start, |_| START.d),
+        ("a design under max", 3.0, run_start, |_| START.d),
+    ];
+    for (case, max, run_start, d_at) in rows {
+        let plan = SearchPlan {
+            max,
+            ..SearchPlan::copter_rate()
+        };
+        let run = drive_from(plan, run_start, slow_below(0.0, 0.25));
+
+        let (gains, outcome) = finished(&run);
+        check!(outcome == Outcome::Tuned, "{case}");
+        check!(gains.p < 0.25, "{case}");
+        let lowered = usize::from(START.p > max);
+        check!(run.committed.len() == lowered, "{case}");
+        for gains in run.flown.iter().chain(&run.committed).chain([&gains]) {
+            let expected = d_at(gains.p);
+            check!(
+                relative_eq!(gains.d, expected, max_relative = 1e-5),
+                "{case}: {gains:?}, D {expected} expected"
+            );
+        }
+    }
+}
+
+/// A weak axis's search that passes nothing puts back the run's start, its D with it (#1084).
+#[test]
+fn a_weak_axis_with_no_pass_keeps_the_run_start_whole() {
+    let run_start = Gains { d: 0.003, ..START };
+    let plan = SearchPlan {
+        max: 0.4,
+        ..SearchPlan::copter_rate()
+    };
+    let run = drive_from(plan, run_start, |_| Some(metrics(1.0, 0.0)));
+    check!(finished(&run) == (run_start, Outcome::Kept(KeepReason::NoPass)));
 }
 
 /// A start above `max` is lowered and committed either way, but only the run's own start stays

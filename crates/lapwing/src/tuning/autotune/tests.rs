@@ -2606,6 +2606,75 @@ fn a_failure_puts_back_the_designs_not_yet_searched() {
     check!(TunedLoop::Roll.gains(&config) == TunedLoop::Roll.gains(&start));
 }
 
+/// A rate search that puts its loop back on the run's start takes the angle design over it back
+/// too, since that was made for the rate design. The angle design stays when the search tunes the
+/// rate loop, when it was made on the start's own rate gains, and over the other axis (#1084).
+#[test]
+fn an_angle_design_goes_back_with_the_rate_design_under_it() {
+    let tunes = SearchPlan::copter_rate();
+    // Too short a step for any gain to rise: nothing is kept.
+    let mut keeps_nothing = tunes;
+    keeps_nothing.test.step.duration_s = 0.02;
+    let (roll_rate, pitch_rate) = (TunedLoop::RollRate, TunedLoop::PitchRate);
+    let (roll, pitch) = (TunedLoop::Roll, TunedLoop::Pitch);
+    // (case, designed loops, loop searched, its search, designs back on the start's gains)
+    let rows = [
+        (
+            "roll rate back on its start",
+            &[roll_rate, pitch_rate, roll, pitch][..],
+            roll_rate,
+            keeps_nothing,
+            &[roll_rate, roll][..],
+        ),
+        (
+            "pitch rate back on its start",
+            &[roll_rate, pitch_rate, roll, pitch],
+            pitch_rate,
+            keeps_nothing,
+            &[pitch_rate, pitch],
+        ),
+        ("roll rate tuned", &[roll_rate, roll], roll_rate, tunes, &[]),
+        (
+            "roll designed on the start's rate gains",
+            &[roll],
+            roll_rate,
+            keeps_nothing,
+            &[],
+        ),
+    ];
+    for (case, designed, searched, search, reverted) in rows {
+        let (mut flight_loop, _controls) = hovering(1.0);
+        let start = *flight_loop.stabilizer().config();
+        let mut plan: Vec<_> = designed
+            .iter()
+            .map(|&target| design_stage(target))
+            .collect();
+        plan.push(StagePlan {
+            target: searched,
+            method: Method::Search(search),
+        });
+        let mut autotune = started(&flight_loop, &plan);
+
+        let events = run(&mut flight_loop, &mut autotune, 600.0, |_, _| {});
+
+        check!(events.last() == Some(&AutotuneEvent::Complete), "{case}");
+        let ends: Vec<_> = events
+            .iter()
+            .filter_map(|event| match *event {
+                AutotuneEvent::StageDone { outcome, .. } => Some(outcome),
+                _ => None,
+            })
+            .collect();
+        let kept = matches!(ends.last(), Some(Outcome::Kept(_)));
+        check!(kept == (search == keeps_nothing), "{case}: {ends:?}");
+        let config = *flight_loop.stabilizer().config();
+        for &target in designed {
+            let back = target.gains(&config) == target.gains(&start);
+            check!(back == reverted.contains(&target), "{case}: {target:?}");
+        }
+    }
+}
+
 /// A design that breaches the envelope during its search's baseline fails the stage and goes
 /// back to the loop's start, rather than staying on: here a rate limit the baseline's steps
 /// pass (they peak at 0.67 rad/s on this sim) and the fit doesn't.

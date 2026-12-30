@@ -220,8 +220,8 @@ impl StagePlan<CopterSide> {
     /// within [`Envelope::large_copter`].
     ///
     /// [`copter_design_search`](Self::copter_design_search)'s rate design cancels the motor
-    /// lag with D, which on the Alia 250's 0.17 s lag designs rate P 28.6 and D 4.9; its
-    /// search, whose P tops out at 3, lowers P to 3 but keeps that D, and the Alia never
+    /// lag with D, which on the Alia 250's 0.17 s lag designs rate P 28.6 and D 4.9; with that D
+    /// held while its search, whose P tops out at 3, lowers P to 3, the Alia never
     /// settles. Designed without D, from rate P 1 and 3, every loop is designed, then tuned, to
     /// rate P within 4% of the step search's, in about 13 min of sim time against its 11–15
     /// (#572).
@@ -599,7 +599,10 @@ impl StepTestPlan {
 ///    [`Envelope::settle_timeout_s`] is lowered `÷ factor` and committed the same way, again
 ///    at each timeout up to eight times, failing the stage once the term would fall below
 ///    `min`. A start whose
-///    steps abort or keep clipping leaves no baseline.
+///    steps abort or keep clipping leaves no baseline. A design whose P is above `max` asks more
+///    than its axis can use: from there D falls with P, as P^1.5, since D held while P falls
+///    slows the loop (#1084). Every other search leaves the terms it doesn't search as they
+///    start, but for I ([`i_per_p`](Self::i_per_p)).
 /// 2. **Bracket** from the start's gain: `× factor` per point while points pass, up to `max`;
 ///    `÷ factor` while they fail, down to `min` (nothing passing: see below). A
 ///    point passes when `confirm` pairs in a row pass, so one lucky pair near a sharp limit
@@ -686,7 +689,8 @@ fn check_i_per_p(field: &'static str, i_per_p: Option<f32>) -> Result<(), Invali
 
 impl SearchPlan {
     /// The copter defaults for a rate loop's P, with I at [`RATE_I_PER_P`] of it and D as it
-    /// starts (a design sets it, [`StagePlan::copter_design_search`]):
+    /// starts (a design sets it, [`StagePlan::copter_design_search`]; D falls with P from a
+    /// design above `max`, [`SearchPlan`]):
     /// [`Criterion::Overshoot`] at ArduPilot's default aggressiveness (0.1: overshoot 0.05,
     /// bounce-back 0.1) in [0.1, 3]. Steps of [`COPTER_RATE_STEP`], two pairs for the baseline
     /// and the verify; a bracket point passes on two pairs in a row; brackets of `× 1.3`
@@ -1482,6 +1486,11 @@ pub enum AutotuneEvent<T = TunedLoop, G = Gains> {
         steps: StepSummary,
     },
     /// A stage finished and committed its loop's gains.
+    ///
+    /// It names only its own loop. A copter rate search that puts back the run's start gains
+    /// ([`Outcome::Kept`]) also puts the angle loop designed over it back, and no event says so:
+    /// read the angle gains from the stabilizer's config, or from the angle search's later
+    /// `StageDone`.
     StageDone {
         /// The tuned loop.
         target: T,
@@ -2607,10 +2616,7 @@ impl<K: Side> Supervisor<K> {
         gains: K::Gains,
     ) -> Event<K> {
         let target = self.target(stage);
-        let designed = self
-            .committed
-            .zip(self.last_good)
-            .is_some_and(|(flown, kept)| K::gains(target, &flown) != K::gains(target, &kept));
+        let designed = self.flies_design(target);
         let Some(config) = self.set_gains(flight_loop, stage, gains) else {
             return self.fail(flight_loop, stage, AutotuneAbort::Rejected);
         };
@@ -2626,7 +2632,9 @@ impl<K: Side> Supervisor<K> {
 
     /// Commits a finished stage's gains and moves on. A design is flown but not yet kept: a
     /// failure before its loop's search puts the loop's earlier gains back. Any other stage
-    /// keeps its loop's gains, and only those: other loops' designs still wait on their own.
+    /// keeps its loop's gains, and only those: other loops' designs still wait on their own,
+    /// but for the angle design over a rate loop whose own design goes
+    /// ([`drop_design_over`](Self::drop_design_over)).
     fn commit<C, V, G, S: SideTunable<K>, M, T>(
         &mut self,
         flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
@@ -2634,12 +2642,17 @@ impl<K: Side> Supervisor<K> {
         gains: K::Gains,
         (outcome, steps, baseline): (Outcome, Option<StepSummary>, Option<StepSummary>),
     ) -> Event<K> {
+        let target = self.target(stage);
+        let designed = self.flies_design(target);
         let Some(config) = self.set_gains(flight_loop, stage, gains) else {
             return self.fail(flight_loop, stage, AutotuneAbort::Rejected);
         };
         self.committed = Some(config);
         if outcome != Outcome::Designed {
-            self.keep(self.target(stage), gains);
+            if designed && !self.flies_design(target) {
+                self.drop_design_over(flight_loop, target);
+            }
+            self.keep(target, gains);
         }
         self.phase = if stage + 1 < self.stages {
             Phase::Starting { stage: stage + 1 }
@@ -2647,11 +2660,35 @@ impl<K: Side> Supervisor<K> {
             Phase::Finishing
         };
         AutotuneEvent::StageDone {
-            target: self.target(stage),
+            target,
             gains,
             outcome,
             steps,
             baseline,
+        }
+    }
+
+    /// Whether `target` flies a design its search hasn't kept: gains other than its kept ones.
+    fn flies_design(&self, target: K::Target) -> bool {
+        self.committed
+            .zip(self.last_good)
+            .is_some_and(|(flown, kept)| K::gains(target, &flown) != K::gains(target, &kept))
+    }
+
+    /// Puts the angle loop over `target` back on its kept gains, once `target`'s search has put
+    /// the rate loop back on its own: the angle P was designed for the faster rate loop that just
+    /// went, and rings on the slow one until no later stage settles (#1084). No event reports it:
+    /// `target`'s [`AutotuneEvent::StageDone`] names only the rate loop.
+    fn drop_design_over<C, V, G, S: SideTunable<K>, M, T>(
+        &mut self,
+        flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
+        target: K::Target,
+    ) {
+        if let Some((over, kept)) = K::loop_over(target).zip(self.last_good)
+            && let Some(committed) = &mut self.committed
+        {
+            K::set_gains(over, committed, K::gains(over, &kept));
+            restore(flight_loop, *committed);
         }
     }
 
