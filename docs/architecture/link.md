@@ -568,8 +568,12 @@ rules:
   **Disarms a copter on the ground** uses: 1 s, as ArduCopter (`LAND_DETECTOR_TRIGGER_SEC`) and
   PX4 (`MulticopterLandDetector`) wait. The estimator failsafe reads its land the same way
   (`EstimatorFailsafe::set_landed`). On the sim's `quad_x` a land on the ground disarms 1.0 s after
-  it starts; on an estimate, 100 seeds each, so do all on `ComplementaryFilter`, and all but 1 on
-  `FusionNav` (2.0 s, its climb rate noisy). Neither reading replaces the other: the detector
+  it starts; on an estimate settled for 40 s, 100 seeds each, so do all on `ComplementaryFilter`,
+  and all but 1 on `FusionNav` (2.0 s, its climb rate noisy). Soon after boot the climb rate is
+  still settling, which delays the disarm but never prevents it: with the land 0.2 s after arming,
+  `ComplementaryFilter` waits past 1.1 s on up to 18 seeds in 100 armed 3 to 6 s after boot (3.9 s
+  at worst) and on none from 8 s; `FusionNav` on up to 18 in 100 armed 2 to 6 s after boot (5.8 s
+  at worst), 4 at 12 s, and none at 20 s. Neither reading replaces the other: the detector
   disarms a vehicle that slides, or that guidance reads as landed later, and the rest one that never
   sank. Rejected: the detector without its descent (a land whose descent speeds up at 0.05 m/s²,
   `GUID_DESC_ACC`, disarms 5 m up), and guidance's reading without the 1 s (a throttle chopped
