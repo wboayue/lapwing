@@ -455,10 +455,10 @@ impl<P: LinkedCommander, F: Fallback> CrashDisarm<EstimatorFailsafe<FailsafeComm
     /// hold it level in the air on a wrong reading, [`FailsafeCommander::set_landed`]) and whether
     /// a wing may carry the vehicle `wing_may_carry`
     /// ([`Guidance::wing_may_carry`](crate::Guidance::wing_may_carry); always `false` for a
-    /// copter) for both failsafes, and the estimator's `health` ([`EstimatorFailsafe::update_health`]), and, while
-    /// either holds the vehicle disarmed, drops the primary commander's latched arm request
-    /// ([`LinkedCommander::sync_arm`]), so its next request is a fresh one. Returns whether
-    /// the vehicle is held disarmed.
+    /// copter) for both failsafes, and the estimator's `health`
+    /// ([`EstimatorFailsafe::update_health`]), and, while either holds the vehicle disarmed,
+    /// drops the primary commander's latched arm request ([`LinkedCommander::sync_arm`]), so its
+    /// next request is a fresh one. Returns whether the vehicle is held disarmed.
     ///
     /// Call it once per tick, before the primary's source is polled, as
     /// [`EstimatorFailsafe::update_health`] requires.
