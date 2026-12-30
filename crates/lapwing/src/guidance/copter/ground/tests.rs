@@ -420,6 +420,18 @@ fn a_rest_holds_by_itself_until_something_ends_it() {
 /// Lands 5 m off to the north, held still at 3 m on altitude gains that leave no thrust there,
 /// and returns the last setpoint and the guidance.
 fn landed_off_target(wing: bool) -> (AttitudeSetpoint, CopterGuidance) {
+    let (mut guidance, input, state) = landing_off_target(wing);
+    let mut last = AttitudeSetpoint::default();
+    for _ in 0..(10.0 / DT) as usize {
+        if let Setpoint::Attitude(setpoint) = guide(&mut guidance, &input, &state) {
+            last = setpoint;
+        }
+    }
+    (last, guidance)
+}
+
+/// The start of [`landed_off_target`]: guidance, and the land and state to fly it on.
+fn landing_off_target(wing: bool) -> (CopterGuidance, ControlInput, VehicleState) {
     let mut config = CopterGuidanceConfig::default();
     // Four times core's.
     config.altitude.gains = crate::controllers::Gains {
@@ -437,13 +449,7 @@ fn landed_off_target(wing: bool) -> (AttitudeSetpoint, CopterGuidance) {
     let state = at(3.0, 0.0);
     guide(&mut guidance, &flying(), &state);
     guidance.set_outside_hover(false, wing);
-    let mut last = AttitudeSetpoint::default();
-    for _ in 0..(10.0 / DT) as usize {
-        if let Setpoint::Attitude(setpoint) = guide(&mut guidance, &input, &state) {
-            last = setpoint;
-        }
-    }
-    (last, guidance)
+    (guidance, input, state)
 }
 
 /// At rest under a wing, guidance asks for level at the present heading, idle, with its lateral
@@ -468,6 +474,25 @@ fn a_rest_levels_and_clears_the_lateral_loop() {
     check!(guidance.landed() == Some(true));
     let tilt_rad = Vec2::new(setpoint.roll_rad, setpoint.pitch_rad).norm();
     check!(tilt_rad > 0.05, "{tilt_rad}");
+}
+
+/// A rest that starts with the tilt at its limit doesn't report it saturated, from its first tick:
+/// the tilt flown is level (#1068).
+#[test]
+fn a_rest_starts_with_no_tilt_saturation() {
+    let (mut guidance, input, state) = landing_off_target(true);
+    let mut capped = false;
+    for _ in 0..(10.0 / DT) as usize {
+        let idle = guide(&mut guidance, &input, &state).idle();
+        let now_capped = guidance.saturation().tilt;
+        if idle {
+            check!(capped, "at the limit the tick before");
+            check!(!now_capped);
+            return;
+        }
+        capped = now_capped;
+    }
+    panic!("never rested");
 }
 
 /// Armed on the ground, a waypoint below a quarter of the leash above it idles at zero thrust;
