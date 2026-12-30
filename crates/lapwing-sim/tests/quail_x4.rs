@@ -52,6 +52,39 @@ fn design_search_tunes_core_defaults_to_the_airframes_gains() {
     }
 }
 
+/// [`from_core_defaults`] with twice the roll and pitch inertia, under white gyro noise: an axis
+/// whose designed rate P is above the search's maximum.
+fn weak_axis(noise_radps: f32, seed: u64) -> Plant {
+    let mut airframe = from_core_defaults();
+    airframe.model.inertia_kgm2.x *= 2.0;
+    airframe.model.inertia_kgm2.y *= 2.0;
+    let mut plant = Plant::clean(airframe);
+    plant.perturbations.gyro = GyroNoise {
+        rms_radps: Vec3::repeat(noise_radps),
+        vibration: None,
+        seed,
+    };
+    plant
+}
+
+/// On a [`weak_axis`], with no noise and with a little, the design search from core's defaults
+/// completes and every loop it tuned meets the step spec (#1084).
+#[test]
+fn design_search_tunes_a_weak_axis_to_the_step_spec() {
+    for (noise_radps, seed) in [(0.0, 1), (0.001, 1), (0.001, 2)] {
+        let plant = weak_axis(noise_radps, seed);
+        let run = common::autotune(
+            &plant,
+            &StagePlan::copter_design_search(),
+            AUTOTUNE_TIMEOUT_S,
+        );
+        let row = format!("{noise_radps} rad/s, seed {seed}");
+        check!(run.all_designed_and_searched(), "{row}: {:?}", run.stages);
+        let misses = spec::misses(&plant.with_config(run.config), &TUNED);
+        check!(misses.is_empty(), "{row}: {misses:#?}");
+    }
+}
+
 /// Every loop's steps, both ways, meet the spec's rise, overshoot, bounce-back and settling
 /// targets.
 #[test]

@@ -339,8 +339,8 @@ each loop from its design, so the search starts near its answer.
   copter: 1.25–2.5× 1/lag on `quad_x`, `heavy_quad`, and `racer`, 8.5× on the Alia 250's
   0.17 s lag. The fit is exact there (lag 0.170 s, roll 1.74 and pitch 1.04 rad/s² on any
   window), so the design is right on the clean model: rate P 28.6 and 47.7 with D 4.9 and
-  8.1 meet the large steps' spec. But the search after it, its P capped at 3, lowers P and
-  keeps D, and the Alia never settles; and under gyro noise that D clips every loop and the
+  8.1 meet the large steps' spec. But the search after it, its P capped at 3, lowers P,
+  and with D held the Alia never settles; and under gyro noise that D clips every loop and the
   run loses altitude. Without D, from rate P 1 and 3, the design gives P 1.65 and 2.75 and
   the search ends at 1.49 and 2.48 (hand tune 1.52, 2.57) in about 13 min of sim time,
   against 11–15 for the search alone. Rejected: the search's rate P range raised to 100 (P
@@ -385,15 +385,30 @@ each loop from its design, so the search starts near its answer.
 * *Search* (`SearchPlan::copter`, after every loop is designed): the step search from the
   design, P bracketed from it in either direction, D as designed. Designing everything first keeps a loop still on its start gains from ringing through
   another's steps: `racer`'s pitch on its high start with 25 ms of delay (±2.8 rad/s, #518).
-  D stays fixed while P moves, even though D/P then no longer matches the fitted lag: the
-  fixed D is what lets overshoot bound P. Rejected: D scaled with every P tried, so D/P stays
+  D stays fixed while P moves (but on a weak axis, next), even though D/P then no longer matches
+  the fitted lag: the fixed D is what lets overshoot bound P. Rejected: D scaled with every P tried, so D/P stays
   the lag. Larger P then brings larger D, and most searches end at the top of the range (2.7
   after the back-off). Of the 49 robustness tests (48 rows and the noise-seeds test, 72 runs
   in all), 24 passed, against 48 of 49 on fixed D (the 49th, `racer` at 25 ms, is ignored). 22
   runs ended `NotSettled`, 18 of them on pitch rate. `heavy_quad`'s noise rows missed the
-  spec 4 times each in 443–763 s, against none in 305–338 s. Also rejected: D/P kept only
-  when the search lowers a start above `max`. No robustness row or noise seed reaches that
-  path (0 of 72 runs changed), since every design on those plants sits under `max` (#683).
+  spec 4 times each in 443–763 s, against none in 305–338 s.
+* On a weak axis D falls with P. An axis with little authority for its motor lag designs a rate P
+  above the search's `max` (3), and its D cancels the lag at that P. Held while the search lowers P,
+  that D is too much: it brakes on the measured rate, so the loop slows, and every P whose steps
+  don't clip rises too late or not at all. On the sim's `quail_x4` at twice its roll and pitch
+  inertia the design is P 3.45, D 0.181, and the search ended at P 2.08 on steps that stopped short.
+  So from a design above `max`, D = design D × (P ÷ design P)^1.5: there it ends at P 1.23–1.40,
+  D 0.036–0.051, its steps rising in 0.125–0.130 s against the spec's 0.14 s (#1084). In proportion
+  to P, the lag stays cancelled in full and the steps rise late (0.152–0.168 s); at P^1.75 or P²,
+  they overshoot. No robustness row reaches this path: every design on those plants sits under `max`
+  (#683). Rejected: D falling with P from any design (it fails two of the robustness table's rows
+  and one of its noise seeds), and only once a step rises slower than 0.14 s (it needs a public
+  threshold, and `quad_x` and `quadcopter_x` at 2–2.5 times their inertia end slower).
+
+  Limits: a weak axis whose design sits just under `max` keeps its D, and ends slow (`quail_x4` at
+  1.35 times its inertia, and at 1.5 without noise); so does one at twice the inertia with 10–20 ms
+  of delay, or past twice; at four times it fails. A slow tune still reads `tuned` over the link:
+  only the flight controller's log has its rise.
 * At least half of a roll or pitch rate search's steps must rise (`SearchPlan::must_rise`): a
   step that stops short of 90% never overshoots, so the criterion alone passes it. Steps within
   the limits that mostly don't rise still send P up, since a higher P speeds them up, but such a
