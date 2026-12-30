@@ -81,8 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
   `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now
   meets the step spec at twice its roll and pitch inertia. A design just under the maximum, twice
-  the inertia with 10 ms of delay, or more than twice can still end slow, reported `Tuned`. Other
-  tunes are unchanged.
+  the inertia with 10 ms of delay, or more than twice can still end slow, reported `Tuned`
+  (#1100). Other tunes are unchanged.
 - **Breaking (behavior):** a copter rate search that puts back the run's start gains puts the angle
   loop designed over it back too (#1084). Left on, the angle P rang on the slow rate loop until the
   next stage failed `NotSettled`.

@@ -185,9 +185,9 @@ each loop from its design, so the search starts near its answer.
   right fits put the grid's lag at 0–7.5 ms and misreads at 25–128 ms. In effect an axis with a real
   motor lag takes the integrated fit from about 0.0003 rad/s of noise, and a noise-free sim keeps
   the least squares, right there. A right fit isn't always the better tune: on an axis with little
-  authority for its lag the design asks for more than the search or the moment allows, and the run
-  ends slow or fails, with no noise too ([#1084](https://github.com/wboayue/lapwing/issues/1084)),
-  where the misread's low gain completed. RealFlight's windows that lost the lag leave 0.050–0.22
+  authority for its lag the design asks for more than the search or the moment allows. There the
+  search lowers D with P ([Search](#search)), but some such axes still end slow, or fail, with no
+  noise too, where the misread's low gain completed. RealFlight's windows that lost the lag leave 0.050–0.22
   (the Quail X4's 8 and the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan
   Cobra, QuadCopterX, the eXplora's pitch, and HIL's true rates)
   ([finding](../findings/least-squares-loses-long-lag.md)). On a board the check spreads over ticks
@@ -403,12 +403,16 @@ each loop from its design, so the search starts near its answer.
   they overshoot. No robustness row reaches this path: every design on those plants sits under `max`
   (#683). Rejected: D falling with P from any design (it fails two of the robustness table's rows
   and one of its noise seeds), and only once a step rises slower than 0.14 s (it needs a public
-  threshold, and `quad_x` and `quadcopter_x` at 2–2.5 times their inertia end slower).
+  threshold, and `quad_x` and `quadcopter_x` at 2–2.5 times their inertia end slower). Both clear
+  the band below that this rule leaves slow.
 
-  Limits: a weak axis whose design sits just under `max` keeps its D, and ends slow (`quail_x4` at
-  1.35 times its inertia, and at 1.5 without noise); so does one at twice the inertia with 10–20 ms
-  of delay, or past twice; at four times it fails. A slow tune still reads `tuned` over the link:
-  only the flight controller's log has its rise.
+  Limits: a weak axis whose design sits just under `max` keeps its D, and ends slow. On `quail_x4`
+  that is some runs from 1.35 to 1.55 times its inertia, with and without gyro noise, and every run
+  at 1.6. The designed P doesn't rise steadily with inertia under noise: at 0.001 rad/s, seed 1, it
+  is 3.36 at 1.55 times, and 2.78–2.94 from 1.6 to 1.7. Also slow: twice the inertia with 10–20 ms of
+  delay, and 2.3 times or more; at four times it fails. A slow tune still reads `tuned` over the
+  link: only the flight controller's log has its rise
+  ([#1100](https://github.com/wboayue/lapwing/issues/1100)).
 * At least half of a roll or pitch rate search's steps must rise (`SearchPlan::must_rise`): a
   step that stops short of 90% never overshoots, so the criterion alone passes it. Steps within
   the limits that mostly don't rise still send P up, since a higher P speeds them up, but such a
