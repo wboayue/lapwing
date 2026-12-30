@@ -149,6 +149,7 @@ Shared by every vehicle:
 | Lift rotors | `SimCopter`'s motors along body `−z`: lag, `max_thrust_n · command²`, roll, pitch, and yaw torque from the mixer's motor rows (all but the pusher) |
 | Pusher | The mixer's `MixRow::pusher` row (exactly one, else `ModelError::PusherCount`): `SimPlane`'s prop along body `x` (the `FixedWingModel`'s thrust and lag) |
 | Lift-rotor drag | In-plane H-force: linear drag on the air's velocity in the body `x`–`y` plane, `drag_n_per_mps` at full lift thrust, scaled by the thrust, so none with the rotors stopped. Booms and stopped rotors are in the wing's `c_drag_0` |
+| Translational lift | Thrust a rotor gains in edgewise air at its still-air power, by momentum theory on `disc_area_m2`; 0, as every airframe has it, gains none |
 | Frame | Airplane FRD body, which is also the hover's: it hovers level and rests level on its gear |
 
 `Perturbations` (`with_perturbations` on any vehicle, all off by default) bring the things that
@@ -170,7 +171,7 @@ linearizes their quadratic motors, and core's guidance defaults but for 4× core
 (RealFlight's QuadCopterX's, #360). The VTOL airframes' hover sides fly the same curve and
 altitude gains, their thrusts taken from the squared curve their RealFlight counterparts were
 tuned on at the same motor command (#759). `alia250_hover` flies a curve of 1.5 against its motors'
-command^(2/3), on core's altitude gains.
+command^(2/3), on 3× core's altitude gains, so its land gives up 0.89 g (#1083).
 
 | Airframe | Mass | Motor to motor | Thrust-to-weight | Motor lag | Prop | Source |
 |---|---|---|---|---|---|---|
@@ -282,7 +283,12 @@ losing speed below trim, drift as RealFlight's do
 
 The Alia leaves out X-Plane's nose-up pitch at level thrust (2.2 °/s², which X-Plane's rate
 I trims), its tail's weathervaning in sideways flight, and its wing in hover; its drag is a
-guess from its size. Banked at its 20° cap, X-Plane's Alia holds pitch 2° under the setpoint
+guess from its size. It also leaves out the lift X-Plane's Alia gains hovering in a wind: 0.04 of
+its weight at 10 m/s, 0.17 at 15, and 0.26 at 25, which held a land up
+([#1083](https://github.com/wboayue/lapwing/issues/1083)). `LiftRotors::disc_area_m2` at 11.4 m²
+comes within 0.04 of those with the wing's lift at 0, and overshoots with it on; which of the two
+X-Plane's lift comes from isn't known. The ground holds any quadplane level, so a gear that
+lifts or tips in a wind doesn't show. Banked at its 20° cap, X-Plane's Alia holds pitch 2° under the setpoint
 for seconds where the sim's tracks it, so a turning descent sinks about 0.4 m/s faster in
 X-Plane; the X-Plane Alia flies twice the sim's pitch rate I for it
 ([#547](https://github.com/wboayue/lapwing/issues/547)). In calm air, X-Plane's Alia moves

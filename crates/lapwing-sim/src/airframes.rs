@@ -612,6 +612,13 @@ pub fn alia250_hover() -> Airframe {
     // quarters of it after 2.5 s).
     airframe.stabilizer.attitude.roll_gains.d = 0.0;
     airframe.stabilizer.attitude.pitch_gains.d = 0.0;
+    // A land can give up 0.89 g on these, so lift on the wing or the rotors in a wind doesn't hold
+    // it level as on core's gains, which give up 0.30 g (#1083).
+    airframe.guidance.altitude.gains = Gains {
+        p: 4.5,
+        i: 0.6,
+        d: 6.0,
+    };
     // A slower lateral loop for the slower tilt: on core's defaults the position loop sways
     // into the 27° tilt cap after a 5° attitude step; at these, a 6 m/s gust moves the
     // aircraft 0.9 m and it returns (#351).

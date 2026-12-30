@@ -262,3 +262,17 @@ fn alia250_trims_run_the_measured_throttles() {
     let pusher = engines(&mixer.mix(&cruise))[4];
     check!((pusher - ALIA_CRUISE_THROTTLE).abs() < 1e-6);
 }
+
+/// A land gives up at least 0.85 g of lift: its target sits `altitude_leash_m` below and sinks at
+/// the land speed, so a level vehicle's altitude loop asks for P × leash + D × land speed less than
+/// hover, and no more while it hangs. Whatever carries more than that share of the weight, a wing or
+/// rotors in a wind, holds the land up. X-Plane's Alia hung on 0.27 g at 0.30 g; 0.85 keeps the
+/// Alia's 0.89 g within 5% (#1083).
+#[test]
+fn alia250_land_pushes_past_the_lift_of_a_wind() {
+    const LEAST_MPS2: f32 = 0.85 * lapwing::GRAVITY;
+    let hover = alia250().guidance.hover;
+    let gives_up_mps2 = hover.altitude.gains.p * hover.altitude_leash_m
+        + hover.altitude.gains.d * hover.land_speed_mps;
+    check!(gives_up_mps2 >= LEAST_MPS2, "{gives_up_mps2}");
+}

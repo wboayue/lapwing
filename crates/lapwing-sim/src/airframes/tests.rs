@@ -426,3 +426,21 @@ fn tailsitter_thrust_gains_move_the_motors_as_on_the_squared_curve() {
         );
     }
 }
+
+/// A land gives up at least 0.85 g of lift: its target sits `altitude_leash_m` below and sinks at
+/// the land speed, so a level vehicle's altitude loop asks for P × leash + D × land speed less than
+/// hover, and no more while it hangs. Whatever carries more than that share of the weight, a wing or
+/// rotors in a wind, holds the land up. X-Plane's Alia hung on 0.27 g at 0.30 g; 0.85 keeps the
+/// Alia's 0.89 g within 5% (#1083).
+#[test]
+fn quadplane_lands_push_past_the_lift_of_a_wind() {
+    const LEAST_MPS2: f32 = 0.85 * GRAVITY;
+    for (name, hover) in [
+        ("quadplane", quadplane().guidance.hover),
+        ("alia250", alia250().guidance.hover),
+    ] {
+        let gives_up_mps2 = hover.altitude.gains.p * hover.altitude_leash_m
+            + hover.altitude.gains.d * hover.land_speed_mps;
+        check!(gives_up_mps2 >= LEAST_MPS2, "{name}: {gives_up_mps2}");
+    }
+}
