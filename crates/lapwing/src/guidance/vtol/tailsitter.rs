@@ -267,7 +267,7 @@ impl Guidance for TailsitterGuidance {
         let outside_hover = step.mode != FlightMode::Copter;
         self.hover
             .inner_mut()
-            .set_outside_hover(outside_hover, outside_hover);
+            .set_outside_hover(outside_hover, false);
         if step.mode == FlightMode::ToPlane && self.mode != FlightMode::ToPlane {
             self.forward_thrust = self.last_thrust.max(self.config.transition.forward_thrust);
         }
