@@ -592,7 +592,10 @@ fn each_command_asks_its_link_request() {
     for (command, request) in cases {
         check!(command.link_request() == Some(request), "{command:?}");
     }
-    for command in [Request::Arm { hold_s: 120 }, Request::Disarm] {
+    for command in [
+        Request::Arm { hold_s: 120 },
+        Request::Disarm { force: None },
+    ] {
         check!(
             command.link_request() == None,
             "{command:?}: the pilot's only"
@@ -1492,6 +1495,29 @@ fn arm_and_disarm_need_the_pilot() {
     check!(error.to_string().contains("only the pilot"));
 }
 
+/// A forced disarm drops a vehicle in the air: only the word for it does, never a bare flag.
+#[test]
+fn a_forced_disarm_spells_out_the_drop() {
+    // (what follows `disarm`, the request, `None` a usage error)
+    let cases = [
+        (vec![], Some(None)),
+        (vec!["--force", "drop"], Some(Some(Force::Drop))),
+        (vec!["--force"], None),
+        (vec!["--force", "true"], None),
+        (vec!["--force", "DROP"], None),
+        (vec!["drop"], None),
+        (vec!["-f", "drop"], None),
+    ];
+    for (flags, expected) in cases {
+        let line = [vec!["fc_diag", "disarm"], flags].concat();
+        let command = Args::try_parse_from(&line).ok().map(|args| args.command);
+        check!(
+            command == expected.map(|force| Request::Disarm { force }),
+            "{line:?}"
+        );
+    }
+}
+
 #[test]
 fn an_arm_answer_prints_and_exits_by_its_status() {
     // (status, body, text, exit)
@@ -1590,16 +1616,24 @@ fn arms_and_disarms_on_the_pilots_routes() {
             ANSWERED,
         ),
         (
-            Request::Disarm,
+            Request::Disarm { force: None },
             "POST /disarm HTTP/1.1",
             "HTTP/1.1 409 Conflict\r\n\r\n{\"result\":\"flying\",\"error\":\"x\"}",
             ANSWERED_NO,
         ),
         (
-            Request::Disarm,
+            Request::Disarm { force: None },
             "POST /disarm HTTP/1.1",
             "HTTP/1.1 200 OK\r\n\r\nnot json",
             NO_ANSWER,
+        ),
+        (
+            Request::Disarm {
+                force: Some(Force::Drop),
+            },
+            "POST /disarm?force=drop HTTP/1.1",
+            "HTTP/1.1 200 OK\r\n\r\n{\"result\":\"disarmed\",\"armed\":false}",
+            ANSWERED,
         ),
     ];
     for (command, line, response, exit) in cases {

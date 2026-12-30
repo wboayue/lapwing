@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `POST /disarm?force=drop` and `ArmSwitch::force_disarm` (#1068): disarm even while guidance reads
+  the vehicle in the air, stopping a mission that commands it; a vehicle in the air falls.
+
+### Changed
+
+- **Breaking:** `POST /disarm` with any other query is `400`; it was ignored (#1068).
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

@@ -48,7 +48,9 @@
 //!   then disarms it; the hold ends sooner on a disarm, a ground station or a mission taking
 //!   control, or the pilot stopping. An arm again while it holds restarts the hold. A disarm is
 //!   refused while guidance reads the vehicle in the air (`landed` false: altitude-hold, waypoint,
-//!   and land flight only; in attitude or rate flight it goes through). One line: `armed: held 120 s, then disarmed`,
+//!   and land flight only; in attitude or rate flight it goes through) or a mission flies it;
+//!   `disarm --force drop` disarms it anyway, stopping the mission: a vehicle in the air falls.
+//!   One line: `armed: held 120 s, then disarmed`,
 //!   `refused: EstimatorTilt`, `disarmed`. Not with `--serial`: only the pilot keeps
 //!   heartbeating an armed vehicle (exit 2).
 //! - `autotune start`, `autotune stop`: start the flight controller's autotune where the vehicle
@@ -94,8 +96,8 @@
 //! | Status | Meaning |
 //! |---|---|
 //! | 0 | answered: healthy, a crash report (or none), raw readings, a calibration fitted (with `--apply`: set and saved), the param store's state, params saved or erased, the flight log ready or logging with no frame dropped and no card write failed since boot, the stages' timing, armed or disarmed (or already), an autotune started or stopped (or none to stop), every board check passed or skipped |
-//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm while `landed` reads false, or a mission commanding the vehicle or another arm or disarm pending, an autotune start refused (disarmed, running, no probe buffer), a board check failed |
-//! | 2 | usage error: also `arm`, `disarm`, or `autotune` with `--serial`, or a `--hold-s` the pilot refuses |
+//! | 1 | answered no: unhealthy, a reboot refused or unsupported, no magnetometer, no fit, with `--apply` a fit that fails its check, the vehicle armed, firmware without the `MAG_` params, a param rejected (all set back), or the save refused or failed, a save or erase refused, unsupported, failed, or still running after the wait, the flight log not ready (no card, full, an error, unsupported), a frame dropped, a card write failed, or stages not timed, an arm refused (its blockers named, or none: the re-arm quiet after a touchdown, or the link not handed over), a disarm not forced while `landed` reads false, or a mission commanding the vehicle or another arm or disarm pending, an autotune start refused (disarmed, running, no probe buffer), a board check failed |
+//! | 2 | usage error: also `arm`, `disarm`, or `autotune` with `--serial`, a `--hold-s` the pilot refuses, or a `--force` other than `drop` |
 //! | 3 | no answer: the bridge or the serial port unreachable, the board silent on the port, no flight controller on the link (HTTP 503), another request in flight or one of the same kind just timed out (409), the flight controller silent (504), or a response that doesn't parse; with `--apply`, a param with no echo (what is set is unknown) |
 //!
 //! ```text
@@ -227,7 +229,12 @@ enum Request {
     },
     /// Disarm the vehicle through the pilot; exits 1 when refused (guidance reads it in the air, a mission
     /// flying). Needs the pilot: not with `--serial`.
-    Disarm,
+    Disarm {
+        /// Disarm even while guidance reads the vehicle in the air or a mission flies it: `drop`,
+        /// spelled out, since a vehicle in the air falls. For one seen standing on the ground.
+        #[arg(long, value_enum, value_name = "drop")]
+        force: Option<Force>,
+    },
     /// Start or stop the flight controller's autotune through the pilot; exits 1 when a start
     /// is refused (disarmed, already running). Needs the pilot: not with `--serial`.
     Autotune {
@@ -253,6 +260,13 @@ enum Request {
         #[arg(long = "pose-timeout-s", value_name = "S", default_value = "20", value_parser = parse_pose_timeout)]
         pose_timeout: Duration,
     },
+}
+
+/// What `disarm --force` takes, naming what it does to a vehicle in the air.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum Force {
+    /// The vehicle falls if it is in the air.
+    Drop,
 }
 
 /// What `autotune` asks.
@@ -310,7 +324,7 @@ impl Request {
             Request::Stages { reset: false } => DiagnosticsRequest::StageTiming,
             Request::Stages { reset: true } => DiagnosticsRequest::StageTimingReset,
             Request::Arm { .. }
-            | Request::Disarm
+            | Request::Disarm { .. }
             | Request::Autotune { .. }
             | Request::BoardCheck { .. } => return None,
         };
@@ -321,7 +335,7 @@ impl Request {
     fn route(self) -> (&'static str, &'static str) {
         match self {
             Request::Arm { .. } => ("POST", "/arm"),
-            Request::Disarm => ("POST", "/disarm"),
+            Request::Disarm { .. } => ("POST", "/disarm"),
             Request::Autotune {
                 action: TuneAction::Start,
             } => ("POST", "/autotune/start"),
@@ -413,7 +427,7 @@ fn main() {
             apply,
         ),
         Request::ParamsSave | Request::ParamsErase => store_action(&args),
-        Request::Arm { .. } | Request::Disarm => arm_switch(&args),
+        Request::Arm { .. } | Request::Disarm { .. } => arm_switch(&args),
         Request::Autotune { .. } => autotune(&args),
         Request::BoardCheck {
             auto,
@@ -453,7 +467,7 @@ fn main() {
 fn needs_the_pilot(args: &Args) -> Option<&'static str> {
     let switches = matches!(
         args.command,
-        Request::Arm { .. } | Request::Disarm | Request::Autotune { .. }
+        Request::Arm { .. } | Request::Disarm { .. } | Request::Autotune { .. }
     );
     (switches && args.serial.is_some())
         .then_some("arm, disarm, and autotune go through the pilot, not --serial")
@@ -463,11 +477,15 @@ fn needs_the_pilot(args: &Args) -> Option<&'static str> {
 /// its arm service (10 s: a health report, the arm, and a second report).
 const ARM_ROUTE_WAIT: Duration = Duration::from_secs(10);
 
-/// Arms or disarms the vehicle through the pilot (`POST /arm?hold_s=<n>`, `POST /disarm`).
+/// Arms or disarms the vehicle through the pilot (`POST /arm?hold_s=<n>`, `POST /disarm`,
+/// `POST /disarm?force=drop`).
 fn arm_switch(args: &Args) -> (String, i32) {
     let (method, path) = args.command.route();
     let target = match args.command {
         Request::Arm { hold_s } => format!("{path}?hold_s={hold_s}"),
+        Request::Disarm {
+            force: Some(Force::Drop),
+        } => format!("{path}?force=drop"),
         _ => path.to_owned(),
     };
     let response = http(

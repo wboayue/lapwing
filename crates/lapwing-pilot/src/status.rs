@@ -148,7 +148,8 @@ pub struct Shared {
 ///   the vehicle;
 /// - `POST /arm?hold_s=<n>`: arms the vehicle and holds the arm for `n` seconds (1 to 3600,
 ///   default 120; `400` outside), then disarms it ([`ArmService`](crate::arm::ArmService));
-///   `POST /disarm`: disarms it. Each waits for the flight controller (about 1.5 s for an arm
+///   `POST /disarm`: disarms it, `POST /disarm?force=drop` even while guidance reads it in the
+///   air, stopping a mission that commands it first; any other query is `400`. Each waits for the flight controller (about 1.5 s for an arm
 ///   with nothing blocking it, 10 s at most; the server answers no other request meanwhile)
 ///   and answers `{"result", ...}`:
 ///
@@ -157,8 +158,8 @@ pub struct Shared {
 ///   | `armed`, `already_armed` | `200` | `"armed": true`, `hold_s` (`null`: armed by another source, which keeps it) |
 ///   | `disarmed`, `already_disarmed` | `200` | `"armed": false` |
 ///   | `refused`: the flight controller didn't arm | `409` | `"armed": false`, `blockers` by name (none: the re-arm quiet after a touchdown, or its link not handed over), `error` |
-///   | `flying`: a disarm while guidance reads the vehicle in the air (`landed` false: only altitude-hold, waypoint, and land flight report it; in attitude or rate flight a disarm goes through) | `409` | `"armed": true`, `error` |
-///   | `busy`: a mission commands the vehicle, another request is pending, or control was taken mid-request | `409` | `error` |
+///   | `flying`: a disarm while guidance reads the vehicle in the air (`landed` false: only altitude-hold, waypoint, and land flight report it; in attitude or rate flight a disarm goes through) and it isn't forced | `409` | `"armed": true`, `error` |
+///   | `busy`: a mission commands the vehicle (a forced disarm stops it instead), another request is pending, or control was taken mid-request | `409` | `error` |
 ///   | `no_flight_controller` | `503` | `error` |
 ///   | `no_answer`: the flight controller or the pilot didn't answer in time | `504` | `error` |
 ///
@@ -198,6 +199,10 @@ pub struct Api {
 /// (a 2 s health report, a 5 s arm, a second 2 s report), so only a pilot not stepping runs it
 /// out.
 const ARM_WAIT: Duration = Duration::from_secs(10);
+
+/// The query that forces `POST /disarm`. The value names what it does to a vehicle in the air, so
+/// a script that means only "disarm, please" (`force=1`, `force=true`) is refused, not obeyed.
+const FORCE_DISARM: &str = "force=drop";
 
 impl Api {
     /// Routes over `shared`, which the pilot's loop updates, the mission's `plan`, and the arm
@@ -262,13 +267,38 @@ impl Api {
         self.arm_request(|| self.arm.arm(hold))
     }
 
+    /// `POST /disarm`, or `POST /disarm?force=drop`.
+    fn disarm(&self, query: &str) -> Response {
+        match query {
+            "" => self.arm_request(|| self.arm.disarm()),
+            FORCE_DISARM => {
+                // As a ground station's disarm does: a land flown by a mission holds control until
+                // the vehicle disarms, so it would refuse the way out of a land that never does.
+                self.plan.clone().take_over();
+                Self::outcome(self.arm.force_disarm())
+            }
+            _ => {
+                let why = format!(
+                    "?{query} is neither empty nor {FORCE_DISARM}, which disarms even in the air: \
+                     the vehicle drops"
+                );
+                ("400 Bad Request", error_body(&why))
+            }
+        }
+    }
+
     /// Sends an arm or disarm request unless a mission commands the vehicle, and answers its
     /// outcome.
     fn arm_request(&self, submit: impl FnOnce() -> Receiver<ArmOutcome>) -> Response {
         if self.shared().status.active_source == Some(MISSION) {
             return arm_response(ArmOutcome::Busy("a mission commands the vehicle"));
         }
-        let outcome = submit()
+        Self::outcome(submit())
+    }
+
+    /// Waits for a request's `outcome` and answers it.
+    fn outcome(outcome: Receiver<ArmOutcome>) -> Response {
+        let outcome = outcome
             .recv_timeout(ARM_WAIT)
             .unwrap_or(ArmOutcome::NoAnswer(
                 "the pilot's arm service didn't answer",
@@ -299,7 +329,7 @@ impl Routes for Api {
             ("POST", "/mission/continue") => self.mission(self.plan.clone().pause(false)),
             ("POST", "/mission/clear") => self.replace(Vec::new()),
             ("POST", "/arm") => self.arm(query),
-            ("POST", "/disarm") => self.arm_request(|| self.arm.disarm()),
+            ("POST", "/disarm") => self.disarm(query),
             (_, "/status" | "/events") => method_not_allowed("GET"),
             (
                 _,
@@ -354,7 +384,8 @@ fn arm_response(outcome: ArmOutcome) -> Response {
             serde_json::json!({
                 "result": "flying",
                 "armed": true,
-                "error": "the vehicle is in the air: land it first",
+                "error": "guidance reads the vehicle in the air: land it first; one seen standing \
+                          on the ground disarms with ?force=drop, which drops one that isn't",
             }),
         ),
         ArmOutcome::Busy(why) => (

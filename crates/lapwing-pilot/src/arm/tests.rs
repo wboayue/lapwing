@@ -435,6 +435,32 @@ fn disarms_until_the_heartbeat_shows_it() {
     }
 }
 
+/// Forced, a disarm goes out whatever guidance reads: the way out of a land in a wind the wing may
+/// carry the vehicle in, which never reads landed (#1068). Unforced, it is refused and sends
+/// nothing.
+#[test]
+fn a_forced_disarm_goes_out_in_the_air() {
+    for landed in [Some(false), Some(true), None] {
+        let mut bench = Bench::heard(true, landed);
+        let outcome = bench.switch.force_disarm();
+        check!(bench.step(0) == [HEARTBEAT, ARM_OFF], "{landed:?}");
+        check!(outcome.try_recv() == Err(TryRecvError::Empty), "{landed:?}");
+        bench.hear(10, &heartbeat(false, landed));
+        check!(bench.step(20) == [], "{landed:?}");
+        check!(outcome.try_recv() == Ok(ArmOutcome::Disarmed), "{landed:?}");
+    }
+
+    let mut bench = Bench::heard(true, Some(false));
+    let outcome = bench.switch.disarm();
+    check!(bench.step(0) == []);
+    check!(outcome.try_recv() == Ok(ArmOutcome::Flying));
+
+    let mut bench = Bench::heard(false, None);
+    let outcome = bench.switch.force_disarm();
+    check!(bench.step(0) == [], "nothing to disarm");
+    check!(outcome.try_recv() == Ok(ArmOutcome::AlreadyDisarmed));
+}
+
 #[test]
 fn a_disarm_not_shown_in_time_is_no_answer() {
     let mut bench = Bench::heard(true, None);

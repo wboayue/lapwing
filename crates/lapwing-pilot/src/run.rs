@@ -46,7 +46,8 @@ pub const EXIT_FORCED: u8 = 3;
     version,
     after_help = "Routes: GET /status, GET /events?since=<seq>, POST /mission (a QGC plan file), \
                   POST /mission/{start,pause,continue,clear}, POST /arm?hold_s=<n> (held n s, \
-                  default 120, then disarmed), POST /disarm, GET and POST /params, \
+                  default 120, then disarmed), POST /disarm (?force=drop: in the air too), \
+                  GET and POST /params, \
                   /diagnostics/* on --http-bind.\n\
                   Exit status: 0 stopped by SIGTERM or SIGINT (the vehicle left to its link \
                   failsafe), 1 couldn't start, 2 a malformed command line, 3 a second signal \
