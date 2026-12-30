@@ -661,7 +661,8 @@ impl CopterGuidance {
     /// The wing starts a rest, but the rest then holds by itself: ended by each gust that falls
     /// below the airspeed the wing may carry at, it let moments build to 1.00, their limit, on
     /// the sim. A thrust floor above 0, or altitude gains that leave some collective on the ground,
-    /// keep it from starting. An unknown (NaN) speed isn't still.
+    /// keep it from starting, as can a landing on a waypoint in place of a land (#1090). An unknown
+    /// (NaN) speed isn't still.
     pub(super) fn rests_under_a_wing(
         &mut self,
         dt: f32,
