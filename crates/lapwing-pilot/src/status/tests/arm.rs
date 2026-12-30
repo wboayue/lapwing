@@ -2,22 +2,22 @@
 //! the mission, and the arm service), and a flight controller on a loopback, whose stack is a
 //! board's: `FcLink::wire_linked` feeding an `EstimatorFailsafe` over a `FailsafeCommander`
 //! (`LinkCommander`, `HoldCommander`) in a `FlightLoop`, answering health requests with its arm
-//! blockers. Both sides step on one synthetic clock; each route runs on its own thread, as the
+//! blockers and flying `lapwing-sim`'s copter. A mission started over HTTP flies on the same rig.
+//! Both sides step on one synthetic clock; each route runs on its own thread, as the
 //! HTTP server's does.
 
 use std::thread;
 use std::time::Duration;
 
-use lapwing::FlightLoop;
 use lapwing::commanders::{
     EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
 };
 use lapwing::estimation::EstimatorHealth;
-use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
+use lapwing::guidance::copter::CopterGuidance;
 use lapwing::mixers::TableMixer;
-use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
-use lapwing::testing::NullVehicle;
-use lapwing_bridge::{BridgeConfig, Pump};
+use lapwing::stabilizers::copter::CopterStabilizer;
+use lapwing::{FlightLoop, Guidance};
+use lapwing_bridge::{BridgeConfig, MissionState, Missions, Pump};
 use lapwing_link::commander::LinkCommander;
 use lapwing_link::diagnostics::{DiagnosticsReply, DiagnosticsRequest, HealthReport};
 use lapwing_link::fc::{FcLink, FcLinkConfig, FcPoller};
@@ -27,6 +27,7 @@ use lapwing_link::{MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_mavlink::mavlink::MavHeader;
 use lapwing_mavlink::mavlink::common::{COMMAND_LONG_DATA, MavCmd, MavMessage};
 use lapwing_mavlink::testing::MockConnection;
+use lapwing_sim::{SimCopter, airframes};
 
 use super::*;
 use serde_json::Value;
@@ -50,7 +51,7 @@ const GROUND_STATION: MavHeader = MavHeader {
 type Commander<'a> = EstimatorFailsafe<FailsafeCommander<LinkCommander<'a>, HoldCommander>>;
 type Fc<'a> = FlightLoop<
     Commander<'a>,
-    NullVehicle,
+    SimCopter,
     CopterGuidance,
     CopterStabilizer,
     TableMixer<4>,
@@ -79,6 +80,7 @@ struct Rig<'a> {
     fc: FcEnd<'a>,
     shared: Arc<Mutex<Shared>>,
     api: Api,
+    plan: MissionPlan,
     switch: ArmSwitch,
     gcs: MockConnection,
     now: Instant,
@@ -113,7 +115,7 @@ impl<'a> Rig<'a> {
         let gcs = MockConnection::default();
         let pump = Pump::new(Box::new(gcs.clone()), BridgeConfig::default()).with_missions(
             Box::new(YieldingMissions {
-                missions: plan,
+                missions: plan.clone(),
                 arm: switch.clone(),
             }),
         );
@@ -127,6 +129,7 @@ impl<'a> Rig<'a> {
             fc: fc(fc_end),
             shared,
             api,
+            plan,
             switch,
             gcs,
             now: Instant::now(),
@@ -151,12 +154,13 @@ impl<'a> Rig<'a> {
             .expect("valid config");
             let commander = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
                 .expect("valid config");
+            let airframe = airframes::quad_x();
             let mut flight_loop = FlightLoop::new(
                 commander,
-                NullVehicle::new(),
-                CopterGuidance::new(CopterGuidanceConfig::default()),
-                CopterStabilizer::new(CopterStabilizerConfig::default()),
-                TableMixer::quad_x(),
+                SimCopter::new(airframe.model, &airframe.mixer).expect("valid airframe"),
+                CopterGuidance::new(airframe.guidance),
+                CopterStabilizer::new(airframe.stabilizer),
+                airframe.mixer,
                 publisher,
             );
             flight_loop.prime();
@@ -178,7 +182,11 @@ impl<'a> Rig<'a> {
                 health,
                 answers,
             } => {
-                flight_loop.commander_mut().update_health(*health);
+                let landed = flight_loop.guidance().landed();
+                let commander = flight_loop.commander_mut();
+                commander.set_landed(landed);
+                commander.inner_mut().set_landed(landed);
+                commander.update_health(*health);
                 poller
                     .poll(flight_loop.as_mut())
                     .expect("loopback receives");
@@ -492,4 +500,65 @@ fn a_mission_start_ends_the_hold() {
     check!(rig.status()["active_source"] == MISSION);
     check!(!rig.arm_alive());
     check!(rig.fc_armed(), "the mission flies it");
+}
+
+/// The height of the flight controller's vehicle over the ground, in m.
+fn height_m(rig: &Rig) -> f32 {
+    match &rig.fc {
+        FcEnd::Stack { flight_loop, .. } => flight_loop.state().position_m.z,
+        FcEnd::Scripted { .. } => panic!("a scripted flight controller"),
+    }
+}
+
+/// A mission that lands, started over HTTP with the copter disarmed on the ground, ends disarmed
+/// and complete, with no sticks: a lone `NAV_LAND`, which arms it and lands where it stands
+/// without leaving the ground (#1066), and one after a takeoff.
+#[test]
+fn a_mission_that_lands_ends_disarmed_and_complete() {
+    /// `NAV_LAND` at no place: where the vehicle is.
+    const LAND: &str = r#"{"type": "SimpleItem", "command": 21, "frame": 3,
+        "params": [0, 0, 0, null, 0, 0, 0]}"#;
+    /// `NAV_TAKEOFF` to 5 m, at no place.
+    const TAKEOFF: &str = r#"{"type": "SimpleItem", "command": 22, "frame": 3,
+        "params": [0, 0, 0, null, 0, 0, 5]}"#;
+    let hop = format!("{TAKEOFF},{LAND}");
+    // (case, items, the longest from the arm to the disarm in s, whether it leaves the ground)
+    //
+    // On the ground: the hold flown until the mission hears of the arm (0.2 s), the land's 1 s
+    // touchdown hold, and 0.1 s of margin (measured 1.20 s). The hop: measured 11.9 s.
+    let cases = [
+        ("a lone land", LAND, 1.3, false),
+        ("a hop", &hop, 20.0, true),
+    ];
+    for (case, items, within_s, climbs) in cases {
+        rig!(rig, TRUSTED);
+        rig.passes(Duration::from_secs(1));
+        let (status, json) =
+            json_of(
+                rig.api
+                    .route("POST", "/mission", "", plan_file(items).as_bytes()),
+            );
+        check!(status == "200 OK", "{case}: {json}");
+        let (status, json) = rig.post("/mission/start", "");
+        check!(status == "200 OK", "{case}: {json}");
+        let (mut armed_passes, mut highest_m) = (0_u32, 0.0_f32);
+        for _ in 0..MAX_PASSES {
+            rig.pass();
+            armed_passes += u32::from(rig.fc_armed());
+            highest_m = highest_m.max(height_m(&rig));
+            if armed_passes > 0 && !rig.fc_armed() {
+                break;
+            }
+        }
+        let armed_s = armed_passes as f32 * DT.as_secs_f32();
+        let row = format!("{case}: armed {armed_s} s, up to {highest_m} m");
+        check!(armed_passes > 0 && !rig.fc_armed(), "{row}: disarms");
+        check!(armed_s <= within_s, "{row}");
+        check!((highest_m > 4.0) == climbs, "{row}");
+        check!(height_m(&rig) < 0.05, "{row}: on the ground");
+        rig.passes(Duration::from_secs(2));
+        let mission = rig.plan.progress().expect("started");
+        check!(mission.state == MissionState::Complete, "{row}");
+        check!(!rig.fc_armed(), "{row}: stays disarmed");
+    }
 }

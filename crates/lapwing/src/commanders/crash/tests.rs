@@ -979,3 +979,35 @@ fn update_hands_the_link_failsafe_the_ground_reading() {
         check!(fly(2.0, 70) == armed, "{landed:?}");
     }
 }
+
+/// `update` hands the estimator failsafe guidance's ground reading too: a waypoint without a
+/// position, on the ground, lands and disarms there with it, and stays armed without (#1066).
+#[test]
+fn update_hands_the_estimator_failsafe_the_ground_reading() {
+    const TICK_S: f32 = 0.1;
+    let waypoint = Command::new(true, ControlInput::Waypoint(Default::default()));
+    let lost = EstimatorHealth {
+        horizontal: false,
+        ..TRUSTED
+    };
+    // (guidance's reading, armed 4 s after the link flies)
+    for (landed, armed) in [(Some(true), false), (Some(false), true), (None, true)] {
+        let link = crate::testing::ConstantCommander::new(waypoint);
+        let link =
+            FailsafeCommander::new(link, HoldCommander::default(), FailsafeConfig::default());
+        let guard =
+            EstimatorFailsafe::new(link.expect("valid"), EstimatorFailsafeConfig::default());
+        let mut commander =
+            CrashDisarm::new(guard.expect("valid"), CrashCheckConfig::default()).expect("valid");
+        let mut fly = |health, ticks| {
+            let mut armed = false;
+            for _ in 0..ticks {
+                commander.update(level(), landed, health);
+                armed = commander.next_command(TICK_S, &VehicleState::default()).arm;
+            }
+            armed
+        };
+        assert!(fly(TRUSTED, 20), "{landed:?}: armed by the link");
+        check!(fly(lost, 40) == armed, "{landed:?}");
+    }
+}

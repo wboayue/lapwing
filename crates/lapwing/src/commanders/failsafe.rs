@@ -9,9 +9,9 @@
 //! battery runs out. A copter at rest on the ground, as guidance reads it, is disarmed there.
 
 use crate::Configurable;
-use crate::commanders::{ArmHold, DEFAULT_REARM_QUIET_S, TouchdownConfig, TouchdownDetector};
+use crate::commanders::touchdown::{GroundRest, LandTouchdown};
+use crate::commanders::{ArmHold, DEFAULT_REARM_QUIET_S, TouchdownConfig};
 use crate::controllers::{InvalidConfig, Section, check_limit, check_positive};
-use crate::guidance::copter::DEFAULT_MAX_HORIZONTAL_MPS;
 use crate::math::all_finite;
 use crate::params::Params;
 use crate::{
@@ -135,7 +135,9 @@ pub struct FailsafeConfig {
     /// counted from when the fallback took over (so [`timeout_s`](Self::timeout_s) more after
     /// the last message). Higher: a link that comes back later still finds the vehicle in the
     /// air, at the cost of battery spent holding; lower: a shorter outage ends the flight. 0
-    /// never lands: the fallback flies until the link is back. Must be non-negative and finite.
+    /// never lands: the fallback flies until the link is back. The land disarms a copter at rest
+    /// on the ground after the touchdown hold ([`TouchdownConfig::hold_s`]), even before
+    /// [`ground_disarm_after_s`](Self::ground_disarm_after_s). Must be non-negative and finite.
     /// Defaults to [`DEFAULT_LAND_AFTER_S`].
     pub land_after_s: f32,
     /// How long, in s, the fallback flies an armed copter before it disarms one at rest on the
@@ -143,8 +145,10 @@ pub struct FailsafeConfig {
     /// [`land_after_s`](Self::land_after_s) is. Higher: a longer dropout on the ground keeps
     /// the arm, and a landed copter idles armed longer; lower: a shorter dropout ends in a
     /// disarm. 0 disarms as soon as it has rested for the touchdown hold
-    /// ([`TouchdownConfig::hold_s`]), which every value waits for. Must be non-negative and
-    /// finite. Defaults to [`DEFAULT_GROUND_DISARM_AFTER_S`].
+    /// ([`TouchdownConfig::hold_s`]), which every value waits for. It bounds a hold, not a land: a
+    /// land on the ground, begun at [`land_after_s`](Self::land_after_s) or flying when the link
+    /// was lost, disarms once the copter has rested for the touchdown hold, however long this is.
+    /// Must be non-negative and finite. Defaults to [`DEFAULT_GROUND_DISARM_AFTER_S`].
     pub ground_disarm_after_s: f32,
 }
 
@@ -201,14 +205,15 @@ impl FailsafeConfig {
 ///   over each time the fallback takes over, and counts while the primary is back but waits for
 ///   its sticks to move, so a forgotten joystick can't keep the vehicle up. A primary that takes
 ///   over mid-land flies again, as from the hold.
-/// - **Disarms on the ground** (copters): a vehicle armed on the ground never descends, so no
-///   touchdown disarms it. Once the fallback has flown it armed for
+/// - **Disarms on the ground** (copters): a fallback that holds doesn't land, so no touchdown
+///   disarms a vehicle armed on the ground. Once the fallback has flown it armed for
 ///   [`ground_disarm_after_s`](FailsafeConfig::ground_disarm_after_s), it disarms, held as after a
 ///   touchdown (**Landing**), if it has also rested for the touchdown hold
 ///   ([`TouchdownConfig::hold_s`]) without a break: guidance reads it landed, its vertical speed
 ///   is under [`TouchdownConfig::stopped_mps`] (an unknown one isn't), and its speed across the
-///   ground isn't known to reach [`DEFAULT_MAX_HORIZONTAL_MPS`], the most guidance reads landed
-///   itself. Neither part is enough alone: guidance can read landed in the air, and a hover is
+///   ground isn't known to reach
+///   [`DEFAULT_MAX_HORIZONTAL_MPS`](crate::guidance::copter::DEFAULT_MAX_HORIZONTAL_MPS), the
+///   most guidance reads landed itself. Neither part is enough alone: guidance can read landed in the air, and a hover is
 ///   as still as the ground. The application hands over guidance's reading before each tick
 ///   ([`set_landed`](Self::set_landed), copters only). Without one, a vehicle on the ground stays
 ///   armed.
@@ -229,7 +234,10 @@ impl FailsafeConfig {
 ///   [`HoldCommander`] keeps the arm state it was engaged with), and a fresh primary's disarm
 ///   is always honored, even while it waits to take over.
 /// - **Landing:** while an armed land ([`ControlInput::Land`]) flies, from either commander, a
-///   [`TouchdownDetector`] watches it. On touchdown the vehicle disarms and the primary's arm is
+///   [`TouchdownDetector`](super::TouchdownDetector) watches it for a descent that stops. A copter
+///   already on the ground never descends: it counts as down once it has rested for the touchdown
+///   hold since the land started, on guidance's reading as in **Disarms on the ground** (so
+///   without the reading it stays armed). Once down, the vehicle disarms and the primary's arm is
 ///   [synced](LinkedCommander::sync_arm) to it. It stays disarmed until the primary's arm
 ///   request has stayed dropped for [`rearm_quiet_s`](FailsafeConfig::rearm_quiet_s) and comes
 ///   back: a request before then is refused and synced away, and starts the quiet over, so a
@@ -238,7 +246,7 @@ impl FailsafeConfig {
 ///   primary's requests count, whichever commander flies: a link that comes back after the
 ///   quiet still asking to arm makes a new request, and arms. A land that carries on across a
 ///   handover (a [`HoldCommander`] finishes the primary's land when the link drops) keeps its
-///   detector; anything else (a hold, a disarm, another input) starts it over, so a hold that
+///   detector and its rest; anything else (a hold, a disarm, another input) starts it over, so a hold that
 ///   follows a descent can't read as touchdown.
 ///
 /// The primary runs every tick, flying or not, so it keeps draining its link and timing its
@@ -298,16 +306,15 @@ pub struct FailsafeCommander<P, F> {
     /// Guidance's ground reading for the coming tick ([`set_landed`](Self::set_landed)), taken
     /// by that tick, so one without a hand-off reads no ground.
     landed: Option<bool>,
-    /// How long the fallback has flown the vehicle at rest on the ground, without a break
-    /// ([`count_rest`](Self::count_rest)).
-    rested_s: f32,
+    /// The vehicle's rest on the ground while the fallback flies.
+    fallback_rest: GroundRest,
     /// The last command flown, to engage the fallback with.
     last: Command,
     /// The primary's sticks when it recovered over an armed vehicle, waiting to move before
     /// they take over.
     takeover_reference: Option<ControlInput>,
-    /// Watches a land the primary flies.
-    touchdown: TouchdownDetector,
+    /// Watches a land, whichever commander flies it.
+    touchdown: LandTouchdown,
     /// Holds the vehicle disarmed after a touchdown, for the re-arm quiet.
     hold: ArmHold,
 }
@@ -320,7 +327,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
     /// [`InvalidConfig`] if `config` fails [`FailsafeConfig::validate`].
     pub fn new(primary: P, fallback: F, config: FailsafeConfig) -> Result<Self, InvalidConfig> {
         config.validate()?;
-        let touchdown = TouchdownDetector::new(config.touchdown)?;
+        let touchdown = LandTouchdown::new(config.touchdown)?;
         Ok(Self {
             primary,
             fallback,
@@ -329,7 +336,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
             fresh_for_s: 0.0,
             fallback_for_s: 0.0,
             landed: None,
-            rested_s: 0.0,
+            fallback_rest: GroundRest::default(),
             last: Command::default(),
             takeover_reference: None,
             touchdown,
@@ -350,11 +357,13 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
 
     /// Takes a copter's ground reading from the last tick
     /// ([`Guidance::landed`](crate::Guidance::landed)), for the coming tick only: call it before
-    /// each one, or a copter on the ground whose link is lost stays armed. A disarmed vehicle's
-    /// reading may be handed over too; it changes nothing.
+    /// each one, or a copter on the ground stays armed, both when its link is lost and when it is
+    /// told to land there. A disarmed vehicle's reading may be handed over too; it changes
+    /// nothing. An [`EstimatorFailsafe`](super::EstimatorFailsafe) around this one needs it too
+    /// ([`EstimatorFailsafe::set_landed`](super::EstimatorFailsafe::set_landed)).
     ///
     /// **Copters only.** Hand a vehicle with a wing `None`, or don't call this; it stays armed on
-    /// the ground after a lost link (#1069). Guidance can read a copter in the air as landed
+    /// the ground after a lost link, or in a land that starts there (#1069). Guidance can read a copter in the air as landed
     /// until it sinks (#1067): it idles its motors and falls, too fast to count as at rest. A
     /// wing can hold the vehicle level in rising air, which looks like rest, and a wrong reading
     /// would disarm it there.
@@ -414,7 +423,7 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
         self.state = Some(FailsafeState::Fallback);
         self.fresh_for_s = 0.0;
         self.fallback_for_s = 0.0;
-        self.rested_s = 0.0;
+        self.fallback_rest.reset();
         self.takeover_reference = None;
         self.fallback.engage(state, &self.last);
     }
@@ -443,41 +452,38 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
     }
 
     /// `command`, disarmed (with the primary synced, and held disarmed for the re-arm quiet)
-    /// once the armed land it flies touches down. Anything but an armed land starts the
-    /// detector over.
-    fn disarm_on_touchdown(&mut self, dt: f32, state: &VehicleState, command: Command) -> Command {
+    /// once the armed land it flies is down, by guidance's ground reading `landed` or a descent
+    /// that stopped. Anything but an armed land starts that over.
+    fn disarm_on_touchdown(
+        &mut self,
+        dt: f32,
+        landed: Option<bool>,
+        state: &VehicleState,
+        command: Command,
+    ) -> Command {
         if !command.arm || command.input.mode() != ControlMode::Land {
             self.touchdown.reset();
             return command;
         }
-        if !self.touchdown.update(dt, state.velocity_mps.z) {
+        if !self.touchdown.update(dt, landed, state) {
             return command;
         }
         self.disarmed(command)
     }
 
-    /// Counts how long the vehicle has rested on the ground without a break: guidance reads it
-    /// `landed`, and it is stopped, both vertically (an unknown speed isn't) and across (an
-    /// unknown speed is).
-    fn count_rest(&mut self, dt: f32, landed: Option<bool>, state: &VehicleState) {
-        let velocity_mps = state.velocity_mps;
-        // `<` is false for NaN.
-        let stopped = velocity_mps.z.abs() < self.config.touchdown.stopped_mps;
-        // `>=` is false for NaN: an estimate without a ground speed still disarms on the ground.
-        let moving_across = velocity_mps.xy().norm() >= DEFAULT_MAX_HORIZONTAL_MPS;
-        if landed != Some(true) || !stopped || moving_across {
-            self.rested_s = 0.0;
-        } else if dt.is_finite() && dt > 0.0 {
-            self.rested_s += dt;
-        }
-    }
-
     /// The fallback's `command`, disarmed (as a touchdown is) once the fallback has flown the
     /// armed vehicle for [`ground_disarm_after_s`](FailsafeConfig::ground_disarm_after_s) and
-    /// it has rested on the ground for the touchdown hold.
-    fn disarm_on_the_ground(&mut self, command: Command) -> Command {
+    /// it has rested on the ground, by guidance's reading `landed`, for the touchdown hold.
+    fn disarm_on_the_ground(
+        &mut self,
+        dt: f32,
+        landed: Option<bool>,
+        state: &VehicleState,
+        command: Command,
+    ) -> Command {
         let long_enough = self.fallback_for_s >= self.config.ground_disarm_after_s;
-        let rested = self.rested_s >= self.config.touchdown.hold_s;
+        let touchdown = &self.config.touchdown;
+        let rested = self.fallback_rest.update(dt, landed, state, touchdown);
         if !command.arm || !long_enough || !rested {
             return command;
         }
@@ -587,10 +593,9 @@ impl<P: LinkedCommander, F: Fallback> Commander for FailsafeCommander<P, F> {
             let mut command = self.fallback.next_command(dt, current_state);
             // The fallback never arms, and a disarm from any source is honored.
             command.arm &= self.last.arm && (!fresh || primary.arm);
-            self.count_rest(dt, landed, current_state);
-            self.disarm_on_the_ground(command)
+            self.disarm_on_the_ground(dt, landed, current_state, command)
         };
-        let command = self.disarm_on_touchdown(dt, current_state, command);
+        let command = self.disarm_on_touchdown(dt, landed, current_state, command);
         self.last = command;
         command
     }
@@ -616,11 +621,12 @@ impl<P, F> Configurable for FailsafeCommander<P, F> {
     }
 
     /// Replaces the config if valid. A changed [`touchdown`](FailsafeConfig::touchdown) restarts
-    /// touchdown detection, so a land in progress must descend again before it reads as down.
+    /// touchdown detection, so a land in progress must descend again, or on the ground rest for
+    /// the whole hold again, before it reads as down.
     fn set_config(&mut self, config: FailsafeConfig) -> Result<(), InvalidConfig> {
         config.validate()?;
         if config.touchdown != self.config.touchdown {
-            self.touchdown = TouchdownDetector::new(config.touchdown)?;
+            self.touchdown = LandTouchdown::new(config.touchdown)?;
         }
         self.config = config;
         Ok(())

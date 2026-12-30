@@ -833,6 +833,91 @@ fn the_land_runs_to_touchdown_then_holds_disarmed_until_the_request_drops() {
     check!(command.arm && command.input == waypoint());
 }
 
+/// A land on a lost position that starts on the ground never descends: with guidance's reading it
+/// disarms after the 1 s touchdown hold, held for the re-arm quiet, and each reading counts for
+/// one tick (#1066).
+#[test]
+fn a_land_on_the_ground_disarms_on_guidances_reading() {
+    /// Half a second: two reach the 1 s loss, and two the 1 s hold, exactly.
+    const HALF_S: f32 = 0.5;
+    let (yes, no) = (Some(true), Some(false));
+    // (case, the reading on each tick of the land, `None` for none handed over; the tick that
+    // disarms)
+    type Row = (&'static str, [Option<Option<bool>>; 5], Option<usize>);
+    let rows: [Row; 5] = [
+        ("read landed", [Some(yes); 5], Some(1)),
+        (
+            "a tick with none starts it over",
+            [Some(yes), None, Some(yes), Some(yes), None],
+            Some(3),
+        ),
+        (
+            "handed over once",
+            [Some(yes), None, None, None, None],
+            None,
+        ),
+        ("read in the air", [Some(no); 5], None),
+        ("a wing's", [Some(None); 5], None),
+    ];
+    for (case, readings, expected) in rows {
+        let (mut failsafe, _) = failsafe_over(waypoint());
+        let mut tick = |health, reading: Option<Option<bool>>| {
+            failsafe.set_health(health);
+            if let Some(landed) = reading {
+                failsafe.set_landed(landed);
+            }
+            let armed = failsafe.next_command(HALF_S, &VehicleState::default()).arm;
+            (armed, failsafe.is_landing(), failsafe.holds_disarmed())
+        };
+        let lost = losing(|h| h.horizontal = false);
+        for _ in 0..4 {
+            // At rest on the ground before the land: it doesn't count toward the land's hold.
+            check!(tick(TRUSTED, Some(yes)) == (true, false, false), "{case}");
+        }
+        check!(tick(lost, Some(yes)) == (true, false, false), "{case}");
+        let mut disarmed = None;
+        for (i, reading) in readings.into_iter().enumerate() {
+            let (armed, landing, held) = tick(lost, reading);
+            if !armed && disarmed.is_none() {
+                disarmed = Some(i);
+            }
+            let down = disarmed.is_some();
+            check!(
+                (armed, landing, held) == (!down, !down, down),
+                "{case}: tick {i}"
+            );
+        }
+        check!(disarmed == expected, "{case}");
+    }
+}
+
+/// A land the pilot ends on the ground leaves nothing of its rest to the next one.
+#[test]
+fn a_second_land_on_the_ground_starts_its_rest_over() {
+    let (mut failsafe, script) = failsafe_over(waypoint());
+    run(&mut failsafe, TRUSTED, &VehicleState::default(), 1);
+    // Binary-exact ticks, the position lost throughout: two of a waypoint start a land, whose
+    // rest counts from the second. (input, armed, landing)
+    let ticks = [
+        (waypoint(), true, false),
+        (waypoint(), true, true), // rested 0.5 s
+        (hover(), true, false),   // the pilot takes over
+        (waypoint(), true, false),
+        (waypoint(), true, true), // 0.5 s again
+        (waypoint(), false, false),
+    ];
+    for (i, (input, armed, landing)) in ticks.into_iter().enumerate() {
+        script.input.set(input);
+        failsafe.set_health(losing(|h| h.horizontal = false));
+        failsafe.set_landed(Some(true));
+        let command = failsafe.next_command(0.5, &VehicleState::default());
+        check!(
+            (command.arm, failsafe.is_landing()) == (armed, landing),
+            "tick {i}"
+        );
+    }
+}
+
 /// A failsafe whose land has just touched down and disarmed, the inner commander still asking
 /// to arm and fly a waypoint.
 fn touched_down() -> (EstimatorFailsafe<Scripted>, Rc<Script>) {

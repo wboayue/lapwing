@@ -141,7 +141,8 @@ impl Flight {
             self.send(Uplink::Control(Control::Command(sticks)));
         }
         self.ticks += 1;
-        // Guidance's ground reading, for the link failsafe, as a copter's application hands it over.
+        // Guidance's ground reading, for the link failsafe, as a copter's application hands it over;
+        // this stack has no estimator failsafe.
         let landed = self.flight_loop.guidance().landed();
         let failsafe = self.flight_loop.commander_mut().inner_mut();
         failsafe.set_landed(landed);

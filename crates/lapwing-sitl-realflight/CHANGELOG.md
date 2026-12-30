@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copter that tips over while lifting off, `crash check: disarmed` in the log (core's
   `FS_TKO_CHECK`, #985).
 
+### Fixed
+
+- **Breaking (behavior):** `copter-companion-realflight` disarms a copter told to land on the ground,
+  after 1 s there, and it and `copter-manual-realflight` one whose estimator failsafe lands it there
+  (core's `EstimatorFailsafe::set_landed`, #1066).
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

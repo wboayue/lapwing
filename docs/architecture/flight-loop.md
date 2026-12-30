@@ -153,7 +153,9 @@ supplies pacing.
   ArduPilot's EKF failsafe lands after 1 s of bad estimates (`Copter::ekf_check`,
   `FS_EKF_ACTION` 1). The land runs to touchdown unless the pilot takes over in an input that
   needs no position, as ArduPilot's `Copter::set_mode` still enters such a mode after its EKF
-  failsafe; a link fallback's hold at no position doesn't end it. An altitude hold, waypoint,
+  failsafe; a link fallback's hold at no position doesn't end it. Started on the ground, it never
+  descends, and disarms a copter once it has rested there for 1 s by guidance's ground reading,
+  handed over with the health ([Landing](link.md#link-failsafe)). An altitude hold, waypoint,
   or land that has gone 1 s without a trusted height descends (`ControlInput::Descend`), a land
   included, and so does a flight that lost both; only attitude or rate sticks end it. Under an
   outer hold (an autotune's `AutotuneHold`, which tells it what it flies through
