@@ -34,8 +34,11 @@ on Opus. Main spawns you with `model: opus`, and hands you the plan when it has 
    with their source, a **Validation** placeholder, and `Closes #n` only if every Done-when box
    is ticked.
 6. Report to main and stop. Fix what main relays from the verifier as follow-up commits (not
-   amends), push, and report each new head. A PR with follow-up commits is rebase-merged, so
-   each commit must pass format and lint alone: before pushing, run
+   amends), push, and report each new head. In a High file, run the mutants on the follow-up's
+   own diff before pushing (`git diff <last-verified-sha> > <scratch>/fix.diff`, before any
+   rebase, then `--in-diff <scratch>/fix.diff`): deleting the fix by hand doesn't show a flipped
+   sign or comparison, and a survivor costs another recheck. A PR with follow-up commits is
+   rebase-merged, so each commit must pass format and lint alone: before pushing, run
    `git rebase -x 'cargo fmt --all --check && just lint' "$(git merge-base origin/main HEAD)"`
    (keeps the base) and squash a failing unpushed commit into the one that fixes it. A failing
    commit already pushed: report it, and main settles the squash at merge (a commit that
@@ -49,8 +52,10 @@ on Opus. Main spawns you with `model: opus`, and hands you the plan when it has 
   `sleep` is blocked). Set `CARGO_BUILD_JOBS=4`, which covers cargo, `just`, and the builds
   inside `cargo mutants`, and give `cargo mutants` `-j 2` at most (each job builds and tests on
   its own): three builders at full parallelism held the load at 40–78.
-- **HOLD:** main sends HOLD before a simulator flight. Stop running cargo with SIGINT, start
-  nothing, and wait for RESUME. Git and reading are fine.
+- **HOLD:** main sends HOLD before a simulator flight. Stop running cargo with SIGINT, check
+  that none of its children are left
+  ([tick rate](../flight-check/comparable-runs.md#tick-rate)), start nothing, and wait for RESUME.
+  Git and reading are fine.
 - **No simulator:** never launch RealFlight or X-Plane. When the issue needs a flight, finish
   everything else, then report the exact commands: built binaries, script, `watch_run` limits,
   what to read from the recording, and whether someone must be at a ground station or the

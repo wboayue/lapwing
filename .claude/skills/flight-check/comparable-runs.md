@@ -39,6 +39,12 @@ at 170°/s: the gap was at 170°/s
 
 ## Tick rate
 
+- Before launching, confirm the machine is quiet: SIGINT to `just cover`'s parent process alone
+  left its tests running, and they held a flight at 195 Hz.
+  `ps -axo pid=,args= | grep -E "/target/|mutants|cargo|rustc" | grep -v grep` should list no
+  build or test; stop leftovers of your own by pid. Then wait for the 1-minute load
+  (`sysctl -n vm.loadavg`) to fall under 7: a flight launched at 6.8 kept 250 Hz, the 195 Hz one
+  launched at 10.6.
 - Screen each run from its summary, `run-N.summary.json` beside the CSV:
   `jq '{average_hz, nominal_hz, skipped_ticks, slow_stretches, slow_s}' run-*.summary.json`.
   `slow_stretches` counts the stretches under 225 Hz (over 0.5 s, until back over 240 Hz), and

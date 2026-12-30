@@ -60,7 +60,8 @@ Read the file for the simulator before a run:
    `cargo build --release -p lapwing-sitl-<sim> --example <example>` and
    `cargo build --release --bin watch_run --bin lap_stats --bin estimator_stats` (link flights:
    add `--bin link_pilot`; flips, `--bin flip_stats`).
-2. **Launch the binary itself in the background**, one run per command, logging from the
+2. **Check the machine is quiet** ([comparable-runs.md](comparable-runs.md#tick-rate)), then
+   **launch the binary itself in the background**, one run per command, logging from the
    environment (without `RUST_LOG` the examples print nothing: no mode changes, no exit
    summary):
    `RUST_LOG=info ./target/release/examples/<example> <script> --end land --record <scratch>/run-N.csv > <scratch>/run-N.log 2>&1 &`.
