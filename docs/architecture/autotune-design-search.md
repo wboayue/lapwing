@@ -181,17 +181,18 @@ each loop from its design, so the search starts near its answer.
   that clips (below) aborts `Saturated`, which lowers the start. So does one whose best lag on the
   grid is over 10 ms, unless its least squares is exact (0.0005 rad/s a tick or less unexplained): a
   15 ms lag read as delay often leaves no more than a right fit does, but the grid runs on recorded
-  moments, which gyro noise doesn't bias, so it still reads the lag. In core's recorded
-  windows, right fits put the grid's lag at 0–7.5 ms and misreads at 25–128 ms. In effect an axis with a real motor lag takes the
-  integrated fit from about 0.0003 rad/s of noise, and a noise-free sim keeps the least squares,
-  right there. A right fit isn't always the better tune: on an axis with little authority for its
-  lag the design asks for more than the search or the moment allows, and the run ends slow or fails,
-  with no noise too ([#1084](https://github.com/wboayue/lapwing/issues/1084)), where the misread's
-  low gain completed. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8 and
-  the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan Cobra, QuadCopterX, the
-  eXplora's pitch, and HIL's true rates) ([finding](../findings/least-squares-loses-long-lag.md)).
-  On a board the check spreads over ticks as the integrated fit does (about 160,000 rows on 3 s,
-  0.45 s at 1,400 a tick), the excitation going on meanwhile so an extended window has no gap.
+  moments, which gyro noise doesn't bias, so it still reads the lag. In core's recorded windows,
+  right fits put the grid's lag at 0–7.5 ms and misreads at 25–128 ms. In effect an axis with a real
+  motor lag takes the integrated fit from about 0.0003 rad/s of noise, and a noise-free sim keeps
+  the least squares, right there. A right fit isn't always the better tune: on an axis with little
+  authority for its lag the design asks for more than the search or the moment allows, and the run
+  ends slow or fails, with no noise too ([#1084](https://github.com/wboayue/lapwing/issues/1084)),
+  where the misread's low gain completed. RealFlight's windows that lost the lag leave 0.050–0.22
+  (the Quail X4's 8 and the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan
+  Cobra, QuadCopterX, the eXplora's pitch, and HIL's true rates)
+  ([finding](../findings/least-squares-loses-long-lag.md)). On a board the check spreads over ticks
+  as the integrated fit does (about 160,000 rows on 3 s, 0.45 s at 1,400 a tick), the excitation
+  going on meanwhile so an extended window has no gap.
 
   Rejected there (sim autotunes completed of 121, `main` 84, the check 119, 115 at a limit of 0.06): a fit at the
   delay ceiling read as noisy (90; the misread isn't always at the ceiling); the free run
