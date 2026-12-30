@@ -1,6 +1,7 @@
 use assert2::check;
 
 use super::*;
+use crate::Vec3;
 
 /// `seconds` of 0.1 s ticks at `speed`.
 fn ticks(speed: f32, seconds: f32) -> impl Iterator<Item = Tick> + Clone {
@@ -111,6 +112,167 @@ fn touchdown_latches_until_reset() {
     detector.reset();
     check!(!detector.touched_down());
     check!(!detector.update(2.0, 0.0), "reset forgets the descent too");
+}
+
+/// A tick of a land: `dt` in s, guidance's ground reading, and the velocity (NED axes but up
+/// positive, as [`VehicleState::velocity_mps`]).
+#[derive(Clone, Copy)]
+struct LandTick {
+    dt: f32,
+    landed: Option<bool>,
+    velocity_mps: Vec3,
+}
+
+/// Half a second at rest on the ground: binary-exact, so two reach the 1 s hold exactly.
+const RESTS: LandTick = LandTick {
+    dt: 0.5,
+    landed: Some(true),
+    velocity_mps: Vec3::new(0.0, 0.0, 0.0),
+};
+
+/// [`RESTS`] at `(x, y, z)` m/s.
+const fn at_mps(x: f32, y: f32, z: f32) -> LandTick {
+    LandTick {
+        velocity_mps: Vec3::new(x, y, z),
+        ..RESTS
+    }
+}
+
+/// The first of `ticks` that a fresh [`LandTouchdown`] reads as down.
+fn down_at(ticks: &[LandTick]) -> Option<usize> {
+    let mut land = LandTouchdown::default();
+    ticks.iter().position(|tick| {
+        let state = VehicleState {
+            velocity_mps: tick.velocity_mps,
+            ..Default::default()
+        };
+        land.update(tick.dt, tick.landed, &state)
+    })
+}
+
+/// A land that starts on the ground is down after the 1 s hold (two ticks), with no descent,
+/// while guidance reads the vehicle landed and it is still (#1066).
+#[test]
+fn a_land_on_the_ground_is_down_after_a_rest() {
+    let read = |landed| LandTick { landed, ..RESTS };
+    check!(down_at(&[RESTS; 4]) == Some(1), "at rest");
+    check!(down_at(&[read(None); 120]) == None, "not read");
+    check!(
+        down_at(&[read(Some(false)); 120]) == None,
+        "read in the air"
+    );
+
+    // A tick at rest, then this one, then rest: (case, tick, whether it breaks the rest).
+    let nan = f32::NAN;
+    let inf = f32::INFINITY;
+    let no_time = |dt| LandTick { dt, ..RESTS };
+    let breaks = [
+        ("read in the air", read(Some(false)), true),
+        ("not read", read(None), true),
+        ("just under stopped", at_mps(0.0, 0.0, 0.09), false),
+        (
+            "just under stopped, sinking",
+            at_mps(0.0, 0.0, -0.09),
+            false,
+        ),
+        ("at stopped", at_mps(0.0, 0.0, DEFAULT_STOPPED_MPS), true),
+        (
+            "sinking at it",
+            at_mps(0.0, 0.0, -DEFAULT_STOPPED_MPS),
+            true,
+        ),
+        ("unknown vertical", at_mps(0.0, 0.0, nan), true),
+        ("infinite climb", at_mps(0.0, 0.0, inf), true),
+        ("infinite sink", at_mps(0.0, 0.0, -inf), true),
+        ("slow across", at_mps(0.0, -1.4, 0.0), false),
+        ("fast across", at_mps(1.6, 0.0, 0.0), true),
+        ("fast across, diagonally", at_mps(1.2, 1.2, 0.0), true),
+        (
+            "at the most across",
+            at_mps(DEFAULT_MAX_HORIZONTAL_MPS, 0.0, 0.0),
+            true,
+        ),
+        ("unknown across", at_mps(nan, nan, 0.0), false),
+        ("infinite across", at_mps(inf, 0.0, 0.0), true),
+    ];
+    for (case, tick, broken) in breaks {
+        // At rest it is the hold's second tick; broken, two more after it.
+        let expected = if broken { 3 } else { 1 };
+        let down = down_at(&[RESTS, tick, RESTS, RESTS]);
+        check!(down == Some(expected), "{case}");
+    }
+
+    // A tick of no time neither counts nor breaks the rest.
+    for dt in [0.0, -0.5, nan, inf, -inf] {
+        let ticks = [RESTS, no_time(dt), RESTS];
+        check!(down_at(&ticks) == Some(2), "dt {dt}");
+    }
+}
+
+/// A descent that stops reads as down without guidance's reading, and at once with it: whichever
+/// comes first.
+#[test]
+fn a_land_that_descended_is_down_by_the_detector_too() {
+    let sinks = at_mps(0.0, 0.0, -0.7);
+    // Stopped, sliding at 3 m/s: guidance doesn't read it landed, and it isn't at rest.
+    let slides = LandTick {
+        landed: Some(false),
+        ..at_mps(3.0, 0.0, 0.0)
+    };
+    check!(
+        down_at(&[sinks, slides, slides, slides]) == Some(2),
+        "slides"
+    );
+    let unread = LandTick {
+        landed: None,
+        ..RESTS
+    };
+    check!(down_at(&[sinks, unread, unread]) == Some(2), "not read");
+    check!(down_at(&[sinks, RESTS, RESTS]) == Some(2), "read");
+}
+
+/// [`LandTouchdown::reset`] forgets both the descent and the rest.
+#[test]
+fn a_reset_starts_a_land_over() {
+    let still = VehicleState::default();
+    let sinking = VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, -0.7),
+        ..Default::default()
+    };
+    let mut land = LandTouchdown::default();
+    check!(!land.update(0.5, Some(true), &still));
+    land.reset();
+    check!(
+        !land.update(0.5, Some(true), &still),
+        "the rest starts over"
+    );
+    check!(land.update(0.5, Some(true), &still));
+
+    land.reset();
+    check!(!land.update(0.5, None, &sinking));
+    land.reset();
+    check!(!land.update(2.0, None, &still), "the descent is forgotten");
+}
+
+/// Both readings follow the config: a 2 s hold and a 0.15 m/s band.
+#[test]
+fn a_land_is_down_per_the_configured_band_and_hold() {
+    let config = TouchdownConfig {
+        stopped_mps: 0.15,
+        hold_s: 2.0,
+    };
+    let jitter = VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, 0.12),
+        ..Default::default()
+    };
+    let mut land = LandTouchdown::new(config).expect("valid");
+    let armed = [(); 4].map(|()| land.update(0.5, Some(true), &jitter));
+    check!(armed == [false, false, false, true]);
+    let invalid = TouchdownConfig {
+        hold_s: 0.0,
+        ..config
+    };
+    check!(LandTouchdown::new(invalid).is_err());
 }
 
 /// A 0.15 m/s band and a 2 s hold: jitter the default band rejects counts as stopped, and the

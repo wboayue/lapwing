@@ -161,8 +161,9 @@ fn sensed_loop_with<C: Commander, E: Estimator>(
     flight_loop
 }
 
-/// Flies `flight_loop` for `seconds`, handing the commander the estimator's health before each
-/// tick and calling `each` after it with the time flown.
+/// Flies `flight_loop` for `seconds`, handing the commander the estimator's health and guidance's
+/// ground reading before each tick, as a copter's application does, and calling `each` after it
+/// with the time flown.
 fn fly<C: Commander, E: Estimator>(
     flight_loop: &mut SensedLoop<C, E>,
     seconds: f32,
@@ -170,14 +171,16 @@ fn fly<C: Commander, E: Estimator>(
 ) {
     for tick in 1..=ticks(seconds) {
         let health = flight_loop.vehicle().estimator().health();
-        flight_loop.commander_mut().set_health(health);
+        let landed = flight_loop.guidance().landed();
+        let commander = flight_loop.commander_mut();
+        commander.set_health(health);
+        commander.set_landed(landed);
         flight_loop.step(TICK);
         each(flight_loop, self::seconds(tick));
     }
 }
 
-/// [`fly`], over a link failsafe, which also takes guidance's ground reading before each tick, as
-/// a copter's application hands it over.
+/// [`fly`], over a link failsafe, which takes guidance's ground reading too.
 fn fly_linked<P: LinkedCommander, E: Estimator>(
     flight_loop: &mut SensedLoop<FailsafeCommander<P, HoldCommander>, E>,
     seconds: f32,
@@ -188,6 +191,7 @@ fn fly_linked<P: LinkedCommander, E: Estimator>(
         let landed = flight_loop.guidance().landed();
         let commander = flight_loop.commander_mut();
         commander.set_health(health);
+        commander.set_landed(landed);
         commander.inner_mut().set_landed(landed);
         flight_loop.step(TICK);
         each(flight_loop, self::seconds(tick));
@@ -550,9 +554,10 @@ fn a_link_lost_for_good_lands_without_a_position() {
     }
 }
 
-/// A link that asks to arm once at `arm_s`, on the ground under a waypoint at 0 m, and is last
-/// heard at `last_heard_s`.
+/// A link that asks to arm once at `arm_s`, on the ground under a waypoint at 0 m and
+/// `position_m`, and is last heard at `last_heard_s`.
 struct ArmsOnTheGround {
+    position_m: Vec2,
     elapsed_s: f32,
     arm_s: f32,
     last_heard_s: f32,
@@ -567,7 +572,11 @@ impl Commander for ArmsOnTheGround {
             self.requested_arm = true;
             self.armed = true;
         }
-        Command::new(self.armed, ControlInput::Waypoint(Default::default()))
+        let waypoint = WaypointCommand {
+            position_m: self.position_m,
+            ..Default::default()
+        };
+        Command::new(self.armed, ControlInput::Waypoint(waypoint))
     }
 }
 
@@ -584,8 +593,9 @@ impl LinkedCommander for ArmsOnTheGround {
 }
 
 /// A copter armed on the ground whose link is lost for good disarms there flown on an estimate
-/// too, under the estimator failsafe: on [`ComplementaryFilter`], where it lands the hold at once
-/// for want of a position, and on [`FusionNav`] with GNSS (#1047).
+/// too, under the estimator failsafe: on [`ComplementaryFilter`], which has no position, held at
+/// none (the estimator failsafe lands one held at a position before the link is lost), and on
+/// [`FusionNav`] with GNSS (#1047).
 #[test]
 fn a_link_lost_for_good_on_the_ground_disarms_on_an_estimate() {
     /// The longest from the last message to the disarm, in s: ArduPilot's `FS_GCS_TIMEOUT` (5 s),
@@ -594,13 +604,19 @@ fn a_link_lost_for_good_on_the_ground_disarms_on_an_estimate() {
     /// takes longer (2 of `FusionNav`'s seeds 0 to 99 pass 5.1 s, 12.4 s at worst).
     const DISARM_BY_S: f32 = 5.1;
 
-    fn disarm_s<E: Estimator>(estimator: E, seed: u64, arm_s: f32) -> (Option<(f32, f32)>, bool) {
+    fn disarm_s<E: Estimator>(
+        estimator: E,
+        seed: u64,
+        arm_s: f32,
+        position_m: Vec2,
+    ) -> (Option<(f32, f32)>, bool) {
         let sensors = SensorModelConfig {
             seed,
             ..Default::default()
         };
         let last_heard_s = arm_s + 4.0;
         let link = ArmsOnTheGround {
+            position_m,
             elapsed_s: 0.0,
             arm_s,
             last_heard_s,
@@ -640,9 +656,17 @@ fn a_link_lost_for_good_on_the_ground_disarms_on_an_estimate() {
         let rows = [
             (
                 "ComplementaryFilter",
-                disarm_s(ComplementaryFilter::default(), seed, 8.0),
+                disarm_s(
+                    ComplementaryFilter::default(),
+                    seed,
+                    8.0,
+                    Vec2::repeat(f32::NAN),
+                ),
             ),
-            ("FusionNav", disarm_s(FusionNav::default(), seed, 20.0)),
+            (
+                "FusionNav",
+                disarm_s(FusionNav::default(), seed, 20.0, Vec2::zeros()),
+            ),
         ];
         for (estimator, (disarmed, armed_again)) in rows {
             let row = format!("{estimator}, seed {seed}: disarmed (s, m) {disarmed:?}");
@@ -651,6 +675,92 @@ fn a_link_lost_for_good_on_the_ground_disarms_on_an_estimate() {
                 "{row}"
             );
             check!(!armed_again, "{row}");
+        }
+    }
+}
+
+/// Arms at 8 s, once the estimate has aligned, holds `altitude_m` at no position, then from
+/// [`LOSES_AT_S`](Self::LOSES_AT_S) flies 10 m north, to a position [`ComplementaryFilter`] never
+/// has.
+struct HoldsThenGoesNorth {
+    altitude_m: f32,
+    elapsed_s: f32,
+}
+
+impl HoldsThenGoesNorth {
+    const LOSES_AT_S: f32 = 30.0;
+}
+
+impl Commander for HoldsThenGoesNorth {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        let position_m = if self.elapsed_s < Self::LOSES_AT_S {
+            Vec2::repeat(f32::NAN)
+        } else {
+            Vec2::new(10.0, 0.0)
+        };
+        let waypoint = WaypointCommand {
+            position_m,
+            altitude_m: self.altitude_m,
+            ..Default::default()
+        };
+        Command::new(self.elapsed_s > 8.0, ControlInput::Waypoint(waypoint))
+    }
+}
+
+/// The estimator failsafe's land of a waypoint whose position is lost disarms a copter already on
+/// the ground, which never descends, within 1.1 s of its start; from a 5 m hover, only once it is
+/// down, though its descent speeds up so gently that the copter is as still as on the ground for
+/// longer than the touchdown hold (#1066).
+#[test]
+fn an_estimator_failsafes_land_disarms_on_the_ground_wherever_it_starts() {
+    /// The longest from the land's start to the disarm on the ground, in s: ArduCopter's
+    /// `LAND_DETECTOR_TRIGGER_SEC` and PX4's `MulticopterLandDetector` both wait 1 s; 0.1 s of
+    /// margin (measured 1.00 s on every seed).
+    const DISARM_BY_S: f32 = 1.1;
+    /// The descent's acceleration, in m/s²: 2 s to pass the 0.1 m/s that counts as stopped.
+    const GENTLE_DESCENT_MPS2: f32 = 0.05;
+    let mut plant = Plant::clean(airframes::quad_x());
+    plant.airframe.guidance.descent_accel_mps2 = GENTLE_DESCENT_MPS2;
+    for seed in [0, 10, 13, 16] {
+        for hover_m in [0.0, 5.0] {
+            let sensors = SensorModelConfig {
+                seed,
+                ..Default::default()
+            };
+            let commander = HoldsThenGoesNorth {
+                altitude_m: hover_m,
+                elapsed_s: 0.0,
+            };
+            let mut flight_loop = sensed_loop(&plant, sensors, commander);
+            // The start of the land, in s, and the true height there, in m.
+            let mut land: Option<(f32, f32)> = None;
+            let mut disarmed: Option<(f32, f32)> = None;
+            let mut armed_again = false;
+            fly(&mut flight_loop, 60.0, |flight_loop, t| {
+                let height_m = flight_loop.vehicle().truth().position_m.z;
+                if flight_loop.commander().is_landing() {
+                    land.get_or_insert((t, height_m));
+                }
+                if disarmed.is_some() {
+                    armed_again |= flight_loop.armed();
+                } else if land.is_some() && !flight_loop.armed() {
+                    disarmed = Some((t, height_m));
+                }
+            });
+            let row = format!(
+                "from {hover_m} m, seed {seed}: land (s, m) {land:?}, disarmed {disarmed:?}"
+            );
+            let (Some((land_s, land_m)), Some((disarm_s, disarm_m))) = (land, disarmed) else {
+                panic!("{row}: should land and disarm");
+            };
+            // The estimated height drifts by the barometer's noise.
+            check!((land_m - hover_m).abs() < 0.5, "{row}");
+            check!(disarm_m < ON_GROUND_M, "{row}: disarmed off the ground");
+            check!(!armed_again, "{row}");
+            if hover_m == 0.0 {
+                check!(disarm_s - land_s <= DISARM_BY_S, "{row}");
+            }
         }
     }
 }
@@ -971,8 +1081,9 @@ fn a_land_stays_disarmed_while_the_arm_request_repeats() {
                 // Before the companion's pass, as a host polls the link after it.
                 flight_loop.commander_mut().update_health(health);
                 let landed = flight_loop.guidance().landed();
-                let failsafe = flight_loop.commander_mut().inner_mut();
-                failsafe.set_landed(landed);
+                let commander = flight_loop.commander_mut();
+                commander.set_landed(landed);
+                commander.inner_mut().set_landed(landed);
                 let companion = flight_loop.commander_mut().inner_mut().primary_mut();
                 match (disarm, asked_s) {
                     (Some((at_s, _)), None) if t >= at_s + STREAM_AFTER_S + QUIET_S => {
@@ -2159,7 +2270,10 @@ fn fly_held<E: Estimator>(
     for tick in 1..=ticks(seconds) {
         let t = self::seconds(tick);
         let health = flight_loop.vehicle().estimator().health();
-        flight_loop.commander_mut().inner_mut().set_health(health);
+        let landed = flight_loop.guidance().landed();
+        let failsafe = flight_loop.commander_mut().inner_mut();
+        failsafe.set_health(health);
+        failsafe.set_landed(landed);
         flight_loop.step(TICK);
         let hold = flight_loop.commander();
         if flown.engaged_s.is_none() && hold.inner().inner().elapsed_s >= HOLD_AT_S {

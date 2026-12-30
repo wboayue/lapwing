@@ -473,8 +473,8 @@ rules:
   rewriting the fallback's input into a land (wrong for a fallback that isn't a waypoint hold),
   and a return to home first (no trusted home reaches the commander: `HomeTracker` lives in
   the link's publisher; [#1048](https://github.com/wboayue/lapwing/issues/1048)).
-* **Disarms a copter on the ground:** a vehicle armed on the ground never descends, so no land
-  reads as touched down there. Once the fallback has flown it armed for `ground_disarm_after_s`
+* **Disarms a copter on the ground:** a hold never lands, so no touchdown disarms a vehicle armed
+  on the ground. Once the fallback has flown it armed for `ground_disarm_after_s`
   (4 s, `FS_GND_DISARM`), it disarms, held for the re-arm quiet as after a land, if it has also
   rested without a break for the touchdown hold (`FS_TD_HOLD`, 1 s): guidance reads it landed,
   its vertical speed is under `FS_TD_SPD` (0.1 m/s; an unknown one doesn't count as still), and
@@ -499,6 +499,11 @@ rules:
   sends only heartbeats: the link stays stale (after a waypoint, heartbeats alone bring it back).
   Both disarm 5 s after the last message before the dropout, however short it was past
   `timeout_s`.
+
+  The 4 s bound the hold, not a land, which disarms after its own rest (**Landing**, below): a
+  copter on the ground disarms 1 s after `FS_LAND_AFTER` starts the land, though `FS_GND_DISARM` is
+  longer, and one whose link drops during a land there disarms once it has rested for 1 s of the
+  land.
 
   Both conditions are needed. Guidance reads a copter at or below the height it last stood at as
   landed when the fallback takes over from an idle throttle, even hundreds of meters up over a
@@ -554,7 +559,24 @@ rules:
   tick even while the fallback flies: a hold that follows the land's descent would read as
   touchdown and disarm the vehicle in the air once the link returned. A land that carries on
   across a handover keeps its detector; any interruption (a hold, a disarm, another input)
-  starts it over. After the touchdown the vehicle stays disarmed until the primary's arm
+  starts it over.
+
+  The detector needs a descent first, so a land that starts on the ground, asked for there or
+  begun by either failsafe, never reads as touched down on it
+  ([#1066](https://github.com/wboayue/lapwing/issues/1066)). A copter in a land is therefore also
+  down once it has rested without a break for `FS_TD_HOLD` since the land started, the rest
+  **Disarms a copter on the ground** uses: 1 s, as ArduCopter (`LAND_DETECTOR_TRIGGER_SEC`) and
+  PX4 (`MulticopterLandDetector`) wait. The estimator failsafe reads its land the same way
+  (`EstimatorFailsafe::set_landed`). On the sim's `quad_x` a land on the ground disarms 1.0 s after
+  it starts; on an estimate, 100 seeds each, so do all on `ComplementaryFilter`, and all but 1 on
+  `FusionNav` (2.0 s, its climb rate noisy). Neither reading replaces the other: the detector
+  disarms a vehicle that slides, or that guidance reads as landed later, and the rest one that never
+  sank. Rejected: the detector without its descent (a land whose descent speeds up at 0.05 m/s²,
+  `GUID_DESC_ACC`, disarms 5 m up), and guidance's reading without the 1 s (a throttle chopped
+  for one tick before the land disarms 0.6 m up). A vehicle with a wing hands over no reading and
+  stays armed in such a land ([#1069](https://github.com/wboayue/lapwing/issues/1069)).
+
+  After the touchdown the vehicle stays disarmed until the primary's arm
   request has stayed dropped for `rearm_quiet_s` (1 s, `FS_REARM_QUIET`) and comes back: a
   request is the primary's `arm` on a tick, whichever commander flies; one before then is
   refused, synced away, and starts the quiet over, so a companion repeating `Arm(true)` can't

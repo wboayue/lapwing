@@ -54,7 +54,7 @@ use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::stabilizers::copter::CopterStabilizer;
-use lapwing::{Commander, FlightLoop, FlyOn, Sensed};
+use lapwing::{Commander, FlightLoop, FlyOn, Guidance, Sensed};
 use lapwing_link::fc::FcLink;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use lapwing_sitl::commanders::{Extreme3DCommander, SpektrumCommander};
@@ -271,7 +271,11 @@ fn fly(commander: impl Commander, args: &Args) {
             }
             crashed = flight_loop.commander().crashed();
             let health = flight_loop.vehicle().sensed().health();
-            flight_loop.commander_mut().inner_mut().set_health(health);
+            // Guidance's ground reading, which ends a land that starts on the ground.
+            let landed = flight_loop.guidance().landed();
+            let failsafe = flight_loop.commander_mut().inner_mut();
+            failsafe.set_health(health);
+            failsafe.set_landed(landed);
             if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
                 estimator_ready = true;
                 info!("estimator ready: tilt trusted");

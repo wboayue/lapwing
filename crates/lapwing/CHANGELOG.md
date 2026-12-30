@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `commanders::LiftoffGuard` and `LiftoffGuardConfig` (#985): read a copter liftoff that tips over,
   with params `FS_TKO_CHECK`, `FS_TKO_ANGLE`, `FS_TKO_LEAN`, `FS_TKO_TIME`, and `FS_TKO_ALT`;
   `CrashDisarm::with_liftoff_guard`, `liftoff_config`, and `set_liftoff_config`.
+- `EstimatorFailsafe::set_landed` (#1066): takes a copter's ground reading
+  (`flight_loop.guidance().landed()`) before each tick, as `FailsafeCommander::set_landed` does.
+  `CrashDisarm::update` hands it to both; an application without it calls both itself.
 
 ### Changed
 
@@ -28,6 +31,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   above where it first armed reads landed there and idles, where altitude hold held it at hover
   thrust. Armed in the air, one now idles until its sink shows it flies.
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
+
+### Fixed
+
+- **Breaking (behavior):** a copter whose land starts on the ground disarms (#1066), once it has
+  rested there for the touchdown hold (`FS_TD_HOLD`, 1 s) by guidance's ground reading: a land the
+  link asks for, and the estimator failsafe's on a lost position. It stayed armed for good, waiting
+  for a descent. The link failsafe's land does too, so `FS_GND_DISARM` bounds only its hold: a
+  copter on the ground disarms 1 s after `FS_LAND_AFTER` starts the land, though `FS_GND_DISARM` is
+  longer, and one whose link drops during a land there doesn't wait for `FS_GND_DISARM`. A vehicle
+  with a wing stays armed (#1069).
 
 ## [0.6.0] - 2026-12-29
 

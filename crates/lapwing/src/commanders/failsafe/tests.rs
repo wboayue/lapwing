@@ -5,6 +5,7 @@ use assert2::{assert, check};
 
 use super::*;
 use crate::commanders::{DEFAULT_STOPPED_MPS, DEFAULT_TOUCHDOWN_HOLD_S};
+use crate::guidance::copter::DEFAULT_MAX_HORIZONTAL_MPS;
 use crate::{
     AbsoluteAttitudeCommand, AltitudeHoldCommand, AttitudeCommand, LandCommand, RateCommand, Vec3,
 };
@@ -1544,6 +1545,119 @@ fn disarms_after_the_configured_touchdown_hold() {
             command = commander.next_command(DT, &sinking(0.0));
         }
         check!(command.arm == armed, "stopped {stopped_ticks} ticks");
+    }
+}
+
+/// A failsafe per `config`, holding with a [`HoldCommander`], whose link armed the vehicle on the
+/// ground under a waypoint and has rested there for 2 s.
+fn armed_at_rest(
+    config: FailsafeConfig,
+) -> (FailsafeCommander<Link, HoldCommander>, Rc<LinkScript>) {
+    let link = Rc::new(LinkScript::default());
+    let hold = HoldCommander::default();
+    let mut commander = FailsafeCommander::new(Link(link.clone()), hold, config).expect("valid");
+    link.since_s.set(Some(0.0));
+    link.input.set(Some(hover_at(0.0)));
+    rest(&mut commander, Some(true));
+    link.arm.set(true);
+    for _ in 0..4 {
+        assert!(rest(&mut commander, Some(true)).arm);
+    }
+    (commander, link)
+}
+
+/// Half a second at rest on the ground, read `landed`.
+fn rest(commander: &mut FailsafeCommander<Link, HoldCommander>, landed: Option<bool>) -> Command {
+    commander.set_landed(landed);
+    commander.next_command(HALF_S, &VehicleState::default())
+}
+
+/// A land the link asks for on the ground, where no descent shows a touchdown, disarms after the
+/// 1 s hold: two ticks from the land's start, however long the vehicle rested before (#1066).
+#[test]
+fn a_land_on_the_ground_disarms_after_the_touchdown_hold() {
+    let (yes, no) = (Some(true), Some(false));
+    // (case, the reading on each tick of the land, the tick that disarms)
+    type Row = (&'static str, [Option<bool>; 5], Option<usize>);
+    let rows: [Row; 4] = [
+        ("read landed", [yes; 5], Some(1)),
+        (
+            "a tick without a reading starts it over",
+            [yes, None, yes, yes, yes],
+            Some(3),
+        ),
+        ("read in the air", [no; 5], None),
+        ("not read", [None; 5], None),
+    ];
+    for (case, readings, expected) in rows {
+        let (mut commander, link) = armed_at_rest(CONFIG);
+        link.input.set(Some(land()));
+        let disarmed = readings
+            .iter()
+            .position(|&landed| !rest(&mut commander, landed).arm);
+        check!(disarmed == expected, "{case}");
+        check!(
+            link.arm.get() == expected.is_none(),
+            "{case}: the primary synced"
+        );
+    }
+}
+
+/// A land's rest is its own: a hold between two lands starts it over.
+#[test]
+fn a_land_on_the_ground_after_another_starts_its_rest_over() {
+    let (mut commander, link) = armed_at_rest(CONFIG);
+    let armed = [land(), hover_at(0.0), land(), land()].map(|input| {
+        link.input.set(Some(input));
+        rest(&mut commander, Some(true)).arm
+    });
+    check!(armed == [true, true, true, false]);
+}
+
+/// A land on the ground disarms after the touchdown hold with the link lost too, before a longer
+/// `ground_disarm_after_s` is up: one the link flew when it was lost keeps its rest, and one the
+/// fallback starts at `land_after_s` rests from there (#1066).
+#[test]
+fn a_land_on_the_ground_waits_for_no_ground_disarm_once_the_link_is_lost() {
+    let config = FailsafeConfig {
+        ground_disarm_after_s: 60.0,
+        ..CONFIG
+    };
+    let lands = FailsafeConfig {
+        land_after_s: 1.0, // the second tick
+        ..config
+    };
+    // (case, config, the link's land before the loss, the tick after it that disarms)
+    let rows = [
+        ("landing when lost", config, true, Some(0)),
+        ("lands at FS_LAND_AFTER", lands, false, Some(2)),
+        ("never lands", config, false, None),
+    ];
+    for (case, config, landing, expected) in rows {
+        let (mut commander, link) = armed_at_rest(config);
+        if landing {
+            link.input.set(Some(land()));
+            check!(rest(&mut commander, Some(true)).arm, "{case}");
+        }
+        link.since_s.set(Some(0.6));
+        let disarmed = (0..20).position(|_| !rest(&mut commander, Some(true)).arm);
+        check!(disarmed == expected, "{case}");
+    }
+}
+
+/// `FS_TD_HOLD` changed during a land on the ground starts its rest over, on the new hold, and
+/// the land still disarms.
+#[test]
+fn a_new_touchdown_hold_restarts_a_land_on_the_ground() {
+    // (the new hold in s, the tick of the land after it that disarms)
+    for (hold_s, expected) in [(0.9, 1), (1.5, 2)] {
+        let (mut commander, link) = armed_at_rest(CONFIG);
+        link.input.set(Some(land()));
+        check!(rest(&mut commander, Some(true)).arm);
+        let params = commander.params_mut().expect("params");
+        assert!(params.set_param("FS_TD_HOLD", hold_s).is_ok());
+        let disarmed = (0..10).position(|_| !rest(&mut commander, Some(true)).arm);
+        check!(disarmed == Some(expected), "{hold_s} s");
     }
 }
 

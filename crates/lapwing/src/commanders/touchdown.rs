@@ -1,8 +1,10 @@
 //! Decides when a landing vehicle has touched down: see [`TouchdownDetector`], and
-//! [`DescendTouchdown`] for a descend without a height.
+//! [`DescendTouchdown`] for a descend without a height. The failsafes also read a vehicle at rest
+//! on the ground, which a land that starts there needs (`LandTouchdown`).
 
 use crate::VehicleState;
 use crate::controllers::{InvalidConfig, check, check_positive};
+use crate::guidance::copter::DEFAULT_MAX_HORIZONTAL_MPS;
 
 #[cfg(test)]
 mod tests;
@@ -24,8 +26,9 @@ pub const DEFAULT_STOPPED_MPS: f32 = 0.1;
 pub const DEFAULT_TOUCHDOWN_HOLD_S: f32 = 1.0;
 
 /// What counts as stopped on the ground: for a [`TouchdownDetector`] after a descent, and for a
-/// [`FailsafeCommander`](crate::commanders::FailsafeCommander) disarming a vehicle that never
-/// left the ground.
+/// [`FailsafeCommander`](crate::commanders::FailsafeCommander) or an
+/// [`EstimatorFailsafe`](crate::commanders::EstimatorFailsafe) disarming a copter that never left
+/// the ground.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TouchdownConfig {
     /// Vertical speed below this, in m/s either way, counts as stopped. Wider: a landing gear
@@ -35,12 +38,13 @@ pub struct TouchdownConfig {
     /// at its defaults with a 0.06 m/s GNSS velocity error, a landed copter disarms 1.05 s after
     /// touchdown on most seeds, but 2 lands from 5 m in 100 wait past 1.5 s (1.86 s at worst);
     /// waits grow from about 0.07 m/s (3.8 s at worst), to 12.6 s at 0.2 m/s (#923). The noise
-    /// delays the link failsafe's disarm on the ground the same way
-    /// ([`DEFAULT_GROUND_DISARM_AFTER_S`](crate::commanders::failsafe::DEFAULT_GROUND_DISARM_AFTER_S)).
+    /// delays a disarm at rest on the ground the same way: a land that starts there disarms
+    /// within 1.1 s but for 1 seed in 100 (2.0 s, #1066); for the link failsafe's hold, see
+    /// [`DEFAULT_GROUND_DISARM_AFTER_S`](crate::commanders::failsafe::DEFAULT_GROUND_DISARM_AFTER_S).
     /// Must be positive and below [`DESCENDING_MPS`]. Defaults to [`DEFAULT_STOPPED_MPS`].
     pub stopped_mps: f32,
     /// How long, in seconds, the vehicle must stay stopped to count as down after descending, or
-    /// as at rest on the ground under the link failsafe.
+    /// as at rest on the ground, in a land that started there or under the link failsafe.
     /// Longer: a bounce or a pause in the sink is less likely to disarm in the air, but the
     /// motors run longer on the ground. Must be positive and finite. Defaults to
     /// [`DEFAULT_TOUCHDOWN_HOLD_S`].
@@ -93,7 +97,10 @@ impl TouchdownConfig {
 /// counts. Touchdown latches until [`reset`](Self::reset).
 ///
 /// It works only while a land is flown; hovering would read as touchdown. A non-finite speed
-/// restarts the stopped timer without clearing the descent.
+/// restarts the stopped timer without clearing the descent. A land that starts on the ground
+/// never descends, so this never reads it as down: the failsafes also take guidance's ground
+/// reading for that
+/// ([`FailsafeCommander::set_landed`](crate::commanders::FailsafeCommander::set_landed)).
 ///
 /// Copter guidance reads the ground itself with the same [`TouchdownConfig`]
 /// ([`GroundConfig`](crate::guidance::copter::GroundConfig)), to idle the motors in any
@@ -165,6 +172,85 @@ impl TouchdownDetector {
             config: self.config,
             ..Self::default()
         };
+    }
+}
+
+/// Decides when a vehicle in a land ([`ControlInput::Land`](crate::ControlInput::Land)) is down,
+/// whether it came down or was on the ground when the land started.
+///
+/// Neither reading does both alone. The [`TouchdownDetector`] waits for a sink, which a vehicle
+/// already on the ground never shows. [`GroundRest`] needs guidance's ground reading, which comes
+/// later than the detector after a descent, and not at all for a vehicle that slides.
+#[derive(Debug, Default, Clone)]
+pub(super) struct LandTouchdown {
+    detector: TouchdownDetector,
+    rest: GroundRest,
+}
+
+impl LandTouchdown {
+    /// Reads both per `config`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] if `config` fails [`TouchdownConfig::validate`].
+    pub(super) fn new(config: TouchdownConfig) -> Result<Self, InvalidConfig> {
+        Ok(Self {
+            detector: TouchdownDetector::new(config)?,
+            rest: GroundRest::default(),
+        })
+    }
+
+    /// Advances a land by `dt` seconds to `state`, with guidance's ground reading `landed` (`None`
+    /// without one: only a descent then reads as down), and returns whether the vehicle is down.
+    pub(super) fn update(&mut self, dt: f32, landed: Option<bool>, state: &VehicleState) -> bool {
+        let rested = self.rest.update(dt, landed, state, &self.detector.config);
+        let touched_down = self.detector.update(dt, state.velocity_mps.z);
+        rested || touched_down
+    }
+
+    /// Forgets the land, for a new one; keeps the config.
+    pub(super) fn reset(&mut self) {
+        self.detector.reset();
+        self.rest.reset();
+    }
+}
+
+/// How long a vehicle has rested on the ground without a break: guidance reads it landed, and it
+/// is still. Neither is enough alone: guidance can read a copter in the air as landed for a moment
+/// (#1067), and a hover is as still as the ground.
+#[derive(Debug, Default, Clone)]
+pub(super) struct GroundRest {
+    rested_s: f32,
+}
+
+impl GroundRest {
+    /// Advances by `dt` seconds to `state`, with guidance's ground reading `landed`, and returns
+    /// whether the vehicle has rested for [`hold_s`](TouchdownConfig::hold_s). Still means a
+    /// vertical speed under [`stopped_mps`](TouchdownConfig::stopped_mps) (an unknown one isn't)
+    /// and a speed across the ground not known to reach [`DEFAULT_MAX_HORIZONTAL_MPS`], the most
+    /// guidance reads landed itself. A `dt` that isn't positive and finite counts no time.
+    pub(super) fn update(
+        &mut self,
+        dt: f32,
+        landed: Option<bool>,
+        state: &VehicleState,
+        config: &TouchdownConfig,
+    ) -> bool {
+        // `<` is false for NaN.
+        let stopped = state.velocity_mps.z.abs() < config.stopped_mps;
+        // `>=` is false for NaN: an estimate without a ground speed still rests on the ground.
+        let moving_across = state.velocity_mps.xy().norm() >= DEFAULT_MAX_HORIZONTAL_MPS;
+        if landed != Some(true) || !stopped || moving_across {
+            self.reset();
+        } else if dt.is_finite() && dt > 0.0 {
+            self.rested_s += dt;
+        }
+        self.rested_s >= config.hold_s
+    }
+
+    /// Starts the rest over.
+    pub(super) fn reset(&mut self) {
+        self.rested_s = 0.0;
     }
 }
 

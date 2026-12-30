@@ -2,7 +2,8 @@
 //! silent, and comes back. `FailsafeCommander` hands over to `HoldCommander`, which holds the
 //! vehicle where it was, armed, and back to the link once it's heard again, in the regime the
 //! hold flew. A body-rate stream that stops hands over sooner, so the vehicle stops turning. A
-//! link lost for good ends in a land, or, for a copter already on the ground, in a disarm there.
+//! link lost for good ends in a land, or, for a copter already on the ground, in a disarm there. A
+//! land the link asks for on the ground disarms there too.
 
 mod common;
 
@@ -15,8 +16,8 @@ use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::{
     AbsoluteRateCommand, AltitudeHoldCommand, AttitudeCommand, Command, Commander, ControlInput,
-    ControlMode, FailsafeState, FlightLoop, FlightMode, FlightRegime, Guidance, TelemetryPublisher,
-    Vec3, Vehicle, WaypointCommand,
+    ControlMode, FailsafeState, FlightLoop, FlightMode, FlightRegime, Guidance, LandCommand,
+    TelemetryPublisher, Vec3, Vehicle, WaypointCommand,
 };
 use lapwing_link::fc::{FcLink, FcLinkConfig};
 use lapwing_link::loopback::{Loopback, LoopbackLink};
@@ -446,6 +447,8 @@ type Plan = Vec<(f32, ControlInput)>;
 /// A flight on the link that loses it.
 struct Loss {
     wind: Wind,
+    /// The guidance's `descent_accel_mps2`: how fast a descent speeds up.
+    descent_accel_mps2: f32,
     failsafe: FailsafeConfig,
     plan: Plan,
     /// How long the companion talks after it arms, then how long it is silent (`None`: for
@@ -462,6 +465,7 @@ impl Default for Loss {
     fn default() -> Self {
         Self {
             wind: Wind::default(),
+            descent_accel_mps2: airframes::quad_x().guidance.descent_accel_mps2,
             failsafe: FailsafeConfig::default(),
             plan: vec![(0.0, waypoint(ALTITUDE_M))],
             talk_s: 15.0,
@@ -528,7 +532,9 @@ fn fly_loss(loss: Loss) -> LostLink {
     let (mut poller, telemetry, link_commander) = fc_link.wire_linked(rx, tx, config);
     let commander = FailsafeCommander::new(link_commander, HoldCommander::default(), loss.failsafe)
         .expect("valid config");
-    let plant = Plant::in_wind(airframes::quad_x(), loss.wind);
+    let mut airframe = airframes::quad_x();
+    airframe.guidance.descent_accel_mps2 = loss.descent_accel_mps2;
+    let plant = Plant::in_wind(airframe, loss.wind);
     let mut flight_loop = common::pipeline(&plant, commander, telemetry);
 
     let mut buf = [0u8; MAX_FRAME_LEN];
@@ -751,6 +757,102 @@ fn an_armed_copter_on_the_ground_disarms_when_the_link_stays_lost() {
                 .filter(|text| *text == "Link quiet: disarmed");
             check!(texts.count() == 1, "{case}: {flown:?}");
         }
+    }
+}
+
+/// Longest a copter on the ground may stay armed after the link asks it to land, in s: ArduCopter's
+/// `LAND_DETECTOR_TRIGGER_SEC` and PX4's `MulticopterLandDetector` both wait 1 s, plus 0.1 s
+/// (measured 1.004 s).
+const GROUND_LAND_DISARM_BY_S: f32 = 1.1;
+
+/// `quad_x` flying `plan` for `talk_s`, then asked to land where it armed, the link alive
+/// throughout. [`LostLink`]'s times count from the land.
+fn fly_land(plan: Plan, talk_s: f32) -> LostLink {
+    fly_land_at(plan, talk_s, Loss::default().descent_accel_mps2)
+}
+
+/// [`fly_land`], the descent speeding up at `descent_accel_mps2`.
+fn fly_land_at(mut plan: Plan, talk_s: f32, descent_accel_mps2: f32) -> LostLink {
+    plan.push((talk_s, ControlInput::Land(LandCommand::default())));
+    fly_loss(Loss {
+        plan,
+        talk_s,
+        silent_s: Some(0.0),
+        fly_s: 30.0,
+        descent_accel_mps2,
+        ..Loss::default()
+    })
+}
+
+/// A land the link asks for on an armed copter on the ground, which never descends, disarms it
+/// there, however it was armed (#1066).
+#[test]
+fn a_land_asked_for_on_the_ground_disarms() {
+    let idle = ControlInput::Attitude(AttitudeCommand::default());
+    let spooling = ControlInput::AltitudeHold(AltitudeHoldCommand {
+        climb: 0.1,
+        ..Default::default()
+    });
+    // (case, plan before the land, how long it flies, in s)
+    let cases = [
+        ("under a waypoint at 0 m", vec![(0.0, waypoint(0.0))], 5.0),
+        ("on idle sticks", stream(idle, 5.0), 5.0),
+        ("with the land", vec![], 0.0),
+        ("spooling up 0.1 s", vec![(0.0, spooling)], 0.1),
+        ("spooling up 0.5 s", vec![(0.0, spooling)], 0.5),
+    ];
+    for (case, plan, talk_s) in cases {
+        let flown = fly_land(plan, talk_s);
+        let row = format!("{case}: {flown:?}");
+        check!(flown.held_s.is_none(), "{row}: the link flies");
+        check!(
+            flown
+                .disarmed_s
+                .is_some_and(|s| s <= GROUND_LAND_DISARM_BY_S),
+            "{row}"
+        );
+        check!(flown.highest_m < 0.05, "{row}: never left the ground");
+        check!(flown.stayed_disarmed, "{row}");
+    }
+}
+
+/// A descent that speeds up so gently, in m/s², that a copter stays under the 0.1 m/s that counts
+/// as stopped for 2 s: longer than the touchdown hold, so only guidance's reading tells the start
+/// of a land from the ground (0.22 s at the airframes' defaults).
+const GENTLE_DESCENT_MPS2: f32 = 0.05;
+
+/// A land the link asks for in the air disarms only once down: from a hover, from one the land
+/// leaves gently, and with the throttle chopped for a tick just before it, when guidance reads the
+/// copter landed in the air (#1066).
+#[test]
+fn a_land_asked_for_in_the_air_disarms_only_once_down() {
+    let idle = ControlInput::Attitude(AttitudeCommand::default());
+    let chopped_s = 15.0 + TICK.as_secs_f32();
+    let default_mps2 = Loss::default().descent_accel_mps2;
+    let hover = || vec![(0.0, waypoint(5.0))];
+    // (case, plan before the land, how long it flies in s, the height then in m, the descent's
+    // acceleration)
+    let cases = [
+        ("5 m hover", hover(), 15.0, 5.0, default_mps2),
+        // It brakes its climb as gently, so it takes longer to settle.
+        ("5 m hover, gently", hover(), 40.0, 5.0, GENTLE_DESCENT_MPS2),
+        (
+            "0.6 m hover, throttle chopped a tick",
+            vec![(0.0, waypoint(0.6)), (15.0, idle)],
+            chopped_s,
+            0.6,
+            default_mps2,
+        ),
+    ];
+    for (case, plan, talk_s, height_m, descent_accel_mps2) in cases {
+        let flown = fly_land_at(plan, talk_s, descent_accel_mps2);
+        let row = format!("{case}: {flown:?}");
+        check!((flown.lost_at_m - height_m).abs() < 0.1, "{row}");
+        check!(
+            flown.disarmed_s.is_some() && flown.disarmed_at_m < 0.05,
+            "{row}"
+        );
+        check!(flown.stayed_disarmed, "{row}");
     }
 }
 
