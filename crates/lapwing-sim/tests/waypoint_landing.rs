@@ -30,7 +30,7 @@ const DRIFT_S: (f32, f32) = (12.0, 8.0);
 
 /// Longest from touching the ground on the true state to idling there, in s: a target sinking the
 /// ground margin (0.25 m) at the 0.7 m/s land speed takes 0.36 s, then the 1 s hold. Measured
-/// 1.4 s at most, and a tenth of margin.
+/// 1.43 s at most, and 0.1 s of margin.
 const IDLES_WITHIN_S: f32 = 1.54;
 
 /// Seeds of the estimate's sensors each landing flies.
@@ -414,14 +414,10 @@ fn a_quadplanes_waypoint_landing_in_a_breeze_idles() {
     }
 }
 
-/// Over ground 5 m lower than where it armed, rising air that holds a vehicle near its waypoint
-/// at the takeoff height doesn't idle it for longer than PX4's land detector takes to read a free
-/// fall.
+/// Over ground 5 m lower than where it armed, a vehicle at a waypoint near the takeoff height
+/// doesn't idle in the air when rising air holds it up.
 #[test]
 fn a_waypoint_at_the_takeoff_height_over_lower_ground_does_not_idle_in_the_air() {
-    /// PX4's `MulticopterLandDetector` free-fall hysteresis, 0.3 s, and 0.15 s for the estimate.
-    /// Measured 0.26 s on the true state and 0.43 s on the estimate.
-    const MOST_IDLE_S: f32 = 0.45;
     for craft in [Craft::QuadX, Craft::QuailX4, Craft::QuadPlane] {
         for to_m in [0.0, -0.4] {
             for up_mps in [4.0, 9.0] {
@@ -444,7 +440,7 @@ fn a_waypoint_at_the_takeoff_height_over_lower_ground_does_not_idle_in_the_air()
                     }
                     .fly();
                     let row = format!("{craft:?}, {state:?}, to {to_m} m, {up_mps} m/s up");
-                    check!(landed.idle_in_air_s < MOST_IDLE_S, "{row}: {landed:?}");
+                    check!(landed.idle_in_air_s == 0.0, "{row}: {landed:?}");
                     check!(landed.touched_s.is_none(), "{row}: {landed:?}");
                 }
             }

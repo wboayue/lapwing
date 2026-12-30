@@ -655,6 +655,18 @@ fn a_waypoint_landing_that_reads_low_keeps_the_known_ground() {
     check!(guidance.ground.known_ground_m == Some(-0.3));
 }
 
+/// A height that reads infinitely low isn't noted as the ground, though the vehicle enters waypoint
+/// flight landed on it: waypoints aim at the ground known before.
+#[test]
+fn an_infinite_height_is_not_the_known_ground() {
+    let mut guidance = armed_on_ground();
+    let idle_throttle = ControlInput::Attitude(AttitudeCommand::default());
+    guide(&mut guidance, &idle_throttle, &at(0.0, 0.0));
+    guide(&mut guidance, &hold(), &at(f32::NEG_INFINITY, 0.0));
+    check!(guidance.landed() == Some(true));
+    check!(guidance.ground.known_ground_m == Some(0.0));
+}
+
 /// Armed on the ground, a waypoint below a quarter of the leash above it idles at zero thrust;
 /// one higher lifts off, flying, and guidance reads landed until the vehicle climbs off.
 #[test]
