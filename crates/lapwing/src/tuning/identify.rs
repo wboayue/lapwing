@@ -99,10 +99,38 @@ const CANCELLED_LAG_SHARE: f32 = 0.5;
 /// 0.050–0.22 (the Quail X4's and the eXplora's roll, 11 windows), and those that read it 0.023
 /// at most (Titan Cobra, QuadCopterX, the eXplora's pitch, HIL's true rates, 33 windows).
 /// A window sent on wrongly costs 5 s of excitation and, still sent on at 8 s, the integrated
-/// fit (about 16 s on a board); one kept wrongly flies a design that rings. On the sim a misread
-/// can leave as little as 0.016: its design is cautious, not ringing (#1055)
+/// fit (about 16 s on a board); one kept wrongly flies a design that rings. A misread can leave
+/// less than this limit; [`TRUSTED_LAG_S`] catches those
 /// (`docs/findings/least-squares-loses-long-lag.md`).
 const LOST_LAG_SHARE: f64 = 0.03;
+
+/// The longest motor lag, in s, a quiet window's least squares is trusted to read under gyro
+/// noise: when the coarse grid's best lag ([`LagCheck`]) is longer, the least squares counts as
+/// having lost it, unless it's exact ([`EXACT_RESIDUAL_RADPS`]). The noise is in the measured
+/// rate, one of the least squares' own terms, so it pulls the fitted lag toward 0 and hands the
+/// rest to the delay; the grid runs on recorded moments only, so the noise doesn't bend its lag.
+/// A misread can leave as little unexplained as a right fit ([`LOST_LAG_SHARE`]): the sim
+/// QuadCopterX's 15 ms lag read as delay leaves a median of 0.006 or less (#1055).
+///
+/// Recorded windows the least squares reads right put the grid's lag at 0–7.5 ms (RealFlight's
+/// QuadCopterX, Titan Cobra, and eXplora pitch, HIL's true rates), those that lost it at
+/// 25–128 ms, and the sim's misreads at 11.25 ms or more. The grid has no lag between 7.5 and
+/// 11.25 ms, so any limit there decides the same. Higher: a lag up to the limit is read as
+/// delay, and the tune is cautious; lower: right fits take 5 s more excitation and the
+/// integrated fit, to about the same model.
+///
+/// A true lag near 9 ms lands on either side by the noise's seed, so the tuned rate P does too
+/// (0.97–2.70 on the sim QuadCopterX's 9 ms); both ends met the step spec
+/// (`docs/findings/least-squares-loses-long-lag.md`).
+const TRUSTED_LAG_S: f32 = 0.010;
+
+/// The least squares' residual, RMS per tick in rad/s, at or under which it is exact and keeps
+/// its lag however long ([`TRUSTED_LAG_S`]): there is then no noise to bias it. Noise-free sim
+/// windows sit under it, but for a few that ring at the moment's limit, and 0.0005 rad/s of
+/// gyro noise over it. No real gyro is expected to be that quiet, so on hardware every axis
+/// with a lag past [`TRUSTED_LAG_S`] takes the integrated fit. Higher: at 0.001, the sim's
+/// `quad_x` at 24 ms of delay and `quail_x4` miss the step spec under 0.0005 rad/s of noise.
+const EXACT_RESIDUAL_RADPS: f32 = 0.0005;
 
 /// Ticks of rate, moment, and excitation the probe records: 8.2 s at 250 Hz, past the copter's
 /// 8 s noisy window. A longer window fits its first `WINDOW_CAPACITY` ticks.
@@ -456,8 +484,10 @@ pub enum IdentifyStatus {
 /// model is checked before it's kept: run on the recorded moments alone (a
 /// [free run](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md)), it must explain
 /// the rate about as well as the best plain lag and delay on a coarse grid. When the lag
-/// explains over 0.03 more of the variance of the rate's change, the probe treats the window as
-/// noisy, or aborts one whose moments clip.
+/// explains over 0.03 more of the variance of the rate's change, or is over 10 ms and the least
+/// squares isn't exact (it leaves over 0.0005 rad/s a tick), the probe treats the window as
+/// noisy, or aborts one whose moments clip. So an axis with a motor lag past 10 ms takes the
+/// longer excitation and the integrated fit under any gyro noise.
 ///
 /// In closed loop, though, the gyro noise is in the measured rate, and the moment carries the
 /// controller's answer to it, so that fit reads the noise as part of the airframe. When it
@@ -580,8 +610,8 @@ impl IdentifyProbe {
             Err(abort) => self.status = IdentifyStatus::Aborted(abort),
             Ok(Fit::Integrated) => self.excite_longer_or_integrate(elapsed_s),
             Ok(Fit::Marginal(_)) if self.excite_longer(elapsed_s) => {}
-            Ok(Fit::Recorded(model) | Fit::Marginal(model)) => {
-                self.window.start_check(model);
+            Ok(Fit::Recorded(fitted) | Fit::Marginal(fitted)) => {
+                self.window.start_check(fitted);
                 // While the check may still ask for a longer window the excitation goes on, so
                 // the window has no gap.
                 self.status = IdentifyStatus::Running {
@@ -797,11 +827,11 @@ impl Window {
         fit.integrated = IntegratedFit::start(&samples, FINE_LAGS);
     }
 
-    /// Starts checking the least squares' `model` over the window as it stands ([`LagCheck`]);
+    /// Starts checking the least squares' `fitted` over the window as it stands ([`LagCheck`]);
     /// ticks recorded from here on aren't part of it.
-    fn start_check(&mut self, model: RateModel) {
+    fn start_check(&mut self, fitted: RecordedFit) {
         let (samples, _, fit) = self.split();
-        fit.check = Some(LagCheck::start(&samples, model));
+        fit.check = Some(LagCheck::start(&samples, fitted));
     }
 
     fn is_checking(&self) -> bool {
@@ -868,8 +898,8 @@ impl FitScratch {
 #[cfg(test)]
 fn fit_window(window: &mut Window) -> Result<RateModel, IdentifyAbort> {
     match window.classify()? {
-        Fit::Recorded(model) | Fit::Marginal(model) => {
-            window.start_check(model);
+        Fit::Recorded(fitted) | Fit::Marginal(fitted) => {
+            window.start_check(fitted);
             match window.advance_check(usize::MAX) {
                 Some(Checked::Kept(model)) => return Ok(model),
                 Some(Checked::Clipped) => return Err(IdentifyAbort::Saturated),
@@ -889,11 +919,11 @@ fn fit_window(window: &mut Window) -> Result<RateModel, IdentifyAbort> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fit {
     /// Quiet: the least squares' model, once [`LagCheck`] finds it kept the lag.
-    Recorded(RateModel),
+    Recorded(RecordedFit),
     /// Quiet, but close enough to noisy that the least squares may read the delay short: its
     /// model, which a window the probe can still extend is excited longer before it trusts
     /// ([`EXTEND_UNEXPLAINED_SHARE`]).
-    Marginal(RateModel),
+    Marginal(RecordedFit),
     /// Noisy: the integrated fit ([`IntegratedFit`]).
     Integrated,
 }
@@ -924,18 +954,25 @@ fn classify(window: &Samples, recorded: Option<RecordedFit>) -> Result<Fit, Iden
         return Ok(Fit::Integrated);
     }
     if recorded.leaves_unexplained(EXTEND_UNEXPLAINED_SHARE) {
-        return Ok(Fit::Marginal(recorded.model));
+        return Ok(Fit::Marginal(recorded));
     }
-    Ok(Fit::Recorded(recorded.model))
+    Ok(Fit::Recorded(recorded))
 }
 
-/// Asks whether a quiet window's least squares kept the motor lag: does its model, given only
-/// the recorded moments (a [free run](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md)),
-/// reproduce how the rate moved about as well as a plain lag and delay do?
+/// Asks whether a quiet window's least squares kept the motor lag. The lag is lost when either
+/// answer says so:
+///
+/// 1. Does its model, given only the recorded moments (a
+///    [free run](https://github.com/wboayue/lapwing/blob/main/docs/glossary.md)), reproduce how
+///    the rate moved about as well as a plain lag and delay do?
+/// 2. Is the best plain lag short enough ([`TRUSTED_LAG_S`]) for the least squares to read
+///    through gyro noise, or the least squares exact ([`EXACT_RESIDUAL_RADPS`])?
 ///
 /// The least squares predicts one tick from the measured rates before it, which a wrong model
 /// does nearly as well as the right one. Run on the moments alone, a model that lost the lag
-/// moves at the wrong time and by the wrong amount. Both sides are compared as the integrated
+/// moves at the wrong time and by the wrong amount. A short lag read as delay moves it nearly
+/// right, though, so the first question misses it and the second asks how long the lag is. Both
+/// sides are compared as the integrated
 /// fit compares them ([`GainPass`]: integrated, each with its own gain and constant), against
 /// the best lag and delay on [`COARSE_LAGS`]; past [`LOST_LAG_SHARE`] the lag is lost.
 ///
@@ -944,6 +981,8 @@ fn classify(window: &Samples, recorded: Option<RecordedFit>) -> Result<Fit, Iden
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct LagCheck {
     model: RateModel,
+    /// Whether the least squares is exact on the window ([`RecordedFit::is_exact`]).
+    exact: bool,
     /// Ticks of the window when the check started.
     len: usize,
     /// The least squares' model on the moments alone.
@@ -960,17 +999,20 @@ enum Checked {
     /// The least squares kept the lag, or no lag on the grid solved to say otherwise: its
     /// model.
     Kept(RateModel),
-    /// A lag on the grid explains more of the window than the least squares does.
+    /// The least squares lost the lag: one on the grid explains more of the window, or is longer
+    /// than the least squares reads through noise.
     LagLost,
     /// The same, but the window clips ([`Samples::clips`]), so no fit reads its lag.
     Clipped,
 }
 
 impl LagCheck {
-    /// A check of `model` over `window` from its first row.
-    fn start(window: &Samples, model: RateModel) -> Self {
+    /// A check of `fitted`'s model over `window` from its first row.
+    fn start(window: &Samples, fitted: RecordedFit) -> Self {
+        let model = fitted.model;
         LagCheck {
             model,
+            exact: fitted.is_exact(),
             len: window.len,
             free_run: Pass::free_run(&model),
             left: None,
@@ -1018,12 +1060,16 @@ impl LagCheck {
                 }
             }
         };
-        let least = self
+        // `None` when no lag solved: nothing says the least squares is wrong.
+        let Some(best) = self.grid.advance(&window, accel, rows_left)? else {
+            return kept;
+        };
+        let explains_more = self
             .grid
-            .advance(&window, accel, rows_left)?
-            .and(self.grid.residual());
-        let lost = least
+            .residual()
             .is_some_and(|least| left.residual - f64::from(least) > LOST_LAG_SHARE * left.change);
+        let has_long_lag = best.lag_s().is_some_and(|lag_s| lag_s > TRUSTED_LAG_S);
+        let lost = explains_more || (has_long_lag && !self.exact);
         match lost {
             false => kept,
             true if window.clips() => Some(Checked::Clipped),
@@ -1620,6 +1666,12 @@ impl RecordedFit {
     fn is_noisy(&self) -> bool {
         self.residual_radps > NOISY_RESIDUAL_RADPS
             || self.leaves_unexplained(NOISY_UNEXPLAINED_SHARE)
+    }
+
+    /// Whether the least squares leaves too little unexplained for gyro noise to have biased its
+    /// lag ([`EXACT_RESIDUAL_RADPS`]).
+    fn is_exact(&self) -> bool {
+        self.residual_radps <= EXACT_RESIDUAL_RADPS
     }
 
     /// Whether the least squares leaves more than `share` of the rate's change unexplained.

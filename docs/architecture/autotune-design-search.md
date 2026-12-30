@@ -156,10 +156,11 @@ each loop from its design, so the search starts near its answer.
   way per loop, on the same board wiring and noise), meet it on every step on both: at
   0.01 rad/s rate overshoot 1.3–1.7% on average, at most 4.0%, against 1.7–1.9% and 4.8%;
   bounce-back at most 5.0% against 5.2% (the spec: 5% and 10%); 10–90% rise 32–33 ms against
-  37–38 ms; settled within 0.07 s on both. On the sim QuadCopterX (1 tick, 20 ms motors) it is 1.83–2.70
+  37–38 ms; settled within 0.07 s on both. On the sim QuadCopterX (1 tick, 15 ms motors) it is 1.83–2.70
   at 0.01 rad/s against 0.75–2.70, its fits integrated; at 0.003–0.005 rad/s the least squares
-  reads its lag as 2–3 ticks of delay with either gate, and the final rate P is 0.75–0.84 on
-  both, against 2.70 without noise. Rejected, over 20 seeds at 0.003–0.01 rad/s, angle D 0.1 and 0 (short reads of
+  reads its lag as 2–3 ticks of delay with either gate, which the lag check (below) sends on
+  (on the airframe's own start and wiring, rate P then ends at 2.70, as without noise). Rejected,
+  over 20 seeds at 0.003–0.01 rad/s, angle D 0.1 and 0 (short reads of
   320 at each D): noisy past 0.70 alone (5, 6: 3 s windows under it still read 1); extended
   past 0.55 alone (3, 3: 8 s windows at 0.71–0.75 read 1); a gate of 0.65 for the extended
   window only (23, 43); extended past 0.60 or 0.65, noisy past 0.70 (0 and 1, 1 and 2); noisy
@@ -179,7 +180,12 @@ each loop from its design, so the search starts near its answer.
   and delay on a coarse grid (10 lags by 20 delays), both sides integrated as the integrated
   fit's are. When the grid explains over 0.03 more of the variance of the rate's change, the
   window takes the noisy path, and a window that clips (below) aborts `Saturated`, which
-  lowers the start. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8
+  lowers the start. So does one whose best lag on the grid is over 10 ms, unless its least
+  squares is exact (0.0005 rad/s a tick or less unexplained): a 15 ms lag read as delay often
+  leaves no more than a right fit does, but the grid runs on recorded moments, which gyro noise
+  doesn't bias, so it still reads the lag. Recorded right fits put the grid's lag at 0–7.5 ms, misreads at 25–128 ms. In effect an axis with a real motor lag takes the
+  integrated fit once there is any noise, and a noise-free sim keeps the least squares, right
+  there. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8
   and the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan Cobra,
   QuadCopterX, the eXplora's pitch, and HIL's true rates)
   ([finding](../findings/least-squares-loses-long-lag.md)). On a board the check spreads over
@@ -193,6 +199,14 @@ each loop from its design, so the search starts near its answer.
   its Titan Cobra's right fits up to 1.54×); every window integrated (103, and it fails six sim
   tests and costs a board 16 s a fit); and the check with a clipped window keeping its least
   squares (106: a start that rings at the limit keeps the misread).
+
+  Rejected for the short lags the variance misses (sim autotunes of the Quail X4 completed of
+  1,120, `main` 933, the rule all): the grid's lag over 10 ms longer than the least squares'
+  (1,043; a partly read lag slips through); that, and aborting a rate stage's clipped window that
+  leaves over 0.002 rad/s a tick (1,090; over 0.001, 1,076); no exactness test (completes all, but
+  moves noise-free tunes: the racer's 1.16 to 0.79 on one axis); exact up to 0.001 rad/s (the sim's `quad_x` at 24 ms of
+  delay and `quail_x4` miss the step spec under 0.0005 rad/s of noise); a lower variance limit
+  (no limit separates them).
 
   A noisy window goes on to 8 s at twice the amplitude (`IdentifyConfig::noisy`,
   1.4 rad/s for the copter) and is classified again; still noisy, it takes the integrated fit
@@ -225,7 +239,7 @@ each loop from its design, so the search starts near its answer.
   (`IdentifyConfig::fit_rows_per_tick`): on the ARK FPV's M7 with its FPU, 1.83 s at once, 16 s
   at 1,400 rows a tick ([autotune](autotune.md), fit and design cost; #306).
 
-  The gate stays: on a quiet window the least squares is exact (a cancelled or lost lag aside), and
+  The gate stays: on a quiet window the least squares is exact (a cancelled, lost, or long lag aside), and
   the integrated fit on a 3 s window designs hot. On #539's eXplora roll window it read 4½
   ticks and 98 ms of lag against the least squares' 9 and 2 ms, and, cancelling the whole
   lag, designed rate P 1.48 against RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX

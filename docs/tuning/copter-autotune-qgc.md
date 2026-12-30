@@ -53,7 +53,10 @@ just bridge          # link ⇄ MAVLink for QGC on UDP 14550
 4. **Follow it** in QGC's messages (the bell, top right). QGC speaks the `NOTICE` lines.
 5. **Let it finish:** 3 to 5 minutes: the design search took 202–280 s on the in-repo sim
    ([#296](https://github.com/wboayue/lapwing/issues/296)) and 288 s on the RealFlight QuadCopterX
-   ([#703](https://github.com/wboayue/lapwing/pull/703)). **AutoTune: complete: keep,
+   ([#703](https://github.com/wboayue/lapwing/pull/703)). On a board, give a copter whose motors
+   take over 10 ms to spool up (the Quail X4's 10-inch props take 60) about 1.5 minutes more: each of
+   its four fits excites the axis 5 s longer and computes for about 16 s, and a refit adds
+   another 21 s (computed from the board's timing, not timed in flight). **AutoTune: complete: keep,
    or stop to revert** ends it; the tuned gains fly from then on. The copter keeps holding
    where it is, whatever the throttle stick says, as ArduPilot's AUTOTUNE mode does, until you
    take it back.

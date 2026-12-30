@@ -212,10 +212,12 @@ enum Taken {
 /// unexplained, so the absolute gate alone calls them noisy. Under 0.01 rad/s of white noise
 /// at the small amplitude the least squares leaves 0.012 rad/s, under the absolute gate, but
 /// 0.85 of the rate's change, as the HIL windows at rate P 0.15 did (0.82–0.87, #306); ten
-/// times the amplitude leaves 0.61.
+/// times the amplitude leaves 0.61, quiet, but the 30 ms lag is past what the least squares
+/// reads through that noise ([`TRUSTED_LAG_S`]): it reads 5 ticks of delay instead, where the
+/// integrated fit reads the lag. A 3 ms lag it keeps.
 #[test]
 fn a_window_takes_the_fit_its_noise_and_saturation_call_for() {
-    let params = single_lag(20.0, 0.03, 0.0);
+    let (lagged, prompt) = (single_lag(20.0, 0.03, 0.0), single_lag(20.0, 0.003, 0.0));
     let small = CONFIG.amplitude;
     let rows = [
         ("quiet", RATE_P, small, 0.0, 0.0, Taken::LeastSquares),
@@ -258,10 +260,24 @@ fn a_window_takes_the_fit_its_noise_and_saturation_call_for() {
             10.0 * small,
             0.0,
             0.01,
+            Taken::Integrated,
+        ),
+    ]
+    .map(|row| (lagged, row));
+    let short_lag = [(
+        prompt,
+        (
+            "moved past the noise, a short lag",
+            RATE_P,
+            10.0 * small,
+            0.0,
+            0.01,
             Taken::LeastSquares,
         ),
-    ];
-    for (case, rate_p, amplitude, repeating, white_rms, taken) in rows {
+    )];
+    for (params, (case, rate_p, amplitude, repeating, white_rms, taken)) in
+        rows.into_iter().chain(short_lag)
+    {
         let config = IdentifyConfig {
             amplitude,
             ..CONFIG
@@ -299,22 +315,22 @@ fn a_quiet_window_with_a_cancelled_lag_takes_the_integrated_fit() {
             "cancelled and clipped",
             cancelled,
             1.0,
-            Ok(Fit::Recorded(cancelled)),
+            Ok(Fit::Recorded(quietly(cancelled))),
         ),
-        ("measured", measured, 0.0, Ok(Fit::Recorded(measured))),
+        (
+            "measured",
+            measured,
+            0.0,
+            Ok(Fit::Recorded(quietly(measured))),
+        ),
         (
             "measured and clipped",
             measured,
             1.0,
-            Ok(Fit::Recorded(measured)),
+            Ok(Fit::Recorded(quietly(measured))),
         ),
     ];
     for (case, model, moment, taken) in rows {
-        let quiet = RecordedFit {
-            model,
-            residual_radps: 0.0001,
-            rate_change_radps: 0.003,
-        };
         let zeros = [0.0; WINDOW_CAPACITY];
         let moments = [moment; WINDOW_CAPACITY];
         let held = [false; WINDOW_CAPACITY];
@@ -326,7 +342,16 @@ fn a_quiet_window_with_a_cancelled_lag_takes_the_integrated_fit() {
             len: 750,
             duration_s: 3.0,
         };
-        check!(classify(&window, Some(quiet)) == taken, "{case}");
+        check!(classify(&window, Some(quietly(model))) == taken, "{case}");
+    }
+}
+
+/// `model` as a least squares that left almost nothing unexplained.
+fn quietly(model: RateModel) -> RecordedFit {
+    RecordedFit {
+        model,
+        residual_radps: 0.0001,
+        rate_change_radps: 0.003,
     }
 }
 
@@ -451,17 +476,29 @@ fn a_window_is_marginal_between_the_extension_and_noise_gates() {
 /// the noise in [`a_window_takes_the_fit_its_noise_and_saturation_call_for`], 0.61
 /// unexplained) goes on to the extension's length at its amplitude and is fitted over the
 /// whole window as it reads there: by least squares when the extension lifts it clear of the
-/// noise, integrated when an extension a tenth as high leaves the noise to fill it; without an
-/// extension it ends at `duration_s` on the least squares there: (case, config, ticks
-/// recorded, largest offset from 0.5 s past `duration_s`, once the first amplitude's washout
+/// noise and the lag is short, integrated when the lag is 30 ms, past what the least squares
+/// reads through that noise ([`TRUSTED_LAG_S`]), or when an extension a tenth as high leaves the
+/// noise to fill it; without an extension it ends at `duration_s` on the fit that reads the lag
+/// there: (case, motor lag in s, config, ticks recorded, largest offset from 0.5 s past `duration_s`, once the first amplitude's washout
 /// has decayed, the fit taken).
 #[test]
 fn a_marginal_window_is_extended_then_fitted_as_it_reads() {
-    let params = single_lag(20.0, 0.03, 0.0);
     let amplitude = 10.0 * CONFIG.amplitude;
     let rows = [
         (
             "extended",
+            0.03,
+            IdentifyConfig {
+                amplitude,
+                ..extended(2.0 * amplitude, 8.0)
+            },
+            2000,
+            2.0 * amplitude,
+            Taken::Integrated,
+        ),
+        (
+            "extended, a short lag",
+            0.003,
             IdentifyConfig {
                 amplitude,
                 ..extended(2.0 * amplitude, 8.0)
@@ -472,6 +509,7 @@ fn a_marginal_window_is_extended_then_fitted_as_it_reads() {
         ),
         (
             "extended, then noisy",
+            0.03,
             IdentifyConfig {
                 amplitude,
                 ..extended(0.1 * amplitude, 8.0)
@@ -482,6 +520,18 @@ fn a_marginal_window_is_extended_then_fitted_as_it_reads() {
         ),
         (
             "no extension",
+            0.03,
+            IdentifyConfig {
+                amplitude,
+                ..CONFIG
+            },
+            750,
+            0.0,
+            Taken::Integrated,
+        ),
+        (
+            "no extension, a short lag",
+            0.003,
             IdentifyConfig {
                 amplitude,
                 ..CONFIG
@@ -491,7 +541,8 @@ fn a_marginal_window_is_extended_then_fitted_as_it_reads() {
             Taken::LeastSquares,
         ),
     ];
-    for (case, config, ticks, peak, taken) in rows {
+    for (case, lag_s, config, ticks, peak, taken) in rows {
+        let params = single_lag(20.0, lag_s, 0.0);
         let mut probe = identify_through_noise(params, config, RATE_P, 0.0, 0.01);
         let status = probe.status();
         let (window, scratch, _) = probe.window.split();
@@ -1084,9 +1135,9 @@ fn extension_to(duration_s: f32) -> IdentifyExtension {
     }
 }
 
-/// The lag check of `model` over `window`, `rows` rows a call: its outcome and the calls taken.
-fn check_lag(window: &mut Window, model: RateModel, rows: usize) -> (Checked, usize) {
-    window.start_check(model);
+/// The lag check of `fitted` over `window`, `rows` rows a call: its outcome and the calls taken.
+fn check_lag(window: &mut Window, fitted: RecordedFit, rows: usize) -> (Checked, usize) {
+    window.start_check(fitted);
     let mut calls = 1;
     loop {
         if let Some(checked) = window.advance_check(rows) {
@@ -1109,21 +1160,21 @@ fn a_budgeted_lag_check_equals_the_whole_check() {
         for &(rate_radps, last_moment) in ticks {
             window.record(DT, rate_radps, last_moment, 0.0);
         }
-        let model = fit_recorded(&window.split().0).expect("recorded fit").model;
+        let fitted = fit_recorded(&window.split().0).expect("recorded fit");
         let len = window.len;
         let expected = if lost {
             Checked::LagLost
         } else {
-            Checked::Kept(model)
+            Checked::Kept(fitted.model)
         };
         // 10 lags, each a pass and a gain at every delay, and the free run's one of each.
         let total = 11 * len + (10 * DELAY_STEPS + 1) * (len - FIRST_ROW);
         for rows in [100, 1_400, usize::MAX] {
-            let (checked, calls) = check_lag(&mut window, model, rows);
+            let (checked, calls) = check_lag(&mut window, fitted, rows);
             check!(checked == expected, "{case} at {rows} rows");
             check!(calls == total.div_ceil(rows), "{case} at {rows} rows");
             // The next check's window has grown by one tick of rubbish past this one's end.
-            window.start_check(model);
+            window.start_check(fitted);
             window.record(DT, 100.0, -1.0, 0.0);
             check!(window.advance_check(usize::MAX) == Some(expected), "{case}");
             window.len = len;
@@ -1166,7 +1217,7 @@ fn a_window_that_lost_the_lag_and_clips_aborts() {
         for &(rate_radps, last_moment) in &quail[0] {
             window.record(DT, rate_radps, last_moment, 0.0);
         }
-        let model = fit_recorded(&window.split().0).expect("recorded fit").model;
+        let fitted = fit_recorded(&window.split().0).expect("recorded fit");
         // Scaled so the largest moments reach the limit: the shapes, and so the shares, hold.
         let mut sizes: Vec<f32> = quail[0].iter().map(|(_, moment)| moment.abs()).collect();
         sizes.sort_by(|a, b| b.total_cmp(a));
@@ -1178,7 +1229,7 @@ fn a_window_that_lost_the_lag_and_clips_aborts() {
         for moment in &mut window.buffer.rows[1][..quail[0].len()] {
             *moment *= scale;
         }
-        let (checked, _) = check_lag(&mut window, model, usize::MAX);
+        let (checked, _) = check_lag(&mut window, fitted, usize::MAX);
         check!(checked == expected, "{clipped_ticks} ticks clipped");
         // The probe, its extension still to come.
         let ticks: Vec<(f32, f32)> = quail[0].iter().map(|&(r, m)| (r, m * scale)).collect();
@@ -1190,6 +1241,85 @@ fn a_window_that_lost_the_lag_and_clips_aborts() {
         let status = identify_recorded(config, &ticks, DT).status();
         let aborted = status == IdentifyStatus::Aborted(IdentifyAbort::Saturated);
         check!(aborted == (expected == Checked::Clipped), "{status:?}");
+    }
+}
+
+/// A least squares that reproduces its window as well as the grid does still lost the lag when
+/// the grid's best lag is past [`TRUSTED_LAG_S`] and it isn't exact; if the window clips too, the
+/// check aborts. The model is the one that made the window, so the grid explains no more of it;
+/// the residual is what the least squares would have left under gyro noise: (lag in s, on the
+/// coarse grid; the moment's height; residual in rad/s; the outcome). The residuals sit either
+/// side of [`EXACT_RESIDUAL_RADPS`], the lags are the grid's either side of [`TRUSTED_LAG_S`].
+#[test]
+fn a_long_lag_is_trusted_only_to_an_exact_least_squares() {
+    #[derive(Debug, PartialEq)]
+    enum Outcome {
+        Kept,
+        Lost,
+        Clipped,
+    }
+    let rows = [
+        (0.0, 0.3, 0.002, Outcome::Kept),
+        (0.0075, 0.3, 0.002, Outcome::Kept),
+        (0.01125, 0.3, 0.002, Outcome::Lost),
+        (0.01125, 0.3, 0.001, Outcome::Lost),
+        (0.01125, 0.3, 0.00025, Outcome::Kept),
+        (0.057, 0.3, 0.001, Outcome::Lost),
+        (0.057, 0.3, 0.00025, Outcome::Kept),
+        (0.0075, 1.0, 0.002, Outcome::Kept),
+        (0.01125, 1.0, 0.001, Outcome::Clipped),
+        (0.01125, 1.0, 0.00025, Outcome::Kept),
+    ];
+    for (lag_s, height, residual_radps, expected) in rows {
+        let case = format!("{lag_s} s, moment ±{height}, {residual_radps} rad/s");
+        let model = RateModel::lagged_integrator(27.0, lag_s, 2, DT);
+        let mut window = Window::new(test_buffer());
+        fill_with_square_wave(&mut window, &model, height);
+        let (samples, scratch, _) = window.split();
+        let grid = IntegratedFit::start(&samples, COARSE_LAGS)
+            .advance(&samples, scratch, usize::MAX)
+            .flatten()
+            .and_then(|best| best.lag_s())
+            .expect("a lag on the grid");
+        check!((grid - lag_s).abs() <= 0.0005, "{case}: grid {grid} s");
+        let fitted = RecordedFit {
+            model,
+            residual_radps,
+            rate_change_radps: 0.02,
+        };
+        let (checked, _) = check_lag(&mut window, fitted, usize::MAX);
+        let outcome = match checked {
+            Checked::Kept(kept) => {
+                check!(kept == model, "{case}");
+                Outcome::Kept
+            }
+            Checked::LagLost => Outcome::Lost,
+            Checked::Clipped => Outcome::Clipped,
+        };
+        check!(outcome == expected, "{case}");
+    }
+}
+
+/// Records 3 s of `model`'s rate under a 2.5 Hz square wave of moment, `height` high.
+fn fill_with_square_wave(window: &mut Window, model: &RateModel, height: f32) {
+    let moment = |tick: usize| {
+        if (tick / 50).is_multiple_of(2) {
+            height
+        } else {
+            -height
+        }
+    };
+    let (mut last_radps, mut before_radps) = (0.0f32, 0.0f32);
+    for tick in 0..750usize {
+        let [now, next, _] = model.moment_weights;
+        // The model's `u[k − delay]` and `u[k − delay − 1]`, zero before the wave starts.
+        let felt = |ticks_ago: usize| tick.checked_sub(ticks_ago).map_or(0.0, moment);
+        let rate_radps = model.rate_weights[0] * last_radps
+            + model.rate_weights[1] * before_radps
+            + now * felt(model.delay_ticks)
+            + next * felt(model.delay_ticks + 1);
+        window.record(DT, rate_radps, tick.checked_sub(1).map_or(0.0, moment), 0.0);
+        (before_radps, last_radps) = (last_radps, rate_radps);
     }
 }
 
@@ -1229,11 +1359,16 @@ fn a_lag_check_with_nothing_to_compare_keeps_the_least_squares() {
     ];
     for (case, len, moment) in rows {
         for model in [healthy, growing, unsolved] {
+            // Over EXACT_RESIDUAL_RADPS, so a lag on the grid would send it on.
+            let inexact = RecordedFit {
+                residual_radps: 0.002,
+                ..quietly(model)
+            };
             let mut window = Window::new(test_buffer());
             for _ in 0..len {
                 window.record(DT, 0.0, moment, 0.0);
             }
-            let (checked, _) = check_lag(&mut window, model, usize::MAX);
+            let (checked, _) = check_lag(&mut window, inexact, usize::MAX);
             let kept = match checked {
                 Checked::Kept(kept) => kept.delay_ticks == model.delay_ticks,
                 _ => false,
@@ -1241,7 +1376,7 @@ fn a_lag_check_with_nothing_to_compare_keeps_the_least_squares() {
             check!(kept, "{case}: {checked:?}");
             // Known from its length alone, so it takes one call at one row.
             if len <= FIRST_ROW + 1 {
-                let (_, calls) = check_lag(&mut window, model, 1);
+                let (_, calls) = check_lag(&mut window, inexact, 1);
                 check!(calls == 1, "{case}: {calls} calls");
             }
         }

@@ -53,7 +53,8 @@ feedback and a search from the start gains were rejected (see the [design search
   excitation ends, the probe running and offsetting nothing meanwhile (about 5.5 million rows;
   1,400 a tick, about 0.5 ms with the M7's FPU, take 16 s). The check of a quiet window's motor
   lag spends the same budget first (about 160,000 rows on 3 s, 0.45 s, the excitation going on;
-  420,000 on 8 s, 1.2 s). An angle design walks its 18
+  420,000 on 8 s, 1.2 s). An axis with a motor lag over 10 ms takes the longer excitation and the
+  integrated fit under any gyro noise, so about 21 s more a fit. An angle design walks its 18
   frequency-grid walks `DesignPlan::walks_per_update` at a time, asking to compute again
   (`Action::Compute`), as the plane design spreads its candidates; a rate design is one walk.
   Both budgets default to the whole at once (`None`), so a host or simulator, which fits in
