@@ -26,8 +26,9 @@ mod tests;
 pub const DEFAULT_GROUNDED_TARGET_SHARE: f32 = 0.25;
 
 /// How many ground margins below the known ground a waypoint at its height aims
-/// ([`aim_waypoint`](CopterGuidance::aim_waypoint)): 0.5 m at the defaults. From 3 m down to
-/// a waypoint at the ground's height on the sim, with the descent capped at the land speed, it
+/// ([`aim_waypoint`](CopterGuidance::aim_waypoint)), and a vehicle near that ground sinks
+/// ([`sink_onto_ground`](CopterGuidance::sink_onto_ground)): 0.5 m at the defaults. From 3 m down
+/// to a waypoint at the ground's height on the sim, with the descent capped at the land speed, it
 /// idles 1.41–1.52 s after touching the ground (quad_x, heavy_quad, alia250_hover); at 1.2
 /// margins it took 2.2–2.4 s (#717).
 const AIM_BELOW_GROUND_MARGINS: f32 = 2.0;
@@ -251,10 +252,6 @@ pub(super) struct GroundState {
     /// ground's height descends along it. `None` outside waypoint flight, and until a finite
     /// position starts one.
     leg: Option<Leg>,
-    /// The altitude, in meters, waypoint flight aimed at when the vehicle last came down to it
-    /// ([`settle_onto_ground`](CopterGuidance::settle_onto_ground)): that waypoint asks it down
-    /// no more. `None` until one does, and outside waypoint flight.
-    arrived_m: Option<f32>,
 }
 
 /// A waypoint leg, from where the vehicle was when it began to its waypoint.
@@ -285,7 +282,6 @@ impl Default for GroundState {
             just_primed: true,
             landing_on_m: None,
             leg: None,
-            arrived_m: None,
         }
     }
 }
@@ -325,17 +321,10 @@ impl GroundState {
         };
     }
 
-    /// Forgets the waypoint leg, and the arrival at its waypoint, for when flight other than
-    /// waypoint flight runs: the next waypoint starts a leg from where the vehicle is then, and
-    /// a land reads the ground.
-    pub(super) fn forget_waypoint(&mut self) {
+    /// Forgets the waypoint leg, for when flight other than waypoint flight runs: the next
+    /// waypoint starts a leg from where the vehicle is then.
+    pub(super) fn forget_leg(&mut self) {
         self.leg = None;
-        self.arrived_m = None;
-    }
-
-    /// Whether the vehicle has come down to its waypoint, which asks it down no more.
-    pub(super) fn arrived(&self) -> bool {
-        self.arrived_m.is_some()
     }
 
     /// Forgets how long the vehicle has rested, for when flight other than waypoint and land
@@ -356,15 +345,26 @@ impl GroundState {
         self.just_primed &= idle;
     }
 
-    /// Reads the vehicle landed at `altitude_m`, and notes the ground there when it is finite.
-    fn land(&mut self, altitude_m: f32) {
+    /// Reads the vehicle landed at `altitude_m`, and notes the ground there when it is finite,
+    /// unless it came down landing on a waypoint at the known ground and is no more than
+    /// `reads_low_m` under it. A height that reads low there, drifted since arming or on a slope
+    /// beside where the vehicle armed, would otherwise lower the ground from under the waypoint,
+    /// which then asks for a climb: the vehicle lifted off the ground it had just landed on
+    /// (#1090).
+    fn land(&mut self, altitude_m: f32, reads_low_m: f32) {
         self.landed = Some(true);
         self.ground_altitude_m = altitude_m;
         self.sinking_s = 0.0;
         if !self.just_primed {
             self.known_before_m = self.known_ground_m;
         }
-        if altitude_m.is_finite() {
+        // A leg is flown in waypoint flight only: a land notes the ground it finds.
+        let on_waypoint = self.leg.is_some() && self.landing_on_m.is_some();
+        // `contains` is false for NaN.
+        let at_known_ground = self
+            .off_known_ground_m(altitude_m)
+            .is_some_and(|off_m| (-reads_low_m..=0.0).contains(&off_m));
+        if altitude_m.is_finite() && !(on_waypoint && at_known_ground) {
             self.known_ground_m = Some(altitude_m);
         }
     }
@@ -547,66 +547,45 @@ impl CopterGuidance {
             };
         }
         WaypointAim {
-            altitude_m: ground_m - AIM_BELOW_GROUND_MARGINS * margin_m,
+            altitude_m: ground_m - self.aim_below_ground_m(),
             max_descent_mps: self.config.land_speed_mps,
         }
     }
 
+    /// How far below the known ground a landing on a waypoint aims, in m
+    /// ([`AIM_BELOW_GROUND_MARGINS`]).
+    fn aim_below_ground_m(&self) -> f32 {
+        AIM_BELOW_GROUND_MARGINS * self.ground_margin_m()
+    }
+
     /// `aim`, for a waypoint at `waypoint_m`, or a sink onto the ground for a vehicle at
-    /// `altitude_m` that is about to meet it; and notes whether the vehicle has arrived.
+    /// `altitude_m` that is about to meet it.
     ///
-    /// **Arrival.** Once the vehicle is down to the ground margin above its aim, that aim asks
-    /// it down no more, so nothing it does there reads as a touchdown, until one more than the
-    /// margin lower does. A target eases onto its waypoint and never quite stops, and one leashed
-    /// under a vehicle floating over it keeps a descent's speed, so without this a hold that lift
-    /// floated 0.25 m up read as landed: X-Plane's Alia cut its lift rotors 23 times in one hover
-    /// in wind, falling 0.65 to 1.4 m each time (#1088).
-    ///
-    /// **Sink.** Landing on the waypoint ([`aim_waypoint`](Self::aim_waypoint)), or flying to one
-    /// under the known ground by more than the margin and no more than the leash, a vehicle from
-    /// the margin under that ground to
-    /// [`airborne_height_m`](super::CopterGuidanceConfig::airborne_height_m) over it sinks as a
-    /// land does, its target never stopping. Stopped just under the ground instead, the target
-    /// left a quadplane its wing may carry with some collective, so it never rested
-    /// ([`rests_under_a_wing`](Self::rests_under_a_wing)) and its loops wound up (#1090). Over
-    /// ground lower than the known one the vehicle arrives, and holds.
-    ///
-    /// Such a vehicle back up at the known ground (half the margin under it, or higher) hasn't
-    /// arrived after all: a height reading that dips 0.3 m or more as it touches down would
-    /// otherwise leave it standing there, flying.
-    pub(super) fn settle_onto_ground(
-        &mut self,
+    /// Landing on the waypoint ([`aim_waypoint`](Self::aim_waypoint)), or flying to one under the
+    /// known ground by more than the ground margin and no more than the leash, a vehicle sinks as
+    /// a land does, its target never stopping, from
+    /// [`airborne_height_m`](super::CopterGuidanceConfig::airborne_height_m) over that ground to
+    /// as far under it as a landing aims. Stopped under the ground instead, the target left a
+    /// quadplane its wing may carry with some collective, so it never rested
+    /// ([`rests_under_a_wing`](Self::rests_under_a_wing)) and its loops wound up; and a vehicle
+    /// whose height reads low there came within the margin of its stopped target, which reads no
+    /// touchdown, so it stood on the ground flying (#1090). Over ground lower than that the
+    /// vehicle holds the aim.
+    pub(super) fn sink_onto_ground(
+        &self,
         waypoint_m: f32,
         altitude_m: f32,
         aim: WaypointAim,
     ) -> WaypointAim {
-        let margin_m = self.ground_margin_m();
-        // Comparisons are false for NaN: an unknown height or waypoint changes nothing.
-        if altitude_m <= aim.altitude_m + margin_m {
-            self.ground.arrived_m = Some(aim.altitude_m);
-        } else if self
-            .ground
-            .arrived_m
-            .is_some_and(|arrived_m| aim.altitude_m < arrived_m - margin_m)
-        {
-            self.ground.arrived_m = None;
-        }
-
         let Some(ground_m) = self.ground.known_ground_m else {
             return aim;
         };
-        let under_ground =
-            (-self.config.altitude_leash_m..-margin_m).contains(&(waypoint_m - ground_m));
-        let off_ground_m = altitude_m - ground_m;
-        if !(under_ground || self.ground.landing_on_m.is_some()) {
-            return aim;
-        }
-        if off_ground_m >= -0.5 * margin_m {
-            self.ground.arrived_m = None;
-        }
-        if self.ground.arrived()
-            || !(-margin_m..=self.config.airborne_height_m).contains(&off_ground_m)
-        {
+        // `contains` is false for NaN: an unknown height or waypoint is flown as aimed.
+        let under_ground = (-self.config.altitude_leash_m..-self.ground_margin_m())
+            .contains(&(waypoint_m - ground_m));
+        let near_ground = (-self.aim_below_ground_m()..=self.config.airborne_height_m)
+            .contains(&(altitude_m - ground_m));
+        if !(near_ground && (under_ground || self.ground.landing_on_m.is_some())) {
             return aim;
         }
         WaypointAim {
@@ -678,7 +657,7 @@ impl CopterGuidance {
                         .known_ground_m
                         .is_some_and(|ground_m| altitude_m <= ground_m + airborne_height_m);
                 if landed {
-                    self.ground.land(altitude_m);
+                    self.ground.land(altitude_m, self.aim_below_ground_m());
                 } else {
                     self.ground.landed = Some(false);
                 }
@@ -716,7 +695,7 @@ impl CopterGuidance {
         if self.ground.grounded_s < config.touchdown.hold_s {
             return Ground::Airborne;
         }
-        self.ground.land(altitude_m);
+        self.ground.land(altitude_m, self.aim_below_ground_m());
         self.ground.grounded_s = 0.0;
         self.on_the_ground(climb, estimated_state)
     }
@@ -731,12 +710,13 @@ impl CopterGuidance {
     /// the present heading and marks the setpoint idle, which holds the stabilizer's integrals.
     /// It isn't read landed: the altitude loop keeps flying, and any thrust, motion, or climb
     /// ends the rest. In the air a wing holding it still does the same, for as long as it does
-    /// (8.3 s at most on the sim), and it flies on as soon as it sinks.
+    /// (8.1 s at most on the sim), and it flies on as soon as it sinks.
     ///
     /// The wing starts a rest, but the rest then holds by itself: ended by each gust that falls
     /// below the airspeed the wing may carry at, it let moments build to 1.00, their limit, on
     /// the sim. A thrust floor above 0, or altitude gains that leave some collective on the ground,
-    /// keep it from starting. An unknown (NaN) speed isn't still.
+    /// keep it from starting. So does landing on a waypoint in place of a land: its target stops
+    /// just under the ground (#1090). An unknown (NaN) speed isn't still.
     pub(super) fn rests_under_a_wing(
         &mut self,
         dt: f32,

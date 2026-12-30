@@ -358,16 +358,16 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   heading, idle, with the lateral loop cleared, and still read as in the air. In rising air a wing
   can hold it still in flight too, past the 0.3 s a false landed reading may last (#1067), and it
   rests there for as long as the wing does: the first sink ends it. On the sim that is 0.54 s at
-  most over 1,728 lands through updrafts in 0–16 m/s of headwind, but 8.3 s, level, in 10 m/s of
+  most over 1,728 lands through updrafts in 0–16 m/s of headwind, but 8.1 s, level, in 10 m/s of
   headwind and 1.5 m/s of updraft, which those lands leave out. Against the same land without the
   rest, it costs at most 1.13 m of height within 3 s and 4.6° more peak tilt, and none disarms in
   the air. On an airspeed sensor frozen at the cruise airspeed it costs at most 1.5 m and 8.8°, and
   lasts 2.0 s over the 1,728 lands (5.5 s with the CG 2 cm off in pitch) and 7.9 s in 10 m/s; with
   no reading, 0.73 s over them and less height. The wing starts a rest and the rest then holds by
   itself: ended by each lull under the airspeed limit, moments reached 1.00 in gusts, their limit.
-  A waypoint landing rests as a land does because near the ground it sinks as one (below). A thrust
-  floor above 0, or altitude gains too weak to bring the collective to 0 against the lift, keep
-  either from it. Rejected: counting a collective up to
+  A waypoint landing rests as a land does because near the known ground it sinks as one (below). A
+  thrust floor above 0, or altitude gains too weak to bring the collective to 0 against the lift,
+  keep either from it. Rejected: counting a collective up to
   0.15 of hover's as none, which idled for up to 11 s in the air. Rejected for the fast leg: no
   large tilt request, as ArduPilot's land detector requires (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°),
   which kept a landing in an 8 m/s crosswind from ever idling; and low filtered acceleration
@@ -398,45 +398,44 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   the way. ArduPilot's and PX4's legs descend along the same line (`SCurve::calculate_track`
   under `AC_WPNav`, PX4's `PositionSmoothing`). Holding the margin from the leg's start, at
   full tilt alia250_hover met the ground 91 m short of a 100 m leg and never idled
-  ([#726](https://github.com/wboayue/lapwing/issues/726)). Two more
-  rules read a waypoint flight (`settle_onto_ground`):
+  ([#726](https://github.com/wboayue/lapwing/issues/726)).
 
-  - **Arrival** ([#1088](https://github.com/wboayue/lapwing/issues/1088)). Once the vehicle is
-    within the ground margin (0.25 m) of its aim, that aim asks it down no more, until one more than
-    the margin lower does, or other flight comes between. A target eases onto its waypoint and never
-    quite stops, so any lift that then floated the vehicle a margin up read as a touchdown:
-    X-Plane's Alia cut its lift rotors 23 times in one hover, falling 0.65 to 1.4 m each time.
-  - **Sink** ([#1090](https://github.com/wboayue/lapwing/issues/1090)). From the margin under the
-    known ground to `airborne_height_m` (1 m) over it, a vehicle landing on its waypoint, or flying
-    to one more than the margin and at most the leash under that ground, sinks as in a land, its
-    target never stopping. Stopped half a leash under the ground instead, the target left a
-    quadplane in wind some collective, so it never rested and its moments wound up to their limit.
-    Over ground lower than the known one the vehicle arrives and holds; back up at the known ground,
-    half the margin under it or higher, it hasn't arrived after all, or a height reading that dips
-    0.3 m at touchdown would leave it standing there flying. That costs a false reading in the
-    strongest lift: at 3 times its drag, in 11 m/s of rising air, `quad_x` lifted from its waypoint
-    to the known ground's height, over lower ground, reads landed there once, for 8.3 s.
+  Near the known ground a waypoint landing sinks without a stop, as a land does
+  (`sink_onto_ground`, [#1090](https://github.com/wboayue/lapwing/issues/1090)): from
+  `airborne_height_m` (1 m) over that ground to half a leash (0.5 m) under it, where a landing
+  aims, for a vehicle landing on its waypoint, or flying to one more than the margin and at most
+  the leash under that ground. And a landing on a waypoint at the known ground that reads up to
+  that half a leash low keeps the ground it knew. Two landings need it:
 
-  What they leave: a vehicle held up *short* of its waypoint still reads the ground, for its target
-  descends (4 of 289 holds on the sim, all at 3 times an airframe's drag;
-  [#1091](https://github.com/wboayue/lapwing/issues/1091)). And over ground it hasn't stood on, a
-  vehicle that has come down to each of a lowered waypoint's heights in turn can't be told from one
-  floated over the last, so a waypoint streamed slowly to 0.3 or 0.4 m under that ground never
-  idles; 0.5 m under it does, and a land always. So end a flight with a land. Rejected: counting a
-  target as descending only past 0.02 m/s, away from the known ground, which reads none of the 289
-  but also never idles on a waypoint *stepped* to 0.26 to 0.5 m under unknown ground, where these
-  rules idle in 1.5 to 2.0 s (the streamed case doesn't tell the two apart: these rules miss it
-  too); reading a leashed target's speed from the vehicle's, which failed four touchdown tests; and
-  landing on a waypoint up to a leash under the ground as on one at it, which holds it at the margin
-  until it is within the landing radius, where a wind may never let it come
-  ([#1093](https://github.com/wboayue/lapwing/issues/1093)).
+  - **In a wind the wing may carry it in.** Stopped half a leash under the ground, the target left
+    a quadplane some collective, so it never rested and its moments wound up to their limit.
+  - **On a height that reads low,** drifted since arming, or on ground that much lower. The vehicle
+    came within the margin of its stopped target, which reads no touchdown, and stood there flying.
+    Noting the low reading as the ground instead of keeping the one it knew put the waypoint more
+    than the margin over it, a climb: 99 of 256 landings on `FusionNav`'s estimate, reading 0.2 m
+    low, lifted off again or stood flying, against 2.
 
-  Rejected for the leg to a waypoint at the ground: serving altitude before tilt, as PX4's
-  `PositionControl` does with `MPC_THR_XY_MARG`, which never binds on the sim (alia250_hover holds
-  level legs at full tilt within 4 cm); and capping the lean from the throttle, as ArduPilot's
-  `AC_AttitudeControl_Multi::update_althold_lean_angle_max` does from thrust as a share of the
-  maximum, which guidance doesn't know (its thrust passes through the stabilizer's thrust curve and
-  the mixer), while the line alone keeps the leg clear of the ground.
+  What it costs: standing up to half a leash lower than the ground it knows, a vehicle takes off
+  only for a waypoint more than the margin over the *known* ground. Mission takeoffs clear that by
+  the sequencer's 0.8 m acceptance.
+
+  A waypoint landing is still less sure than a land, so end a flight with a land. Held off the
+  waypoint by the wind, the vehicle never comes down
+  ([#1093](https://github.com/wboayue/lapwing/issues/1093)); and on ground it hasn't stood on, a
+  waypoint 0.3 m or so under it idles only once the estimate's noise lets it, in up to half a
+  minute. Rejected: counting a vehicle as arrived once within the margin of its waypoint, which
+  asks it down no more, so that lift floating it there can't read as a touchdown
+  ([#1088](https://github.com/wboayue/lapwing/issues/1088)). On the estimate, whose noise brings a
+  vehicle standing on the ground within the margin too, it stood flying in 302 of 384 landings
+  0.4 m under unknown ground, against 5 without it.
+
+  Rejected for the leg to a waypoint at the ground:
+  serving altitude before tilt, as PX4's `PositionControl` does with `MPC_THR_XY_MARG`, which
+  never binds on the sim (alia250_hover holds level legs at full tilt within 4 cm); and
+  capping the lean from the throttle, as ArduPilot's
+  `AC_AttitudeControl_Multi::update_althold_lean_angle_max` does from thrust as a share of
+  the maximum, which guidance doesn't know (its thrust passes through the stabilizer's
+  thrust curve and the mixer), while the line alone keeps the leg clear of the ground.
   Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
   do (`Copter::update_land_detector`, `MulticopterLandDetector::_get_ground_contact_state`),
   since a target at or just under the ground holds 78–92% of hover thrust; aiming below

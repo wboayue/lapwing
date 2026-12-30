@@ -414,10 +414,13 @@ later) or someone disarms it:
 - **End a flight with a land.** A waypoint at the ground's height, or up to 1 m under it, rests as
   a land does ([#1090](https://github.com/wboayue/lapwing/issues/1090)), but a land is the surer:
   held off the waypoint by the wind, the vehicle never comes down
-  ([#1093](https://github.com/wboayue/lapwing/issues/1093)); with its height reading 0.3 m or more
-  low at the ground (a barometer in the rotors' wash, or drifted since arming) it holds against the
-  ground and never idles; and a waypoint a few tenths of a meter under ground it hasn't stood on may
-  not either.
+  ([#1093](https://github.com/wboayue/lapwing/issues/1093)); with its height reading more than
+  0.4 m low at the ground (a barometer in the rotors' wash, or drifted since arming) it can stand
+  there flying; and on a waypoint a few tenths of a meter under ground it hasn't stood on it may
+  take half a minute to idle.
+- **Without an airspeed reading, in rising air,** either can idle in the air, and a land can disarm
+  there, on a quadplane that has only hovered
+  ([#1098](https://github.com/wboayue/lapwing/issues/1098)).
 - **Core's altitude gains can't rest a winged craft in wind,** after a land or on a waypoint: the
   most lift they give up is less than its wing's, so the collective never reaches 0 and the moments
   wind up. On them the sim's Alia rests in 4 of 28 lands and 4 of 28 waypoint landings in 19 to

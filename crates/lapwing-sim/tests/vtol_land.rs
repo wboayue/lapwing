@@ -427,11 +427,18 @@ fn a_rest_in_rising_air_costs_little() {
     const LOST_M: f32 = 1.0;
     const TILT_DEG: f32 = 5.0;
     // (headwind and updraft, m/s; gust start and length, s; to and valley, m; the land's wait after
-    // the loss, s; most rest, s). The most rest is the measured one, 8.30 s and 2.57 s, and a fifth
+    // the loss, s; most rest, s). The most rest is the measured one, 8.10 s and 0.54 s, and a fifth
     // of margin.
     for (headwind_mps, up_mps, gust, (to_m, valley_m), land_after_s, most_rest_s) in [
-        (10.0, 1.5, (-10.0, 80.0), (-20.0, 120.0), 5.0, 10.0),
-        (11.0, 1.5, (-10.0, 80.0), (0.0, 100.0), 10.0, 3.1),
+        (10.0, 1.5, (-10.0, 80.0), (0.0, 100.0), 0.01, 9.7),
+        (
+            12.0,
+            2.0,
+            (-4.0, 20.0),
+            (-20.0, 120.0),
+            10.0,
+            MOST_REST_IN_AIR_S,
+        ),
     ] {
         let row = Row {
             wind: rising(headwind_mps, up_mps, gust),
@@ -458,28 +465,6 @@ fn a_rest_in_rising_air_costs_little() {
         );
         check!(!landing.disarmed_in_the_air(), "{row:?}: {landing:?}");
     }
-}
-
-/// The failsafe's hold, at its waypoint for 10 s before the land, never idles in the air where the
-/// wing carries the vehicle still, whatever its thrust does: held there it asks the vehicle down no
-/// more (#1088). The gust is over before the land starts.
-#[test]
-fn a_failsafe_hold_in_rising_air_never_idles() {
-    let row = Row {
-        wind: rising(12.0, 2.0, (-4.0, 20.0)),
-        to_m: -20.0,
-        valley_m: 120.0,
-        failsafe: FailsafeConfig {
-            land_after_s: 10.0,
-            ..FailsafeConfig::default()
-        },
-        fly_s: 220.0,
-        ..Row::default()
-    };
-    let landing = quadplane(airframes::quadplane(), &row);
-    check!(landing.idle_in_air_s == 0.0, "{landing:?}");
-    check!(landing.touched_s.is_some(), "comes down: {landing:?}");
-    check!(!landing.disarmed_in_the_air(), "{landing:?}");
 }
 
 /// A land that starts in cruise, and so flies the back transition, doesn't disarm in it: the

@@ -844,8 +844,8 @@ impl Guidance for CopterGuidance {
             self.ground.forget_rest();
         }
         if !matches!(input, ControlInput::Waypoint(_)) {
-            // The next waypoint's leg starts from where the vehicle is then, not yet arrived.
-            self.ground.forget_waypoint();
+            // The next waypoint's leg starts from where the vehicle is then.
+            self.ground.forget_leg();
         }
         if !navigating && !holding_altitude {
             // The altitude loop is idle too: the next waypoint, land, or altitude hold starts
@@ -1087,7 +1087,7 @@ impl CopterGuidance {
             waypoint_command.position_m,
             estimated_state.position_m,
         );
-        let aim = self.settle_onto_ground(
+        let aim = self.sink_onto_ground(
             waypoint_command.altitude_m,
             estimated_state.position_m.z,
             aim,
@@ -1353,10 +1353,10 @@ impl CopterGuidance {
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
     /// target; `goal_m` is the highest altitude the flight is headed for (a climb's waypoint, above
     /// its slewed target), which reads whether a landed vehicle lifts off. A descending target that
-    /// the vehicle doesn't follow reads a touchdown, unless the vehicle has arrived at its waypoint
-    /// ([`settle_onto_ground`](Self::settle_onto_ground)); a target stopped at a waypoint doesn't,
-    /// so waypoint flight aims a waypoint at the known ground's height below it
-    /// ([`aim_waypoint`](Self::aim_waypoint)). On the ground
+    /// the vehicle doesn't follow reads a touchdown; a target stopped at a waypoint doesn't, so
+    /// waypoint flight aims a waypoint at the known ground's height below it
+    /// ([`aim_waypoint`](Self::aim_waypoint)), and near that ground sinks without a stop
+    /// ([`sink_onto_ground`](Self::sink_onto_ground)). On the ground
     /// ([`update_ground`](Self::update_ground)), a target within the ground margin above the
     /// vehicle idles the motors, and one past it lifts the vehicle off. One that may be on the
     /// ground under a wing ([`rests_under_a_wing`](Self::rests_under_a_wing)) is asked to stay
@@ -1390,7 +1390,7 @@ impl CopterGuidance {
         };
         let climb = if goal_m > estimated_state.position_m.z + margin_m {
             Climb::Up
-        } else if target.velocity_mps < 0.0 && !self.ground.arrived() {
+        } else if target.velocity_mps < 0.0 {
             Climb::Down
         } else {
             Climb::Hold

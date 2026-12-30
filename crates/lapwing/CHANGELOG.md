@@ -71,21 +71,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wind it can't tell from flight, it rests: level and idle once its collective has been 0 and it
   still for guidance's touchdown hold (`GUID_GND_DOWN_S`, 1 s), instead of winding its
   loops up until it rears on its gear. In rising air it can rest in flight, for as long as the
-  wing holds it still (8.3 s at most on the sim, against 23.8 s of idling before, and with no
+  wing holds it still (8.1 s at most on the sim, against 23.8 s of idling before, and with no
   disarm in the air). Two costs: a
   quadplane landed in a wind at or above half its `TRAN_ASPD_MIN` stays armed until the wind
   drops or it is disarmed; and so does one whose airspeed reading stops for good after it flew on
   its wing.
-- **Breaking (behavior):** a vehicle holding a waypoint it came down to is no longer read as landed,
-  its motors idled, when lift floats it over the waypoint (#1088). Once it is within a quarter of
-  the leash (0.25 m) of the waypoint, only one lower by more than that, or another kind of flight,
-  has it read the ground again. So a waypoint streamed down slowly to 0.3 or 0.4 m under ground it
-  hasn't stood on no longer idles there; a land does.
-- **Breaking (behavior):** within 1 m of the known ground, a vehicle landing on a waypoint sinks at
-  the land speed as in a land, and so does one flying to a waypoint 0.25 to 1 m under that ground,
-  at the descent limit if that is slower (#1090). A quadplane landed so in a wind its wing may carry
-  it in rests, instead of winding its loops up against the ground. On altitude gains too weak for
-  the wing's lift, core's defaults among them, it still winds up, as in a land.
+- **Breaking (behavior):** near the known ground, a vehicle landing on a waypoint sinks at the land
+  speed without a stop, as in a land, and so does one flying to a waypoint 0.25 to 1 m under that
+  ground, at the descent limit if that is slower (#1090). So a quadplane landed there in a wind its
+  wing may carry it in rests, instead of winding its loops up, and a vehicle whose height reads up
+  to about 0.4 m low, or that lands on ground that much lower than where it armed, idles instead of
+  standing there flying. Landed so on a waypoint at the known ground, up to 0.5 m low, it takes off
+  again only for a waypoint more than 0.25 m over the ground it knew, not over where it stands.
 
 ## [0.6.0] - 2026-12-29
 

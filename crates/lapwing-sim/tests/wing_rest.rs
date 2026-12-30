@@ -19,7 +19,7 @@ use lapwing_sim::airframes::{self, QuadPlaneAirframe};
 use lapwing_sim::{SimQuadPlane, Wind};
 
 use common::TICK;
-use common::valley::Dips;
+use common::valley::{Misreads, dips};
 
 /// When the commander asks for the land, in s: settled in its hover by then.
 const LAND_AT_S: f32 = 30.0;
@@ -184,7 +184,7 @@ fn park(landing: Landing) -> Parked {
         .expect("valid airframe")
         .with_wind(wind);
     let vehicle = Gusty {
-        inner: Dips::new(vehicle, landing.dip_m, LAND_AT_S),
+        inner: Misreads::new(vehicle, dips(landing.dip_m, LAND_AT_S)),
         about_mps: landing.swings_about_mps,
         elapsed_s: 0.0,
     };

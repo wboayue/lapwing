@@ -69,45 +69,57 @@ impl<V: Actuator> Actuator for OverValley<V> {
     }
 }
 
-/// `inner`, its height reading `dip_m` low for half a second from when it first comes within 0.15 m
-/// of the ground after `after_s`, as a barometer's does in the rotors' wash.
-pub struct Dips<V> {
+/// `inner`, its height reading off by what `off_m` gives for the time since the start, in s, and
+/// the true height, in m.
+pub struct Misreads<V, F> {
     pub inner: V,
-    dip_m: f32,
-    after_s: f32,
-    from_s: Option<f32>,
+    off_m: F,
     elapsed_s: f32,
+    truth_m: f32,
 }
 
-impl<V> Dips<V> {
-    pub fn new(inner: V, dip_m: f32, after_s: f32) -> Self {
+impl<V, F: FnMut(f32, f32) -> f32> Misreads<V, F> {
+    pub fn new(inner: V, off_m: F) -> Self {
         Self {
             inner,
-            dip_m,
-            after_s,
-            from_s: None,
+            off_m,
             elapsed_s: 0.0,
+            truth_m: 0.0,
         }
+    }
+
+    /// The true height, in m.
+    pub fn truth_m(&self) -> f32 {
+        self.truth_m
     }
 }
 
-impl<V: StateSource> StateSource for Dips<V> {
+impl<V: StateSource, F: FnMut(f32, f32) -> f32> StateSource for Misreads<V, F> {
     fn state(&mut self, dt: Duration) -> VehicleState {
         let mut state = self.inner.state(dt);
         self.elapsed_s += dt.as_secs_f32();
-        if self.elapsed_s > self.after_s && state.position_m.z < 0.15 {
-            let from_s = *self.from_s.get_or_insert(self.elapsed_s);
-            if self.elapsed_s < from_s + 0.5 {
-                state.position_m.z -= self.dip_m;
-            }
-        }
+        self.truth_m = state.position_m.z;
+        state.position_m.z += (self.off_m)(self.elapsed_s, self.truth_m);
         state
     }
 }
 
-impl<V: Actuator> Actuator for Dips<V> {
+impl<V: Actuator, F> Actuator for Misreads<V, F> {
     fn actuate(&mut self, command: &ActuatorCommand) {
         self.inner.actuate(command);
+    }
+}
+
+/// A height reading that dips `dip_m` low for half a second from when the vehicle first comes
+/// within 0.15 m of the ground after `after_s`, as a barometer's does in the rotors' wash.
+pub fn dips(dip_m: f32, after_s: f32) -> impl FnMut(f32, f32) -> f32 {
+    let mut from_s = None;
+    move |now_s, height_m| {
+        if now_s > after_s && height_m < 0.15 {
+            from_s.get_or_insert(now_s);
+        }
+        let dipped = from_s.is_some_and(|from_s| now_s < from_s + 0.5);
+        if dipped { -dip_m } else { 0.0 }
     }
 }
 
