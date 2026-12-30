@@ -412,7 +412,7 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   - **On a height that reads low,** drifted since arming, or on ground that much lower. The vehicle
     came within the margin of its stopped target, which reads no touchdown, and stood there flying.
     Noting the low reading as the ground instead of keeping the one it knew put the waypoint more
-    than the margin over it, a climb: 99 of 256 landings on `FusionNav`'s estimate, reading 0.2 m
+    than the margin over it, a climb: 100 of 256 landings on `FusionNav`'s estimate, reading 0.2 m
     low, lifted off again or stood flying, against 2.
 
   What it costs: standing up to half a leash lower than the ground it knows, a vehicle takes off

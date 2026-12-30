@@ -40,9 +40,10 @@ enum Descent {
     Waypoint(f32),
 }
 
-/// Arms at [`ARM_S`], hovers [`HOVER_M`] up over the origin, comes down `off_m` north and east of
-/// it at [`LAND_AT_S`], and climbs back at `up_at_s`.
+/// Arms at [`ARM_S`], hovers `hover_m` up over the origin, comes down `off_m` north and east of it
+/// at [`LAND_AT_S`], and climbs back at `up_at_s`.
 struct LandsOff {
+    hover_m: f32,
     descent: Descent,
     off_m: f32,
     up_at_s: f32,
@@ -65,7 +66,7 @@ impl Commander for LandsOff {
                 ..Default::default()
             }),
             _ => ControlInput::Waypoint(WaypointCommand {
-                altitude_m: HOVER_M,
+                altitude_m: self.hover_m,
                 ..Default::default()
             }),
         };
@@ -153,6 +154,7 @@ struct Landing {
     airframe: QuadPlaneAirframe,
     /// North, east, and up.
     wind_mps: Vec3,
+    hover_m: f32,
     descent: Descent,
     off_m: f32,
     swings_about_mps: Option<f32>,
@@ -165,6 +167,7 @@ impl Landing {
         Self {
             airframe: xplanes_alia(),
             wind_mps: Vec3::new(-23.0, 0.0, 0.0),
+            hover_m: HOVER_M,
             descent: Descent::Land,
             off_m: 0.0,
             swings_about_mps: None,
@@ -191,6 +194,7 @@ fn park(landing: Landing) -> Parked {
     let peaks = Peaks::default();
     let mut flight_loop = FlightLoop::new(
         LandsOff {
+            hover_m: landing.hover_m,
             descent: landing.descent,
             off_m: landing.off_m,
             up_at_s: f32::INFINITY,
@@ -276,6 +280,13 @@ fn a_quadplane_landed_on_a_waypoint_in_a_wind_rests() {
     for (name, landing) in [
         ("alia, 22 m/s", alia(22.0, 0.0)),
         ("alia, 22 m/s, 2 m/s up", alia(22.0, 2.0)),
+        (
+            "alia, 22 m/s, 2 m/s up, from 4 m",
+            Landing {
+                hover_m: 4.0,
+                ..alia(22.0, 2.0)
+            },
+        ),
         ("quadplane, 5 m/s", small(5.0, 0.0)),
         ("quadplane, 8 m/s", small(8.0, 0.0)),
         ("quadplane, 12 m/s, 1 m/s up", small(12.0, 1.0)),
@@ -358,6 +369,7 @@ fn a_quadplane_takes_off_from_a_rest() {
     let up_at_s = 80.0;
     let mut flight_loop = FlightLoop::new(
         LandsOff {
+            hover_m: HOVER_M,
             descent: Descent::Land,
             off_m: 0.0,
             up_at_s,
