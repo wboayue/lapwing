@@ -1,15 +1,20 @@
 //! `airframes::quadcopter_x()` against RealFlight's QuadCopterX: a roll at a body rate,
 //! streamed as over the link, stops; the last rates fly on until the failsafe's timeout, then
 //! `HoldCommander` rights the vehicle. The height lost and the time to come level match the
-//! RealFlight runs on main (`docs/findings/quadcopterx-fall-rights.md`, #892).
+//! RealFlight runs on main (`docs/findings/quadcopterx-fall-rights.md`, #892). Its autotune
+//! under a little gyro noise reads its motor lag and tunes it as a quiet gyro does (#1055).
 
 mod common;
 
 use assert2::check;
+use lapwing::Vec3;
+use lapwing::stabilizers::copter::{CopterStabilizerConfig, TunedLoop};
+use lapwing::tuning::autotune::StagePlan;
+use lapwing_sim::GyroNoise;
 use lapwing_sim::airframes;
 
-use common::Plant;
 use common::roll::roll_then_hold;
+use common::{AUTOTUNE_TIMEOUT_S, AutotuneRun, Plant};
 
 /// `quadcopter_x()` as RealFlight's QuadCopterX flew: under the steady yaw torque its hovers
 /// hold with their yaw trim (`common::yaw`), which takes mixer headroom from the recovery too.
@@ -96,4 +101,116 @@ fn a_hold_rights_the_quadcopter_x_from_upside_down() {
     }
     // 5 rows at 170°/s, 4 at 360°/s, 4 at 720°/s.
     check!(upside_down == 13);
+}
+
+/// How far apart, as a fraction of the larger, two rate P may be (as `autotune.rs`).
+const AGREEMENT: f32 = 0.25;
+
+/// How far a rate fit's lag may be from the model's, as a share of it: a third, 5 ms of 15.
+/// Measured 13.5–18.8 ms, the noise-free run 15.0–17.5: 3.8 ms off at worst. The least squares
+/// alone reads 0.
+const LAG_SHARE: f32 = 1.0 / 3.0;
+
+/// Most the tuned loop's roll and pitch rate in a hover may grow on a plant that departs from
+/// the one it was tuned on ([`EXTRA_DELAY_S`], [`EXTRA_AUTHORITY`]), as a multiple of its rate
+/// there, 0.005–0.008 rad/s of it mostly the gyro's noise. Measured 1.12–1.14 with the delay and
+/// 1.24–1.26 with the authority. A loop at its limit reads 3.0 or more (twice the authority; 8 ms
+/// of delay, 6.5–13.5), and one tuned 1.6 times as hot 14–31 on these same plants.
+const MAX_HOVER_RATE_GROWTH: f32 = 2.0;
+
+/// Delay the tuned loop must hover through beyond what it was tuned with, in s: one tick.
+const EXTRA_DELAY_S: f32 = 0.004;
+
+/// Multiple of the moment's authority (acceleration per unit moment) it must hover through.
+const EXTRA_AUTHORITY: f32 = 1.5;
+
+/// `quadcopter_x()` on core's default roll and pitch gains, under white gyro noise.
+fn from_core_defaults(noise_radps: f32, seed: u64) -> Plant {
+    let defaults = CopterStabilizerConfig::default();
+    let airframe = common::retuned(airframes::quadcopter_x(), |target, _| {
+        target.gains(&defaults)
+    });
+    let mut plant = Plant::clean(airframe);
+    plant.perturbations.gyro = GyroNoise {
+        rms_radps: Vec3::repeat(noise_radps),
+        vibration: None,
+        seed,
+    };
+    plant
+}
+
+/// The RMS of `plant`'s roll and pitch rate over 3 s of settled hover, as its gyro reads it, in
+/// rad/s.
+fn hover_rate_rms_radps(plant: &Plant) -> f32 {
+    let (mut squares, mut count) = (0.0f32, 0.0f32);
+    let mut flight_loop = common::hover(plant);
+    common::fly(&mut flight_loop, 3.0, |flight_loop, _| {
+        let rate_radps = flight_loop.state().angular_velocity_radps.xy();
+        squares += rate_radps.norm_squared();
+        count += 1.0;
+    });
+    (squares / count).sqrt()
+}
+
+/// Under 0.003 and 0.005 rad/s of gyro noise, too little to read as noise, the least squares
+/// reads the QuadCopterX's 15 ms motor lag as delay and the tune ends at a quarter of the rate P
+/// a quiet gyro's does (#1055). Every rate fit here reads the lag within [`LAG_SHARE`], and rate
+/// P lands within [`AGREEMENT`] of the noise-free run's, as designed from the fit and as tuned.
+/// The designed P is held too, as the step search takes both runs to its ceiling (2.70), where
+/// the tuned P would agree however hot the design.
+///
+/// The tuned loop has 6 dB of gain margin or less (`docs/findings/least-squares-loses-long-lag.md`),
+/// so it's also flown with [`EXTRA_DELAY_S`] more delay and [`EXTRA_AUTHORITY`] times the
+/// moment, and mustn't ring.
+#[test]
+fn a_little_gyro_noise_tunes_it_as_a_quiet_gyro_does() {
+    let autotune = |plant: &Plant| {
+        common::autotune(
+            plant,
+            &StagePlan::copter_design_search(),
+            AUTOTUNE_TIMEOUT_S,
+        )
+    };
+    let rate_loops = [TunedLoop::RollRate, TunedLoop::PitchRate];
+    let designed = |run: &AutotuneRun| rate_loops.map(|t| run.designed_p(t).unwrap_or(f32::NAN));
+    let tuned = |run: &AutotuneRun| rate_loops.map(|t| t.gains(&run.config).p);
+    let agree = |a: [f32; 2], b: [f32; 2]| {
+        a.iter()
+            .zip(b)
+            .all(|(a, b)| (a - b).abs() <= AGREEMENT * a.max(b))
+    };
+
+    let quiet = autotune(&from_core_defaults(0.0, 1));
+    check!(quiet.all_designed_and_searched(), "{:?}", quiet.stages);
+    let lag_ms = 1000.0 * airframes::quadcopter_x().model.motor_time_constant_s;
+    for (noise_radps, seed) in [(0.003, 1), (0.003, 2), (0.005, 1), (0.005, 2)] {
+        let case = format!("{noise_radps} rad/s, seed {seed}");
+        let plant = from_core_defaults(noise_radps, seed);
+        let run = autotune(&plant);
+        check!(run.all_designed_and_searched(), "{case}: {:?}", run.stages);
+        let lags_ms = run.rate_lags_ms();
+        check!(!lags_ms.is_empty(), "{case}");
+        for fitted_ms in lags_ms {
+            let miss_ms = (fitted_ms - lag_ms).abs();
+            check!(miss_ms <= LAG_SHARE * lag_ms, "{case}: {fitted_ms} ms");
+        }
+        let (p, quiet_p) = (designed(&run), designed(&quiet));
+        check!(agree(p, quiet_p), "{case}: designed {p:?} vs {quiet_p:?}");
+        let (p, quiet_p) = (tuned(&run), tuned(&quiet));
+        check!(agree(p, quiet_p), "{case}: tuned {p:?} vs {quiet_p:?}");
+
+        let nominal = plant.with_config(run.config);
+        let mut late = nominal;
+        late.perturbations.actuator_delay_s += EXTRA_DELAY_S;
+        let mut strong = nominal;
+        strong.airframe.model.inertia_kgm2 /= EXTRA_AUTHORITY;
+        let hover_radps = hover_rate_rms_radps(&nominal);
+        for (departure, plant) in [("delay", late), ("authority", strong)] {
+            let growth = hover_rate_rms_radps(&plant) / hover_radps;
+            check!(
+                growth <= MAX_HOVER_RATE_GROWTH,
+                "{case}, {departure}: {growth}"
+            );
+        }
+    }
 }

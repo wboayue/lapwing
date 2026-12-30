@@ -14,7 +14,8 @@ use lapwing::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use lapwing::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig, TunedLoop};
 use lapwing::tuning::autotune::{COPTER_IDENTIFY, COPTER_LOOP_SHAPING};
 use lapwing::tuning::{
-    Measurement, ProbeConfig, ProbeStatus, RateModel, design_angle_p, design_rate,
+    IdentifyAbort, Measurement, ProbeAbort, ProbeConfig, ProbeStatus, RateModel, design_angle_p,
+    design_rate,
 };
 use lapwing::{FlightLoop, FlyOn, Sensed};
 use lapwing_sim::airframes::{self, Airframe};
@@ -40,6 +41,17 @@ const SETS: [(Set, &[usize]); 3] = [
     (Set::Delay25Ms, &[6, 7]),
 ];
 
+/// How a probe whose window clips and lost its motor lag ends.
+const SATURATED: ProbeStatus = ProbeStatus::Aborted(ProbeAbort::Identify(IdentifyAbort::Saturated));
+
+/// Most times a start is lowered: past any row's count.
+const MAX_LOWERED: usize = 8;
+
+/// Each airframe's least squares reads its own motor lag and the actuator delay, with no gyro
+/// noise, from the first window but on two rows: `racer`'s high starts ring at the moment's
+/// limit there and leave over 0.0005 rad/s a tick, so its 15 ms lag isn't trusted and the probe
+/// aborts. Those starts are lowered as the autotune's design stage lowers them, by the
+/// exact count, and then fit within the same bands.
 #[test]
 fn fits_each_airframes_motor_lag_and_delay() {
     let airframes = [
@@ -51,19 +63,31 @@ fn fits_each_airframes_motor_lag_and_delay() {
         let lag_s = airframe.model.motor_time_constant_s;
         for (set, delays) in SETS {
             for start in [Start::Low, Start::High] {
-                let plant = Plant {
+                let mut plant = Plant {
                     airframe: starting(airframe, start),
                     wind: Wind::default(),
                     perturbations: perturbations(set, &airframe),
                 };
                 for target in [TunedLoop::RollRate, TunedLoop::PitchRate] {
                     let row = format!("{name} {set:?} {start:?} {target:?}");
-                    let status = common::probe(
-                        &plant,
-                        target,
-                        ProbeConfig::Identify(COPTER_IDENTIFY),
-                        TIMEOUT_S,
-                    );
+                    let probe = |plant: &Plant| {
+                        let config = ProbeConfig::Identify(COPTER_IDENTIFY);
+                        common::probe(plant, target, config, TIMEOUT_S)
+                    };
+                    let mut status = probe(&plant);
+                    let mut lowered = 0;
+                    while status == Some(SATURATED) && lowered < MAX_LOWERED {
+                        let gains = target.gains_mut(&mut plant.airframe.stabilizer);
+                        *gains = common::lowered(*gains, 1);
+                        lowered += 1;
+                        status = probe(&plant);
+                    }
+                    let expected = match (name, set, start, target) {
+                        ("racer", Set::Delay10Ms, Start::High, TunedLoop::RollRate) => 4,
+                        ("racer", Set::Delay25Ms, Start::High, TunedLoop::PitchRate) => 2,
+                        _ => 0,
+                    };
+                    check!(lowered == expected, "{row}: starts lowered");
                     let Some(ProbeStatus::Done(Measurement::Identify(model))) = status else {
                         check!(false, "{row}: {status:?}");
                         continue;

@@ -7,7 +7,7 @@ mod common;
 use common::robustness::Start;
 use common::spec::{self, TUNED};
 use common::yaw::{QUADCOPTER_X_YAW_RATE, YawWatch, quadcopter_x_yaw, watched_hover, yaw_trimmed};
-use common::{AUTOTUNE_TIMEOUT_S, Plant};
+use common::{AUTOTUNE_TIMEOUT_S, AutotuneRun, Plant};
 
 use assert2::check;
 use lapwing::controllers::Gains;
@@ -103,12 +103,18 @@ const MISREAD_MARGIN_DEG: f32 = 30.0;
 /// At core's default 0.1 the 30° design holds, and 5° is the widest that rings (#1004).
 const MISREAD_ANGLE_D: f32 = 1.0;
 
-/// A rate design that rings doesn't hold the settle, goes back, and its loop is fitted again;
-/// the third fails the stage and the loop flies its start. A delay the fit can't model stands
+/// Times [`misread_design`]'s stage lowers `quad_x`'s own roll rate gains: under
+/// [`MISREAD_DELAY_S`] they ring at the moment's limit, and their windows clip and lose the
+/// motor lag until the fourth cut.
+const MISREAD_LOWERED: i32 = 4;
+
+/// The roll rate design stage on [`MISREAD_DELAY_S`] of delay, from `quad_x`'s roll rate gains
+/// lowered `times` times: the plant and the run. The delay, which the fit can't model, stands
 /// in for RealFlight's fits that misread the axis (#518).
-#[test]
-fn a_design_that_rings_goes_back_to_its_start() {
+fn misread_design(times: i32) -> (Plant, AutotuneRun) {
     let mut airframe = airframes::quad_x();
+    let roll_rate = &mut airframe.stabilizer.body_rate.roll_gains;
+    *roll_rate = common::lowered(*roll_rate, times);
     airframe.stabilizer.attitude.roll_gains.d = MISREAD_ANGLE_D;
     airframe.stabilizer.attitude.pitch_gains.d = MISREAD_ANGLE_D;
     let plant = Plant {
@@ -127,19 +133,41 @@ fn a_design_that_rings_goes_back_to_its_start() {
     }];
 
     let run = common::autotune(&plant, &plan, AUTOTUNE_TIMEOUT_S);
+    (plant, run)
+}
 
-    check!(
-        matches!(
-            run.stages[..],
-            [AutotuneEvent::StageFailed {
-                reason: AutotuneAbort::NotSettled,
-                ..
-            }]
-        ),
-        "{:?}",
-        run.stages
-    );
+/// A rate design that rings doesn't hold the settle, goes back, and its loop is fitted again;
+/// the third fails the stage and the loop flies its start: here one low enough that its windows
+/// don't clip.
+#[test]
+fn a_design_that_rings_goes_back_to_its_start() {
+    let (plant, run) = misread_design(MISREAD_LOWERED);
+
+    check!(run.outcomes() == [(TunedLoop::RollRate, Err(AutotuneAbort::NotSettled))]);
+    check!(run.unsettled == [TunedLoop::RollRate; 3]);
+    check!(run.lowered.is_empty());
     check!(run.config == plant.airframe.stabilizer);
+}
+
+/// From a start whose windows clip, the stage lowers the start before a design rings; once the
+/// designs fail it, the loop flies the lowered start, not the one that rang at the limit.
+#[test]
+fn a_design_that_rings_goes_back_to_its_lowered_start() {
+    let (plant, run) = misread_design(0);
+
+    check!(run.outcomes() == [(TunedLoop::RollRate, Err(AutotuneAbort::NotSettled))]);
+    check!(run.unsettled == [TunedLoop::RollRate; 3]);
+    let start = plant.airframe.stabilizer.body_rate.roll_gains;
+    check!(run.lowered.len() == MISREAD_LOWERED as usize);
+    for (times, (target, gains)) in (1..).zip(&run.lowered) {
+        check!(*target == TunedLoop::RollRate);
+        let expected = common::lowered(start, times);
+        approx::assert_relative_eq!(gains.p, expected.p, max_relative = 1e-4);
+        approx::assert_relative_eq!(gains.i, expected.i, max_relative = 1e-4);
+        approx::assert_relative_eq!(gains.d, expected.d, max_relative = 1e-4);
+    }
+    let last = run.lowered.last().map(|(_, gains)| *gains);
+    check!(Some(run.config.body_rate.roll_gains) == last);
 }
 
 /// How much slower than the fastest pair the design search's rate loop may rise, as a

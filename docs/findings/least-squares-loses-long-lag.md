@@ -5,7 +5,8 @@
 on d831379a, the lag check at a limit of 0.06. On the limit of 0.03: the
 Titan Cobra once (e5516764 with docs uncommitted), the eXplora three times, QuadCopterX once, and the Quail X4 once
 more (9d690007). `lapwing-sim`'s `quail_x4()` with a delay and white gyro noise added.
-**Data:** #959. Core's fixtures `realflight_quail_x4_windows.csv` and
+The grid's lag and the margins: 2026-12-29, `lapwing-sim` and the recorded windows.
+**Data:** #959, #1055. Core's fixtures `realflight_quail_x4_windows.csv` and
 `realflight_titan_cobra_windows.csv` (the Cobra's from #781's autotune) in
 `crates/lapwing/src/tuning/identify/`.
 
@@ -85,14 +86,80 @@ least squares' ceiling suggested: the integrated fits read 6–8 ticks, the hold
 On the sim the airframe's P 1.08 hovers quietly through 20 ms, as RealFlight's does, and
 limit-cycles from 24 ms.
 
-**What it leaves (sim).** Of 121 autotunes at 0–24 ms of delay and 0–0.02 rad/s of noise, `main`
-completes 84 and the check 119 (115 at a limit of 0.06). The two it doesn't have the Quail's
-lighter 34-part inertia ([quail-x4-parts-inertia.md](quail-x4-parts-inertia.md)) at 20 ms and
-0.002 rad/s. From P 0.756 it completes 55 of 57 (`main` 18, 49 at 0.06); the two are the 34-part
-inertia at 16 ms and 0.001 rad/s ([#1061](https://github.com/wboayue/lapwing/issues/1061)).
+**Comparing the variance alone lets some misreads through (sim).** The check asks whether the
+grid explains more, and a short lag read as delay explains nearly as much. The sim QuadCopterX's 15 ms
+lag under 0.0005–0.005 rad/s of noise leaves a median excess of −0.0005 to 0.006, inside the right
+fits' range, so no limit on the excess separates them. The 60 ms Quail's partly read lags leave
+0.016–0.022. Kept, they design a cautious tune: rate P 0.71–1.61 on the QuadCopterX against 2.70 on
+a quiet gyro, 0.33–0.41 on the Quail against 2.55
+([#1055](https://github.com/wboayue/lapwing/issues/1055)). On the Quail's 34-part inertia
+([quail-x4-parts-inertia.md](quail-x4-parts-inertia.md)) with 16–24 ms of delay some ring or leave
+the angle design a rate loop it finds unstable, and the run fails
+([#1061](https://github.com/wboayue/lapwing/issues/1061)).
 
-Completing isn't reading the lag. From core's defaults with no delay and 0.002–0.005 rad/s of
-noise, the sim's Quail X4 completes, but its 8 s windows read the 60 ms lag as 1.0–1.5 ms behind
-7–8 ticks, leave 0.016–0.022, and are kept: rate P ends at 0.34 with D near 0, against 2.55 and
-0.1075 on the clean plant. Cautious, not ringing, as the sim QuadCopterX's are
-([#1055](https://github.com/wboayue/lapwing/issues/1055)). No RealFlight window has done this.
+**The grid's own lag does separate them.** It is fitted to recorded moments only, so noise in the
+rate doesn't bend it: in 1,656 sim checks the excess missed, it read 11.25 ms or more in all, and
+on the 86 right fits checked with noise it read 0. Recorded windows:
+
+| Windows | Least squares | Grid lag | Excess |
+|---|---|---|---|
+| RealFlight's QuadCopterX ×4, eXplora pitch, Titan Cobra ×3, HIL's true rates | right | 0–7.5 ms | at most 0.021 |
+| RealFlight's Quail X4 ×5, eXplora roll ×3 | lost the lag | 25–128 ms | 0.05 or more |
+
+So the lag also counts as lost when the grid's is over 10 ms, unless the least squares is exact:
+0.0005 rad/s a tick or less left, which a sim with no noise leaves and a real gyro isn't expected
+to. The grid has no lag between 7.5 and 11.25 ms, so a true lag near 9 ms goes either way by the
+noise's seed: over 80 autotunes of the QuadCopterX at 9 ms, rate P ends at 0.97–2.70, and every one
+meets the step spec. At 8 ms it ends at 2.55–2.70, at 10 ms at 2.70.
+
+On the sim, the design search with 0–0.01 rad/s of white gyro noise, `main` (9e9b8d8f) against the
+rule:
+
+| Sweep | Before | With the rule |
+|---|---|---|
+| Quail X4: 7 plants (both inertias and start gains, 16–24 ms), 8 noise levels, 20 seeds: completed | 933 / 1,120 | 1,120 / 1,120 |
+| 14 plants of five airframes, 6 noise levels: completed | 417 / 434 | 434 / 434 |
+| The same: tuned loops' steps that miss the spec | 650 | 0 |
+| Largest tilt | 18° | 16° |
+
+| Plant | Rate P, no noise | Before, 0.0005–0.005 rad/s | With the rule |
+|---|---|---|---|
+| `quadcopter_x` | 2.70 | 0.71–1.61 | 2.70 |
+| `quadcopter_x`, 8 ms of delay | 1.16 | 0.52–0.85 | 1.20 |
+| `quadcopter_x` at RealFlight's lag and delay | 1.25 | 0.82–1.09 | 0.82–1.25 |
+| `quad_x` | 2.70 | 0.47–0.58 | 2.70 |
+| `heavy_quad` | 2.46 | 0.20–0.45 | 1.87–1.88 |
+| `racer` | 1.16 | 0.20–0.80 | 0.79–0.84 |
+| `quail_x4` | 2.55 | 0.33–0.41 | 2.19–2.70 |
+
+**Colored noise can tune hotter than no noise.** With white noise no tune ends over 6% above its
+noise-free one. With noise through a one-pole low-pass (pole 0.9 or 0.98) or a 35 or 90 Hz tone,
+`quadcopter_x` with 8 ms of delay ends up to 25% over at 0.01 rad/s of low-passed noise and up to
+36% over under a 35 Hz tone, as its RealFlight-shaped plant does; `quad_x` at 10 ms up to 21%.
+Under that tone `main` tunes the same: its fits read noisy there. All 540 colored runs complete
+and meet the step spec (`main`: 520, with 690 steps missed), but the 36% leaves less margin: 3.0 dB and 37° on the
+RealFlight shape, which 1.5 times the authority uses up.
+
+**The faster tune has less margin.** Gain and phase margin of the tuned roll loops, broken at the
+moment, on each sim airframe's true plant (the lower of the seeds; a negative margin is unstable):
+
+| Airframe and gyro noise | Rate P | Nominal | +4 ms delay | +8 ms | Authority ×1.5 | ×2 |
+|---|---|---|---|---|---|---|
+| `quadcopter_x`, none | 2.70 | 6.0 dB, 37° | 2.3, 17 | −0.3, −3 | 2.5, 18 | 0.0, 0 |
+| 0.003–0.005 rad/s, before | 0.72–0.76 | 13.9, 42 | 9.9, 36 | 7.3, 30 | 10.3, 35 | 7.8, 28 |
+| the same, with the rule | 2.70 | 5.5, 38 | 2.0, 17 | −0.5, −5 | 2.0, 16 | −0.5, −4 |
+| `heavy_quad`, none | 2.46 | 8.9, 36 | 4.9, 22 | 1.7, 8 | 5.3, 28 | 2.8, 17 |
+| 0.003–0.005, before | 0.20–0.21 | 21.2, 37 | 17.2, 35 | 14.4, 32 | 17.7, 34 | 15.2, 30 |
+| the same, with the rule | 1.87–1.88 | 10.7, 41 | 6.9, 30 | 3.9, 18 | 7.2, 35 | 4.7, 27 |
+| `quail_x4`, none | 2.55 | 10.4, 52 | 6.9, 40 | 4.4, 28 | 6.8, 42 | 4.3, 30 |
+| 0.003–0.005, before | 0.33–0.35 | 20.8, 34 | 16.8, 32 | 14.0, 30 | 17.3, 31 | 14.8, 27 |
+| the same, with the rule | 2.19–2.70 | 10.1, 50 | 6.6, 39 | 4.0, 26 | 6.6, 41 | 4.1, 29 |
+
+The QuadCopterX's 2.70 isn't the design's: it is the step search's ceiling, its largest rate P
+(3.0) less its back-off (0.9), reached with or without noise. The step spec judges the response,
+not the margin, so about 6 dB is what the search leaves on this airframe
+([#1077](https://github.com/wboayue/lapwing/issues/1077)). Before, the misread lag left it
+14 dB by accident.
+
+This is the sim's: RealFlight's Quail X4 hasn't flown the rule, and the recorded windows of its
+QuadCopterX read a grid lag of 0, which the rule keeps.

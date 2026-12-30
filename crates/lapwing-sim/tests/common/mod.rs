@@ -380,6 +380,21 @@ pub fn retuned(mut airframe: Airframe, retune: impl Fn(TunedLoop, Gains) -> Gain
     airframe
 }
 
+/// What a design stage divides its loop's gains by when an identify window ends
+/// `IdentifyAbort::Saturated`, before it fits again (`SATURATED_FACTOR` in core's
+/// `tuning::autotune`).
+pub const SATURATED_CUT: f32 = 1.6;
+
+/// `gains` lowered `times` times as a design stage lowers them ([`SATURATED_CUT`]).
+pub fn lowered(gains: Gains, times: i32) -> Gains {
+    let share = SATURATED_CUT.powi(-times);
+    Gains {
+        p: gains.p * share,
+        i: gains.i * share,
+        d: gains.d * share,
+    }
+}
+
 /// Simulated seconds an autotune may run (`copter_design_search` takes 202–280 s on the
 /// passing robustness rows, #296).
 pub const AUTOTUNE_TIMEOUT_S: f32 = 1200.0;

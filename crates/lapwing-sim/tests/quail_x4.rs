@@ -7,14 +7,13 @@ mod common;
 use assert2::check;
 use lapwing::Vec3;
 use lapwing::controllers::Gains;
-use lapwing::stabilizers::copter::{CopterStabilizerConfig, TunedLoop};
-use lapwing::tuning::Measurement;
-use lapwing::tuning::autotune::{Autotune, AutotuneEvent, Envelope, StagePlan};
+use lapwing::stabilizers::copter::CopterStabilizerConfig;
+use lapwing::tuning::autotune::StagePlan;
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{GyroNoise, Perturbations};
 
 use common::spec::{self, ALL, TUNED};
-use common::{AUTOTUNE_TIMEOUT_S, HOVER_ALTITUDE_M, Plant, TICK};
+use common::{AUTOTUNE_TIMEOUT_S, HOVER_ALTITUDE_M, Plant};
 
 /// How far apart, as a fraction of the larger, a tuned gain may be from the airframe's (as
 /// `autotune.rs`).
@@ -94,83 +93,96 @@ fn holds_a_hover_on_realflights_hover_motor() {
     );
 }
 
-/// RealFlight's Quail X4 as the autotunes that lost its lag met it (#959): on a hand tune (P 0.756,
-/// I 0.54, D 0.0981), times `p_scale` on P, `delay_s` of delay before the motors' 60 ms lag, and 0.002 rad/s of
-/// gyro noise, well under what makes a window read noisy. RealFlight's own windows fit 5.5–8.5
-/// ticks of delay, a tick of it the hold's
-/// (`docs/findings/least-squares-loses-long-lag.md`).
-fn as_realflight(p_scale: f32, delay_s: f32, seed: u64) -> Plant {
+/// The Quail X4's 34-part inertia on roll, pitch, and yaw, in kg·m², where
+/// [`airframes::quail_x4`]'s is scaled from `quadcopter_x()`'s
+/// (`docs/findings/quail-x4-parts-inertia.md`).
+const PARTS_INERTIA_KGM2: Vec3 = Vec3::new(0.0175, 0.0187, 0.0315);
+
+/// A start of the design search as RealFlight's Quail X4 flew it.
+#[derive(Clone, Copy, Debug)]
+struct Start {
+    inertia_kgm2: Vec3,
+    /// Scale on the hand tune's rate P.
+    p_scale: f32,
+    /// Delay before the motors' 60 ms lag.
+    delay_s: f32,
+    /// White gyro noise, RMS.
+    noise_radps: f32,
+    seed: u64,
+}
+
+/// RealFlight's Quail X4 as the autotunes that lost its lag met it (#959): on a hand tune (rate
+/// P 0.756, I 0.54, D 0.0981, angle D 1), with a delay before the motors' lag and gyro noise
+/// well under what makes a window read noisy. RealFlight's own windows fit 5.5–8.5 ticks of
+/// delay, a tick of it the hold's (`docs/findings/least-squares-loses-long-lag.md`).
+fn as_realflight(start: Start) -> Plant {
     let gains = Gains {
-        p: 0.756 * p_scale,
+        p: 0.756 * start.p_scale,
         i: 0.54,
         d: 0.0981,
     };
     let mut airframe = airframes::quail_x4();
+    airframe.model.inertia_kgm2 = start.inertia_kgm2;
     airframe.stabilizer.body_rate.roll_gains = gains;
     airframe.stabilizer.body_rate.pitch_gains = gains;
     airframe.stabilizer.attitude.roll_gains.d = 1.0;
     airframe.stabilizer.attitude.pitch_gains.d = 1.0;
     let mut plant = Plant::clean(airframe);
     plant.perturbations = Perturbations {
-        actuator_delay_s: delay_s,
+        actuator_delay_s: start.delay_s,
         gyro: GyroNoise {
-            rms_radps: Vec3::repeat(0.002),
+            rms_radps: Vec3::repeat(start.noise_radps),
             vibration: None,
-            seed,
+            seed: start.seed,
         },
         ..Default::default()
     };
     plant
 }
 
-/// Under a little gyro noise and RealFlight's delay, where the least squares reads the motors'
-/// 60 ms lag as delay and its design rings at the moment's limit until the stage fails
-/// `NotSettled` (#959), every rate fit reads the lag within a quarter (the integrated fit reads
-/// 54–57 ms here), every design holds, and the design search completes: (rate P scale, delay
-/// in s, seed).
+/// Under a little gyro noise and RealFlight's delay, where the least squares reads part or all
+/// of the motors' 60 ms lag as delay, and its design rings at the moment's limit until the stage
+/// fails `NotSettled` (#959) or leaves the angle stage a rate loop it finds unstable (#1061),
+/// every rate fit reads the lag within a quarter (measured 50.2–55.3 ms), every design holds, and
+/// the design search completes. On the model's own inertia and the 34 parts': (rate P scale,
+/// delay in s, gyro noise in rad/s, seeds).
 #[test]
 fn design_search_reads_the_motor_lag_through_a_little_gyro_noise() {
+    let modeled = airframes::quail_x4().model.inertia_kgm2;
     let rows = [
-        (1.0, 0.016, 1),
-        (1.0, 0.020, 1),
-        (1.0, 0.020, 2),
-        (1.0, 0.024, 1),
-        (1.43, 0.016, 1),
-        (1.43, 0.020, 1),
-        (1.43, 0.020, 2),
+        (PARTS_INERTIA_KGM2, 1.0, 0.016, 0.001, &[1, 2][..]),
+        (PARTS_INERTIA_KGM2, 1.08 / 0.756, 0.020, 0.002, &[1, 2]),
+        (modeled, 1.0, 0.016, 0.002, &[1]),
+        (modeled, 1.0, 0.020, 0.002, &[1, 2]),
+        (modeled, 1.0, 0.024, 0.002, &[1]),
+        (modeled, 1.43, 0.016, 0.002, &[1]),
+        (modeled, 1.43, 0.020, 0.002, &[1, 2]),
     ];
-    for (p_scale, delay_s, seed) in rows {
-        let case = format!("P ×{p_scale}, {delay_s} s, seed {seed}");
-        let mut flight_loop = common::hover(&as_realflight(p_scale, delay_s, seed));
-        flight_loop.lend_probe_buffer(Box::leak(Box::default()));
-        let plan = StagePlan::copter_design_search();
-        let mut autotune = Autotune::new(&plan, Envelope::default()).expect("valid plan");
-        autotune.start(&flight_loop).expect("armed, idle");
-        let mut lags_ms = Vec::new();
-        let mut stages = 0;
-        for _ in 0..common::ticks(AUTOTUNE_TIMEOUT_S) {
-            flight_loop.step(TICK);
-            match autotune.update(&mut flight_loop, TICK.as_secs_f32()) {
-                Some(AutotuneEvent::Measured {
-                    target: TunedLoop::RollRate | TunedLoop::PitchRate,
-                    measurement: Measurement::Identify(model),
-                }) => lags_ms.push(1000.0 * model.lag_s().unwrap_or(f32::NAN)),
-                Some(AutotuneEvent::StageDone { .. }) => stages += 1,
-                Some(
-                    event @ (AutotuneEvent::Unsettled { .. } | AutotuneEvent::StageFailed { .. }),
-                ) => {
-                    check!(false, "{case}: {event:?}, lags {lags_ms:?} ms");
-                }
-                _ => {}
+    for (inertia_kgm2, p_scale, delay_s, noise_radps, seeds) in rows {
+        for &seed in seeds {
+            let start = Start {
+                inertia_kgm2,
+                p_scale,
+                delay_s,
+                noise_radps,
+                seed,
+            };
+            let run = common::autotune(
+                &as_realflight(start),
+                &StagePlan::copter_design_search(),
+                AUTOTUNE_TIMEOUT_S,
+            );
+            let lags_ms = run.rate_lags_ms();
+            check!(run.unsettled.is_empty(), "{start:?}: lags {lags_ms:?} ms");
+            check!(
+                run.all_designed_and_searched_or_kept(),
+                "{start:?}: {:?}",
+                run.stages
+            );
+            check!(!lags_ms.is_empty(), "{start:?}");
+            for lag_ms in lags_ms {
+                check!((45.0..=75.0).contains(&lag_ms), "{start:?}: {lag_ms} ms");
             }
-            if !autotune.is_running() {
-                break;
-            }
-        }
-        check!(stages == plan.len(), "{case}: {stages} stages");
-        check!(!lags_ms.is_empty(), "{case}");
-        for lag_ms in lags_ms {
-            check!((45.0..=75.0).contains(&lag_ms), "{case}: {lag_ms} ms");
         }
     }
 }

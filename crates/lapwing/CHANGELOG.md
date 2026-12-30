@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read as landed for its height (a quadplane standing still near its last ground's height, with little airspeed, is). A vehicle armed again, or landed, more than `airborne_height_m`
   above where it first armed reads landed there and idles, where altitude hold held it at hover
   thrust. Armed in the air, one now idles until its sink shows it flies.
+- **Breaking (behavior):** autotune no longer trusts a quiet window's least squares on an axis with
+  a motor lag over 10 ms (#1055, #1061): under any gyro noise it excites the axis to 8 s and takes
+  the integrated fit. A little gyro noise used to make it read the lag as delay, and tune rate P at
+  a fraction of a quiet gyro's or fail the stage. Tunes on such airframes come out faster, with
+  less gain margin, and on a board each fit takes about 21 s longer (computed, not timed), about
+  84 s over a run's four, refits aside.
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
 
 ### Fixed
