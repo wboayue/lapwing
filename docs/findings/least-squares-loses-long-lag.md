@@ -186,8 +186,10 @@ defaults, with `quail_x4`'s roll and pitch inertia raised, 15 runs a row at 0.00
 | ×2 | 9, 0.63–0.69, 84 | 0 | fails |
 
 A failed run is back on its start gains (P 0.15) and hovers quietly; every tune, completed or not,
-hovers at the noise's own rate rms with 10 dB of gain margin or more. The steps missed are too slow,
-not ringing. The failing runs do ring on the way, to 22° of tilt, inside the envelope. The fault
+hovers at the noise's own rate rms with 10 dB of gain margin or more. The steps a completed run
+misses are too slow, not ringing. A failed run's 8 are its start gains': four slow rate steps, and
+four angle steps that overshoot by about 23% and don't settle. The failing runs ring on the way, to
+22° of tilt, inside the envelope. At ×1.3 one run in 15 misses 2 steps. The fault
 is the design and search's, as it fails with no noise too
 ([#1084](https://github.com/wboayue/lapwing/issues/1084)). `quadcopter_x` passes to ×2.25; at ×2.5 it
 ends at P 2.70 with four slow steps a run, against P 1.17–1.24 with none at up to 0.003 rad/s before.
