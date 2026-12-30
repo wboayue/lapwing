@@ -2,7 +2,9 @@
 //! entering one from how the vehicle was flying and its height, in flight from the ground
 //! holding it up against a target well below it, and left once a climb lifts it off or it sinks,
 //! which nothing on the ground does. On the ground with nothing asking it up, the setpoint is
-//! [idle](crate::AttitudeSetpoint::idle).
+//! [idle](crate::AttitudeSetpoint::idle). A vehicle a wing may carry doesn't read landed; at rest
+//! with no thrust it idles without it
+//! ([`rests_under_a_wing`](CopterGuidance::rests_under_a_wing)).
 //! Its settings: [`GroundConfig`].
 
 use crate::commanders::TouchdownConfig;
@@ -219,6 +221,9 @@ pub(super) struct GroundState {
     grounded_s: f32,
     /// How long, in s, a vehicle read as landed has sunk faster than the ground lets it.
     sinking_s: f32,
+    /// How long, in s, the vehicle has rested under a wing that may carry it
+    /// ([`rests_under_a_wing`](CopterGuidance::rests_under_a_wing)).
+    resting_s: f32,
     /// A wing may be holding a VTOL up, or its pusher pushing it, so nothing reads as a
     /// touchdown. Kept across [`reset`](Self::reset).
     touchdown_blocked: bool,
@@ -269,6 +274,7 @@ impl Default for GroundState {
             lifting_off: false,
             grounded_s: 0.0,
             sinking_s: 0.0,
+            resting_s: 0.0,
             touchdown_blocked: false,
             known_ground_m: None,
             known_before_m: None,
@@ -318,6 +324,12 @@ impl GroundState {
     /// waypoint starts a leg from where the vehicle is then.
     pub(super) fn forget_leg(&mut self) {
         self.leg = None;
+    }
+
+    /// Forgets how long the vehicle has rested, for when flight other than waypoint and land
+    /// flight runs.
+    pub(super) fn forget_rest(&mut self) {
+        self.resting_s = 0.0;
     }
 
     /// Keeps anything from reading as a touchdown while `blocked`: a VTOL flies outside hover,
@@ -632,6 +644,44 @@ impl CopterGuidance {
         self.ground.land(altitude_m);
         self.ground.grounded_s = 0.0;
         self.on_the_ground(climb, estimated_state)
+    }
+
+    /// Whether a vehicle that a wing may carry, so nothing reads it landed, is at rest all the
+    /// same: asked to sink, it has for the touchdown hold flown no `thrust` at all, moved
+    /// vertically slower than `stopped_mps`, and across slower than `max_horizontal_mps`.
+    ///
+    /// Left flying its waypoint, a quadplane landed in a wind wound its lateral, angle, and rate
+    /// integrals up against the ground: X-Plane's Alia reared up on its gear, 10 times past 8° in
+    /// 160 s (#1068). With no collective, tilting moves it nowhere, so guidance asks for level at
+    /// the present heading and marks the setpoint idle, which holds the stabilizer's integrals.
+    /// It isn't read landed: the altitude loop keeps flying, and any thrust, motion, or climb
+    /// ends the rest. In the air a wing holding it level can do the same, for up to 0.54 s on
+    /// the sim, and it flies on as soon as it sinks.
+    ///
+    /// The wing starts a rest, but the rest then holds by itself: ended by each gust that falls
+    /// below the airspeed the wing may carry at, it let moments of 0.45 build on the sim, against
+    /// 0.19. A thrust floor above 0, or altitude gains that leave some collective on the ground,
+    /// keep it from starting. An unknown (NaN) speed isn't still.
+    pub(super) fn rests_under_a_wing(
+        &mut self,
+        dt: f32,
+        climb: Climb,
+        ground: Ground,
+        thrust: f32,
+        estimated_state: &VehicleState,
+    ) -> bool {
+        let config = &self.config.ground;
+        let velocity_mps = estimated_state.velocity_mps;
+        let still = velocity_mps.z.abs() < config.touchdown.stopped_mps
+            && velocity_mps.xy().norm() < config.max_horizontal_mps;
+        let started = self.ground.touchdown_blocked || self.ground.resting_s > 0.0;
+        self.ground.resting_s =
+            if started && climb == Climb::Down && !ground.idle() && thrust <= 0.0 && still {
+                self.ground.resting_s + dt
+            } else {
+                0.0
+            };
+        self.ground.resting_s >= config.touchdown.hold_s
     }
 
     /// A landed vehicle asked to `climb`: lifting off, airborne once it climbs off, or idle.

@@ -1664,7 +1664,8 @@ pub struct AttitudeSetpoint {
     /// Ground idle: guidance sets it while a piloted throttle is at or below
     /// [`idle_throttle`](crate::guidance::copter::CopterGuidanceConfig::idle_throttle) (or NaN),
     /// and while it reads the vehicle on the ground with nothing asking it up
-    /// ([`GroundConfig`](crate::guidance::copter::GroundConfig)). A copter stabilizer holds its
+    /// ([`GroundConfig`](crate::guidance::copter::GroundConfig)), or at rest with no thrust in a
+    /// wind its wing may carry it in, where it can't tell. A copter stabilizer holds its
     /// integrals and keeps them out of the moments, so they neither wind up against the ground
     /// nor push a trim into it, and the next liftoff starts from the trim they held. A zero
     /// `thrust` alone (the altitude loop in flight) is not idle.

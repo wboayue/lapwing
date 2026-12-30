@@ -59,7 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer, and one whose link drops during a land there doesn't wait for `FS_GND_DISARM`. A vehicle
   with a wing stays armed (#1069).
 - **Breaking (behavior):** a VTOL's land no longer disarms, or idles its lift rotors, in the air
-  when its wing stops the descent: in rising air, or in the back transition (#1068). Two costs: a
+  when its wing stops the descent: in rising air, or in the back transition (#1068). Landed in a
+  wind it can't tell from flight, it rests: level and idle once its collective has been 0 and it
+  still for guidance's touchdown hold (`GUID_GND_DOWN_S`, 1 s), instead of winding its
+  loops up until it rears on its gear. In rising air it can rest in flight, for 0.54 s at most on
+  the sim, against 4.3 s of idling before. Two costs: a
   quadplane landed in a wind at or above half its `TRAN_ASPD_MIN` stays armed until the wind
   drops or it is disarmed, and so does one whose airspeed reading stops for good after it flew on
   its wing.

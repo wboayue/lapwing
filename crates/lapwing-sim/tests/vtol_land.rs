@@ -14,7 +14,7 @@ use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::stabilizers::vtol::{QuadPlaneStabilizer, TailsitterStabilizer};
 use lapwing::{
     Actuator, ActuatorCommand, Command, Commander, ControlInput, FlightLoop, Guidance, Mixer,
-    Stabilizer, StateSource, Vec3, VehicleState, WaypointCommand,
+    Stabilizer, StateSource, Vec3, VehicleState, WaypointCommand, euler_angles,
 };
 use lapwing_sim::airframes::{self, QuadPlaneAirframe, TailsitterAirframe};
 use lapwing_sim::{Gust, SimCopter, SimQuadPlane, SimTailsitter, Wind};
@@ -33,6 +33,14 @@ const DOWN_M: f32 = 0.05;
 /// (`LNDMC_TRIG_TIME`), and the estimator tests' lands are held to the same. Measured 1.07 s at
 /// most.
 const DISARM_WITHIN_S: f32 = 1.5;
+
+/// Longest a land rests in the air in rising air that holds it level at no thrust, in s: past the
+/// 0.3 s a false touchdown reading may last (#1067), since the vehicle's own sink ends it.
+/// Measured 0.54 s (#1068).
+const MOST_REST_IN_AIR_S: f32 = 0.65;
+
+/// How long after a vehicle first idles in the air its height and tilt are watched, in s.
+const AFTER_IDLE_S: f32 = 3.0;
 
 /// Half the 1 s touchdown hold: a land that stays armed in the air on it has half the hold to
 /// spare on the default.
@@ -154,6 +162,10 @@ struct Landing {
     disarm: Option<(f32, f32)>,
     /// Longest the setpoint idled in the air, in s.
     idle_in_air_s: f32,
+    /// From its first idle in the air, for [`AFTER_IDLE_S`]: the height lost, in m, and the most
+    /// roll or pitch, in rad.
+    lost_m: f32,
+    most_tilt_rad: f32,
 }
 
 impl Landing {
@@ -199,6 +211,8 @@ where
     flight_loop.prime();
     let mut landing = Landing::default();
     let mut idle_s = 0.0;
+    // When it first idled in the air, in s, and how high, in m.
+    let mut first_idle = None;
     for tick in 1..=common::ticks(LOST_S + row.fly_s) {
         let wing_may_carry = flight_loop.guidance().wing_may_carry();
         flight_loop
@@ -224,6 +238,19 @@ where
             0.0
         };
         landing.idle_in_air_s = landing.idle_in_air_s.max(idle_s);
+        if idle_s > 0.0 {
+            first_idle.get_or_insert((now_s, height_m));
+        }
+        if let Some((from_s, from_m)) = first_idle
+            && now_s < from_s + AFTER_IDLE_S
+        {
+            let (roll_rad, pitch_rad, _) = euler_angles(&flight_loop.state().attitude);
+            landing.lost_m = landing.lost_m.max(from_m - height_m);
+            landing.most_tilt_rad = landing
+                .most_tilt_rad
+                .max(roll_rad.abs())
+                .max(pitch_rad.abs());
+        }
     }
     landing
 }
@@ -356,7 +383,8 @@ fn short_hold(at_once: bool) -> FailsafeConfig {
 }
 
 /// Rising air that holds a quadplane level on its wing, against the land's descent, doesn't
-/// disarm it: at its true height and 20 m under it, on half the touchdown hold (#1068).
+/// disarm it: at its true height and 20 m under it, on half the touchdown hold. It rests there
+/// for a moment at most (#1068).
 #[test]
 fn rising_air_does_not_disarm_a_quadplanes_land() {
     for (headwind_mps, up_mps) in [(0.0, 0.5), (0.0, 2.5), (8.0, 1.5), (12.0, 1.5), (16.0, 1.0)] {
@@ -378,10 +406,32 @@ fn rising_air_does_not_disarm_a_quadplanes_land() {
                 };
                 let landing = quadplane(airframes::quadplane(), &row);
                 check!(!landing.disarmed_in_the_air(), "{row:?}: {landing:?}");
-                check!(landing.idle_in_air_s == 0.0, "{row:?}: {landing:?}");
+                check!(
+                    landing.idle_in_air_s < MOST_REST_IN_AIR_S,
+                    "{row:?}: {landing:?}"
+                );
             }
         }
     }
+}
+
+/// The longest rest in the air of 1,584 lands through rising air, 113 m up, and what follows it:
+/// the vehicle sinks and flies on, level, its land's descent resumed (#1068).
+#[test]
+fn a_rest_in_rising_air_is_short_and_costs_little() {
+    let row = Row {
+        wind: rising(12.0, 2.0, (-4.0, 20.0)),
+        to_m: -20.0,
+        valley_m: 120.0,
+        ..Row::default()
+    };
+    let landing = quadplane(airframes::quadplane(), &row);
+    check!(landing.idle_in_air_s > 0.3, "rests: {landing:?}");
+    check!(landing.idle_in_air_s < MOST_REST_IN_AIR_S, "{landing:?}");
+    // Measured 0.8 m and 2.9°.
+    check!(landing.lost_m < 1.0, "{landing:?}");
+    check!(landing.most_tilt_rad < 5.0_f32.to_radians(), "{landing:?}");
+    check!(!landing.disarmed_in_the_air(), "{landing:?}");
 }
 
 /// A land that starts in cruise, and so flies the back transition, doesn't disarm in it: the

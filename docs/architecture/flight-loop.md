@@ -351,7 +351,17 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   descent stopped while its [wing may carry it](../glossary.md#wing-may-carry) isn't the ground
   either (`Guidance::wing_may_carry`,
   [#1068](https://github.com/wboayue/lapwing/issues/1068)): in rising air the sim's quadplane read
-  landed, its lift rotors idle, for up to 4.3 s in the air. Rejected
+  landed, its lift rotors idle, for up to 4.3 s in the air. On the ground in a wind that leaves a
+  quadplane flying its land against its gear, its lateral, angle, and rate integrals winding up:
+  X-Plane's Alia reared up 10 times past 8° in 160 s. So once it has flown exactly no
+  collective, still, for the touchdown hold, it rests (`rests_under_a_wing`): level, at its present
+  heading, idle, with the lateral loop cleared, and still read as in the air. In rising air a wing
+  can hold it there in flight too, past the 0.3 s a false landed reading may last (#1067), since
+  the first sink ends it: over 1,584 lands through updrafts the longest rest lasts 0.54 s, costs at
+  most 0.94 m of height within 3 s and 4.8° more peak tilt, and none disarms in the air. The
+  wing starts a rest and the rest then holds by itself: ended by each lull under the airspeed
+  limit, moments reached 0.45 in gusts, against 0.19. Rejected: counting a collective up to 0.15 of hover's
+  as none, which idled for up to 11 s in the air. Rejected
   for the fast leg: no large tilt request, as ArduPilot's land detector requires
   (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
   idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise
