@@ -38,8 +38,12 @@ pub struct TouchdownConfig {
     /// at its defaults with a 0.06 m/s GNSS velocity error, a landed copter disarms 1.05 s after
     /// touchdown on most seeds, but 2 lands from 5 m in 100 wait past 1.5 s (1.86 s at worst);
     /// waits grow from about 0.07 m/s (3.8 s at worst), to 12.6 s at 0.2 m/s (#923). The noise
-    /// delays a disarm at rest on the ground the same way: a land that starts there disarms
-    /// within 1.1 s but for 1 seed in 100 (2.0 s, #1066); for the link failsafe's hold, see
+    /// delays a disarm at rest on the ground the same way: once the estimate has settled, a land
+    /// that starts there disarms within 1.1 s but for 1 seed in 100 (2.0 s). Soon after boot the
+    /// climb rate is still settling, on `ComplementaryFilter` too: a land right after arming 3 to
+    /// 6 s after boot waits past 1.1 s on up to 18 seeds in 100 (3.9 s at worst, 5.8 s on
+    /// `FusionNav`, which has late seeds until past 12 s), and always disarms (#1066). For the
+    /// link failsafe's hold, see
     /// [`DEFAULT_GROUND_DISARM_AFTER_S`](crate::commanders::failsafe::DEFAULT_GROUND_DISARM_AFTER_S).
     /// Must be positive and below [`DESCENDING_MPS`]. Defaults to [`DEFAULT_STOPPED_MPS`].
     pub stopped_mps: f32,

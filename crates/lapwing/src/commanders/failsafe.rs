@@ -213,10 +213,10 @@ impl FailsafeConfig {
 ///   is under [`TouchdownConfig::stopped_mps`] (an unknown one isn't), and its speed across the
 ///   ground isn't known to reach
 ///   [`DEFAULT_MAX_HORIZONTAL_MPS`](crate::guidance::copter::DEFAULT_MAX_HORIZONTAL_MPS), the
-///   most guidance reads landed itself. Neither part is enough alone: guidance can read landed in the air, and a hover is
-///   as still as the ground. The application hands over guidance's reading before each tick
-///   ([`set_landed`](Self::set_landed), copters only). Without one, a vehicle on the ground stays
-///   armed.
+///   most guidance reads landed itself. Neither part is enough alone: guidance can read landed in
+///   the air, and a hover is as still as the ground. The application hands over guidance's
+///   reading before each tick ([`set_landed`](Self::set_landed), copters only). Without one, a
+///   vehicle on the ground stays armed.
 /// - **Returns** once the primary has been fresh for
 ///   [`recover_after_s`](FailsafeConfig::recover_after_s) without a break and the fallback
 ///   [can release](Fallback::can_release). To an **armed** vehicle, sticks (an attitude or rate
@@ -246,8 +246,8 @@ impl FailsafeConfig {
 ///   primary's requests count, whichever commander flies: a link that comes back after the
 ///   quiet still asking to arm makes a new request, and arms. A land that carries on across a
 ///   handover (a [`HoldCommander`] finishes the primary's land when the link drops) keeps its
-///   detector and its rest; anything else (a hold, a disarm, another input) starts it over, so a hold that
-///   follows a descent can't read as touchdown.
+///   detector and its rest; anything else (a hold, a disarm, another input) starts it over, so a
+///   hold that follows a descent can't read as touchdown.
 ///
 /// The primary runs every tick, flying or not, so it keeps draining its link and timing its
 /// freshness. [`failsafe`](Commander::failsafe) reports which commander flew.
@@ -363,10 +363,10 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
     /// ([`EstimatorFailsafe::set_landed`](super::EstimatorFailsafe::set_landed)).
     ///
     /// **Copters only.** Hand a vehicle with a wing `None`, or don't call this; it stays armed on
-    /// the ground after a lost link, or in a land that starts there (#1069). Guidance can read a copter in the air as landed
-    /// until it sinks (#1067): it idles its motors and falls, too fast to count as at rest. A
-    /// wing can hold the vehicle level in rising air, which looks like rest, and a wrong reading
-    /// would disarm it there.
+    /// the ground after a lost link, or in a land that starts there (#1069). Guidance can read a
+    /// copter in the air as landed until it sinks (#1067): it idles its motors and falls, too fast
+    /// to count as at rest. A wing can hold the vehicle level in rising air, which looks like
+    /// rest, and a wrong reading would disarm it there.
     ///
     /// # Examples
     ///
