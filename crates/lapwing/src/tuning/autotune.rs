@@ -332,6 +332,25 @@ pub const COPTER_IDENTIFY: IdentifyConfig = IdentifyConfig {
     fit_rows_per_tick: None,
 };
 
+/// Identification of a full-size multirotor's roll or pitch rate axis: [`COPTER_IDENTIFY`] with a
+/// smaller square wave, 0.2 rad/s ([`LARGE_COPTER_RATE_STEP`]'s size), going on to 0.4 rad/s
+/// when the window reads noisy or its fit loses the motor lag.
+///
+/// Slow motors turn the body slowly, so the rate error lasts most of each half wave and the
+/// moment stays at its limit when the wave asks for too much of it. Any gyro noise from
+/// 0.0003 rad/s sends the Alia 250 (motor lag 0.17 s) to the extended window, where 1.4 rad/s
+/// on its designed roll rate P 1.65 clips 26% of the moments, past the 20% a fit allows, and
+/// ends the stage `Saturated` (#1078). Higher: more response over the noise, more clipping. At
+/// 0.4 rad/s at most 8.5% clip, at 0.2 rad/s none.
+pub const LARGE_COPTER_IDENTIFY: IdentifyConfig = IdentifyConfig {
+    amplitude: 0.2,
+    noisy: Some(IdentifyExtension {
+        amplitude: 0.4,
+        duration_s: 8.0,
+    }),
+    ..COPTER_IDENTIFY
+};
+
 /// Share of a search's largest pass it keeps, and of loop shaping's largest angle P: 10% off,
 /// as ArduPilot backs off its autotune result.
 const SEARCH_BACK_OFF: f32 = 0.9;
@@ -447,9 +466,14 @@ pub const COPTER_STEP_SETTLE: Settle = Settle {
 /// about 0.6 s on the Alia 250's sim model (motor lag 0.17 s). On [`COPTER_RATE_STEP`] the
 /// Alia's rate steps never rise within the window, so the overshoot criterion passes any gain
 /// (#351).
+///
+/// Filtered at 10 Hz, as [`COPTER_YAW_RATE_STEP`] is: 0.005 rad/s of gyro noise is 2.5% of so
+/// small a step, half the 5% overshoot limit, and at 40 Hz it makes the search stop at too low
+/// a P (#1078). Lower: less noise read, but the response's own peak shrinks too.
 pub const LARGE_COPTER_RATE_STEP: StepConfig = StepConfig {
     amplitude: 0.2,
     duration_s: 1.5,
+    filter_hz: 10.0,
     ..COPTER_RATE_STEP
 };
 
@@ -1125,7 +1149,7 @@ impl DesignPlan {
         }
     }
 
-    /// A full-size multirotor's: [`COPTER_IDENTIFY`], [`LARGE_COPTER_LOOP_SHAPING`], and the
+    /// A full-size multirotor's: [`LARGE_COPTER_IDENTIFY`], [`LARGE_COPTER_LOOP_SHAPING`], and the
     /// start's rate I kept, as [`StagePlan::large_copter_search`] keeps it.
     ///
     /// # Examples
@@ -1137,6 +1161,7 @@ impl DesignPlan {
     /// ```
     pub fn large_copter() -> Self {
         Self {
+            identify: LARGE_COPTER_IDENTIFY,
             design: LARGE_COPTER_LOOP_SHAPING,
             rate_i_per_p: None,
             ..Self::copter()

@@ -2702,6 +2702,12 @@ fn large_copter_design_search_designs_then_runs_the_large_search() {
     let design = DesignPlan::large_copter();
     check!(!design.design.cancel_lag);
     check!(design.rate_i_per_p == None);
+    // Excited more gently than a small copter, so its slow motors don't clip (#1078).
+    check!(design.identify == LARGE_COPTER_IDENTIFY);
+    check!(design.identify.amplitude < COPTER_IDENTIFY.amplitude);
+    let extended = |identify: IdentifyConfig| identify.noisy.map(|noisy| noisy.amplitude);
+    check!(extended(design.identify) < extended(COPTER_IDENTIFY));
+    check!(extended(design.identify) > Some(design.identify.amplitude));
     check!(Autotune::new(&plan, Envelope::large_copter()).is_ok());
 }
 

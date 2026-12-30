@@ -1,8 +1,8 @@
 //! The Alia 250's hover ([`airframes::alia250_hover`]), a full-size multirotor: its autotune converges on
 //! core's large-copter search (`StagePlan::large_copter_search`) and design search
-//! (`StagePlan::large_copter_design_search`), every loop meets the autotune's overshoot and
-//! bounce-back bands on that plan's steps, its large rate step tests settle on its X-Plane angle I, and it
-//! holds a hover through a gust.
+//! (`StagePlan::large_copter_design_search`), the second through gyro noise too, every loop meets
+//! the autotune's overshoot and bounce-back bands on that plan's steps, its large rate step tests
+//! settle on its X-Plane angle I, and it holds a hover through a gust.
 
 mod common;
 
@@ -12,7 +12,7 @@ use lapwing::controllers::Gains;
 use lapwing::stabilizers::copter::{CopterStabilizerConfig, TunedLoop};
 use lapwing::tuning::autotune::{Envelope, Outcome, StagePlan};
 use lapwing_sim::airframes::{self, Airframe};
-use lapwing_sim::{Gust, Wind};
+use lapwing_sim::{Gust, GyroNoise, Wind};
 
 use common::spec::{self, ALL, TUNED};
 use common::{AUTOTUNE_TIMEOUT_S, AutotuneRun, HOVER_ALTITUDE_M, HOVER_SETTLE_S, Plant, large};
@@ -53,27 +53,69 @@ fn autotune_converges_on_the_large_copter_design_search() {
     );
 }
 
-/// Runs `plan` from rate P 1 and 3 with angle P 1 and checks that its outcomes are `complete`
-/// and every tuned P is within [`AGREEMENT`] of the airframe's.
+/// Through 0.0005 and 0.005 rad/s of gyro noise, two seeds each, the large-copter design search
+/// still designs and searches every loop to the airframe's gains: its excitation doesn't clip
+/// the slow motors past what a fit allows, and its rate steps' filter keeps the noise from
+/// lowering P too far (#1078). Over 20 seeds at 0.005 rad/s the farthest P was 21% off, within
+/// [`AGREEMENT`].
+#[test]
+fn design_search_converges_through_gyro_noise() {
+    let noises =
+        [(0.0005, 1), (0.0005, 2), (0.005, 1), (0.005, 2)].map(|(rms_radps, seed)| GyroNoise {
+            rms_radps: Vec3::repeat(rms_radps),
+            vibration: None,
+            seed,
+        });
+    converges_through(
+        &noises,
+        &StagePlan::large_copter_design_search(),
+        AutotuneRun::all_designed_then_searched,
+    );
+}
+
+/// [`converges_through`] a noiseless gyro.
 fn converges_on(plan: &[StagePlan], complete: impl Fn(&AutotuneRun) -> bool) {
+    converges_through(&[GyroNoise::default()], plan, complete);
+}
+
+/// Runs `plan` through each of `noises` from rate P 1 and 3 with angle P 1, and checks that every
+/// run's outcomes are `complete` and every tuned P is within [`AGREEMENT`] of the airframe's.
+/// Reports every run that misses.
+fn converges_through(
+    noises: &[GyroNoise],
+    plan: &[StagePlan],
+    complete: impl Fn(&AutotuneRun) -> bool,
+) {
     let reference = tuned_p(&airframes::alia250_hover().stabilizer);
-    for rate_p in [1.0, 3.0] {
-        let run = common::autotune_within(
-            &Plant::clean(started_from(rate_p, 1.0)),
-            plan,
-            Envelope::large_copter(),
-            4.0 * AUTOTUNE_TIMEOUT_S,
-        );
-        check!(complete(&run), "rate P {rate_p}: {:?}", run.stages);
-        let tuned = tuned_p(&run.config);
-        for (index, target) in TUNED.iter().enumerate() {
-            let (a, b) = (tuned[index], reference[index]);
-            check!(
-                (a - b).abs() <= AGREEMENT * a.max(b),
-                "rate P {rate_p}, {target:?}: {tuned:?} vs {reference:?}"
+    let mut misses = Vec::new();
+    for noise in noises {
+        for rate_p in [1.0, 3.0] {
+            let mut plant = Plant::clean(started_from(rate_p, 1.0));
+            plant.perturbations.gyro = *noise;
+            let run = common::autotune_within(
+                &plant,
+                plan,
+                Envelope::large_copter(),
+                4.0 * AUTOTUNE_TIMEOUT_S,
             );
+            let row = format!(
+                "{} rad/s, seed {}, rate P {rate_p}",
+                noise.rms_radps.x, noise.seed
+            );
+            if !complete(&run) {
+                misses.push(format!("{row}: {:?}", run.outcomes()));
+                continue;
+            }
+            let tuned = tuned_p(&run.config);
+            for ((target, a), b) in TUNED.into_iter().zip(tuned).zip(reference) {
+                let agrees = (a - b).abs() <= AGREEMENT * a.max(b);
+                if !agrees {
+                    misses.push(format!("{row}, {target:?}: P {a} vs {b}"));
+                }
+            }
         }
     }
+    check!(misses.is_empty(), "{misses:#?}");
 }
 
 /// Each loop's steps, both ways, meet ArduPilot's overshoot and bounce-back bands and settle
