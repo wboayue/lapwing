@@ -148,49 +148,50 @@ each loop from its design, so the search starts near its answer.
   | noisy past 0.75 | 1:5 2:71 3:4; P 0.70–1.11 | 1:13 2:54 3:13; P 0.74–1.32 | 1:3 2:77 | 60 / 0 / 96 of 1,040 |
   | extended past 0.55, noisy past 0.68 | 2:18 3:62; P 0.78–0.86 | 2:60 3:20; P 0.78–0.89 | 3:77 4:3 (integrated) | 0 / 0 / 0 |
 
-  From core's defaults the autotune still completes 30 of 30 at 0.003–0.03 rad/s on both
-  plants. On the 3-tick plant at 0.01 rad/s its fits turn integrated and it tunes hotter, as
-  it already did at 0.02: final roll rate P 0.98–1.20 (median 1.04) against 0.85–1.05 (0.90),
-  pitch 0.87–1.30 (1.06) against 0.85–0.92 (0.88), 56 of 60 past 1.0 against 1 (at 0.0075, 2
-  against 0; at 0.02, 35 on both). The tuned loops, stepped as the spec steps them (4 each
-  way per loop, on the same board wiring and noise), meet it on every step on both: at
-  0.01 rad/s rate overshoot 1.3–1.7% on average, at most 4.0%, against 1.7–1.9% and 4.8%;
-  bounce-back at most 5.0% against 5.2% (the spec: 5% and 10%); 10–90% rise 32–33 ms against
-  37–38 ms; settled within 0.07 s on both. On the sim QuadCopterX (1 tick, 15 ms motors) it is 1.83–2.70
-  at 0.01 rad/s against 0.75–2.70, its fits integrated; at 0.003–0.005 rad/s the least squares
-  reads its lag as 2–3 ticks of delay with either gate, which the lag check (below) sends on
-  (on the airframe's own start and wiring, rate P then ends at 2.70, as without noise). Rejected,
-  over 20 seeds at 0.003–0.01 rad/s, angle D 0.1 and 0 (short reads of
-  320 at each D): noisy past 0.70 alone (5, 6: 3 s windows under it still read 1); extended
-  past 0.55 alone (3, 3: 8 s windows at 0.71–0.75 read 1); a gate of 0.65 for the extended
-  window only (23, 43); extended past 0.60 or 0.65, noisy past 0.70 (0 and 1, 1 and 2); noisy
-  past 0.72 (0, 1); the least residual outright, no tie (3, 8); the longest tied delay (2, 2,
-  and up to 16 of 40 read 4); noisy past 0.65 or 0.66, which calls the HIL estimate's clean
-  windows (0.59–0.66) noisy; and every window integrated (none short, but it changes the
-  noise-free path, above). Past 0.55, noisy past 0.70 reads none short either; 0.68 keeps
-  0.03 under the 8 s windows' 0.711 and 0.02 over the recorded clean windows' 0.66.
+  From core's defaults the autotune still completes 30 of 30 at 0.003–0.03 rad/s on both plants. On
+  the 3-tick plant at 0.01 rad/s its fits turn integrated and it tunes hotter, as it already did at
+  0.02: final roll rate P 0.98–1.20 (median 1.04) against 0.85–1.05 (0.90), pitch 0.87–1.30 (1.06)
+  against 0.85–0.92 (0.88), 56 of 60 past 1.0 against 1 (at 0.0075, 2 against 0; at 0.02, 35 on
+  both). The tuned loops, stepped as the spec steps them (4 each way per loop, on the same board
+  wiring and noise), meet it on every step on both: at 0.01 rad/s rate overshoot 1.3–1.7% on
+  average, at most 4.0%, against 1.7–1.9% and 4.8%; bounce-back at most 5.0% against 5.2% (the spec:
+  5% and 10%); 10–90% rise 32–33 ms against 37–38 ms; settled within 0.07 s on both. On the sim
+  QuadCopterX (1 tick, 15 ms motors) it is 1.83–2.70 at 0.01 rad/s against 0.75–2.70, its fits
+  integrated; at 0.003–0.005 rad/s the least squares reads its lag as 2–3 ticks of delay with either
+  gate, which the lag check (below) sends on (on the airframe's own start and wiring, rate P then
+  ends at 2.70, as without noise). Rejected, over 20 seeds at 0.003–0.01 rad/s, angle D 0.1 and 0
+  (short reads of 320 at each D): noisy past 0.70 alone (5, 6: 3 s windows under it still read 1);
+  extended past 0.55 alone (3, 3: 8 s windows at 0.71–0.75 read 1); a gate of 0.65 for the extended
+  window only (23, 43); extended past 0.60 or 0.65, noisy past 0.70 (0 and 1, 1 and 2); noisy past
+  0.72 (0, 1); the least residual outright, no tie (3, 8); the longest tied delay (2, 2, and up to
+  16 of 40 read 4); noisy past 0.65 or 0.66, which calls the HIL estimate's clean windows
+  (0.59–0.66) noisy; and every window integrated (none short, but it changes the noise-free path,
+  above). Past 0.55, noisy past 0.70 reads none short either; 0.68 keeps 0.03 under the 8 s windows'
+  0.711 and 0.02 over the recorded clean windows' 0.66.
 
   Gyro noise under every gate above can still cost a quiet window a long motor lag. The least
-  squares predicts one tick from the measured rates before it, and a 60 ms lag moves the rate
-  by about the noise in a tick, so a model with 10 ticks of delay, no lag, and a third of the
-  acceleration predicts as well as the right one. The design from it rings: RealFlight's Quail
-  X4 at 2–3 Hz with the moment at ±1, until the stage failed `NotSettled` (#959). So before a
-  quiet window keeps its least squares, the lag check (`LagCheck`) runs that model on the
-  recorded moments alone (a [free run](../glossary.md)) and compares it with the best plain lag
-  and delay on a coarse grid (10 lags by 20 delays), both sides integrated as the integrated
-  fit's are. When the grid explains over 0.03 more of the variance of the rate's change, the
-  window takes the noisy path, and a window that clips (below) aborts `Saturated`, which
-  lowers the start. So does one whose best lag on the grid is over 10 ms, unless its least
-  squares is exact (0.0005 rad/s a tick or less unexplained): a 15 ms lag read as delay often
-  leaves no more than a right fit does, but the grid runs on recorded moments, which gyro noise
-  doesn't bias, so it still reads the lag. Recorded right fits put the grid's lag at 0–7.5 ms, misreads at 25–128 ms. In effect an axis with a real motor lag takes the
-  integrated fit once there is any noise, and a noise-free sim keeps the least squares, right
-  there. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8
-  and the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan Cobra,
-  QuadCopterX, the eXplora's pitch, and HIL's true rates)
-  ([finding](../findings/least-squares-loses-long-lag.md)). On a board the check spreads over
-  ticks as the integrated fit does (about 160,000 rows on 3 s, 0.45 s at 1,400 a tick), the
-  excitation going on meanwhile so an extended window has no gap.
+  squares predicts one tick from the measured rates before it, and a 60 ms lag moves the rate by
+  about the noise in a tick, so a model with 10 ticks of delay, no lag, and a third of the
+  acceleration predicts as well as the right one. The design from it rings: RealFlight's Quail X4 at
+  2–3 Hz with the moment at ±1, until the stage failed `NotSettled` (#959). So before a quiet window
+  keeps its least squares, the lag check (`LagCheck`) runs that model on the recorded moments alone
+  (a [free run](../glossary.md)) and compares it with the best plain lag and delay on a coarse grid
+  (10 lags by 20 delays), both sides integrated as the integrated fit's are. When the grid explains
+  over 0.03 more of the variance of the rate's change, the window takes the noisy path, and a window
+  that clips (below) aborts `Saturated`, which lowers the start. So does one whose best lag on the
+  grid is over 10 ms, unless its least squares is exact (0.0005 rad/s a tick or less unexplained): a
+  15 ms lag read as delay often leaves no more than a right fit does, but the grid runs on recorded
+  moments, which gyro noise doesn't bias, so it still reads the lag. In core's recorded
+  windows, right fits put the grid's lag at 0–7.5 ms and misreads at 25–128 ms. In effect an axis with a real motor lag takes the
+  integrated fit from about 0.0003 rad/s of noise, and a noise-free sim keeps the least squares,
+  right there. A right fit isn't always the better tune: on an axis with little authority for its
+  lag the design asks for more than the search or the moment allows, and the run ends slow or fails,
+  with no noise too ([#1084](https://github.com/wboayue/lapwing/issues/1084)), where the misread's
+  low gain completed. RealFlight's windows that lost the lag leave 0.050–0.22 (the Quail X4's 8 and
+  the eXplora's roll, 3), those that read it 0.023 at most (33: the Titan Cobra, QuadCopterX, the
+  eXplora's pitch, and HIL's true rates) ([finding](../findings/least-squares-loses-long-lag.md)).
+  On a board the check spreads over ticks as the integrated fit does (about 160,000 rows on 3 s,
+  0.45 s at 1,400 a tick), the excitation going on meanwhile so an extended window has no gap.
 
   Rejected there (sim autotunes completed of 121, `main` 84, the check 119, 115 at a limit of 0.06): a fit at the
   delay ceiling read as noisy (90; the misread isn't always at the ceiling); the free run
@@ -200,13 +201,13 @@ each loop from its design, so the search starts near its answer.
   tests and costs a board 16 s a fit); and the check with a clipped window keeping its least
   squares (106: a start that rings at the limit keeps the misread).
 
-  Rejected for the short lags the variance misses (sim autotunes of the Quail X4 completed of
-  1,120, `main` 933, the rule all): the grid's lag over 10 ms longer than the least squares'
-  (1,043; a partly read lag slips through); that, and aborting a rate stage's clipped window that
-  leaves over 0.002 rad/s a tick (1,090; over 0.001, 1,076); no exactness test (completes all, but
-  moves noise-free tunes: the racer's 1.16 to 0.79 on one axis); exact up to 0.001 rad/s (the sim's `quad_x` at 24 ms of
-  delay and `quail_x4` miss the step spec under 0.0005 rad/s of noise); a lower variance limit
-  (no limit separates them).
+  Rejected for the short lags the variance misses (sim autotunes of the Quail X4 completed of 1,120,
+  `main` 933, the rule all): the grid's lag over 10 ms longer than the least squares' (1,043; a
+  partly read lag slips through); that, and aborting a rate stage's clipped window that leaves over
+  0.002 rad/s a tick (1,090; over 0.001, 1,076); no exactness test (completes all, but moves
+  noise-free tunes: the racer's 1.16 to 0.79 on one axis); exact up to 0.001 rad/s (the sim's
+  `quad_x` at 24 ms of delay and `quail_x4` miss the step spec under 0.0005 rad/s of noise); a lower
+  variance limit (no limit separates them).
 
   A noisy window goes on to 8 s at twice the amplitude (`IdentifyConfig::noisy`,
   1.4 rad/s for the copter) and is classified again; still noisy, it takes the integrated fit
@@ -239,15 +240,14 @@ each loop from its design, so the search starts near its answer.
   (`IdentifyConfig::fit_rows_per_tick`): on the ARK FPV's M7 with its FPU, 1.83 s at once, 16 s
   at 1,400 rows a tick ([autotune](autotune.md), fit and design cost; #306).
 
-  The gate stays: on a quiet window the least squares is exact (a cancelled, lost, or long lag aside), and
-  the integrated fit on a 3 s window designs hot. On #539's eXplora roll window it read 4½
-  ticks and 98 ms of lag against the least squares' 9 and 2 ms, and, cancelling the whole
-  lag, designed rate P 1.48 against RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX
-  15–35% over). The lag is RealFlight's, though: excited to 8 s (the extension gate, above),
-  the roll can read 5 ticks and 113 ms, which predicts the flown roll steps where the least
-  squares' 10 ticks, the fit's ceiling, doesn't; of five 8 s roll windows recorded, one read
-  the lag and four the ceiling again ([finding](../findings/explora-roll-lag.md)); the lag check sends
-  such windows on. The design
+  The gate stays: on a quiet window the least squares is exact (a cancelled, lost, or long lag
+  aside), and the integrated fit on a 3 s window designs hot. On #539's eXplora roll window it read
+  4½ ticks and 98 ms of lag against the least squares' 9 and 2 ms, and, cancelling the whole lag,
+  designed rate P 1.48 against RealFlight's 0.94 (pitch 3.16 against 1.69, QuadCopterX 15–35% over).
+  The lag is RealFlight's, though: excited to 8 s (the extension gate, above), the roll can read 5
+  ticks and 113 ms, which predicts the flown roll steps where the least squares' 10 ticks, the fit's
+  ceiling, doesn't; of five 8 s roll windows recorded, one read the lag and four the ceiling again
+  ([finding](../findings/explora-roll-lag.md)); the lag check sends such windows on. The design
   cancels 60 ms of such a lag (below).
 
   A window past 20% saturated never takes the integrated fit: the ×3 starts ring at the rate

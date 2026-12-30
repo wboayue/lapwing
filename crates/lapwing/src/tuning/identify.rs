@@ -113,11 +113,12 @@ const LOST_LAG_SHARE: f64 = 0.03;
 /// QuadCopterX's 15 ms lag read as delay leaves a median of 0.006 or less (#1055).
 ///
 /// Recorded windows the least squares reads right put the grid's lag at 0–7.5 ms (RealFlight's
-/// QuadCopterX, Titan Cobra, and eXplora pitch, HIL's true rates), those that lost it at
-/// 25–128 ms, and the sim's misreads at 11.25 ms or more. The grid has no lag between 7.5 and
-/// 11.25 ms, so any limit there decides the same. Higher: a lag up to the limit is read as
-/// delay, and the tune is cautious; lower: right fits take 5 s more excitation and the
-/// integrated fit, to about the same model.
+/// QuadCopterX, Titan Cobra, and eXplora pitch, HIL's true rates). One QuadCopterX flight's roll
+/// window, replayed from 303 start ticks, read 11.25 ms from 2 of them: a right fit sent on only
+/// takes the longer path, to about the same model. Those that lost the lag put it at 25–128 ms,
+/// and the sim's misreads at 11.25 ms or more. The grid has no lag between 7.5 and 11.25 ms, so
+/// any limit there decides the same. Higher: a lag up to the limit is read as delay, and the
+/// tune is cautious; lower: more right fits take the longer path.
 ///
 /// A true lag near 9 ms lands on either side by the noise's seed, so the tuned rate P does too
 /// (0.97–2.70 on the sim QuadCopterX's 9 ms); both ends met the step spec
@@ -125,10 +126,12 @@ const LOST_LAG_SHARE: f64 = 0.03;
 const TRUSTED_LAG_S: f32 = 0.010;
 
 /// The least squares' residual, RMS per tick in rad/s, at or under which it is exact and keeps
-/// its lag however long ([`TRUSTED_LAG_S`]): there is then no noise to bias it. Noise-free sim
-/// windows sit under it, but for a few that ring at the moment's limit, and 0.0005 rad/s of
-/// gyro noise over it. No real gyro is expected to be that quiet, so on hardware every axis
-/// with a lag past [`TRUSTED_LAG_S`] takes the integrated fit. Higher: at 0.001, the sim's
+/// its lag however long ([`TRUSTED_LAG_S`]): there is then too little noise to bias it far.
+/// Noise-free sim windows sit under it, but for a few that ring at the moment's limit, and
+/// 0.0005 rad/s of gyro noise over it. Between them the bias is small, not gone: at
+/// 0.0001–0.0002 rad/s the sim's `heavy_quad` tunes to rate P 1.35–2.51 against 2.46 without
+/// noise, within the step spec. No real gyro is expected to be that quiet, so on hardware every
+/// axis with a lag past [`TRUSTED_LAG_S`] takes the integrated fit. Higher: at 0.001, the sim's
 /// `quad_x` at 24 ms of delay and `quail_x4` miss the step spec under 0.0005 rad/s of noise.
 const EXACT_RESIDUAL_RADPS: f32 = 0.0005;
 
@@ -487,7 +490,7 @@ pub enum IdentifyStatus {
 /// explains over 0.03 more of the variance of the rate's change, or is over 10 ms and the least
 /// squares isn't exact (it leaves over 0.0005 rad/s a tick), the probe treats the window as
 /// noisy, or aborts one whose moments clip. So an axis with a motor lag past 10 ms takes the
-/// longer excitation and the integrated fit under any gyro noise.
+/// longer excitation and the integrated fit from about 0.0003 rad/s of gyro noise.
 ///
 /// In closed loop, though, the gyro noise is in the measured rate, and the moment carries the
 /// controller's answer to it, so that fit reads the noise as part of the airframe. When it
