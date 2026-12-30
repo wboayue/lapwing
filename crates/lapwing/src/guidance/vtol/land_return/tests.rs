@@ -422,6 +422,7 @@ fn takes_a_valid_config_on_the_way() {
 
     let rows = [
         ("speed_mps", 0.0, 30.0),
+        ("speed_mps", 0.9, 30.0),
         ("speed_mps", -1.0, 30.0),
         ("speed_mps", f32::NAN, 30.0),
         ("speed_mps", f32::INFINITY, 30.0),
@@ -439,8 +440,8 @@ fn takes_a_valid_config_on_the_way() {
         check!(*land_return.config() == faster);
     }
     let least = LandReturnConfig {
+        speed_mps: 1.0,
         margin_s: 0.0,
-        ..faster
     };
     check!(least.validate().is_ok());
 }

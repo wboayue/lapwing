@@ -2,7 +2,7 @@
 //! starts far from it.
 
 use crate::commanders::touchdown::DESCENDING_MPS;
-use crate::controllers::{InvalidConfig, check_limit, check_positive};
+use crate::controllers::{InvalidConfig, check, check_limit};
 use crate::{Configurable, ControlInput, LandCommand, Vec2, VehicleState, WaypointCommand};
 
 mod params;
@@ -14,6 +14,11 @@ mod tests;
 /// At 10 m/s the sim's Alia comes back as cleanly and a minute sooner, on a wing whose reverse
 /// flow isn't fitted (#1087).
 pub const DEFAULT_LAND_RETURN_SPEED_MPS: f32 = 5.0;
+
+/// Least [`LandReturnConfig::speed_mps`], in m/s. Slower, the way back outlasts any battery: from
+/// 720 m off, the sim's Alia is down after 15 min at 1 m/s, and still up after 66 min at 0.1 m/s
+/// (#1101).
+const MIN_LAND_RETURN_SPEED_MPS: f32 = 1.0;
 
 /// Default [`LandReturnConfig::margin_s`], in s.
 pub const DEFAULT_LAND_RETURN_MARGIN_S: f32 = 30.0;
@@ -35,12 +40,12 @@ pub struct LandReturnConfig {
     /// flies back first: where the position loop would ask for more than this. A land told while
     /// moving faster than this slows to it before it descends. Higher: down
     /// sooner, but tail first the wing pitches the vehicle up, and past some speed flips it.
-    /// Positive and finite. Defaults to [`DEFAULT_LAND_RETURN_SPEED_MPS`].
+    /// Finite, and at least 1 m/s: slower, the way back outlasts any battery. Defaults to [`DEFAULT_LAND_RETURN_SPEED_MPS`].
     pub speed_mps: f32,
     /// Time allowed for turning and gathering speed, in s, on top of twice the way back at
-    /// `speed_mps`, coasting included; past both it lands where it is. Longer: keeps trying against a wind it can
-    /// hardly beat, at the battery's cost. Non-negative and finite. Defaults to
-    /// [`DEFAULT_LAND_RETURN_MARGIN_S`].
+    /// `speed_mps`, coasting included; past both it lands where it is. Longer: keeps trying
+    /// against a wind it can hardly beat, at the battery's cost. Non-negative and finite. Defaults
+    /// to [`DEFAULT_LAND_RETURN_MARGIN_S`].
     pub margin_s: f32,
 }
 
@@ -54,7 +59,7 @@ impl Default for LandReturnConfig {
 }
 
 impl LandReturnConfig {
-    /// `Ok` when the speed is positive and finite, and the margin non-negative and finite.
+    /// `Ok` when the speed is at least 1 m/s and finite, and the margin non-negative and finite.
     ///
     /// # Errors
     ///
@@ -70,7 +75,11 @@ impl LandReturnConfig {
     /// assert!(still.validate().is_err());
     /// ```
     pub fn validate(&self) -> Result<(), InvalidConfig> {
-        check_positive("speed_mps", self.speed_mps)?;
+        check(
+            "speed_mps",
+            self.speed_mps >= MIN_LAND_RETURN_SPEED_MPS && self.speed_mps.is_finite(),
+            "at least 1 m/s, finite",
+        )?;
         check_limit("margin_s", self.margin_s)
     }
 }
@@ -108,6 +117,9 @@ enum Phase {
 /// - **Out of time**, [`margin_s`](LandReturnConfig::margin_s) and twice `distance / speed_mps`
 ///   from the start, as in a wind it can't beat: it lands where it is. The distance has what the
 ///   vehicle coasts at its speed then added. A point moved on the way doesn't add time.
+///
+/// Once it lands short of the point, on the ground or out of time, it stays with that: a new land
+/// point is ignored until something other than a land is commanded.
 ///
 /// While the position is unknown (not finite) it lands as commanded, level, the time still
 /// running, and is judged again once the position is back. Any input but a land ends it.

@@ -25,7 +25,7 @@ mod metadata {
                     "Fastest a land started far from its point flies back to it",
                 )
                 .with_units("m/s")
-                .above(0.0),
+                .at_least(1.0),
             LAND_RETURN
                 .param(
                     "LANDRET_TIME",
