@@ -64,10 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still for guidance's touchdown hold (`GUID_GND_DOWN_S`, 1 s), instead of winding its
   loops up until it rears on its gear. In rising air it can rest in flight, for as long as the
   wing holds it still (8.1 s at most on the sim, against 23.8 s of idling before, and with no
-  disarm in the air). Two costs: a
+  disarm in the air). Three costs: a
   quadplane landed in a wind at or above half its `TRAN_ASPD_MIN` stays armed until the wind
-  drops or it is disarmed, and so does one whose airspeed reading stops for good after it flew on
-  its wing.
+  drops or it is disarmed; so does one whose airspeed reading stops for good after it flew on
+  its wing; and one landed in such a wind on a waypoint, not with a land, no longer idles, and its
+  loops wind up (#1090).
 
 ## [0.6.0] - 2026-12-29
 

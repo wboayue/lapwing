@@ -406,10 +406,13 @@ later) or someone disarms it:
   the vehicle still, guidance asks for level at the present heading and marks the setpoint idle, so
   nothing winds up, though it still reads the vehicle in the air. Flying its land on instead,
   X-Plane's Alia reared up on its gear in 23 m/s of wind, 10 times past 8° of pitch in 160 s and
-  17–19° at the highest. The rest needs the collective to reach 0: a `GUID_THR_MIN` above 0, or altitude gains too weak
-  for the wind (**Altitude, for landing in wind**, above), keep it from starting, and the vehicle
-  can rear. So can a landing on a waypoint instead of a land, whose collective settles above 0
-  ([#1090](https://github.com/wboayue/lapwing/issues/1090)): land with a land there.
+  17–19° at the highest. The rest needs the collective to reach 0: a `GUID_THR_MIN` above 0, or
+  altitude gains too weak for the wind (**Altitude, for landing in wind**, above), keep it from
+  starting, and the vehicle can rear.
+- **Land there with a land, not on a waypoint.** On a waypoint at the ground's height the
+  collective settles above 0, in level air too, so the rest never starts and the moments wind up
+  ([#1090](https://github.com/wboayue/lapwing/issues/1090)); or, held off the waypoint by the wind,
+  the vehicle never comes down ([#1093](https://github.com/wboayue/lapwing/issues/1093)).
 - **To disarm it in the wind:** once you see it standing on the ground, QGC's **Emergency Stop**
   (it reads the vehicle in the air, so it offers that in place of Disarm), or with no ground
   station `just fc-diag disarm --force drop` or

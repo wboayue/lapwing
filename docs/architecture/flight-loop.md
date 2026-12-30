@@ -365,16 +365,20 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   lasts 2.0 s over the 1,728 lands (5.5 s with the CG 2 cm off in pitch) and 7.9 s in 10 m/s; with
   no reading, 0.73 s over them and less height. The wing starts a rest and the rest then holds by
   itself: ended by each lull under the airspeed limit, moments reached 1.00 in gusts, their limit.
-  A landing on a waypoint can settle above no collective (0.26 on the sim's Alia in 22 m/s with
-  the air rising at 2 m/s) and never rest, winding up as before
+  A landing on a waypoint, not with a land, never rests there: its target stops half a meter under
+  the ground, so on the sim's Alia (X-Plane's roll and pitch gains) in 20 to 22 m/s the collective
+  settles at 0.26 and the pitch moment winds up to 1.00, its limit, in level air (0.73 in 22 m/s
+  with the air rising at 2 m/s). The wing's block on the touchdown is what costs it: without the
+  block the same landings read landed and idle 1.3 s after they touch down
   ([#1090](https://github.com/wboayue/lapwing/issues/1090)). Rejected: counting a collective up to
-  0.15 of hover's as none, which idled for up to 11 s in the air. Rejected for the fast leg: no large tilt request, as ArduPilot's land detector requires
-  (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
-  idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise
-  passes. Entering one of those flights, a vehicle whose last setpoint idled reads landed if it
-  is at most 1 m (`airborne_height_m`) above the ground it last stood on, where it armed or last
-  landed; a VTOL its wing hands to the rotors doesn't, unless a quadplane stands still within
-  1 m of that ground's height, with too little airspeed for its wing to carry it. A vehicle read as landed that sinks
+  0.15 of hover's as none, which idled for up to 11 s in the air. Rejected for the fast leg: no
+  large tilt request, as ArduPilot's land detector requires (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°),
+  which kept a landing in an 8 m/s crosswind from ever idling; and low filtered acceleration
+  (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise passes. Entering one of those flights, a
+  vehicle whose last setpoint idled reads landed if it is at most 1 m (`airborne_height_m`) above
+  the ground it last stood on, where it armed or last landed; a VTOL its wing hands to the rotors
+  doesn't, unless a quadplane stands still within 1 m of that ground's height, with too little
+  airspeed for its wing to carry it. A vehicle read as landed that sinks
   faster than 0.5 m/s for 0.1 s is in the air
   ([#1067](https://github.com/wboayue/lapwing/issues/1067),
   [#718](https://github.com/wboayue/lapwing/issues/718)): a throttle chopped below the arming

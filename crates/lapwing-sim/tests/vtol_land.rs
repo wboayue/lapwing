@@ -427,7 +427,8 @@ fn a_rest_in_rising_air_costs_little() {
     const LOST_M: f32 = 1.0;
     const TILT_DEG: f32 = 5.0;
     // (headwind and updraft, m/s; gust start and length, s; to and valley, m; the land's wait after
-    // the loss, s; most rest, s). The most rest is the measured one, 8.10 s and 0.54 s, and a fifth of margin.
+    // the loss, s; most rest, s). The most rest is the measured one, 8.10 s and 0.54 s, and a fifth
+    // of margin.
     for (headwind_mps, up_mps, gust, (to_m, valley_m), land_after_s, most_rest_s) in [
         (10.0, 1.5, (-10.0, 80.0), (0.0, 100.0), 0.01, 9.7),
         (
