@@ -59,6 +59,12 @@ pub trait Side: sealed::Sealed + Copy + fmt::Debug + PartialEq {
         on: Decide,
         stage: StageView<'_, Self>,
     ) -> Action<Self::Gains>;
+    /// The angle loop flown on `target`, a rate loop; `None` for any other, and on a side whose
+    /// searches never follow a design.
+    #[doc(hidden)]
+    fn loop_over(_target: Self::Target) -> Option<Self::Target> {
+        None
+    }
     /// A search's verdict on the last decision, if any; taking it clears it.
     #[doc(hidden)]
     fn take_verdict(procedure: &mut Self::Procedure) -> Option<Verdict<Self::Gains>>;
@@ -241,6 +247,14 @@ impl Side for CopterSide {
             Decide::Computing => Input::Computing { gains },
         };
         procedure.0.next(input)
+    }
+
+    fn loop_over(target: TunedLoop) -> Option<TunedLoop> {
+        match target {
+            TunedLoop::RollRate => Some(TunedLoop::Roll),
+            TunedLoop::PitchRate => Some(TunedLoop::Pitch),
+            _ => None,
+        }
     }
 
     fn take_verdict(procedure: &mut CopterProcedure) -> Option<Verdict> {

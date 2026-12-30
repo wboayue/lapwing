@@ -85,6 +85,22 @@ fn design_search_tunes_a_weak_axis_to_the_step_spec() {
     }
 }
 
+/// On a [`weak_axis`] with 10 ms of delay, where a design can sit under the search's maximum and
+/// its rate search keep nothing, every stage still completes: the angle design goes back with the
+/// rate design, instead of ringing the next stage past its settle (#1084). The tune is slow, so
+/// its steps aren't checked.
+#[test]
+fn design_search_completes_on_a_weak_late_axis() {
+    let mut plant = weak_axis(0.001, 2);
+    plant.perturbations.actuator_delay_s = 0.010;
+    let run = common::autotune(
+        &plant,
+        &StagePlan::copter_design_search(),
+        AUTOTUNE_TIMEOUT_S,
+    );
+    check!(run.all_designed_and_searched_or_kept(), "{:?}", run.stages);
+}
+
 /// Every loop's steps, both ways, meet the spec's rise, overshoot, bounce-back and settling
 /// targets.
 #[test]
