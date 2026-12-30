@@ -358,7 +358,8 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   heading, idle, with the lateral loop cleared, and still read as in the air. In rising air a wing
   can hold it there in flight too, past the 0.3 s a false landed reading may last (#1067), since
   the first sink ends it: over 1,584 lands through updrafts the longest rest lasts 0.54 s, costs at
-  most 0.94 m of height within 3 s and 4.8° more peak tilt, and none disarms in the air. The
+  most 0.94 m of height within 3 s and 4.8° more peak tilt, and none disarms in the air. On an airspeed sensor frozen at the cruise
+  airspeed the longest is 2.0 s, 1.5 m, and 8.8°; with no reading, 0.73 s and less height. The
   wing starts a rest and the rest then holds by itself: ended by each lull under the airspeed
   limit, moments reached 0.45 in gusts, against 0.19. Rejected: counting a collective up to 0.15 of hover's
   as none, which idled for up to 11 s in the air. Rejected
