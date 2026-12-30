@@ -14,9 +14,12 @@ Code comments and docs link here instead of redefining a term.
   whatever its rotors do, so a descent that stops isn't proof of the ground
   (`Guidance::wing_may_carry`): outside copter flight, and for a quadplane also in copter flight
   at half its least transition airspeed (`TRAN_ASPD_MIN`) or more, or at an unknown airspeed
-  (no reading for `TRAN_ASPD_HOLD`) once it has left copter flight since it armed. Wider than
-  wing-borne, which is plane flight. A quadplane says so on a land return too, where its rotors
-  hold it level under a land.
+  (no reading for `TRAN_ASPD_HOLD`) once it has left copter flight since it armed, or on a land
+  until its [ground check](#ground-check) finds the ground. Wider than wing-borne, which is plane
+  flight. A quadplane says so on a land return too, where its rotors hold it level under a land.
+- <a id="ground-check"></a>**Ground check:** how a quadplane landing without an airspeed tells the
+  ground from rising air that holds it on its wing: its lift rotors push up briefly (a **push**),
+  twice, and it stands on the ground if neither moves it (`GroundCheck`, `GNDCHK_*`).
 - <a id="land-return"></a>**Land return:** a quadplane's flight back to its land point, at the
   height it is at, when a land starts far from it, as after a back transition from cruise
   (`LANDRET_*`). Not a return to launch.

@@ -655,29 +655,40 @@ fn a_quadplane_landed_in_wind_disarms_when_the_wind_drops() {
     );
 }
 
-/// A quadplane whose airspeed sensor died after it flew on its wing stays armed on the ground:
-/// nothing tells it the wing let go. One that never left its hover disarms on touchdown, as one
-/// built without a sensor does (#1068).
+/// Longest from touchdown to disarm for a quadplane that knows no airspeed, in s: PX4's 1 s and
+/// margin ([`DISARM_WITHIN_S`]), and 1.6 s for two pushes of the ground check. Measured 2.7 s.
+const PUSHED_DISARM_WITHIN_S: f32 = DISARM_WITHIN_S + 1.6;
+
+/// A quadplane whose airspeed sensor stopped reading disarms on the ground by itself, once two pushes
+/// of its lift rotors haven't moved it, whether or not it flew on its wing before (#1098). One whose
+/// sensor froze at the cruise airspeed stays armed: it reads a wind (#1068).
 #[test]
-fn a_dead_airspeed_sensor_keeps_a_landed_quadplane_armed_once_it_flew_on_its_wing() {
+fn a_quadplane_without_an_airspeed_disarms_once_pushes_tell_the_ground() {
     for airspeed in [Airspeed::None, Airspeed::Nan] {
         let row = Row {
             airspeed,
             ..Row::default()
         };
-        let landing = quadplane(airframes::quadplane(), &row);
-        check!(landing.touched_s.is_some(), "{row:?}: {landing:?}");
-        check!(landing.disarm.is_none(), "{row:?}: {landing:?}");
-
-        let landing = hovering_quadplane(airframes::quadplane(), &row);
-        check!(
-            landing
-                .disarmed_after_s()
-                .is_some_and(|s| s < DISARM_WITHIN_S),
-            "{row:?}: {landing:?}"
-        );
-        check!(!landing.disarmed_in_the_air(), "{row:?}: {landing:?}");
+        for landing in [
+            quadplane(airframes::quadplane(), &row),
+            hovering_quadplane(airframes::quadplane(), &row),
+        ] {
+            check!(!landing.disarmed_in_the_air(), "{row:?}: {landing:?}");
+            check!(
+                landing
+                    .disarmed_after_s()
+                    .is_some_and(|s| (DISARM_WITHIN_S..PUSHED_DISARM_WITHIN_S).contains(&s)),
+                "{row:?}: {landing:?}"
+            );
+        }
     }
+    let frozen = Row {
+        airspeed: Airspeed::Frozen,
+        ..Row::default()
+    };
+    let landing = quadplane(airframes::quadplane(), &frozen);
+    check!(landing.touched_s.is_some(), "{landing:?}");
+    check!(landing.disarm.is_none(), "{landing:?}");
 }
 
 /// A quadplane, a tailsitter, and a copter disarm on touchdown in calm air, and in a wind under

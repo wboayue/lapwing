@@ -198,6 +198,17 @@
 //! | `LANDRET_SPD` | `speed_mps` |
 //! | `LANDRET_TIME` | `margin_s` |
 //!
+//! # Ground check ([`GroundCheckConfig`](crate::guidance::vtol::GroundCheckConfig))
+//!
+//! A quadplane's.
+//!
+//! | Name | Field |
+//! |---|---|
+//! | `GNDCHK_PUSH` | `push_share` |
+//! | `GNDCHK_PUSH_S` | `push_s` |
+//! | `GNDCHK_STILL_S` | `still_s` |
+//! | `GNDCHK_RESP` | `max_response` |
+//!
 //! # Link failsafe ([`FailsafeConfig`](crate::commanders::FailsafeConfig))
 //!
 //! Served by a [`FailsafeCommander`](crate::commanders::FailsafeCommander) flying a

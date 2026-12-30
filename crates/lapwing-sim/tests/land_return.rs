@@ -57,6 +57,10 @@ const AT_POINT_M: f32 = 10.0;
 /// `vtol_land` holds a land to. Measured 1.1.
 const DISARMED_AFTER_S: f32 = 1.5;
 
+/// The same without an airspeed, where pushes of the lift rotors tell the ground first, as
+/// `ground_check` holds a land to.
+const PUSHED_DISARMED_AFTER_S: f32 = 5.0;
+
 /// What the estimate is flown on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Flown {
@@ -272,8 +276,6 @@ struct Ended {
     /// How long guidance didn't say that a wing may carry it, under a land in copter flight over 30 m
     /// from its point and off the ground, in s: a failsafe would read its level flight there as down.
     unflagged_s: f32,
-    /// How long it has rested idle by the end, in s.
-    idle_s: f32,
 }
 
 type Stack = CrashDisarm<EstimatorFailsafe<FailsafeCommander<Link, HoldCommander>>>;
@@ -349,7 +351,6 @@ fn fly(
         touched_off_m: 0.0,
         disarm: None,
         unflagged_s: 0.0,
-        idle_s: 0.0,
     };
     let mut point_m = None;
     let mut slowed = false;
@@ -414,11 +415,6 @@ fn fly(
             ended.touched_mps = sinking_mps;
             ended.touched_off_m = off_m;
         }
-        ended.idle_s = if flight_loop.setpoint().idle() {
-            ended.idle_s + TICK.as_secs_f32()
-        } else {
-            0.0
-        };
         each(&mut flight_loop, told_s);
         if !flight_loop.armed() {
             ended.disarm = Some((told_s, height_m));
@@ -465,11 +461,16 @@ fn check_landed(row: &str, ended: &Ended) {
 
 /// Checks that a flight [landed](check_landed) at its point and disarmed soon after.
 fn check_landed_at_its_point(row: &str, ended: &Ended) {
+    check_disarmed_at_its_point(row, ended, DISARMED_AFTER_S);
+}
+
+/// Checks that a flight [landed](check_landed) at its point and disarmed within `most_s`.
+fn check_disarmed_at_its_point(row: &str, ended: &Ended, most_s: f32) {
     check_landed(row, ended);
     check!(ended.touched_off_m < AT_POINT_M, "{row}: {ended:?}");
     let disarmed_after_s = ended.disarm.zip(ended.touched_s).map(|((s, _), t)| s - t);
     check!(
-        disarmed_after_s.is_some_and(|s| s < DISARMED_AFTER_S),
+        disarmed_after_s.is_some_and(|s| s < most_s),
         "{row}: {ended:?}"
     );
 }
@@ -820,12 +821,10 @@ fn a_gentle_descent_after_the_return_is_not_a_touchdown() {
     }
 }
 
-/// Without an airspeed reading, as `FusionNav` alone reports none, it comes back, touches down,
-/// and rests idle, the `quadplane` too, which a land without the return also brings back. It isn't
-/// checked to disarm: a quadplane without a reading that has cruised stays armed after any land
-/// (#1068).
+/// Without an airspeed reading, as `FusionNav` alone reports none, it comes back, touches down, and
+/// disarms, the `quadplane` too, which a land without the return also brings back (#1098).
 #[test]
-fn a_return_without_airspeed_rests_at_the_point() {
+fn a_return_without_airspeed_disarms_at_the_point() {
     let frames = [
         ("alia250", airframes::alia250(), 50.0),
         ("quadplane", airframes::quadplane(), 25.0),
@@ -842,14 +841,7 @@ fn a_return_without_airspeed_rests_at_the_point() {
                 let row = format!("{name}, {how}, seed {seed}");
                 check!(ended.unflagged_s == 0.0, "{row}: {ended:?}");
                 check!(ended.most_tilt_deg < UPRIGHT_DEG, "{row}: {ended:?}");
-                check!(ended.touched_s.is_some(), "{row}: {ended:?}");
-                check!(ended.touched_mps < TOUCHDOWN_MPS, "{row}: {ended:?}");
-                check!(ended.touched_off_m < AT_POINT_M, "{row}: {ended:?}");
-                let down = match ended.disarm {
-                    Some((_, height_m)) => height_m.abs() < DOWN_M,
-                    None => ended.idle_s > 30.0,
-                };
-                check!(down, "{row}: {ended:?}");
+                check_disarmed_at_its_point(&row, &ended, PUSHED_DISARMED_AFTER_S);
             }
         }
     }
@@ -872,9 +864,13 @@ fn a_land_told_in_a_hover_far_from_its_point_comes_back() {
             ..Row::default()
         };
         let ended = fly(airframes::alia250(), &row, told_to_land, |_, _| {});
+        let most_s = match flown {
+            Flown::NoAirspeed(_) => PUSHED_DISARMED_AFTER_S,
+            _ => DISARMED_AFTER_S,
+        };
         let row = format!("{flown:?}");
         check!(ended.furthest_m > 290.0, "{row}: {ended:?}");
         check!(ended.unflagged_s == 0.0, "{row}: {ended:?}");
-        check_landed_at_its_point(&row, &ended);
+        check_disarmed_at_its_point(&row, &ended, most_s);
     }
 }

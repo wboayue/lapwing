@@ -85,6 +85,7 @@ use crate::{
 };
 
 mod forward;
+mod ground_check;
 mod land_return;
 mod lift;
 mod off_nose;
@@ -93,6 +94,11 @@ mod quadplane;
 mod tailsitter;
 
 pub use forward::{ForwardSplit, ForwardThrust, ForwardThrustConfig};
+pub(crate) use ground_check::GroundCheck;
+pub use ground_check::{
+    DEFAULT_GROUND_CHECK_MAX_RESPONSE, DEFAULT_GROUND_CHECK_PUSH_S,
+    DEFAULT_GROUND_CHECK_PUSH_SHARE, DEFAULT_GROUND_CHECK_STILL_S, GroundCheckConfig,
+};
 pub(crate) use land_return::LandReturn;
 pub use land_return::{
     DEFAULT_LAND_RETURN_MARGIN_S, DEFAULT_LAND_RETURN_SPEED_MPS, LandReturnConfig,
