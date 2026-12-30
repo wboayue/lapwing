@@ -364,10 +364,11 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   the air. On an airspeed sensor frozen at the cruise airspeed it costs at most 1.5 m and 8.8°, and
   lasts 2.0 s over the 1,728 lands (5.5 s with the CG 2 cm off in pitch) and 7.9 s in 10 m/s; with
   no reading, 0.73 s over them and less height. The wing starts a rest and the rest then holds by
-  itself: ended by each lull under the airspeed
-  limit, moments reached 1.00 in gusts, their limit. Rejected: counting a collective up to 0.15 of
-  hover's as none, which idled for up to 11 s in the air. Rejected
-  for the fast leg: no large tilt request, as ArduPilot's land detector requires
+  itself: ended by each lull under the airspeed limit, moments reached 1.00 in gusts, their limit.
+  A landing on a waypoint can settle above no collective (0.26 on the sim's Alia in 22 m/s with
+  the air rising at 2 m/s) and never rest, winding up as before
+  ([#1090](https://github.com/wboayue/lapwing/issues/1090)). Rejected: counting a collective up to
+  0.15 of hover's as none, which idled for up to 11 s in the air. Rejected for the fast leg: no large tilt request, as ArduPilot's land detector requires
   (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
   idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise
   passes. Entering one of those flights, a vehicle whose last setpoint idled reads landed if it
