@@ -149,19 +149,24 @@ pub struct Shared {
 /// - `POST /arm?hold_s=<n>`: arms the vehicle and holds the arm for `n` seconds (1 to 3600,
 ///   default 120; `400` outside), then disarms it ([`ArmService`](crate::arm::ArmService));
 ///   `POST /disarm`: disarms it, `POST /disarm?force=drop` even while guidance reads it in the
-///   air, stopping a mission that commands it first; any other query is `400`. Each waits for the flight controller (about 1.5 s for an arm
-///   with nothing blocking it, 10 s at most; the server answers no other request meanwhile)
-///   and answers `{"result", ...}`:
+///   air, stopping a mission that commands it first; any other query is `400`. Each waits for
+///   the flight controller (about 1.5 s for an arm with nothing blocking it, 10 s at most; the
+///   server answers no other request meanwhile) and answers `{"result", ...}`:
 ///
 ///   | Result | Status | Also |
 ///   |---|---|---|
 ///   | `armed`, `already_armed` | `200` | `"armed": true`, `hold_s` (`null`: armed by another source, which keeps it) |
 ///   | `disarmed`, `already_disarmed` | `200` | `"armed": false` |
 ///   | `refused`: the flight controller didn't arm | `409` | `"armed": false`, `blockers` by name (none: the re-arm quiet after a touchdown, or its link not handed over), `error` |
-///   | `flying`: a disarm while guidance reads the vehicle in the air (`landed` false: only altitude-hold, waypoint, and land flight report it; in attitude or rate flight a disarm goes through) and it isn't forced | `409` | `"armed": true`, `error` |
-///   | `busy`: a mission commands the vehicle (a forced disarm stops it instead), another request is pending, or control was taken mid-request | `409` | `error` |
+///   | `flying`: an unforced disarm with the vehicle in the air | `409` | `"armed": true`, `error` |
+///   | `busy`: another source commands, or a request is pending | `409` | `error` |
 ///   | `no_flight_controller` | `503` | `error` |
 ///   | `no_answer`: the flight controller or the pilot didn't answer in time | `504` | `error` |
+///
+///   `flying` goes by guidance's `landed` reading false, which only altitude-hold, waypoint, and
+///   land flight report: in attitude or rate flight a disarm goes through. `busy` is a mission
+///   commanding the vehicle (a forced disarm stops it instead), another request pending, or
+///   control taken mid-request.
 ///
 /// Another method on any of these paths is `405`.
 ///

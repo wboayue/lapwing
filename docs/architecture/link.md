@@ -589,7 +589,8 @@ rules:
   keeps its own touchdown reading by the same flag, or the lift rotors idle in the air. PX4's
   `VtolLandDetector::_get_landed_state` never reads an armed vehicle landed in fixed-wing flight,
   and otherwise takes the multicopter's reading; ArduPilot's `QuadPlane::check_land_complete`
-  waits for the motors at their lower limit and the height within `Q_LAND_ALTCHG` (0.2 m) for 4 s.
+  waits for the motors at their lower limit for 5 s and the height within `Q_LAND_ALTCHG` (0.2 m)
+  for 4 s.
   Neither looks at airspeed.
 
   Measured with the link lost in cruise on the sim's `quadplane`, 2,016 rows of 0–16 m/s of

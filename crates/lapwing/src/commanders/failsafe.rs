@@ -238,12 +238,13 @@ impl FailsafeConfig {
 ///   already on the ground never descends: it counts as down once it has rested for the touchdown
 ///   hold since the land started, on guidance's reading as in **Disarms on the ground** (so
 ///   without the reading it stays armed). While a wing may carry the vehicle, a descent that stops
-///   isn't the ground ([`set_wing_may_carry`](Self::set_wing_may_carry)). Once down, the vehicle disarms and the primary's arm is
-///   [synced](LinkedCommander::sync_arm) to it. It stays disarmed until the primary's arm
-///   request has stayed dropped for [`rearm_quiet_s`](FailsafeConfig::rearm_quiet_s) and comes
-///   back: a request before then is refused and synced away, and starts the quiet over, so a
-///   companion repeating its arm request never re-arms the landed vehicle, as ArduPilot's land
-///   mode refuses arming (`ModeLand::allows_arming`). A disarm request counts as quiet. Only the
+///   isn't the ground ([`set_wing_may_carry`](Self::set_wing_may_carry)). Once down, the vehicle
+///   disarms and the primary's arm is [synced](LinkedCommander::sync_arm) to it. It stays
+///   disarmed until the primary's arm request has stayed dropped for
+///   [`rearm_quiet_s`](FailsafeConfig::rearm_quiet_s) and comes back: a request before then is
+///   refused and synced away, and starts the quiet over, so a companion repeating its arm
+///   request never re-arms the landed vehicle, as ArduPilot's land mode refuses arming
+///   (`ModeLand::allows_arming`). A disarm request counts as quiet. Only the
 ///   primary's requests count, whichever commander flies: a link that comes back after the
 ///   quiet still asking to arm makes a new request, and arms. A land that carries on across a
 ///   handover (a [`HoldCommander`] finishes the primary's land when the link drops) keeps its
