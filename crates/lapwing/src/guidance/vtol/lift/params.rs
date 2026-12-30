@@ -50,7 +50,8 @@ mod metadata {
                     "Time a lost airspeed is held in hover; keep well under FS_TD_HOLD",
                 )
                 .with_units("s")
-                .at_least(0.0),
+                .at_least(0.0)
+                .at_most(1.0),
             FORWARD
                 .param(
                     "TRAN_FW_RAMP",

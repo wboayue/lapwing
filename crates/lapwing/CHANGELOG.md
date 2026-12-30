@@ -45,8 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `CrashDisarm::update` takes `wing_may_carry`
   (`flight_loop.guidance().wing_may_carry()`) after `landed` (#1068).
 - **Breaking:** `LiftTransitionConfig` has another field, `airspeed_hold_s` (param
-  `TRAN_ASPD_HOLD`, 0.25 s; #1068): how long quadplane guidance goes on by the last airspeed in
-  judging whether the wing may carry the vehicle, once readings stop.
+  `TRAN_ASPD_HOLD`, 0.25 s, at most 1; #1068): how long quadplane guidance goes on by the last
+  airspeed in judging whether the wing may carry the vehicle, once readings stop.
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
 
 ### Fixed

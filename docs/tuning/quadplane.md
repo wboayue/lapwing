@@ -400,8 +400,11 @@ later) or someone disarms it:
   `curl -X POST 'http://127.0.0.1:14580/disarm?force=drop'`. All three stop the motors wherever the
   vehicle is: in the air it falls.
 - **With a dead airspeed sensor** (no reading, or a frozen one at cruise airspeed), one that has
-  flown on its wing since it armed stays armed after any land, in calm too. An intermittent sensor
-  doesn't do this: the last airspeed stands in for up to `TRAN_ASPD_HOLD` (0.25 s). One built without a sensor lands as a copter does
+  flown on its wing since it armed stays armed after any land, in calm too. The last airspeed
+  stands in through gaps up to `TRAN_ASPD_HOLD` (0.25 s, at most 1 s), so a sensor with short
+  gaps lands as a working one. Each longer gap reads as a dead sensor while it lasts and starts
+  the touchdown hold over, so if they keep coming the vehicle may stay armed after landing until
+  the readings recover or someone disarms it. One built without a sensor lands as a copter does
   if it never asked for plane flight; a forward transition it tries, which times out, counts as
   having flown on the wing.
 - **A sensor stuck at 0** defeats the check, and the land can disarm in the air
