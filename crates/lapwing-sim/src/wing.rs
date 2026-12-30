@@ -6,7 +6,7 @@ use lapwing::mixers::TableMixer;
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::{ActuatorCommand, Vec3};
 
-use crate::aero::{self, Aero, Wash};
+use crate::aero::{self, AIR_DENSITY_KGPM3, Aero, Wash};
 use crate::body::{Body, Loads, MassProperties};
 use crate::delay::DelayLine;
 use crate::fixed_wing::FixedWingModel;
@@ -116,8 +116,46 @@ impl LiftGroup {
         let (thrust_n, torque_nm) = self.motors.wrench();
         let in_plane_mps = Vec3::new(air_mps.x, air_mps.y, 0.0);
         let drag_n = in_plane_mps * (self.drag_per_thrust_n_per_mps * thrust_n);
-        (Vec3::new(0.0, 0.0, -thrust_n) - drag_n, torque_nm)
+        let edgewise_mps = in_plane_mps.norm();
+        let gained_n: f32 = self
+            .motors
+            .thrusts_n()
+            .iter()
+            .map(|&each_n| each_n * edgewise_gain(each_n, edgewise_mps, self.rotors.disc_area_m2))
+            .sum();
+        (
+            Vec3::new(0.0, 0.0, -thrust_n - gained_n) - drag_n,
+            torque_nm,
+        )
     }
+}
+
+/// The share of `thrust_n`, one rotor's in still air, that a disc of `disc_area_m2` adds to it at
+/// the same power in air crossing it at `edgewise_mps`; 0 without a disc area or thrust.
+///
+/// Glauert's momentum theory: a disc lifting `T` in edgewise air `V` pulls air down at `v`, with
+/// `v² = (√(V⁴ + 4 (T / 2ρA)²) − V²) / 2`. The power `T · v` stays the still-air rotor's, so `T`
+/// rises as `v` falls.
+fn edgewise_gain(thrust_n: f32, edgewise_mps: f32, disc_area_m2: f32) -> f32 {
+    /// The averaged fixed point settles to `f32` precision within these.
+    const ITERATIONS: usize = 24;
+    if disc_area_m2 <= 0.0 || thrust_n <= 0.0 {
+        return 0.0;
+    }
+    // In f64: a rotor spinning down passes thrusts whose squares `f32` can't hold.
+    let edgewise2 = f64::from(edgewise_mps * edgewise_mps);
+    // Still air's `v²`.
+    let still2 = f64::from(thrust_n) / f64::from(2.0 * AIR_DENSITY_KGPM3 * disc_area_m2);
+    let mut lift_ratio = 1.0;
+    for _ in 0..ITERATIONS {
+        let loaded2 = lift_ratio * still2;
+        // The same `v²` with the difference of two near-equal terms divided out, so it stays above
+        // 0 on a rotor that hardly lifts.
+        let down2 = 2.0 * loaded2 * loaded2
+            / (libm::sqrt(edgewise2 * edgewise2 + 4.0 * loaded2 * loaded2) + edgewise2);
+        lift_ratio = 0.5 * (lift_ratio + libm::sqrt(still2 / down2));
+    }
+    (lift_ratio - 1.0) as f32
 }
 
 /// A fixed wing's physics: the motors (after their delay) and surfaces through their lags,

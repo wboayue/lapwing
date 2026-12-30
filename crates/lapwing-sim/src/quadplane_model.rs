@@ -42,6 +42,9 @@ pub struct QuadPlaneModel {
 /// air's velocity in the body `x`–`y` plane, [`drag_n_per_mps`](Self::drag_n_per_mps) with
 /// every rotor at full thrust, scaled down with their thrust, so it is gone with the rotors
 /// stopped and never more than `drag_n_per_mps` times the airspeed.
+///
+/// Edgewise air also feeds a disc more air than it draws in standing still, so at the same power
+/// it lifts more ([`disc_area_m2`](Self::disc_area_m2)).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiftRotors {
     /// Distance from the roll or pitch axis of a rotor whose row factor is 1, in m.
@@ -58,6 +61,12 @@ pub struct LiftRotors {
     pub yaw_torque_per_thrust_m: f32,
     /// In-plane drag on the air's velocity with every rotor at full thrust, in N per m/s.
     pub drag_n_per_mps: f32,
+    /// One rotor's disc, in m², for the thrust it gains in edgewise air (translational lift):
+    /// momentum theory's thrust at the power it hovers on. The torques leave the gain out. 0
+    /// gains nothing; the airframes leave it at 0. On the Alia's 11.4 m², without its wing's
+    /// lift, it comes within 0.04 of the weight of the lift X-Plane's Alia gained hovering in
+    /// 10 to 25 m/s (#1083).
+    pub disc_area_m2: f32,
 }
 
 impl LiftRotors {
@@ -79,7 +88,7 @@ impl QuadPlaneModel {
     ///
     /// [`FixedWingModel::validate`]'s errors; [`ModelError::NotPositive`] for a lift moment
     /// arm, max thrust, thrust exponent, or time constant that isn't positive and finite;
-    /// [`ModelError::Negative`] for a yaw torque or drag that is negative or not finite.
+    /// [`ModelError::Negative`] for a yaw torque, drag, or disc area that is negative or not finite.
     pub fn validate(&self) -> Result<(), ModelError> {
         self.wing.validate()?;
         let lift = &self.lift;
@@ -92,6 +101,7 @@ impl QuadPlaneModel {
         check_non_negative(&[
             ("lift.yaw_torque_per_thrust_m", lift.yaw_torque_per_thrust_m),
             ("lift.drag_n_per_mps", lift.drag_n_per_mps),
+            ("lift.disc_area_m2", lift.disc_area_m2),
         ])
     }
 }

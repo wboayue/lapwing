@@ -109,6 +109,7 @@ pub fn quadplane() -> QuadPlaneAirframe {
             motor_time_constant_s: 0.05,
             yaw_torque_per_thrust_m: 0.022,
             drag_n_per_mps: 1.2,
+            disc_area_m2: 0.0,
         },
     };
     let mixer = TableMixer::quadplane();

@@ -72,6 +72,14 @@ fn rejects_out_of_range_parameters() {
             }),
             ModelError::Negative("lift.drag_n_per_mps"),
         ),
+        (
+            "disc area",
+            lift(LiftRotors {
+                disc_area_m2: -1.0,
+                ..rotors
+            }),
+            ModelError::Negative("lift.disc_area_m2"),
+        ),
     ];
     for (case, model, error) in cases {
         check!(model.validate() == Err(error), "{case}");
