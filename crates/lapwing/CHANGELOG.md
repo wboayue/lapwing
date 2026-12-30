@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `EstimatorFailsafe::set_landed` (#1066): takes a copter's ground reading
   (`flight_loop.guidance().landed()`) before each tick, as `FailsafeCommander::set_landed` does.
   `CrashDisarm::update` hands it to both; an application without it calls both itself.
+- `Guidance::wing_may_carry` (#1068): whether a VTOL's wing, not the ground, may be what holds it
+  up; `false` unless implemented. `FailsafeCommander::set_wing_may_carry` and
+  `EstimatorFailsafe::set_wing_may_carry` take it before each tick; an application that flies a
+  wing without `CrashDisarm::update` calls both, or its lands still disarm in the air.
 
 ### Changed
 
@@ -38,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timed), about 84 s over a run's four, refits aside. An axis with little authority for its motor
   lag can now fail where the misread completed with slow steps (the sim Quail X4 from 1.8 times its
   inertia), as it does with no noise (#1084).
+- **Breaking:** `CrashDisarm::update` takes `wing_may_carry`
+  (`flight_loop.guidance().wing_may_carry()`) after `landed` (#1068).
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
 
 ### Fixed
@@ -49,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copter on the ground disarms 1 s after `FS_LAND_AFTER` starts the land, though `FS_GND_DISARM` is
   longer, and one whose link drops during a land there doesn't wait for `FS_GND_DISARM`. A vehicle
   with a wing stays armed (#1069).
+- **Breaking (behavior):** a VTOL's land no longer disarms, or idles its lift rotors, in the air
+  when its wing stops the descent: in rising air, or in the back transition (#1068). Two costs: a
+  quadplane landed in a wind at or above half its `TRAN_ASPD_MIN` stays armed until the wind
+  drops or it is disarmed, and so does one whose airspeed reading stops after it flew on its wing.
 
 ## [0.6.0] - 2026-12-29
 

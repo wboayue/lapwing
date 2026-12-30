@@ -57,4 +57,7 @@ exclude_re = [
     # `LiftTransition` starts `ToCopter` only out of `Plane`, and `enter` runs only as the mode
     # changes, so the guard always holds.
     'vtol/quadplane\.rs:.*replace match guard self\.mode == FlightMode::Plane with true in QuadPlaneGuidance::enter',
+    # `GroundState::reset` runs mid-`guide`, whose `note_idle` sets `last_idle` before anything
+    # reads it, and `take_over_in_flight` sets it itself.
+    'copter/ground\.rs:.*delete field last_idle from struct Self expression in GroundState::reset',
 ]

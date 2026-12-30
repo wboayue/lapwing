@@ -249,18 +249,19 @@ fn a_touchdown_begun_slow_idles_while_sliding() {
 
 /// A level target below the vehicle (a waypoint it overshot, sinking back slower than
 /// `stopped_mps` while something else holds it up) never reads a touchdown: only a descending
-/// target does. Neither does any target while a VTOL flies outside hover, its wing able to
-/// hold it up.
+/// target does. Neither does any target while a VTOL flies outside hover, or hovers in a wind its
+/// wing may carry it in (#1068).
 #[test]
-fn a_level_target_or_flight_outside_hover_never_lands() {
-    // (case, input, outside hover)
+fn a_level_target_or_a_wing_that_may_carry_never_lands() {
+    // (case, input, outside hover, the wing may carry it)
     let cases = [
-        ("level target 0.5 m below", waypoint_at(2.5), false),
-        ("land outside hover", land(), true),
+        ("level target 0.5 m below", waypoint_at(2.5), false, false),
+        ("land outside hover", land(), true, false),
+        ("land on the wing in hover", land(), false, true),
     ];
-    for (case, input, outside_hover) in cases {
+    for (case, input, outside_hover, wing_may_carry) in cases {
         let mut guidance = armed_on_ground();
-        guidance.set_outside_hover(outside_hover);
+        guidance.set_outside_hover(outside_hover, wing_may_carry);
         // Arrived at 2.5 m, then held 0.5 m over it.
         guide(&mut guidance, &flying(), &at(2.5, 0.0));
         for _ in 0..(5.0 / DT) as usize {

@@ -420,11 +420,14 @@ fn main() {
             let health = flight_loop.vehicle().sensed().health();
             let setpoint = flight_loop.limited_setpoint();
             let landed = flight_loop.guidance().landed();
+            let wing_may_carry = flight_loop.guidance().wing_may_carry();
             // Before the link is polled below, as `update` requires.
-            let holds_disarmed = flight_loop
-                .commander_mut()
-                .inner_mut()
-                .update(setpoint, landed, health);
+            let holds_disarmed = flight_loop.commander_mut().inner_mut().update(
+                setpoint,
+                landed,
+                wing_may_carry,
+                health,
+            );
             if flight_loop.commander().crashed() && !crashed {
                 warn!("crash check: disarmed");
             }

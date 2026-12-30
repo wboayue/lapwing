@@ -23,7 +23,7 @@ type Tick = (f32, f32);
 #[test]
 fn detects_touchdown_only_after_a_descent_then_a_held_stop() {
     // (name, ticks, touched down)
-    let cases: [(_, Vec<Tick>, _); 9] = [
+    let cases: [(_, Vec<Tick>, _); 10] = [
         ("hover before descending", ticks(0.0, 5.0).collect(), false),
         (
             "descend then stop past the hold",
@@ -45,6 +45,13 @@ fn detects_touchdown_only_after_a_descent_then_a_held_stop() {
         (
             "slow sink stays below the stop band",
             ticks(-0.7, 1.0).chain(ticks(-0.15, 3.0)).collect(),
+            false,
+        ),
+        (
+            "a sink at the band's edge isn't stopped",
+            ticks(-0.7, 1.0)
+                .chain(ticks(-DEFAULT_STOPPED_MPS, 3.0))
+                .collect(),
             false,
         ),
         (
@@ -120,6 +127,7 @@ fn touchdown_latches_until_reset() {
 struct LandTick {
     dt: f32,
     landed: Option<bool>,
+    wing_may_carry: bool,
     velocity_mps: Vec3,
 }
 
@@ -127,6 +135,7 @@ struct LandTick {
 const RESTS: LandTick = LandTick {
     dt: 0.5,
     landed: Some(true),
+    wing_may_carry: false,
     velocity_mps: Vec3::new(0.0, 0.0, 0.0),
 };
 
@@ -138,6 +147,14 @@ const fn at_mps(x: f32, y: f32, z: f32) -> LandTick {
     }
 }
 
+/// Guidance reading the ground as `landed`, and no wing.
+fn reads(landed: Option<bool>) -> GuidanceReading {
+    GuidanceReading {
+        landed,
+        wing_may_carry: false,
+    }
+}
+
 /// The first of `ticks` that a fresh [`LandTouchdown`] reads as down.
 fn down_at(ticks: &[LandTick]) -> Option<usize> {
     let mut land = LandTouchdown::default();
@@ -146,7 +163,11 @@ fn down_at(ticks: &[LandTick]) -> Option<usize> {
             velocity_mps: tick.velocity_mps,
             ..Default::default()
         };
-        land.update(tick.dt, tick.landed, &state)
+        let guidance = GuidanceReading {
+            landed: tick.landed,
+            wing_may_carry: tick.wing_may_carry,
+        };
+        land.update(tick.dt, guidance, &state)
     })
 }
 
@@ -231,6 +252,50 @@ fn a_land_that_descended_is_down_by_the_detector_too() {
     check!(down_at(&[sinks, RESTS, RESTS]) == Some(2), "read");
 }
 
+/// While a wing may carry the vehicle a stop isn't the ground, however long it lasts; the descent
+/// counts meanwhile, so the vehicle is down the 1 s hold (two ticks) after the wing lets go. The
+/// rest goes by guidance's ground reading alone (#1068).
+#[test]
+fn a_stop_the_wing_may_hold_is_not_the_ground() {
+    let sinks = at_mps(0.0, 0.0, -0.7);
+    let stopped = LandTick {
+        landed: Some(false),
+        ..RESTS
+    };
+    let on_wing = |tick| LandTick {
+        wing_may_carry: true,
+        ..tick
+    };
+    // (case, ticks, the one that is down)
+    let mut held = vec![sinks];
+    held.extend([on_wing(stopped); 60]);
+    let mut lets_go = held.clone();
+    lets_go.extend([stopped; 2]);
+    let rows = [
+        ("held level for 30 s", held, None),
+        ("let go", lets_go, Some(62)),
+        (
+            "a moment on the wing starts the stop over",
+            vec![sinks, stopped, on_wing(stopped), stopped, stopped],
+            Some(4),
+        ),
+        (
+            "sank on the wing",
+            vec![on_wing(sinks), stopped, stopped],
+            Some(2),
+        ),
+        (
+            "never sank",
+            vec![on_wing(stopped), stopped, stopped, stopped],
+            None,
+        ),
+        ("read landed", vec![on_wing(RESTS), on_wing(RESTS)], Some(1)),
+    ];
+    for (case, ticks, expected) in rows {
+        check!(down_at(&ticks) == expected, "{case}");
+    }
+}
+
 /// [`LandTouchdown::reset`] forgets both the descent and the rest.
 #[test]
 fn a_reset_starts_a_land_over() {
@@ -240,18 +305,21 @@ fn a_reset_starts_a_land_over() {
         ..Default::default()
     };
     let mut land = LandTouchdown::default();
-    check!(!land.update(0.5, Some(true), &still));
+    check!(!land.update(0.5, reads(Some(true)), &still));
     land.reset();
     check!(
-        !land.update(0.5, Some(true), &still),
+        !land.update(0.5, reads(Some(true)), &still),
         "the rest starts over"
     );
-    check!(land.update(0.5, Some(true), &still));
+    check!(land.update(0.5, reads(Some(true)), &still));
 
     land.reset();
-    check!(!land.update(0.5, None, &sinking));
+    check!(!land.update(0.5, reads(None), &sinking));
     land.reset();
-    check!(!land.update(2.0, None, &still), "the descent is forgotten");
+    check!(
+        !land.update(2.0, reads(None), &still),
+        "the descent is forgotten"
+    );
 }
 
 /// Both readings follow the config: a 2 s hold and a 0.15 m/s band.
@@ -266,7 +334,7 @@ fn a_land_is_down_per_the_configured_band_and_hold() {
         ..Default::default()
     };
     let mut land = LandTouchdown::new(config).expect("valid");
-    let armed = [(); 4].map(|()| land.update(0.5, Some(true), &jitter));
+    let armed = [(); 4].map(|()| land.update(0.5, reads(Some(true)), &jitter));
     check!(armed == [false, false, false, true]);
     let invalid = TouchdownConfig {
         hold_s: 0.0,

@@ -374,10 +374,14 @@ impl Guidance for RegimeGuidance {
     fn flight_mode(&self) -> Option<FlightModeReport> {
         self.report
     }
+    /// Once it has flown a tick.
+    fn wing_may_carry(&self) -> bool {
+        self.requested.is_some()
+    }
 }
 
 #[test]
-fn view_passes_the_regime_in_and_the_flight_mode_out() {
+fn view_passes_the_regime_in_and_the_flight_mode_and_wing_out() {
     let report = FlightModeReport {
         mode: crate::FlightMode::ToCopter,
         refusal: None,
@@ -387,6 +391,7 @@ fn view_passes_the_regime_in_and_the_flight_mode_out() {
             requested: None,
             report,
         });
+        check!(!view.wing_may_carry());
         view.guide(
             DT,
             FlightRegime::Plane,
@@ -395,5 +400,6 @@ fn view_passes_the_regime_in_and_the_flight_mode_out() {
         );
         check!(view.inner().requested == Some(FlightRegime::Plane));
         check!(view.flight_mode() == report);
+        check!(view.wing_may_carry());
     }
 }

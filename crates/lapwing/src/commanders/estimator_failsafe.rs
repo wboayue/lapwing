@@ -5,7 +5,7 @@
 //! needs lands it, as ArduPilot's EKF failsafe does (`Copter::ekf_check`, `FS_EKF_ACTION` 1),
 //! and losing the height descends it on its climb rate, as PX4's `Descend` does.
 
-use crate::commanders::touchdown::LandTouchdown;
+use crate::commanders::touchdown::{GuidanceReading, LandTouchdown};
 use crate::commanders::{
     ArmBlocker, ArmBlockers, ArmHold, DEFAULT_REARM_QUIET_S, DEFAULT_TAKEOVER_STICK_DELTA,
     DescendTouchdown, DescendTouchdownConfig, FailsafeCommander, Fallback, LinkedCommander,
@@ -140,6 +140,8 @@ impl EstimatorFailsafeConfig {
 ///   disarms. A land that starts on the ground never descends: a copter in one is down once it
 ///   has rested there for [`TouchdownConfig::hold_s`], by guidance's reading
 ///   ([`set_landed`](Self::set_landed)) and its own speed, as a [`FailsafeCommander`]'s land is.
+///   While a wing may carry the vehicle, a land's descent that stops isn't the ground
+///   ([`set_wing_may_carry`](Self::set_wing_may_carry)).
 ///   The vehicle stays disarmed until the inner commander's arm request has stayed dropped for
 ///   [`rearm_quiet_s`](EstimatorFailsafeConfig::rearm_quiet_s) and comes back. A companion
 ///   that keeps repeating its arm request (`link_pilot`'s, a mission's while it arms) never
@@ -220,9 +222,9 @@ pub struct EstimatorFailsafe<C> {
     hold: ArmHold,
     /// The last command flown.
     last: Command,
-    /// Guidance's ground reading for the coming tick ([`set_landed`](Self::set_landed)), taken
-    /// by that tick, so one without a hand-off reads no ground.
-    landed: Option<bool>,
+    /// What guidance read, for the coming tick ([`set_landed`](Self::set_landed),
+    /// [`set_wing_may_carry`](Self::set_wing_may_carry)), taken by that tick.
+    guidance: GuidanceReading,
     touchdown: LandTouchdown,
     descend_touchdown: DescendTouchdown,
 }
@@ -282,7 +284,7 @@ impl<C: Commander> EstimatorFailsafe<C> {
             takeover_reference: None,
             hold: ArmHold::default(),
             last: Command::default(),
-            landed: None,
+            guidance: GuidanceReading::default(),
             touchdown,
             descend_touchdown,
         })
@@ -333,7 +335,17 @@ impl<C: Commander> EstimatorFailsafe<C> {
     /// # Ok::<(), lapwing::controllers::InvalidConfig>(())
     /// ```
     pub fn set_landed(&mut self, landed: Option<bool>) {
-        self.landed = landed;
+        self.guidance.landed = landed;
+    }
+
+    /// Takes whether a wing may be holding the vehicle up, as of the last tick
+    /// ([`Guidance::wing_may_carry`](crate::Guidance::wing_may_carry)), for the coming tick only:
+    /// while it is `true`, the stop of this failsafe's land isn't a touchdown. Call it before each
+    /// tick for a vehicle with a wing. Not forwarded: a [`FailsafeCommander`] inside takes its own
+    /// ([`FailsafeCommander::set_wing_may_carry`], which says why and has an example).
+    /// [`CrashDisarm::update`](super::CrashDisarm::update) hands it to both.
+    pub fn set_wing_may_carry(&mut self, wing_may_carry: bool) {
+        self.guidance.wing_may_carry = wing_may_carry;
     }
 
     /// The inner commander.
@@ -497,11 +509,11 @@ impl<C: Commander> EstimatorFailsafe<C> {
     }
 
     /// `command`, with a descend's thrust cuts, and disarmed once the land or descend it flies
-    /// is down, a land by guidance's ground reading `landed` too.
+    /// is down, a land by what `guidance` read too.
     fn disarm_on_touchdown(
         &mut self,
         dt: f32,
-        landed: Option<bool>,
+        guidance: GuidanceReading,
         state: &VehicleState,
         command: Command,
     ) -> Command {
@@ -514,7 +526,7 @@ impl<C: Commander> EstimatorFailsafe<C> {
         }
         let (touched_down, command) = match reaction {
             None => return command,
-            Some(Reaction::Land) => (self.touchdown.update(dt, landed, state), command),
+            Some(Reaction::Land) => (self.touchdown.update(dt, guidance, state), command),
             Some(Reaction::Descend) => {
                 let step = self.descend_touchdown.update(dt, state);
                 let input = ControlInput::Descend(DescendCommand {
@@ -603,10 +615,10 @@ impl<P: LinkedCommander, F: Fallback> EstimatorFailsafe<FailsafeCommander<P, F>>
 impl<C: Commander> Commander for EstimatorFailsafe<C> {
     fn next_command(&mut self, dt: f32, current_state: &VehicleState) -> Command {
         let held = self.held.take();
-        let landed = self.landed.take();
+        let guidance = core::mem::take(&mut self.guidance);
         let command = self.inner.next_command(dt, current_state);
         let command = self.gate(dt, command, held);
-        let command = self.disarm_on_touchdown(dt, landed, current_state, command);
+        let command = self.disarm_on_touchdown(dt, guidance, current_state, command);
         self.last = command;
         command
     }

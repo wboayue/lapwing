@@ -100,7 +100,11 @@ impl TouchdownConfig {
 /// the ground stopped it. Before the descent begins (the hover the land started from), nothing
 /// counts. Touchdown latches until [`reset`](Self::reset).
 ///
-/// It works only while a land is flown; hovering would read as touchdown. A non-finite speed
+/// It works only while a land is flown; hovering would read as touchdown. So would a wing holding
+/// a vehicle level in rising air: the failsafes don't count a stop while guidance says a wing may
+/// carry the vehicle
+/// ([`FailsafeCommander::set_wing_may_carry`](crate::commanders::FailsafeCommander::set_wing_may_carry)),
+/// and a caller of this alone has only the vertical speed (#1068). A non-finite speed
 /// restarts the stopped timer without clearing the descent. A land that starts on the ground
 /// never descends, so this never reads it as down: the failsafes also take guidance's ground
 /// reading for that
@@ -150,13 +154,22 @@ impl TouchdownDetector {
     /// Advances by `dt` seconds with the vertical speed `vertical_speed_mps` (up positive) and
     /// returns whether the vehicle has touched down.
     pub fn update(&mut self, dt: f32, vertical_speed_mps: f32) -> bool {
+        self.advance(dt, vertical_speed_mps, false)
+    }
+
+    /// [`update`](Self::update), with whether something other than the ground may be holding the
+    /// vehicle up (`held_up`: a wing): that restarts the stopped timer, and a descent still
+    /// counts, so a vehicle that landed meanwhile reads as down
+    /// [`hold_s`](TouchdownConfig::hold_s) after it ends.
+    fn advance(&mut self, dt: f32, vertical_speed_mps: f32, held_up: bool) -> bool {
         if self.touched_down {
             return true;
         }
         if vertical_speed_mps < -DESCENDING_MPS {
             self.descended = true;
         }
-        self.stopped_s = if self.descended && vertical_speed_mps.abs() < self.config.stopped_mps {
+        let stopped = !held_up && vertical_speed_mps.abs() < self.config.stopped_mps;
+        self.stopped_s = if self.descended && stopped {
             Some(self.stopped_s.unwrap_or(0.0) + dt)
         } else {
             None
@@ -177,6 +190,17 @@ impl TouchdownDetector {
             ..Self::default()
         };
     }
+}
+
+/// What guidance read on the last tick, handed to a failsafe for the coming one. A tick takes it,
+/// leaving the default (no ground, no wing), so one without a hand-off reads neither.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct GuidanceReading {
+    /// [`Guidance::landed`](crate::Guidance::landed); `None` without one: only a descent then
+    /// reads as down.
+    pub(super) landed: Option<bool>,
+    /// [`Guidance::wing_may_carry`](crate::Guidance::wing_may_carry).
+    pub(super) wing_may_carry: bool,
 }
 
 /// Decides when a vehicle in a land ([`ControlInput::Land`](crate::ControlInput::Land)) is down,
@@ -204,11 +228,22 @@ impl LandTouchdown {
         })
     }
 
-    /// Advances a land by `dt` seconds to `state`, with guidance's ground reading `landed` (`None`
-    /// without one: only a descent then reads as down), and returns whether the vehicle is down.
-    pub(super) fn update(&mut self, dt: f32, landed: Option<bool>, state: &VehicleState) -> bool {
-        let rested = self.rest.update(dt, landed, state, &self.detector.config);
-        let touched_down = self.detector.update(dt, state.velocity_mps.z);
+    /// Advances a land by `dt` seconds to `state`, with what guidance read, and returns whether
+    /// the vehicle is down. While a wing may carry it, a stop after a descent isn't the ground.
+    /// The rest goes by the ground reading alone, which guidance itself keeps from a vehicle on
+    /// its wing.
+    pub(super) fn update(
+        &mut self,
+        dt: f32,
+        guidance: GuidanceReading,
+        state: &VehicleState,
+    ) -> bool {
+        let config = &self.detector.config;
+        let rested = self.rest.update(dt, guidance.landed, state, config);
+        let climb_mps = state.velocity_mps.z;
+        let touched_down = self
+            .detector
+            .advance(dt, climb_mps, guidance.wing_may_carry);
         rested || touched_down
     }
 

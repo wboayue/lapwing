@@ -2262,3 +2262,54 @@ fn a_constant_commander_link_is_always_fresh() {
     let link = crate::testing::ConstantCommander::new(Command::default());
     check!(link.since_update_s() == Some(0.0));
 }
+
+/// Half a second of a land at `climb_mps`, with whether the wing may carry the vehicle handed over
+/// (`None`: no hand-off).
+fn land_on_the_wing(
+    commander: &mut FailsafeCommander<Link, HoldCommander>,
+    climb_mps: f32,
+    wing_may_carry: Option<bool>,
+) -> Command {
+    if let Some(wing_may_carry) = wing_may_carry {
+        commander.set_wing_may_carry(wing_may_carry);
+    }
+    let state = VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, climb_mps),
+        ..Default::default()
+    };
+    commander.next_command(HALF_S, &state)
+}
+
+/// A land whose descent stops doesn't disarm while a wing may carry the vehicle, whichever
+/// commander flies it, and does the 1 s hold after; a tick takes the hand-off, so one without
+/// reads no wing (#1068).
+#[test]
+fn a_land_the_wing_may_hold_level_stays_armed() {
+    let (yes, no) = (Some(true), Some(false));
+    // (case, the hand-off on each tick after the descent, the one that disarms)
+    type Row = (&'static str, [Option<bool>; 6], Option<usize>);
+    let rows: [Row; 4] = [
+        ("held level", [yes; 6], None),
+        ("no wing", [no; 6], Some(1)),
+        ("the wing lets go", [yes, yes, yes, no, no, no], Some(4)),
+        (
+            "handed over once",
+            [yes, None, None, None, None, None],
+            Some(2),
+        ),
+    ];
+    for (case, readings, expected) in rows {
+        for lost in [false, true] {
+            let (mut commander, link) = armed_at_rest(CONFIG);
+            link.input.set(Some(land()));
+            check!(land_on_the_wing(&mut commander, -0.7, yes).arm, "{case}");
+            if lost {
+                link.since_s.set(Some(CONFIG.timeout_s + 1.0));
+            }
+            let disarmed = readings
+                .iter()
+                .position(|&reading| !land_on_the_wing(&mut commander, 0.0, reading).arm);
+            check!(disarmed == expected, "{case}, link lost: {lost}");
+        }
+    }
+}

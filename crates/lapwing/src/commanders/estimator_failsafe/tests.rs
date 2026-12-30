@@ -891,6 +891,46 @@ fn a_land_on_the_ground_disarms_on_guidances_reading() {
     }
 }
 
+/// A land on a lost position doesn't disarm while a wing may hold the vehicle level, and does the
+/// 1 s hold after; each hand-off counts for one tick (#1068).
+#[test]
+fn a_land_the_wing_may_hold_level_stays_armed() {
+    let (yes, no) = (Some(true), Some(false));
+    // (case, the hand-off on each tick after the descent, the one that disarms)
+    type Row = (&'static str, [Option<bool>; 6], Option<usize>);
+    let rows: [Row; 4] = [
+        ("held level", [yes; 6], None),
+        ("no wing", [no; 6], Some(1)),
+        ("the wing lets go", [yes, yes, yes, no, no, no], Some(4)),
+        (
+            "handed over once",
+            [yes, None, None, None, None, None],
+            Some(2),
+        ),
+    ];
+    for (case, readings, expected) in rows {
+        let (mut failsafe, _) = failsafe_over(waypoint());
+        run(&mut failsafe, TRUSTED, &hovering(), 1);
+        let mut tick = |climb_mps, reading: Option<bool>| {
+            failsafe.set_health(losing(|h| h.horizontal = false));
+            if let Some(wing_may_carry) = reading {
+                failsafe.set_wing_may_carry(wing_may_carry);
+            }
+            let state = VehicleState {
+                velocity_mps: Vec3::new(0.0, 0.0, climb_mps),
+                ..hovering()
+            };
+            failsafe.next_command(0.5, &state).arm
+        };
+        for _ in 0..3 {
+            // The 1 s loss, then a tick of the land's descent.
+            assert!(tick(-0.7, yes), "{case}");
+        }
+        let disarmed = readings.iter().position(|&reading| !tick(0.0, reading));
+        check!(disarmed == expected, "{case}");
+    }
+}
+
 /// A land the pilot ends on the ground leaves nothing of its rest to the next one.
 #[test]
 fn a_second_land_on_the_ground_starts_its_rest_over() {

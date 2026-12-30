@@ -347,7 +347,11 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   than 1.5 m/s, as PX4's ground contact requires (`LNDMC_XY_VEL_MAX`): at full tilt, a fast
   leg down to a low waypoint can't follow its target either, and idled at 0.66 m on the sim
   ([#720](https://github.com/wboayue/lapwing/issues/720)). Only the start: gated
-  throughout, a landing in a 12 m/s crosswind slid past the limit and never idled. Rejected
+  throughout, a landing in a 12 m/s crosswind slid past the limit and never idled. A VTOL's
+  descent stopped while its [wing may carry it](../glossary.md#wing-may-carry) isn't the ground
+  either (`Guidance::wing_may_carry`,
+  [#1068](https://github.com/wboayue/lapwing/issues/1068)): in rising air the sim's quadplane read
+  landed, its lift rotors idle, for up to 4.3 s in the air. Rejected
   for the fast leg: no large tilt request, as ArduPilot's land detector requires
   (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
   idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise

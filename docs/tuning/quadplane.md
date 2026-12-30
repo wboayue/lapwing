@@ -347,7 +347,7 @@ thrust and one at least, or read them off a fitted model (the Alia's
 
 | Param | What it does | Raise it when | Lower it when |
 |---|---|---|---|
-| `TRAN_ASPD_MIN` | Airspeed that starts the lift ramp | The wing sinks as the ramp begins | It waits long on the lift rotors |
+| `TRAN_ASPD_MIN` | Airspeed that starts the lift ramp; half of it is the most a land disarms in ([below](#landing-in-wind)) | The wing sinks as the ramp begins | It waits long on the lift rotors |
 | `TRAN_FW_RAMP` | Seconds the lift rotors take to hand over | The handover sinks or pitches | It's slow and the wing is clearly flying |
 | `TRAN_FW_THR` | Most pusher thrust going forward | It times out short of `TRAN_ASPD_MIN` | It overspeeds or balloons |
 | `TRAN_PSH_SLEW` | Fastest the pusher's thrust rises | The wait is long | The pitch jerks as the pusher spins up |
@@ -377,6 +377,37 @@ slows on drag alone: at pitch 0 the X-Plane Alia reached its 28 s `TRAN_VT_TIMEO
 31 m/s, and the hover braking from there pitched it to 57° and sank 11 m (#496). With the
 pitch-up it ends on speed after 22 s from 45 m/s, climbing 9 m, and hands over at 5 m/s
 (the sim Alia: 21 s, 4.9 m).
+
+## Landing in wind
+
+On the lift rotors, the wing still lifts in enough wind: in rising air it can hold the quadplane
+level in the air with the rotors easing it down, which looks like the ground. So while the
+airspeed is at or above half of `TRAN_ASPD_MIN`, a land doesn't read as down
+([#1068](https://github.com/wboayue/lapwing/issues/1068)). Landed in a steady wind above that, the
+quadplane **stays armed, its lift rotors turning**, until the wind drops below it (it disarms 1 s
+later) or someone disarms it:
+
+| Airframe | `TRAN_ASPD_MIN` | A land disarms below |
+|---|---|---|
+| Titan Cobra | 11 m/s | 5.5 m/s |
+| Alia 250 | 40 m/s | 20 m/s |
+| Core's default | 9 m/s | 4.5 m/s |
+
+- **To disarm it in the wind:** once you see it standing on the ground, QGC's **Emergency Stop**
+  (it reads the vehicle in the air, so it offers that in place of Disarm), or with no ground
+  station `just fc-diag disarm --force drop` or
+  `curl -X POST 'http://127.0.0.1:14580/disarm?force=drop'`. All three stop the motors wherever the
+  vehicle is: in the air it falls.
+- **With a dead airspeed sensor**, one that has flown on its wing since it armed stays armed after
+  any land, in calm too. One built without a sensor lands as a copter does
+  if it never asked for plane flight; a forward transition it tries, which times out, counts as
+  having flown on the wing.
+- **A sensor stuck at 0** defeats the check, and the land can disarm in the air
+  ([#1081](https://github.com/wboayue/lapwing/issues/1081)): check the airspeed against the
+  wind or a fan before a flight.
+- Raising `TRAN_ASPD_MIN` raises the limit with it. Above the least airspeed the wing flies at, a
+  land can disarm in the air again: on the sim the limit held at 0.6 of `TRAN_ASPD_MIN` and
+  failed at 0.8.
 
 ## Forward thrust
 

@@ -730,10 +730,13 @@ impl CopterGuidance {
     /// Marks a VTOL's guidance as flying outside hover (a transition, or pusher thrust along
     /// the body), or back in it. Outside hover the wind estimate's updates pause, keeping the
     /// estimate, since the drag model doesn't hold; and nothing reads as a touchdown, since the
-    /// wing can hold the vehicle up against a target below it as the ground does.
-    pub(crate) fn set_outside_hover(&mut self, outside: bool) {
+    /// wing can hold the vehicle up against a target below it as the ground does. In hover the
+    /// wing can too, in a wind: `wing_may_carry`
+    /// ([`Guidance::wing_may_carry`]) alone keeps a touchdown from reading, and leaves the wind
+    /// estimate running.
+    pub(crate) fn set_outside_hover(&mut self, outside: bool, wing_may_carry: bool) {
         self.wind.set_paused(outside);
-        self.ground.set_outside_hover(outside);
+        self.ground.block_touchdown(outside || wing_may_carry);
     }
 
     /// Restarts a VTOL's hover guidance as its wing hands the vehicle over in flight: the loops

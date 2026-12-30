@@ -580,6 +580,40 @@ rules:
   for one tick before the land disarms 0.6 m up). A vehicle with a wing hands over no reading and
   stays armed in such a land ([#1069](https://github.com/wboayue/lapwing/issues/1069)).
 
+  A wing can also stop the descent in the air, with the rotors landing the vehicle: in rising
+  air, or in the back transition even in calm. While guidance says the
+  [wing may carry it](../glossary.md#wing-may-carry), a stop doesn't count and the descent is
+  remembered, so the vehicle disarms `FS_TD_HOLD` after the wing lets go
+  ([#1068](https://github.com/wboayue/lapwing/issues/1068)). The application hands the flag over
+  before each tick (`set_wing_may_carry` on both failsafes, or `CrashDisarm::update`); guidance
+  keeps its own touchdown reading by the same flag, or the lift rotors idle in the air. PX4's
+  `VtolLandDetector::_get_landed_state` never reads an armed vehicle landed in fixed-wing flight,
+  and otherwise takes the multicopter's reading; ArduPilot's `QuadPlane::check_land_complete`
+  waits for the motors at their lower limit and the height within `Q_LAND_ALTCHG` (0.2 m) for 4 s.
+  Neither looks at airspeed.
+
+  Measured with the link lost in cruise on the sim's `quadplane`, 2,016 rows of 0–16 m/s of
+  headwind and 0–3 m/s updrafts: without the flag 598 disarm in the air, 52 of them with no
+  updraft; with it none, on half the hold too, nor any of 384 `alia250` rows (11 without). The
+  tailsitters disarm in the air in none either way, but by a smaller margin: on half the hold 30
+  of 2,016 `tailsitter` rows and 2 of `explora`'s do, just after the rotors take over, where the
+  flag is down. The airspeed limit holds at 0.6 of `TRAN_ASPD_MIN`, on half the hold too,
+  and fails at 0.8 (17 rows), so it is half; at 0.4 it leaves 1,680 of the 2,016 armed on the
+  ground, against 732. Rejected: the flag outside copter
+  flight alone, since rising air holds the vehicle level in a hover too (405 rows); and reading an unknown
+  airspeed as no wind once the vehicle has flown on its wing, which disarms 361 rows in the air on
+  a sensor that dies with the link. One that never left hover flies on as if it had no wing.
+
+  The cost is a land in wind: a quadplane down in a steady wind above half its
+  `TRAN_ASPD_MIN` stays armed, its lift rotors turning, until the wind drops or someone disarms
+  it ([pilot](pilot.md): `POST /disarm?force=drop`, or QGC's Emergency Stop), and so does one
+  whose airspeed sensor died after it flew on its wing. A vehicle armed on the ground costs a
+  person's act; one disarmed in the air is lost
+  ([#1082](https://github.com/wboayue/lapwing/issues/1082) is for evidence of the ground that a
+  wing can't imitate). An airspeed sensor stuck at 0 reads as no wind,
+  and still disarms in the air
+  ([#1081](https://github.com/wboayue/lapwing/issues/1081)).
+
   After the touchdown the vehicle stays disarmed until the primary's arm
   request has stayed dropped for `rearm_quiet_s` (1 s, `FS_REARM_QUIET`) and comes back: a
   request is the primary's `arm` on a tick, whichever commander flies; one before then is
