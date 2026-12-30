@@ -348,6 +348,38 @@ each loop from its design, so the search starts near its answer.
   2 misses); D at a quarter or half of the lag-cancelling D (5.8% overshoot; clipping); the
   design alone, without the search (its D clips every loop under gyro noise) (#572).
 
+  Its excitation is smaller than the copter's: 0.2 rad/s, the size of its rate steps, going on to
+  0.4 (`LARGE_COPTER_IDENTIFY`). Any gyro noise from 0.0003 rad/s makes the least squares read
+  the 170 ms lag as delay, so the lag check extends the window to 8 s, as designed. At the
+  copter's 1.4 rad/s an extended window asks the roll angle stage's rate loop, on its designed
+  P 1.65, for 2.3 times the full moment at each edge, and the body gains only 1.74 rad/s² through
+  that lag, so the moment stays at its limit: 26% of the window clips, past the fit's 20%, and
+  the stage ends `Saturated`. An angle stage has no start gains to lower and try again. At 0.4 at
+  most 8.5% clips, at 0.2 none. Its rate steps are filtered at 10 Hz, as yaw's are: 0.005 rad/s of
+  noise is 2.5% of a 0.2 rad/s step, against a 5% overshoot limit, and at 40 Hz the search lowers
+  P from a right design. Tuned from rate P 1 and 3 at 0.005 rad/s, 20 seeds each (sim, #1078),
+  the runs whose every P is within 25% of the airframe's, and the farthest P where all 40
+  complete:
+
+  | Excitation, then extended (rad/s) | 40 Hz | 20 Hz | 10 Hz |
+  |---|---|---|---|
+  | 0.7, 1.4 (the copter's) | 0 of 40, `Saturated` | 0 of 40, `Saturated` | 0 of 40, `Saturated` |
+  | 0.7, 0.35 | 16 of 40 | 20 of 40 | 20 of 40 |
+  | 0.7, not extended | 24 of 40 | 33 of 40 | 33 of 40 |
+  | 0.5, 0.5 | 28 of 40, 27% | 38 of 40, 26% | 40 of 40, 21% |
+  | 0.35, 0.35 | 30 of 40, 30% | 40 of 40, 22% | 40 of 40, 21% |
+  | 0.25, 0.5 | 33 of 40, 29% | 40 of 40, 23% | 40 of 40, 18% |
+  | **0.2, 0.4** | 32 of 40, 30% | 40 of 40, 24% | **40 of 40, 21%** |
+  | 0.14, 0.28 | 35 of 40, 30% | 40 of 40, 23% | 40 of 40, 21% |
+
+  Five sizes pass every run at 10 Hz, clipping at most 2.4% (0.14) to 17.6% (0.5) of a window.
+  0.2 is the plan's own rate step, its extension double that, as the copter's is. Also rejected:
+  lowering only the extension, to 0.7 (pitch angle still ends `Saturated`) or 0.35 (fails from
+  rate P 3, whose 3 s window already clips 21%); 0.35 going on to 0.7 (5 of 50 runs `Saturated`
+  in pitch angle, 0.0003–0.005 rad/s); and a clip limit of 50% in place of 20%, which every
+  airframe's fit shares and which still misses at 0.005 rad/s (3 of 10, at 40 Hz). At 0.01 rad/s
+  every run completes but 33 of 40 tune P low (33% at most), and at 0.02 none agree.
+
 ### Search
 
 * *Search* (`SearchPlan::copter`, after every loop is designed): the step search from the

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   up; `false` unless implemented. `FailsafeCommander::set_wing_may_carry` and
   `EstimatorFailsafe::set_wing_may_carry` take it before each tick; an application that flies a
   wing without `CrashDisarm::update` calls both, or its lands still disarm in the air.
+- `tuning::autotune::LARGE_COPTER_IDENTIFY` (#1078): the excitation for a full-size multirotor's
+  design search, 0.2 rad/s, going on to 0.4 rad/s when the window reads noisy or loses the lag.
 
 ### Changed
 
@@ -51,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking (behavior):** the large-copter design search no longer ends `Saturated` in its roll
+  angle stage under a little gyro noise, from 0.0003 rad/s (#1078). `DesignPlan::large_copter`
+  excites each axis at 0.2 rad/s, 0.4 extended, in place of 0.7 and 1.4, and
+  `LARGE_COPTER_RATE_STEP` filters at 10 Hz in place of 40, so 0.005 rad/s of noise lowers P by
+  at most 21%, not 30%; the filter reaches `StagePlan::large_copter_search` and
+  `large_copter_step_test` too. From about 0.01 rad/s the design search completes but tunes P low.
 - **Breaking (behavior):** a copter whose land starts on the ground disarms (#1066), once it has
   rested there for the touchdown hold (`FS_TD_HOLD`, 1 s) by guidance's ground reading: a land the
   link asks for, and the estimator failsafe's on a lost position. It stayed armed for good, waiting

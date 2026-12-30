@@ -92,8 +92,10 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
   scaled to the aircraft (`StagePlan::large_copter_search`: 0.2 rad/s rate steps, 5° angle
   steps, a 30 s settle): rate P 1.52 roll, 2.57 pitch, no D; angle P 1.03. Rate I 0.2 trims
   X-Plane's nose-up pitch at level thrust. The design search scaled to it
-  (`StagePlan::large_copter_design_search`) designs rate P without D and reaches the same
-  gains. With D cancelling the 0.17 s motor lag, the design is rate P near 30 with D near 5:
+  (`StagePlan::large_copter_design_search`) excites each axis at 0.2 rad/s, or 0.4 when the gyro
+  is noisy, small enough not to clip the slow motors
+  ([#1078](https://github.com/wboayue/lapwing/issues/1078)), designs rate P without D, and reaches
+  the same gains. With D cancelling the 0.17 s motor lag, the design is rate P near 30 with D near 5:
   it meets the steps on the clean model. But the search after it keeps that D at its P cap
   of 3 and never settles, and gyro noise drives that D into the motor limits
   ([#572](https://github.com/wboayue/lapwing/issues/572)).
