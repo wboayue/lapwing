@@ -99,7 +99,7 @@ the angle design a rate loop it finds unstable, and the run fails
 
 **The grid's own lag does separate them.** It is fitted to recorded moments only, so noise in the
 rate doesn't bend it: in 1,656 sim checks the excess missed, it read 11.25 ms or more in all, and
-on the 86 right fits checked with noise it read 0. Recorded windows:
+on the 86 right fits checked with noise it read 0. Recorded windows (core's fixtures):
 
 | Windows | Least squares | Grid lag | Excess |
 |---|---|---|---|
@@ -161,5 +161,34 @@ not the margin, so about 6 dB is what the search leaves on this airframe
 ([#1077](https://github.com/wboayue/lapwing/issues/1077)). Before, the misread lag left it
 14 dB by accident.
 
-This is the sim's: RealFlight's Quail X4 hasn't flown the rule, and the recorded windows of its
-QuadCopterX read a grid lag of 0, which the rule keeps.
+This is the sim's: RealFlight's Quail X4 hasn't flown the rule. Its QuadCopterX has, once each way
+(2026-12-29, Eli Field, `main` 0c815e34 and bc8d5421): the rule fired in none of the 8 fits, and
+rate P tuned to 0.82 / 0.82 before and 0.72 / 0.83 after. The core fixtures' four QuadCopterX windows
+read a grid lag of 0. Replaying that flight's first roll window from 303 start ticks around its own,
+2 read 11.25 ms and would have fired the rule on a right fit, which costs only the longer path.
+
+**Under about 0.0003 rad/s the least squares counts as exact and is still biased (sim).** At
+0.0001–0.0002 rad/s `heavy_quad` tunes to rate P 1.35–2.51 against 2.46 without noise, and
+`quail_x4` to 1.30–2.52 against 2.55, all within the step spec, as before the rule.
+
+**On a weak axis a right fit can tune worse than the misread (sim).** The design search from core's
+defaults, with `quail_x4`'s roll and pitch inertia raised, 15 runs a row at 0.0005–0.005 rad/s:
+
+| Inertia | Before: completed, rate P, steps missed | With the rule | No noise, both |
+|---|---|---|---|
+| ×1 | 15, 0.33–0.41, 60 | 15, 2.19–2.70, 0 | 2.55 |
+| ×1.25 | 15, 0.39–2.24, 48 | 15, 2.10–2.24, 0 | 2.51 |
+| ×1.35 | 15, 0.43–2.32, 50 | 15, 2.11–2.48, 6 | 2.45, 4 missed |
+| ×1.5 | 15, 0.49–2.53, 60 | 15, 2.37–2.53, 60 | 2.31, 4 missed |
+| ×1.75 | 15, 0.56–2.08, 60 | 15, 2.08, 60 | 2.37, 4 missed |
+| ×1.8 | 15, 0.57–2.08, 60 | 14, 2.08, 64 | 2.37, 4 missed |
+| ×1.85 | 13, 0.59–2.08, 68 | 9, 2.08, 84 | fails |
+| ×2 | 9, 0.63–0.69, 84 | 0 | fails |
+
+A failed run is back on its start gains (P 0.15) and hovers quietly; every tune, completed or not,
+hovers at the noise's own rate rms with 10 dB of gain margin or more. The steps missed are too slow,
+not ringing. The failing runs do ring on the way, to 22° of tilt, inside the envelope. The fault
+is the design and search's, as it fails with no noise too
+([#1084](https://github.com/wboayue/lapwing/issues/1084)). `quadcopter_x` passes to ×2.25; at ×2.5 it
+ends at P 2.70 with four slow steps a run, against P 1.17–1.24 with none at up to 0.003 rad/s before.
+The Quail's own inertia estimates are 0.55–0.66 times the sim's.
