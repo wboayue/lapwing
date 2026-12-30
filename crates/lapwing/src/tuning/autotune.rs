@@ -1486,6 +1486,11 @@ pub enum AutotuneEvent<T = TunedLoop, G = Gains> {
         steps: StepSummary,
     },
     /// A stage finished and committed its loop's gains.
+    ///
+    /// It names only its own loop. A copter rate search that puts back the run's start gains
+    /// ([`Outcome::Kept`]) also puts the angle loop designed over it back, and no event says so:
+    /// read the angle gains from the stabilizer's config, or from the angle stage's own
+    /// `StageDone`.
     StageDone {
         /// The tuned loop.
         target: T,
@@ -2672,7 +2677,8 @@ impl<K: Side> Supervisor<K> {
 
     /// Puts the angle loop over `target` back on its kept gains, once `target`'s search has put
     /// the rate loop back on its own: the angle P was designed for the faster rate loop that just
-    /// went, and rings on the slow one until no later stage settles (#1084).
+    /// went, and rings on the slow one until no later stage settles (#1084). No event reports it:
+    /// `target`'s [`AutotuneEvent::StageDone`] names only the rate loop.
     fn drop_design_over<C, V, G, S: SideTunable<K>, M, T>(
         &mut self,
         flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
