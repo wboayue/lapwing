@@ -411,13 +411,17 @@ later) or someone disarms it:
   17–19° at the highest. The rest needs the collective to reach 0: a `GUID_THR_MIN` above 0, or
   altitude gains too weak for the wind (**Altitude, for landing in wind**, above), keep it from
   starting, and the vehicle can rear.
-- **Land there with a land, not on a waypoint.** On a small quadplane "there" is an ordinary
-  breeze: from 4.5 m/s on core's default, and from 5.5 m/s on the Titan Cobra (its limit, not
-  flown), a waypoint landing may never idle. On a waypoint at the ground's height the collective
-  settles above 0, in level air too, so the rest never starts and the moments wind up; the sim's
-  `quadplane`, in 5 to 12 m/s of headwind, idles in 0 of 20 such landings and in all 20 lands
-  ([#1090](https://github.com/wboayue/lapwing/issues/1090)). Or, held off the waypoint by the wind,
-  the vehicle never comes down ([#1093](https://github.com/wboayue/lapwing/issues/1093)).
+- **End a flight with a land.** A waypoint at the ground's height, or up to 1 m under it, rests as
+  a land does ([#1090](https://github.com/wboayue/lapwing/issues/1090)), but a land is the surer:
+  held off the waypoint by the wind, the vehicle never comes down
+  ([#1093](https://github.com/wboayue/lapwing/issues/1093)); with its height reading 0.3 m or more
+  low at the ground (a barometer in the rotors' wash, or drifted since arming) it holds against the
+  ground and never idles; and a waypoint a few tenths of a meter under ground it hasn't stood on may
+  not either.
+- **Core's altitude gains can't rest a winged craft in wind,** after a land or on a waypoint: the
+  most lift they give up is less than its wing's, so the collective never reaches 0 and the moments
+  wind up. On them the sim's Alia rests in 4 of 28 lands and 4 of 28 waypoint landings in 19 to
+  25 m/s. Raise them first (**Altitude, for landing in wind**, above).
 - **To disarm it in the wind:** once you see it standing on the ground, QGC's **Emergency Stop**
   (it reads the vehicle in the air, so it offers that in place of Disarm), or with no ground
   station `just fc-diag disarm --force drop` or

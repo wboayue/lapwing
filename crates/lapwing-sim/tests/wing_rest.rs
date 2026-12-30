@@ -1,5 +1,6 @@
 //! A quadplane landed in a wind its wing may carry it in stays armed, and rests: level, its loops
-//! wound down, until it is asked up or its thrust or motion says it flies (#1068).
+//! wound down, until it is asked up or its thrust or motion says it flies (#1068), whether a land
+//! or a waypoint took it down (#1090).
 
 mod common;
 
@@ -18,21 +19,31 @@ use lapwing_sim::airframes::{self, QuadPlaneAirframe};
 use lapwing_sim::{SimQuadPlane, Wind};
 
 use common::TICK;
+use common::valley::Dips;
 
 /// When the commander asks for the land, in s: settled in its hover by then.
 const LAND_AT_S: f32 = 30.0;
 
 /// How long after touchdown a rest has begun, in s: the 1 s hold, once the altitude loop's thrust
-/// has run down to nothing. Measured 2.2 s at most.
+/// has run down to nothing. Measured 2.3 s at most.
 const RESTS_WITHIN_S: f32 = 4.0;
 
 /// Most moment, and motor command, of a resting vehicle, normalized. Asked to stay level with its
 /// integrals held, it has nothing to push against on level ground: measured under 1e-6.
 const MOST_RESTING_MOMENT: f32 = 0.05;
 
-/// Arms at [`ARM_S`], hovers [`HOVER_M`] up over the origin, lands `off_m` north and east of it at
-/// [`LAND_AT_S`], and climbs back at `up_at_s`.
+/// What takes a vehicle down to the ground.
+#[derive(Clone, Copy, Debug)]
+enum Descent {
+    Land,
+    /// A waypoint this high, in m.
+    Waypoint(f32),
+}
+
+/// Arms at [`ARM_S`], hovers [`HOVER_M`] up over the origin, comes down `off_m` north and east of
+/// it at [`LAND_AT_S`], and climbs back at `up_at_s`.
 struct LandsOff {
+    descent: Descent,
     off_m: f32,
     up_at_s: f32,
     elapsed_s: f32,
@@ -44,15 +55,19 @@ const HOVER_M: f32 = 10.0;
 impl Commander for LandsOff {
     fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
         self.elapsed_s += dt;
-        let input = if (LAND_AT_S..self.up_at_s).contains(&self.elapsed_s) {
-            ControlInput::Land(LandCommand {
-                position_m: Vec2::new(self.off_m, self.off_m),
-            })
-        } else {
-            ControlInput::Waypoint(WaypointCommand {
+        let down = (LAND_AT_S..self.up_at_s).contains(&self.elapsed_s);
+        let position_m = Vec2::new(self.off_m, self.off_m);
+        let input = match self.descent {
+            Descent::Land if down => ControlInput::Land(LandCommand { position_m }),
+            Descent::Waypoint(altitude_m) if down => ControlInput::Waypoint(WaypointCommand {
+                position_m,
+                altitude_m,
+                ..Default::default()
+            }),
+            _ => ControlInput::Waypoint(WaypointCommand {
                 altitude_m: HOVER_M,
                 ..Default::default()
-            })
+            }),
         };
         Command::new(self.elapsed_s >= ARM_S, input)
     }
@@ -132,25 +147,52 @@ struct Parked {
     read_landed: bool,
 }
 
-/// X-Plane's Alia landed `off_m` off its target in a headwind, its airspeed reading steady or
-/// swinging about `swings_about_mps`.
-fn park(wind_mps: f32, off_m: f32, swings_about_mps: Option<f32>) -> Parked {
-    let airframe = xplanes_alia();
+/// A landing in a wind.
+#[derive(Clone, Copy)]
+struct Landing {
+    airframe: QuadPlaneAirframe,
+    /// North, east, and up.
+    wind_mps: Vec3,
+    descent: Descent,
+    off_m: f32,
+    swings_about_mps: Option<f32>,
+    dip_m: f32,
+}
+
+impl Landing {
+    /// X-Plane's Alia landed on its target in a 23 m/s headwind.
+    fn alia() -> Self {
+        Self {
+            airframe: xplanes_alia(),
+            wind_mps: Vec3::new(-23.0, 0.0, 0.0),
+            descent: Descent::Land,
+            off_m: 0.0,
+            swings_about_mps: None,
+            dip_m: 0.0,
+        }
+    }
+}
+
+/// Flies `landing` and stays there a minute or more.
+fn park(landing: Landing) -> Parked {
+    let airframe = landing.airframe;
     let wind = Wind {
-        steady_mps: Vec3::new(-wind_mps, 0.0, 0.0),
+        steady_mps: landing.wind_mps,
         gust: None,
     };
+    let vehicle = SimQuadPlane::new(airframe.model, &airframe.mixer)
+        .expect("valid airframe")
+        .with_wind(wind);
     let vehicle = Gusty {
-        inner: SimQuadPlane::new(airframe.model, &airframe.mixer)
-            .expect("valid airframe")
-            .with_wind(wind),
-        about_mps: swings_about_mps,
+        inner: Dips::new(vehicle, landing.dip_m, LAND_AT_S),
+        about_mps: landing.swings_about_mps,
         elapsed_s: 0.0,
     };
     let peaks = Peaks::default();
     let mut flight_loop = FlightLoop::new(
         LandsOff {
-            off_m,
+            descent: landing.descent,
+            off_m: landing.off_m,
             up_at_s: f32::INFINITY,
             elapsed_s: 0.0,
         },
@@ -170,7 +212,7 @@ fn park(wind_mps: f32, off_m: f32, swings_about_mps: Option<f32>) -> Parked {
         if now_s < LAND_AT_S {
             continue;
         }
-        if touched_s.is_none() && flight_loop.vehicle().inner.on_ground() {
+        if touched_s.is_none() && flight_loop.vehicle().inner.inner.on_ground() {
             touched_s = Some(now_s);
         }
         let Some(touched_s) = touched_s else { continue };
@@ -195,7 +237,10 @@ fn park(wind_mps: f32, off_m: f32, swings_about_mps: Option<f32>) -> Parked {
 #[test]
 fn a_quadplane_landed_in_a_strong_wind_rests() {
     for off_m in [0.0, 5.0] {
-        let parked = park(23.0, off_m, None);
+        let parked = park(Landing {
+            off_m,
+            ..Landing::alia()
+        });
         check!(
             parked.rests_after_s.is_some_and(|s| s < RESTS_WITHIN_S),
             "{off_m} m off: {parked:?}"
@@ -213,11 +258,57 @@ fn a_quadplane_landed_in_a_strong_wind_rests() {
     }
 }
 
+/// Landed on a waypoint at its takeoff height or a little under it, not with a land, a quadplane
+/// rests as after a land: the Alia in a strong wind, and a small one in a breeze. A height reading
+/// that dips as it touches down doesn't keep it from it (#1090).
+#[test]
+fn a_quadplane_landed_on_a_waypoint_in_a_wind_rests() {
+    let alia = |wind_mps: f32, up_mps| Landing {
+        wind_mps: Vec3::new(-wind_mps, 0.0, up_mps),
+        ..Landing::alia()
+    };
+    // Its wing may carry it from 4.5 m/s.
+    let small = |wind_mps: f32, up_mps| Landing {
+        airframe: airframes::quadplane(),
+        wind_mps: Vec3::new(-wind_mps, 0.0, up_mps),
+        ..Landing::alia()
+    };
+    for (name, landing) in [
+        ("alia, 22 m/s", alia(22.0, 0.0)),
+        ("alia, 22 m/s, 2 m/s up", alia(22.0, 2.0)),
+        ("quadplane, 5 m/s", small(5.0, 0.0)),
+        ("quadplane, 8 m/s", small(8.0, 0.0)),
+        ("quadplane, 12 m/s, 1 m/s up", small(12.0, 1.0)),
+    ] {
+        for to_m in [0.0, -0.4] {
+            for dip_m in [0.0, 0.3, 0.8] {
+                let parked = park(Landing {
+                    descent: Descent::Waypoint(to_m),
+                    dip_m,
+                    ..landing
+                });
+                let row = format!("{name}, to {to_m} m, dip {dip_m} m: {parked:?}");
+                check!(
+                    parked.rests_after_s.is_some_and(|s| s < RESTS_WITHIN_S),
+                    "{row}"
+                );
+                check!(parked.most_moment < MOST_RESTING_MOMENT, "{row}");
+                check!(parked.most_motor < MOST_RESTING_MOMENT, "{row}");
+                check!(!parked.read_landed, "{row}");
+            }
+        }
+    }
+}
+
 /// An airspeed swinging through the one its wing may carry it from (20 m/s) doesn't break the
 /// rest: once begun, it holds without the wing (#1068).
 #[test]
 fn a_rest_holds_through_gusts_across_the_airspeed_limit() {
-    let parked = park(23.0, 5.0, Some(20.0));
+    let parked = park(Landing {
+        off_m: 5.0,
+        swings_about_mps: Some(20.0),
+        ..Landing::alia()
+    });
     check!(parked.rests_after_s.is_some(), "{parked:?}");
     check!(parked.breaks == 0, "{parked:?}");
     check!(parked.most_moment < MOST_RESTING_MOMENT, "{parked:?}");
@@ -267,6 +358,7 @@ fn a_quadplane_takes_off_from_a_rest() {
     let up_at_s = 80.0;
     let mut flight_loop = FlightLoop::new(
         LandsOff {
+            descent: Descent::Land,
             off_m: 0.0,
             up_at_s,
             elapsed_s: 0.0,

@@ -69,6 +69,48 @@ impl<V: Actuator> Actuator for OverValley<V> {
     }
 }
 
+/// `inner`, its height reading `dip_m` low for half a second from when it first comes within 0.15 m
+/// of the ground after `after_s`, as a barometer's does in the rotors' wash.
+pub struct Dips<V> {
+    pub inner: V,
+    dip_m: f32,
+    after_s: f32,
+    from_s: Option<f32>,
+    elapsed_s: f32,
+}
+
+impl<V> Dips<V> {
+    pub fn new(inner: V, dip_m: f32, after_s: f32) -> Self {
+        Self {
+            inner,
+            dip_m,
+            after_s,
+            from_s: None,
+            elapsed_s: 0.0,
+        }
+    }
+}
+
+impl<V: StateSource> StateSource for Dips<V> {
+    fn state(&mut self, dt: Duration) -> VehicleState {
+        let mut state = self.inner.state(dt);
+        self.elapsed_s += dt.as_secs_f32();
+        if self.elapsed_s > self.after_s && state.position_m.z < 0.15 {
+            let from_s = *self.from_s.get_or_insert(self.elapsed_s);
+            if self.elapsed_s < from_s + 0.5 {
+                state.position_m.z -= self.dip_m;
+            }
+        }
+        state
+    }
+}
+
+impl<V: Actuator> Actuator for Dips<V> {
+    fn actuate(&mut self, command: &ActuatorCommand) {
+        self.inner.actuate(command);
+    }
+}
+
 /// Arms at [`ARM_S`](Self::ARM_S), flies `input`, and chops the throttle at `chop_s`.
 pub struct ChopsThrottle {
     input: ControlInput,
