@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wing without `CrashDisarm::update` calls both, or its lands still disarm in the air.
 - `tuning::autotune::LARGE_COPTER_IDENTIFY` (#1078): the excitation for a full-size multirotor's
   design search, 0.2 rad/s, going on to 0.4 rad/s when the window reads noisy or loses the lag.
+- `guidance::vtol::LandReturnConfig` (#1087): how a quadplane's land that starts far from its point
+  flies back to it, with params `LANDRET_SPD` (5 m/s) and `LANDRET_TIME` (30 s).
 
 ### Changed
 
@@ -49,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TRAN_ASPD_HOLD`, 0.25 s, at most 1; #1068): how long quadplane guidance goes on by the last
   airspeed in judging whether the wing may carry the vehicle, once readings stop.
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
+- **Breaking:** `QuadPlaneGuidanceConfig` has another field, `land_return` (#1087).
 
 ### Fixed
 
@@ -58,6 +61,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LARGE_COPTER_RATE_STEP` filters at 10 Hz in place of 40, so 0.005 rad/s of noise lowers P by
   at most 21%, not 30%; the filter reaches `StagePlan::large_copter_search` and
   `large_copter_step_test` too. From about 0.01 rad/s the design search completes but tunes P low.
+- **Breaking (behavior):** a quadplane told to land in cruise, or landing after its link is lost
+  there, flies back to the point at no more than `LANDRET_SPD` before it descends (#1087). Its back
+  transition carries it hundreds of meters past, and it flew back tail first with no speed limit:
+  the sim's Alia flipped, and X-Plane's reached 35 m/s and lost 138 m. The way back takes about
+  2.5 min from 50 m/s in calm air. It lands where it is if it can't get back in twice the way's time
+  and `LANDRET_TIME`, or meets the ground. `Guidance::wing_may_carry` is `true` on the way: an
+  application that doesn't hand it to its failsafes disarms every such land in the air (56 of 56 on
+  the sim's Alia, 42 before), as does a `TouchdownDetector` used alone.
 - **Breaking (behavior):** a copter whose land starts on the ground disarms (#1066), once it has
   rested there for the touchdown hold (`FS_TD_HOLD`, 1 s) by guidance's ground reading: a land the
   link asks for, and the estimator failsafe's on a lost position. It stayed armed for good, waiting

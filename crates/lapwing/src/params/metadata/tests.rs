@@ -11,8 +11,8 @@ use crate::estimation::{SensorFrame, Sensors};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
 use crate::guidance::vtol::{
-    ForwardThrust, ForwardThrustConfig, LiftTransition, LiftTransitionConfig, OffNoseSpeed,
-    OffNoseSpeedConfig, Transition, TransitionConfig,
+    ForwardThrust, ForwardThrustConfig, LandReturn, LandReturnConfig, LiftTransition,
+    LiftTransitionConfig, OffNoseSpeed, OffNoseSpeedConfig, Transition, TransitionConfig,
 };
 use crate::params::Params;
 use crate::stabilizers::copter::{CopterStabilizer, CopterStabilizerConfig};
@@ -32,7 +32,7 @@ fn names<T: ParamMetadata>() -> (Vec<&'static str>, Vec<&'static str>) {
 fn describes_every_param_in_table_order() {
     // (table, (metadata names, param names), metadata). Every `ParamMetadata` impl gets a row
     // here and in `ranges_match_what_validation_accepts`.
-    let cases: [(&str, _, &[ParamMeta]); 13] = [
+    let cases: [(&str, _, &[ParamMeta]); 14] = [
         (
             "stabilizer",
             names::<CopterStabilizerConfig>(),
@@ -77,6 +77,11 @@ fn describes_every_param_in_table_order() {
             "off-nose speed",
             names::<OffNoseSpeedConfig>(),
             OffNoseSpeedConfig::METADATA,
+        ),
+        (
+            "land return",
+            names::<LandReturnConfig>(),
+            LandReturnConfig::METADATA,
         ),
         (
             "failsafe",
@@ -209,6 +214,9 @@ fn ranges_match_what_validation_accepts() {
     });
     check_ranges(OffNoseSpeedConfig::METADATA, || {
         OffNoseSpeed::new(OffNoseSpeedConfig::default())
+    });
+    check_ranges(LandReturnConfig::METADATA, || {
+        LandReturn::new(LandReturnConfig::default())
     });
     check_ranges(MountConfig::METADATA, || {
         Mounted::new(Quiet, MountConfig::default()).expect("default")

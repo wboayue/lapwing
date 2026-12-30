@@ -189,6 +189,15 @@
 //! | `TRAN_HANDOFF` | `handoff_s` |
 //! | `TRAN_ROLL_MAX` | `roll_limit_rad` |
 //!
+//! # Land return ([`LandReturnConfig`](crate::guidance::vtol::LandReturnConfig))
+//!
+//! A quadplane's.
+//!
+//! | Name | Field |
+//! |---|---|
+//! | `LANDRET_SPD` | `speed_mps` |
+//! | `LANDRET_TIME` | `margin_s` |
+//!
 //! # Link failsafe ([`FailsafeConfig`](crate::commanders::FailsafeConfig))
 //!
 //! Served by a [`FailsafeCommander`](crate::commanders::FailsafeCommander) flying a

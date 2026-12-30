@@ -85,6 +85,7 @@ use crate::{
 };
 
 mod forward;
+mod land_return;
 mod lift;
 mod off_nose;
 mod params;
@@ -92,6 +93,10 @@ mod quadplane;
 mod tailsitter;
 
 pub use forward::{ForwardSplit, ForwardThrust, ForwardThrustConfig};
+pub(crate) use land_return::LandReturn;
+pub use land_return::{
+    DEFAULT_LAND_RETURN_MARGIN_S, DEFAULT_LAND_RETURN_SPEED_MPS, LandReturnConfig,
+};
 pub use lift::{
     DEFAULT_AIRSPEED_HOLD_S, DEFAULT_FORWARD_PITCH_MAX_RAD, LiftTransition, LiftTransitionConfig,
     LiftTransitionStep,

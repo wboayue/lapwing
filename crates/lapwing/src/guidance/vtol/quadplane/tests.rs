@@ -635,6 +635,9 @@ fn params_and_config_chain_the_parts() {
     check!(guidance.config().forward.gain == 1.2);
     check!(guidance.param("FWD_PIT_LIM").is_some());
     check!(guidance.set_param("FWD_PIT_LIM", 90.0).is_err());
+    check!(guidance.set_param("LANDRET_SPD", 7.0).is_ok());
+    check!(guidance.config().land_return.speed_mps == 7.0);
+    check!(guidance.set_param("LANDRET_SPD", 0.0).is_err());
 
     let mut bad = *guidance.config();
     bad.transition.lift_ramp_s = 0.0;
@@ -649,10 +652,18 @@ fn params_and_config_chain_the_parts() {
         .set_config(bad)
         .map_err(|e| e.sections().collect::<Vec<_>>());
     check!(error == Err(vec!["forward"]));
+    let mut bad = *guidance.config();
+    bad.land_return.margin_s = -1.0;
+    let error = guidance
+        .set_config(bad)
+        .map_err(|e| e.sections().collect::<Vec<_>>());
+    check!(error == Err(vec!["land_return"]));
     let mut good = *guidance.config();
     good.transition.handoff_s = 1.0;
+    good.land_return.speed_mps = 6.0;
     check!(guidance.set_config(good).is_ok());
     check!(*guidance.config() == good);
+    check!(guidance.param("LANDRET_SPD") == Some(6.0));
 }
 
 #[test]
@@ -1071,4 +1082,145 @@ fn a_land_the_wing_may_hold_level_reads_airborne() {
     );
     check!(guidance.landed() == Some(true));
     check!(setpoint.idle());
+}
+
+/// A land at the origin.
+fn land_at_the_origin() -> ControlInput {
+    ControlInput::Land(LandCommand {
+        position_m: Vec2::zeros(),
+    })
+}
+
+/// Level and still over a point 500 m north of the origin, with no wind over the wing.
+fn far_north() -> VehicleState {
+    VehicleState {
+        position_m: Vec3::new(500.0, 0.0, HIGH_M),
+        airspeed_mps: Some(0.0),
+        ..hovering()
+    }
+}
+
+/// Hovering 500 m from where it is told to land, on its way back there.
+fn flying_back() -> QuadPlaneGuidance {
+    let mut guidance = primed();
+    let hold = sticks(0.6);
+    fly(
+        &mut guidance,
+        1.0,
+        FlightRegime::Copter,
+        &hold,
+        &far_north(),
+    );
+    guidance.guide(
+        DT,
+        FlightRegime::Copter,
+        &land_at_the_origin(),
+        &far_north(),
+    );
+    check!(guidance.wing_may_carry());
+    guidance
+}
+
+/// A land far from its point flies back to it as a waypoint at the height it is at, no faster than
+/// the return's speed or the cut for its nose; near it, the land itself (#1087).
+#[test]
+fn a_land_far_from_its_point_flies_there_as_a_waypoint() {
+    let facing_away = VehicleState {
+        heading_rad: 0.0,
+        attitude: UnitQuaternion::identity(),
+        ..far_north()
+    };
+    // (the return's speed, m/s, and the speed flown: at most 5 m/s tail first)
+    for (speed_mps, flown_mps) in [(4.0, 4.0), (20.0, 5.0)] {
+        let mut config = QuadPlaneGuidanceConfig::default();
+        config.land_return.speed_mps = speed_mps;
+        let mut guidance = QuadPlaneGuidance::new(config);
+        let mut hover = CopterGuidance::new(config.hover);
+        guidance.prime(&at(0.0, 0.0));
+        hover.prime(&at(0.0, 0.0));
+        let back = ControlInput::Waypoint(WaypointCommand {
+            altitude_m: HIGH_M,
+            cruise_speed_mps: flown_mps,
+            ..Default::default()
+        });
+        let input = land_at_the_origin();
+        let flown = fly(
+            &mut guidance,
+            3.0,
+            FlightRegime::Copter,
+            &input,
+            &facing_away,
+        );
+        let expected = (0..300)
+            .map(|_| hover.guide(DT, FlightRegime::Copter, &back, &facing_away))
+            .last();
+        check!(Some(flown) == expected, "{speed_mps} m/s");
+        check!(mode(&guidance) == FlightMode::Copter);
+    }
+}
+
+/// Level on the way back, a land doesn't read as down, though the wing carries nothing: the wing
+/// is said to hold it. The hover guidance still reads the ground for itself, and once it does the
+/// return is over (#1087).
+#[test]
+fn a_land_on_its_way_back_is_held_level_until_the_ground() {
+    let mut guidance = flying_back();
+    let land = land_at_the_origin();
+    let copter = FlightRegime::Copter;
+    fly(&mut guidance, 20.0, copter, &land, &far_north());
+    check!(guidance.wing_may_carry());
+    check!(guidance.landed() == Some(false));
+
+    // Rising ground under it: 5 m over the height it holds, and still.
+    let mut on_a_hill = far_north();
+    on_a_hill.position_m.z += 5.0;
+    let setpoint = fly(&mut guidance, 2.0, copter, &land, &on_a_hill);
+    check!(guidance.landed() == Some(true));
+    check!(setpoint.idle());
+    check!(!guidance.wing_may_carry());
+}
+
+/// Anything but a land in copter flight ends the way back: another input, plane flight, a prime.
+#[test]
+fn another_flight_ends_the_way_back() {
+    type Ends = fn(&mut QuadPlaneGuidance);
+    let ends: [(&str, Ends); 3] = [
+        ("sticks", |guidance| {
+            guidance.guide(DT, FlightRegime::Copter, &sticks(0.6), &far_north());
+        }),
+        ("a waypoint", |guidance| {
+            guidance.guide(DT, FlightRegime::Copter, &far_ahead(), &far_north());
+        }),
+        ("a prime", |guidance| guidance.prime(&far_north())),
+    ];
+    for (name, end) in ends {
+        let mut guidance = flying_back();
+        end(&mut guidance);
+        check!(!guidance.wing_may_carry(), "{name}");
+        check!(
+            guidance.land_return == LandReturn::new(LandReturnConfig::default()),
+            "{name}"
+        );
+    }
+    let mut guidance = flying_back();
+    guidance.guide(DT, FlightRegime::Plane, &sticks(0.6), &far_north());
+    check!(mode(&guidance) == FlightMode::ToPlane);
+    check!(guidance.land_return == LandReturn::new(LandReturnConfig::default()));
+}
+
+/// The return is judged where copter flight begins, not where the land was told: a land told over
+/// its point in plane flight, and carried past it, flies back.
+#[test]
+fn a_land_told_in_plane_flight_is_judged_after_the_back_transition() {
+    let mut guidance = in_plane_with(&sticks(0.6));
+    let land = land_at_the_origin();
+    guidance.guide(DT, FlightRegime::Plane, &land, &at(HIGH_M, FAST_MPS));
+    check!(mode(&guidance) == FlightMode::ToCopter);
+    check!(!guidance.land_return.holds_level());
+    let copter = (0..10_000).any(|_| {
+        guidance.guide(DT, FlightRegime::Plane, &land, &far_north());
+        mode(&guidance) == FlightMode::Copter
+    });
+    check!(copter);
+    check!(guidance.land_return.holds_level());
 }

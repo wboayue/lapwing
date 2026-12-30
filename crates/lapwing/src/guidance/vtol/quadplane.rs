@@ -1,8 +1,8 @@
 //! [`QuadPlaneGuidance`]: hover and plane guidance under one [`LiftTransition`].
 
 use super::{
-    FallbackHold, ForwardThrust, ForwardThrustConfig, LiftTransition, LiftTransitionConfig,
-    LiftTransitionStep, OffNoseSpeed, OffNoseSpeedConfig, ThrustHandoff,
+    FallbackHold, ForwardThrust, ForwardThrustConfig, LandReturn, LandReturnConfig, LiftTransition,
+    LiftTransitionConfig, LiftTransitionStep, OffNoseSpeed, OffNoseSpeedConfig, ThrustHandoff,
 };
 use crate::controllers::{InvalidConfig, Section};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
@@ -21,8 +21,8 @@ mod tests;
 
 use deceleration::BackDeceleration;
 
-/// [`QuadPlaneGuidance`] settings: its two guidances', the transition's, forward thrust's, and
-/// the off-nose speed cut's.
+/// [`QuadPlaneGuidance`] settings: its two guidances', the transition's, forward thrust's, the
+/// off-nose speed cut's, and the land return's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct QuadPlaneGuidanceConfig {
     /// Hover guidance, on the lift rotors.
@@ -36,6 +36,8 @@ pub struct QuadPlaneGuidanceConfig {
     /// The waypoint speed cut in copter flight while the nose is off the waypoint; on by
     /// default.
     pub off_nose: OffNoseSpeedConfig,
+    /// The way back to a land point far off, flown before the land descends.
+    pub land_return: LandReturnConfig,
 }
 
 impl QuadPlaneGuidanceConfig {
@@ -44,7 +46,7 @@ impl QuadPlaneGuidanceConfig {
     /// # Errors
     ///
     /// The first part's [`InvalidConfig`], in its section (`hover`, `plane`, `transition`,
-    /// `forward`, `off_nose`).
+    /// `forward`, `off_nose`, `land_return`).
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         self.hover
             .validate()
@@ -60,7 +62,10 @@ impl QuadPlaneGuidanceConfig {
             .map_err(|e| e.in_section(Section::Forward))?;
         self.off_nose
             .validate()
-            .map_err(|e| e.in_section(Section::OffNose))
+            .map_err(|e| e.in_section(Section::OffNose))?;
+        self.land_return
+            .validate()
+            .map_err(|e| e.in_section(Section::LandReturn))
     }
 }
 
@@ -109,10 +114,34 @@ impl QuadPlaneGuidanceConfig {
 ///    Forward thrust flies only position-controlled input, as ArduPilot's `Q_FWD_THR_USE` 1
 ///    (`QuadPlane::get_vfwd_method`): sticks keep the pilot's tilt. A waypoint in
 ///    `Copter` reaches the hover guidance with its speed cut while the nose is off it
-///    ([`OffNoseSpeed`]); land flies uncut, since it lands where the vehicle already is.
+///    ([`OffNoseSpeed`]). A land that starts far from its point, as after a back transition
+///    from cruise, or fast over it, first flies back to it as a waypoint, at the height it is at and no faster
+///    than [`LandReturnConfig::speed_mps`]; within the distance where the position loop asks for
+///    no more than that, it descends to the point uncut. On the way back `Copter` is the mode
+///    reported, and [`wing_may_carry`](Guidance::wing_may_carry) is `true`. It lands where it is
+///    if it meets the ground, or can't get back in time
+///    ([`margin_s`](LandReturnConfig::margin_s)).
+///
+/// **Hand [`wing_may_carry`](Guidance::wing_may_carry) to the failsafe before each tick**
+/// ([`FailsafeCommander::set_wing_may_carry`](crate::commanders::FailsafeCommander::set_wing_may_carry)
+/// and
+/// [`EstimatorFailsafe`](crate::commanders::EstimatorFailsafe::set_wing_may_carry)'s, or
+/// [`CrashDisarm::update`](crate::commanders::CrashDisarm::update) for both):
+///
+/// ```text
+/// let wing_may_carry = flight_loop.guidance().wing_may_carry();
+/// flight_loop.commander_mut().set_wing_may_carry(wing_may_carry);
+/// flight_loop.step(dt);
+/// ```
+///
+/// Without it a failsafe reads the level way back as a touchdown and disarms the vehicle **in the
+/// air**, in calm too. A [`TouchdownDetector`](crate::commanders::TouchdownDetector) used alone, as
+/// by a [`WaypointFollower`](crate::commanders::WaypointFollower) that ends in a land, can't be
+/// told: slow to a hover near the point before such a land.
 ///
 /// Pair it with a [`QuadPlaneStabilizer`](crate::stabilizers::vtol::QuadPlaneStabilizer).
-/// Params chain the parts' (`GUID_*`, `PGUID_*`, `TRAN_*`, `FWD_*`, `OFFNOSE_*`).
+/// Params chain the parts' (`GUID_*`, `PGUID_*`, `TRAN_*`, `FWD_*`, `OFFNOSE_*`,
+/// `LANDRET_*`).
 ///
 /// # Examples
 ///
@@ -140,6 +169,7 @@ pub struct QuadPlaneGuidance {
     transition: LiftTransition,
     forward: ForwardThrust,
     off_nose: OffNoseSpeed,
+    land_return: LandReturn,
     handoff: ThrustHandoff,
     fallback_hold: FallbackHold,
     deceleration: BackDeceleration,
@@ -216,6 +246,7 @@ impl QuadPlaneGuidance {
             transition: LiftTransition::new(config.transition),
             forward: ForwardThrust::new(config.forward),
             off_nose: OffNoseSpeed::new(config.off_nose),
+            land_return: LandReturn::new(config.land_return),
             handoff: ThrustHandoff::new(config.transition.handoff_s),
             fallback_hold: FallbackHold::default(),
             deceleration: BackDeceleration::default(),
@@ -358,24 +389,26 @@ impl QuadPlaneGuidance {
     }
 
     /// The parts whose params chain, in order.
-    fn parts(&self) -> [&dyn Params; 5] {
+    fn parts(&self) -> [&dyn Params; 6] {
         [
             &self.hover,
             &self.plane,
             &self.transition,
             &self.forward,
             &self.off_nose,
+            &self.land_return,
         ]
     }
 
     /// [`parts`](Self::parts), mutably, in the same order.
-    fn parts_mut(&mut self) -> [&mut dyn Params; 5] {
+    fn parts_mut(&mut self) -> [&mut dyn Params; 6] {
         [
             &mut self.hover,
             &mut self.plane,
             &mut self.transition,
             &mut self.forward,
             &mut self.off_nose,
+            &mut self.land_return,
         ]
     }
 
@@ -415,6 +448,18 @@ impl QuadPlaneGuidance {
         })
     }
 
+    /// `input` in copter flight, a land far from its point turned into the way back to it
+    /// ([`LandReturn`]).
+    fn returned(&mut self, dt: f32, input: ControlInput, state: &VehicleState) -> ControlInput {
+        let ControlInput::Land(land) = input else {
+            self.land_return.reset();
+            return input;
+        };
+        let position_p = self.config.hover.lateral.position_p;
+        self.land_return
+            .input(dt, &land, self.hover.landed(), position_p, state)
+    }
+
     /// Copies the parts' configs back after a param write, so [`Configurable::config`] stays
     /// the one view of them.
     fn sync_config(&mut self) {
@@ -424,6 +469,7 @@ impl QuadPlaneGuidance {
             transition: *self.transition.config(),
             forward: *self.forward.config(),
             off_nose: *self.off_nose.config(),
+            land_return: *self.land_return.config(),
         };
     }
 }
@@ -545,10 +591,14 @@ impl Guidance for QuadPlaneGuidance {
             }
             _ => {
                 let fallen_back = self.transition.fallen_back();
-                let flown = self.fallback_hold.input(fallen_back, input, state);
+                let held = self.fallback_hold.input(fallen_back, input, state);
+                let flown = self.returned(dt, held, state);
                 self.copter(dt, &flown, state)
             }
         };
+        if step.mode != FlightMode::Copter {
+            self.land_return.reset();
+        }
         self.mode = step.mode;
         setpoint
     }
@@ -560,6 +610,7 @@ impl Guidance for QuadPlaneGuidance {
         self.transition.prime(state);
         self.handoff = ThrustHandoff::new(self.config.transition.handoff_s);
         self.fallback_hold.clear();
+        self.land_return.reset();
         self.deceleration.reset();
         self.mode = FlightMode::Copter;
         self.pusher_thrust = 0.0;
@@ -599,8 +650,12 @@ impl Guidance for QuadPlaneGuidance {
     /// last one stands for [`airspeed_hold_s`](LiftTransitionConfig::airspeed_hold_s). On the
     /// ground in a steady wind past that airspeed it stays `true`, so a land there disarms only
     /// once the wind drops. A sensor stuck at a low airspeed reads as a wing that carries nothing.
+    ///
+    /// Also on a land's way back to its point, and from there until it sinks: the vehicle flies
+    /// level under a land that sank before, which would read as down in the air (#1087). Not the
+    /// hover guidance's own ground reading, which still ends the return on the ground.
     fn wing_may_carry(&self) -> bool {
-        self.wing_may_carry
+        self.wing_may_carry || self.land_return.holds_level()
     }
 }
 
@@ -619,13 +674,14 @@ impl Configurable for QuadPlaneGuidance {
         self.transition.set_config(config.transition)?;
         self.forward.set_config(config.forward)?;
         self.off_nose.set_config(config.off_nose)?;
+        self.land_return.set_config(config.land_return)?;
         self.config = config;
         Ok(())
     }
 }
 
 /// The parts' params, chained: hover (`GUID_*`), plane (`PGUID_*`), transition (`TRAN_*`),
-/// forward thrust (`FWD_*`), off-nose speed (`OFFNOSE_*`).
+/// forward thrust (`FWD_*`), off-nose speed (`OFFNOSE_*`), land return (`LANDRET_*`).
 impl Params for QuadPlaneGuidance {
     fn param_count(&self) -> usize {
         self.parts().iter().map(|part| part.param_count()).sum()

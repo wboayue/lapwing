@@ -15,7 +15,11 @@ Code comments and docs link here instead of redefining a term.
   (`Guidance::wing_may_carry`): outside copter flight, and for a quadplane also in copter flight
   at half its least transition airspeed (`TRAN_ASPD_MIN`) or more, or at an unknown airspeed
   (no reading for `TRAN_ASPD_HOLD`) once it has left copter flight since it armed. Wider than
-  wing-borne, which is plane flight.
+  wing-borne, which is plane flight. A quadplane says so on a land return too, where its rotors
+  hold it level under a land.
+- <a id="land-return"></a>**Land return:** a quadplane's flight back to its land point, at the
+  height it is at, when a land starts far from it, as after a back transition from cruise
+  (`LANDRET_*`). Not a return to launch.
 - **Tailsitter:** a VTOL that hovers nose-up on its propellers and pitches 90° over to fly as
   a plane (the eXplora). `View::tailsitter` flies its hover on the copter controllers in a
   rotated frame.

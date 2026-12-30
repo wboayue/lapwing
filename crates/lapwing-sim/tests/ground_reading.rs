@@ -113,6 +113,10 @@ where
         lowest_m: f32::INFINITY,
     };
     for tick in 1..=common::ticks(held_s + fly_s) {
+        let wing_may_carry = flight_loop.guidance().wing_may_carry();
+        flight_loop
+            .commander_mut()
+            .set_wing_may_carry(wing_may_carry);
         flight_loop.step(TICK);
         if common::seconds(tick) <= held_s {
             continue;

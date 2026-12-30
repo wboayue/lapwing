@@ -8,7 +8,8 @@ use lapwing::controllers::{
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::guidance::plane::PlaneGuidanceConfig;
 use lapwing::guidance::vtol::{
-    ForwardThrustConfig, LiftTransitionConfig, OffNoseSpeedConfig, QuadPlaneGuidanceConfig,
+    ForwardThrustConfig, LandReturnConfig, LiftTransitionConfig, OffNoseSpeedConfig,
+    QuadPlaneGuidanceConfig,
 };
 use lapwing::mixers::{MixerConfig, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
@@ -202,6 +203,7 @@ pub fn quadplane() -> QuadPlaneAirframe {
                 ..ForwardThrustConfig::default()
             },
             off_nose: OffNoseSpeedConfig::default(),
+            land_return: LandReturnConfig::default(),
         },
         stabilizer: QuadPlaneStabilizerConfig {
             hover: hover_stabilizer,
