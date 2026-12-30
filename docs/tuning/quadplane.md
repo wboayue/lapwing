@@ -442,20 +442,53 @@ later) or someone disarms it:
   station `just fc-diag disarm --force drop` or
   `curl -X POST 'http://127.0.0.1:14580/disarm?force=drop'`. All three stop the motors wherever the
   vehicle is: in the air it falls.
-- **With a dead airspeed sensor** (no reading, or a frozen one at cruise airspeed), one that has
-  flown on its wing since it armed stays armed after any land, in calm too. The last airspeed
-  stands in through gaps up to `TRAN_ASPD_HOLD` (0.25 s, at most 1 s), so a sensor with short
-  gaps lands as a working one. Each longer gap reads as a dead sensor while it lasts and starts
-  the touchdown hold over, so if they keep coming the vehicle may stay armed after landing until
-  the readings recover or someone disarms it. One built without a sensor lands as a copter does
-  if it never asked for plane flight; a forward transition it tries, which times out, counts as
-  having flown on the wing.
+- **Without an airspeed** (no sensor, or one that stopped reading), a land asks the ground by
+  pushes, in any wind ([below](#the-ground-check)). The last airspeed stands in through gaps up to
+  `TRAN_ASPD_HOLD` (0.25 s, at most 1 s), so a sensor with short gaps lands as a working one. Each
+  longer gap starts the pushes over as it ends, so if they keep coming the vehicle may stay armed
+  after landing until the readings recover or stop for good, or someone disarms it.
+- **A sensor frozen at cruise airspeed** still reads as a wind, so the vehicle stays armed after any
+  land, in calm too.
 - **A sensor stuck at 0** defeats the check, and the land can disarm in the air
   ([#1081](https://github.com/wboayue/lapwing/issues/1081)): check the airspeed against the
   wind or a fan before a flight.
 - Raising `TRAN_ASPD_MIN` raises the limit with it. Above the least airspeed the wing flies at, a
   land can disarm in the air again: on the sim the limit held at 0.6 of `TRAN_ASPD_MIN` and
   failed at 0.8.
+
+### The ground check
+
+Without an airspeed, a quadplane that stopped sinking may stand on the ground, or hang in rising air
+on its wing with its lift rotors stopped. So on a land it asks: still for `GNDCHK_STILL_S`, it adds
+`GNDCHK_PUSH` of its hover thrust for `GNDCHK_PUSH_S`. In the air that lifts it; on the ground it
+doesn't. After two pushes in a row that don't move it, the land reads as down, and it disarms 1 s
+later ([#1098](https://github.com/wboayue/lapwing/issues/1098)).
+
+**What you see:** on the ground the lift rotors spin up twice for 0.3 s, 0.8 s apart, and the
+vehicle disarms about 2.6 s after touchdown. Keep clear until then.
+
+| Param | What it does | Raise it when | Lower it when |
+|---|---|---|---|
+| `GNDCHK_PUSH` | Thrust of a push, as a share of hover thrust (0.3) | It disarms in the air, with the thrust curve and hover thrust right | It hops on the ground in gusts (up to 1.1 m in the sim's turbulence) |
+| `GNDCHK_PUSH_S` | How long a push lasts, s (0.3) | The lift rotors lag more than 0.2 s: 0.4 for 0.3 s | A push in rising air throws it too high |
+| `GNDCHK_STILL_S` | How long it is still before each push, s (0.5) | It still bounces on its gear as a push starts | It must disarm sooner |
+| `GNDCHK_RESP` | Most a push may change its climb rate on the ground, as a share of what it would in free air (0.1) | It stays armed on soft landing gear | The lift rotors answer slowly |
+
+**Before you rely on it**, check what it assumes. Counts are of the sim `quadplane`'s 96 worst lands
+(8–12 m/s of headwind, 1–1.5 m/s of updraft):
+
+- **It can disarm in the air** when a push does too little in free air: lift rotors with 0.3 s of lag
+  (3 of 96; none up to 0.2 s, or with `GNDCHK_PUSH_S` at 0.4), or a thrust curve left linear
+  (`STAB_THR_EXPO` 1) on props whose thrust grows with the square of the command (3 of 96). A
+  `GUID_ALT_HOVER` at half the true hover thrust still passes, with little left.
+- **It can stay armed on the ground**, its lift rotors pushing every 0.8 s until someone disarms it,
+  when the vehicle bounces or carries too little of its weight: on landing gear that sinks more than
+  about 6 cm under it standing still (2 Hz), or 4 cm (2.5 Hz) if it bounces for long; and with a
+  `GUID_THR_MIN` of half the hover thrust or more. Lightly loaded (0.7 of the weight
+  `GUID_ALT_HOVER` was set for) it did in 4 of 24 lands, all in 12 m/s of wind.
+- **Its program should hand `Guidance::wing_may_carry` to the failsafes.** Without it they don't wait
+  for the check's answer: what stops a disarm in rising air is only that each push moves the vehicle
+  within the 1 s `FS_TD_HOLD`, so a longer `GNDCHK_STILL_S` or a shorter hold loses it.
 
 ## Forward thrust
 

@@ -3,8 +3,8 @@
 use lapwing::controllers::{PlaneRateControllerConfig, RateGains};
 use lapwing::guidance::plane::{PlaneGuidanceConfig, TecsConfig};
 use lapwing::guidance::vtol::{
-    ForwardThrustConfig, LandReturnConfig, LiftTransitionConfig, OffNoseSpeedConfig,
-    QuadPlaneGuidanceConfig,
+    ForwardThrustConfig, GroundCheckConfig, LandReturnConfig, LiftTransitionConfig,
+    OffNoseSpeedConfig, QuadPlaneGuidanceConfig,
 };
 use lapwing::mixers::TableMixer;
 use lapwing::stabilizers::plane::PlaneStabilizerConfig;
@@ -257,6 +257,7 @@ pub fn alia250() -> QuadPlaneAirframe {
             forward: ForwardThrustConfig::default(),
             off_nose: OffNoseSpeedConfig::default(),
             land_return: LandReturnConfig::default(),
+            ground_check: GroundCheckConfig::default(),
         },
         stabilizer: QuadPlaneStabilizerConfig {
             hover: hover.stabilizer,

@@ -638,6 +638,9 @@ fn params_and_config_chain_the_parts() {
     check!(guidance.set_param("LANDRET_SPD", 7.0).is_ok());
     check!(guidance.config().land_return.speed_mps == 7.0);
     check!(guidance.set_param("LANDRET_SPD", 0.0).is_err());
+    check!(guidance.set_param("GNDCHK_PUSH", 0.4).is_ok());
+    check!(guidance.config().ground_check.push_share == 0.4);
+    check!(guidance.set_param("GNDCHK_PUSH", 1.0).is_err());
 
     let mut bad = *guidance.config();
     bad.transition.lift_ramp_s = 0.0;
@@ -658,12 +661,20 @@ fn params_and_config_chain_the_parts() {
         .set_config(bad)
         .map_err(|e| e.sections().collect::<Vec<_>>());
     check!(error == Err(vec!["land_return"]));
+    let mut bad = *guidance.config();
+    bad.ground_check.still_s = 0.0;
+    let error = guidance
+        .set_config(bad)
+        .map_err(|e| e.sections().collect::<Vec<_>>());
+    check!(error == Err(vec!["ground_check"]));
     let mut good = *guidance.config();
     good.transition.handoff_s = 1.0;
     good.land_return.speed_mps = 6.0;
+    good.ground_check.push_s = 0.4;
     check!(guidance.set_config(good).is_ok());
     check!(*guidance.config() == good);
     check!(guidance.param("LANDRET_SPD") == Some(6.0));
+    check!(guidance.param("GNDCHK_PUSH_S") == Some(0.4));
 }
 
 #[test]
@@ -1223,4 +1234,139 @@ fn a_land_told_in_plane_flight_is_judged_after_the_back_transition() {
     });
     check!(copter);
     check!(guidance.land_return.holds_level());
+}
+
+/// Hovering over the origin, with no airspeed.
+fn unknown_airspeed() -> VehicleState {
+    VehicleState {
+        airspeed_mps: None,
+        ..hovering()
+    }
+}
+
+/// Ticks of a land at the origin in `state`, up to `most`, until the ground check's push is under
+/// way.
+fn land_until_pushed(guidance: &mut QuadPlaneGuidance, state: &VehicleState, most: usize) -> bool {
+    let idle = guidance.ground_check;
+    (0..most).any(|_| {
+        let before = guidance.guide(DT, FlightRegime::Copter, &land_at_the_origin(), state);
+        let thrust = guidance.config().ground_check.push_share
+            * guidance.config().hover.altitude.hover_thrust;
+        guidance.ground_check != idle && before.thrust() >= thrust
+    })
+}
+
+/// A land without an airspeed asks the ground by pushes: until two haven't moved the vehicle its
+/// wing may carry it, then it lets the touchdown be read, and there are no more pushes (#1098).
+#[test]
+fn a_land_without_an_airspeed_is_down_once_its_pushes_move_nothing() {
+    for back_from_the_wing in [false, true] {
+        let mut guidance = if back_from_the_wing {
+            let mut guidance = in_plane_with(&sticks(0.6));
+            let hold = sticks(0.6);
+            fly(
+                &mut guidance,
+                60.0,
+                FlightRegime::Copter,
+                &hold,
+                &hovering(),
+            );
+            check!(mode(&guidance) == FlightMode::Copter);
+            guidance
+        } else {
+            primed()
+        };
+        let land = land_at_the_origin();
+        let still = unknown_airspeed();
+        let copter = FlightRegime::Copter;
+        // Past the hold of the last airspeed, and short of two pushes (1.4 s).
+        fly(&mut guidance, 1.2, copter, &land, &still);
+        check!(guidance.wing_may_carry(), "{back_from_the_wing}");
+        check!(guidance.landed() != Some(true), "{back_from_the_wing}");
+        fly(&mut guidance, 5.0, copter, &land, &still);
+        check!(!guidance.wing_may_carry(), "{back_from_the_wing}");
+        check!(guidance.landed() == Some(true), "{back_from_the_wing}");
+        for _ in 0..300 {
+            let setpoint = guidance.guide(DT, copter, &land, &still);
+            check!(setpoint.idle() && setpoint.thrust() == 0.0);
+        }
+
+        // Once it reads as landed, a jolt too short to read as flight doesn't start over.
+        let jolted = VehicleState {
+            velocity_mps: Vec3::new(0.0, 0.0, 0.3),
+            ..still
+        };
+        fly(&mut guidance, DT, copter, &land, &jolted);
+        for _ in 0..200 {
+            let setpoint = guidance.guide(DT, copter, &land, &still);
+            check!(setpoint.idle() && setpoint.thrust() == 0.0);
+            check!(!guidance.wing_may_carry(), "{back_from_the_wing}");
+        }
+
+        // It sinks: in the air after all.
+        let sinking = VehicleState {
+            velocity_mps: Vec3::new(0.0, 0.0, -0.7),
+            ..still
+        };
+        fly(&mut guidance, 0.2, copter, &land, &sinking);
+        check!(guidance.wing_may_carry(), "{back_from_the_wing}");
+        check!(guidance.landed() == Some(false), "{back_from_the_wing}");
+    }
+}
+
+/// Only a land over its point, without an airspeed, is pushed.
+#[test]
+fn nothing_else_is_pushed() {
+    let known = hovering();
+    let far = VehicleState {
+        airspeed_mps: None,
+        ..far_north()
+    };
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    // (case, input, state, pushed)
+    let rows = [
+        ("a land", land_at_the_origin(), unknown_airspeed(), true),
+        ("with an airspeed", land_at_the_origin(), known, false),
+        ("on its way back", land_at_the_origin(), far, false),
+        ("altitude hold", hold, unknown_airspeed(), false),
+        ("a waypoint", far_ahead(), unknown_airspeed(), false),
+        ("sticks", sticks(0.0), unknown_airspeed(), false),
+    ];
+    for (case, input, state, expected) in rows {
+        let mut guidance = primed();
+        let untouched = guidance.ground_check;
+        fly(&mut guidance, 0.6, FlightRegime::Copter, &input, &state);
+        check!((guidance.ground_check != untouched) == expected, "{case}");
+    }
+}
+
+/// Anything but the land ends a push at once, and starts the check over (#1098).
+#[test]
+fn another_flight_ends_a_push() {
+    type Ends = fn(&mut QuadPlaneGuidance);
+    let ends: [(&str, Ends); 4] = [
+        ("sticks", |guidance| {
+            let setpoint =
+                guidance.guide(DT, FlightRegime::Copter, &sticks(0.0), &unknown_airspeed());
+            check!(setpoint.thrust() == 0.0);
+        }),
+        ("an airspeed", |guidance| {
+            guidance.guide(DT, FlightRegime::Copter, &land_at_the_origin(), &hovering());
+        }),
+        ("plane flight", |guidance| {
+            guidance.guide(DT, FlightRegime::Plane, &sticks(0.6), &unknown_airspeed());
+            check!(mode(guidance) == FlightMode::ToPlane);
+        }),
+        ("a prime", |guidance| guidance.prime(&at(0.0, 0.0))),
+    ];
+    for (name, end) in ends {
+        let mut guidance = primed();
+        let untouched = guidance.ground_check;
+        check!(
+            land_until_pushed(&mut guidance, &unknown_airspeed(), 100),
+            "{name}"
+        );
+        end(&mut guidance);
+        check!(guidance.ground_check == untouched, "{name}");
+    }
 }

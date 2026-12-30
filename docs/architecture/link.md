@@ -606,7 +606,60 @@ rules:
   ground, against 732. Rejected: the flag outside copter
   flight alone, since rising air holds the vehicle level in a hover too (405 rows); and reading an unknown
   airspeed as no wind once the vehicle has flown on its wing, which disarms 361 rows in the air on
-  a sensor that dies with the link. One that never left hover flies on as if it had no wing.
+  a sensor that dies with the link. One that never left hover flies as if it had no wing, but for
+  its land.
+
+  <a id="ground-check"></a>**Without an airspeed, a push tells the ground**
+  ([#1098](https://github.com/wboayue/lapwing/issues/1098)). A vehicle held up by its wing in rising
+  air, its rotors stopped, reads just as one on the ground: still, level, no thrust. So on a true
+  land (over its point, not on its way back there) at an unknown airspeed, `GroundCheck` waits until
+  the vehicle has been still for 0.5 s and adds 0.3 of hover thrust for 0.3 s. In free air that
+  changes the climb rate by 0.88 m/s; under 0.1 of that, twice in a row, is the ground. Until then
+  `wing_may_carry` is `true`, so both failsafes and guidance's own ground reading wait. A sensor
+  lost in cruise lands the same way.
+
+  It lives in guidance, beside the flag it answers and the thrust it adds, and on the flight
+  controller, since a lost link lands with no companion. It reads the change of climb rate, not the
+  acceleration: the two tell the ground as well, and every estimate has a climb rate.
+
+  Measured on `FusionNav` over 0–12 m/s of headwind and 0–2 m/s of updraft, 1,120 flights of the sim's
+  `quadplane` a row, with the updraft from the start or rising partway down:
+
+  | Brought down by | Updraft | Disarm over 0.1 m up, without the check | With it |
+  |---|---|---|---|
+  | A land | From the start | 52 | 0 |
+  | A lost link | From the start | 68 | 0 |
+  | A land | Partway down | 19 | 0 |
+  | A lost link | Partway down | 82 | 0 |
+
+  Nor does any flown on the true state (65 of 4,480 without), nor any `alia250` flight, which has
+  none without the check either. In level wind of 0–12 m/s every one disarms on the ground by
+  itself, 2.64 s after touchdown by the median and 4.21 s at most (1.03 and 2.60 without), and none
+  leaves the ground. A sensor lost in cruise, 288 flights of both airframes: none disarmed by
+  itself, now 254 do; the other 34 hang in rising air or stay armed on the ground in it. A program
+  that doesn't hand the flag over disarms at the 1 s hold, before the check's answer, and none of
+  560 in the air (35 without the check): each push moves the vehicle before the hold is up. Pushes
+  that never answer leave the vehicle armed: over 60 vehicle-minutes on the ground, a push each 0.8
+  s, the integrals stay held but for a second or two, 5 times, when the estimate's noise breaks the
+  rest and the land asks for up to 12° of tilt and full moment; it rests again after.
+
+  The cost is about 1.6 s more on the ground with the rotors live, and in gusts a hop: in turbulence of
+  1 m/s RMS over 10–12 m/s of level wind, 53 of 384 flights leave the ground by over 0.1 m, 1.10 m at
+  most (8 and 0.35 m without the check), and the slowest disarms 11.4 s after touchdown.
+
+  Rejected, on the sim's 96 worst lands unless said:
+
+  - **A 0.2 s push, 0.2 of free as the limit.** Lift rotors with 0.15 s of lag, which X-Plane's Alia
+    has (0.17 s), disarm in the air in 25, and a `GUID_ALT_HOVER` at half the true thrust in 18; now
+    none in either.
+  - **Ending a push as soon as the vehicle rises.** In that turbulence it hops less often (33 of
+    384) but as high (1.10 m), and on gear at 2 Hz (damping 0.3) all 16 stay armed, where now none does.
+  - **Judging by the acceleration.** As good, and a state without one would need its own rule.
+  - **Starting the count of pushes over at any jolt.** On gear at 3 Hz with little damping (0.1) all 16
+    stay armed (with a 0.2 s push); counting on through one under 0.2 m/s, all 16 disarm.
+  - **One push.** A gust can cancel it: 13 of 107 in turbulence.
+  - **Cutting thrust instead**, as the estimator failsafe's descent does: the rotors are already
+    stopped where the wing holds the vehicle.
 
   A missed reading isn't a failed sensor, so the last airspeed stands in for `TRAN_ASPD_HOLD`
   (0.25 s, ArduPilot's age limit for a CAN airspeed sample). Read as unknown, one missed tick each
@@ -623,7 +676,7 @@ rules:
   The cost is a land in wind: a quadplane down in a steady wind above half its
   `TRAN_ASPD_MIN` stays armed, its lift rotors turning, until the wind drops or someone disarms
   it ([pilot](pilot.md): `POST /disarm?force=drop`, or QGC's Emergency Stop), and so does one
-  whose airspeed sensor died after it flew on its wing. A vehicle armed on the ground costs a
+  whose airspeed sensor froze at cruise airspeed. A vehicle armed on the ground costs a
   person's act; one disarmed in the air is lost
   ([#1082](https://github.com/wboayue/lapwing/issues/1082) is for evidence of the ground that a
   wing can't imitate). An airspeed sensor stuck at 0 reads as no wind,

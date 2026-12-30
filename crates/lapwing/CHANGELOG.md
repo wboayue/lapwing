@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   design search, 0.2 rad/s, going on to 0.4 rad/s when the window reads noisy or loses the lag.
 - `guidance::vtol::LandReturnConfig` (#1087): how a quadplane's land that starts far from its point
   flies back to it, with params `LANDRET_SPD` (5 m/s) and `LANDRET_TIME` (30 s).
+- `guidance::vtol::GroundCheckConfig` (#1098): the pushes a quadplane landing without an airspeed
+  tells the ground by, with params `GNDCHK_PUSH` (0.3 of hover thrust), `GNDCHK_PUSH_S` (0.3 s),
+  `GNDCHK_STILL_S` (0.5 s), and `GNDCHK_RESP` (0.1).
 
 ### Changed
 
@@ -51,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `TRAN_ASPD_HOLD`, 0.25 s, at most 1; #1068): how long quadplane guidance goes on by the last
   airspeed in judging whether the wing may carry the vehicle, once readings stop.
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
-- **Breaking:** `QuadPlaneGuidanceConfig` has another field, `land_return` (#1087).
+- **Breaking:** `QuadPlaneGuidanceConfig` has two more fields, `land_return` (#1087) and
+  `ground_check` (#1098).
 
 ### Fixed
 
@@ -82,12 +86,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still for guidance's touchdown hold (`GUID_GND_DOWN_S`, 1 s), instead of winding its
   loops up until it rears on its gear. In rising air it can rest in flight, for as long as the
   wing holds it still (8.1 s at most on the sim, against 23.8 s of idling before, and with no
-  disarm in the air). Three costs: a
-  quadplane landed in a wind at or above half its `TRAN_ASPD_MIN` stays armed until the wind
-  drops or it is disarmed; so does one whose airspeed reading stops for good after it flew on
-  its wing; and one landed in such a wind on a waypoint, not with a land, may never idle, and its
-  loops wind up (#1090). On a small quadplane that is an ordinary breeze: from 4.5 m/s on core's
-  default, and from 5.5 m/s on the Titan Cobra (its limit, not flown). Use a land there.
+  disarm in the air). Two costs: a quadplane landed in a wind at or above half its `TRAN_ASPD_MIN`
+  stays armed until the wind drops or it is disarmed; and one landed in such a wind on a waypoint,
+  not with a land, may never idle, and its loops wind up (#1090). On a small quadplane that is an
+  ordinary breeze: from 4.5 m/s on core's default, and from 5.5 m/s on the Titan Cobra (its limit,
+  not flown). Use a land there.
+- **Breaking (behavior):** a quadplane without an airspeed no longer disarms in the air when rising
+  air stops its land (#1098). On a land it pushes up with its lift rotors, 0.3 of hover thrust for
+  0.3 s, and disarms only once two pushes in a row haven't moved it: **on the ground the lift rotors
+  spin up twice**, and it disarms about 2.6 s after touchdown, where it took 1; in strong gusts it
+  can hop first. One whose airspeed reading stopped after it flew on its wing now disarms so too,
+  where it stayed armed. An application that doesn't hand `Guidance::wing_may_carry` to its
+  failsafes disarms at their 1 s hold without waiting for the pushes' answer (none of 560 in the air
+  on the sim, 35 before). Read the limits (`docs/tuning/quadplane.md`, The ground check) before
+  flying it on soft landing gear, slow lift rotors, or a `hover_thrust` far off.
 - **Breaking (behavior):** the copter design search tunes an axis too weak for its motor lag, where
   it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
   `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now
