@@ -41,9 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to 8 s and takes the integrated fit. A little gyro noise used to make it read the lag as delay,
   and tune rate P at a fraction of a quiet gyro's or fail the stage. Tunes on such airframes come
   out faster, with less gain margin, and on a board each fit takes about 21 s longer (computed, not
-  timed), about 84 s over a run's four, refits aside. An axis with little authority for its motor
-  lag can now fail where the misread completed with slow steps (the sim Quail X4 from 1.8 times its
-  inertia), as it does with no noise (#1084).
+  timed), about 84 s over a run's four, refits aside. An axis with too little authority for its
+  motor lag can still end slow or fail, as with no noise (#1084, under Fixed).
 - **Breaking:** `CrashDisarm::update` takes `wing_may_carry`
   (`flight_loop.guidance().wing_may_carry()`) after `landed` (#1068).
 - **Breaking:** `LiftTransitionConfig` has another field, `airspeed_hold_s` (param
@@ -78,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its wing; and one landed in such a wind on a waypoint, not with a land, may never idle, and its
   loops wind up (#1090). On a small quadplane that is an ordinary breeze: from 4.5 m/s on core's
   default, and from 5.5 m/s on the Titan Cobra (its limit, not flown). Use a land there.
+- **Breaking (behavior):** the copter design search tunes an axis too weak for its motor lag, where
+  it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
+  `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now
+  meets the step spec at twice its roll and pitch inertia. A design just under the maximum, twice
+  the inertia with 10 ms of delay, or more than twice can still end slow, reported `Tuned`. Other
+  tunes are unchanged.
 
 ## [0.6.0] - 2026-12-29
 

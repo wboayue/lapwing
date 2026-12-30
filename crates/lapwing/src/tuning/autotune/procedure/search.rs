@@ -4,7 +4,7 @@ use super::{Action, Batch, Input, MAX_START_LOWERINGS, Pairs, Verdict};
 use crate::controllers::Gains;
 use crate::tuning::StepSummary;
 use crate::tuning::autotune::{
-    Acceptance, AutotuneAbort, KeepReason, Outcome, SearchPlan, with_i_per_p,
+    Acceptance, AutotuneAbort, KeepReason, Outcome, SearchPlan, Term, with_i_per_p,
 };
 
 #[cfg(test)]
@@ -33,6 +33,9 @@ pub(in crate::tuning::autotune) struct Search {
     verdict: Option<Verdict>,
     /// Times the start was lowered for not settling.
     lowerings: usize,
+    /// The design a search of P started from, when its P is above `max`: more than an axis this
+    /// weak can use, so its D falls with P ([`with`](Self::with)). `None` otherwise.
+    weak_design: Option<Gains>,
 }
 
 /// Where a search is.
@@ -62,6 +65,7 @@ impl Search {
             baseline: StepSummary::default(),
             verdict: None,
             lowerings: 0,
+            weak_design: None,
         }
     }
 
@@ -102,6 +106,9 @@ impl Search {
     /// disturbed and never settle (#375). Those gains are what stays if nothing better passes.
     fn baseline(&mut self) -> Action {
         if self.plan.term.get(self.start) > self.plan.max {
+            if self.plan.term == Term::P && self.fallback != self.start {
+                self.weak_design = Some(self.start);
+            }
             let lowered = self.lower_start(self.plan.max);
             return match self.advance() {
                 Action::Probe { probe, gains, .. } => Action::Probe {
@@ -168,8 +175,23 @@ impl Search {
     /// terms stay the start's: a rate search from a design keeps its D, since a D that grows
     /// with P lets the search climb past where overshoot would stop it
     /// (`docs/architecture/autotune-design-search.md#search`, #683).
+    ///
+    /// The exception is a [weak axis's design](Self::weak_design), whose P only comes down. D
+    /// brakes on the measured rate, so held while P falls it slows the loop until no P the
+    /// motors can follow rises in time. There D falls with P, and a little faster, since in
+    /// proportion the loop still rises late at twice the inertia (#1084):
+    /// `D = design D × (P ÷ design P)^1.5`.
     fn with(&self, gain: f32) -> Gains {
-        with_i_per_p(self.plan.term.with(self.start, gain), self.plan.i_per_p)
+        let gains = with_i_per_p(self.plan.term.with(self.start, gain), self.plan.i_per_p);
+        let Some(design) = self.weak_design else {
+            return gains;
+        };
+        // `design.p` is above `max`, so positive.
+        let p_share = gain / design.p;
+        Gains {
+            d: design.d * p_share * libm::sqrtf(p_share),
+            ..gains
+        }
     }
 
     /// Judges the batch on the gain under test (`complete`: every step ran; else one

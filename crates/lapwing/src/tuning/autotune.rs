@@ -220,8 +220,8 @@ impl StagePlan<CopterSide> {
     /// within [`Envelope::large_copter`].
     ///
     /// [`copter_design_search`](Self::copter_design_search)'s rate design cancels the motor
-    /// lag with D, which on the Alia 250's 0.17 s lag designs rate P 28.6 and D 4.9; its
-    /// search, whose P tops out at 3, lowers P to 3 but keeps that D, and the Alia never
+    /// lag with D, which on the Alia 250's 0.17 s lag designs rate P 28.6 and D 4.9; with that D
+    /// held while its search, whose P tops out at 3, lowers P to 3, the Alia never
     /// settles. Designed without D, from rate P 1 and 3, every loop is designed, then tuned, to
     /// rate P within 4% of the step search's, in about 13 min of sim time against its 11–15
     /// (#572).
@@ -599,7 +599,10 @@ impl StepTestPlan {
 ///    [`Envelope::settle_timeout_s`] is lowered `÷ factor` and committed the same way, again
 ///    at each timeout up to eight times, failing the stage once the term would fall below
 ///    `min`. A start whose
-///    steps abort or keep clipping leaves no baseline.
+///    steps abort or keep clipping leaves no baseline. A design whose P is above `max` asks more
+///    than its axis can use: from there D falls with P, as P^1.5, since D held while P falls
+///    slows the loop (#1084). Every other search leaves the terms it doesn't search as they
+///    start, but for I ([`i_per_p`](Self::i_per_p)).
 /// 2. **Bracket** from the start's gain: `× factor` per point while points pass, up to `max`;
 ///    `÷ factor` while they fail, down to `min` (nothing passing: see below). A
 ///    point passes when `confirm` pairs in a row pass, so one lucky pair near a sharp limit
@@ -686,7 +689,8 @@ fn check_i_per_p(field: &'static str, i_per_p: Option<f32>) -> Result<(), Invali
 
 impl SearchPlan {
     /// The copter defaults for a rate loop's P, with I at [`RATE_I_PER_P`] of it and D as it
-    /// starts (a design sets it, [`StagePlan::copter_design_search`]):
+    /// starts (a design sets it, [`StagePlan::copter_design_search`]; D falls with P from a
+    /// design above `max`, [`SearchPlan`]):
     /// [`Criterion::Overshoot`] at ArduPilot's default aggressiveness (0.1: overshoot 0.05,
     /// bounce-back 0.1) in [0.1, 3]. Steps of [`COPTER_RATE_STEP`], two pairs for the baseline
     /// and the verify; a bracket point passes on two pairs in a row; brackets of `× 1.3`

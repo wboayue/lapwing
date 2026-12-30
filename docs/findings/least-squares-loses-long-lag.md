@@ -190,7 +190,12 @@ hovers at the noise's own rate rms with 10 dB of gain margin or more. The steps 
 misses are too slow, not ringing. A failed run's 8 are its start gains': four slow rate steps, and
 four angle steps that overshoot by about 23% and don't settle. The failing runs ring on the way, to
 22° of tilt, inside the envelope. At ×1.3 one run in 15 misses 2 steps. The fault
-is the design and search's, as it fails with no noise too
-([#1084](https://github.com/wboayue/lapwing/issues/1084)). `quadcopter_x` passes to ×2.25; at ×2.5 it
+was the design and search's, as it failed with no noise too: the search lowered P and held the
+design's D. With D falling with P from a design above the search's maximum
+([#1084](https://github.com/wboayue/lapwing/issues/1084)), 13 runs a row (no noise, and
+0.0005–0.005 rad/s at 3 seeds) all complete from ×1 to ×2, and miss 8 steps at ×1.35, 4 at ×1.5, and
+none at the others ([design search](../architecture/autotune-design-search.md#search)).
+
+With D held, `quadcopter_x` passes to ×2.25; at ×2.5 it
 ends at P 2.70 with four slow steps a run, against P 1.17–1.24 with none at up to 0.003 rad/s before.
 The Quail's own inertia estimates are 0.55–0.66 times the sim's.
