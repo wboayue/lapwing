@@ -3,8 +3,8 @@ use assert2::check;
 use super::*;
 use crate::guidance::copter::CopterGuidanceConfig;
 use crate::{
-    AltitudeHoldCommand, AttitudeCommand, ControlInput, FlightRegime, Guidance, LandCommand,
-    Setpoint, Vec2, Vec3, WaypointCommand,
+    AltitudeHoldCommand, AttitudeCommand, AttitudeSetpoint, ControlInput, FlightRegime, Guidance,
+    LandCommand, Setpoint, Vec2, Vec3, WaypointCommand,
 };
 
 /// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, and a
@@ -271,6 +271,185 @@ fn a_level_target_or_a_wing_that_may_carry_never_lands() {
         check!(idle_s.is_none(), "{case}: {idle_s:?}");
         check!(guidance.landed() == Some(false), "{case}");
     }
+}
+
+/// A vehicle a wing may carry rests once it has been asked down at no thrust, still, for the
+/// touchdown hold, and not a tick before; a thrust, a motion, an unknown speed, another way asked,
+/// or a landed reading keeps it from resting. So does no wing: a copter's setpoints never
+/// change (#1068).
+#[test]
+fn rests_only_under_a_wing_still_at_no_thrust_and_asked_down() {
+    let moving = |north_mps, climb_mps| VehicleState {
+        velocity_mps: Vec3::new(north_mps, 0.0, climb_mps),
+        ..at(3.0, 0.0)
+    };
+    let still = || at(3.0, 0.0);
+    let (down, flying) = (Climb::Down, Ground::Airborne);
+    // (case, wing blocks the touchdown, climb, ground, thrust, state, rests)
+    let cases = [
+        ("still", true, down, flying, 0.0, still(), true),
+        ("no wing", false, down, flying, 0.0, still(), false),
+        ("held", true, Climb::Hold, flying, 0.0, still(), false),
+        ("asked up", true, Climb::Up, flying, 0.0, still(), false),
+        ("landed", true, down, Ground::Idle, 0.0, still(), false),
+        ("thrust", true, down, flying, 0.01, still(), false),
+        ("NaN thrust", true, down, flying, f32::NAN, still(), false),
+        ("slow", true, down, flying, 0.0, moving(1.4, -0.09), true),
+        (
+            "sinking",
+            true,
+            down,
+            flying,
+            0.0,
+            moving(0.0, -0.11),
+            false,
+        ),
+        ("rising", true, down, flying, 0.0, moving(0.0, 0.11), false),
+        ("sliding", true, down, flying, 0.0, moving(1.6, 0.0), false),
+        (
+            "NaN climb",
+            true,
+            down,
+            flying,
+            0.0,
+            moving(0.0, f32::NAN),
+            false,
+        ),
+        (
+            "infinite sink",
+            true,
+            down,
+            flying,
+            0.0,
+            moving(0.0, f32::NEG_INFINITY),
+            false,
+        ),
+        (
+            "NaN speed across",
+            true,
+            down,
+            flying,
+            0.0,
+            moving(f32::NAN, 0.0),
+            false,
+        ),
+    ];
+    for (case, wing, climb, ground, thrust, state, expected) in cases {
+        let mut guidance = armed_on_ground();
+        guidance.set_outside_hover(false, wing);
+        // The hold is 1 s, 100 ticks; clear of rounding either side.
+        for _ in 0..98 {
+            let rests = guidance.rests_under_a_wing(DT, climb, ground, thrust, &state);
+            check!(!rests, "{case}, early");
+        }
+        let rests = (0..4)
+            .map(|_| guidance.rests_under_a_wing(DT, climb, ground, thrust, &state))
+            .last();
+        check!(rests == Some(expected), "{case}");
+    }
+}
+
+/// Once begun a rest needs no wing to go on; anything that ends it makes the next one wait out
+/// the hold again, wing or not (#1068).
+#[test]
+fn a_rest_holds_by_itself_until_something_ends_it() {
+    let rest = |guidance: &mut CopterGuidance, ticks: usize| {
+        (0..ticks)
+            .map(|_| {
+                let still = at(3.0, 0.0);
+                guidance.rests_under_a_wing(DT, Climb::Down, Ground::Airborne, 0.0, &still)
+            })
+            .last()
+            == Some(true)
+    };
+    let mut guidance = armed_on_ground();
+    guidance.set_outside_hover(false, true);
+    check!(rest(&mut guidance, 110));
+    guidance.set_outside_hover(false, false);
+    check!(rest(&mut guidance, 1), "the wing let go");
+
+    // Moved, with no wing to start another.
+    let sinking = at(3.0, -0.5);
+    check!(!guidance.rests_under_a_wing(DT, Climb::Down, Ground::Airborne, 0.0, &sinking));
+    check!(!rest(&mut guidance, 110), "no wing");
+    guidance.set_outside_hover(false, true);
+    check!(!rest(&mut guidance, 90), "waits again");
+
+    type Interrupts = fn(&mut CopterGuidance);
+    let ends: [(&str, Interrupts); 4] = [
+        ("sticks", |guidance| {
+            guide(guidance, &flying(), &at(3.0, 0.0));
+        }),
+        ("altitude hold", |guidance| {
+            guide(guidance, &hold(), &at(3.0, 0.0));
+        }),
+        ("prime", |guidance| guidance.prime(&at(3.0, 0.0))),
+        ("takeover", |guidance| {
+            guidance.take_over_in_flight(&at(3.0, 0.0));
+        }),
+    ];
+    for (case, end) in ends {
+        let mut guidance = armed_on_ground();
+        guidance.set_outside_hover(false, true);
+        check!(rest(&mut guidance, 110), "{case}");
+        end(&mut guidance);
+        guidance.set_outside_hover(false, true);
+        check!(!rest(&mut guidance, 90), "{case}: waits again");
+        check!(rest(&mut guidance, 20), "{case}: rests again");
+    }
+}
+
+/// Lands 5 m off to the north, held still at 3 m on altitude gains that leave no thrust there,
+/// and returns the last setpoint and the guidance.
+fn landed_off_target(wing: bool) -> (AttitudeSetpoint, CopterGuidance) {
+    let mut config = CopterGuidanceConfig::default();
+    // Four times core's.
+    config.altitude.gains = crate::controllers::Gains {
+        p: 6.0,
+        i: 0.8,
+        d: 8.0,
+    };
+    // Under the tilt the lateral loop asks for, so it saturates.
+    config.max_tilt_rad = 0.2;
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
+    let input = ControlInput::Land(LandCommand {
+        position_m: Vec2::new(5.0, 0.0),
+    });
+    let state = at(3.0, 0.0);
+    guide(&mut guidance, &flying(), &state);
+    guidance.set_outside_hover(false, wing);
+    let mut last = AttitudeSetpoint::default();
+    for _ in 0..(10.0 / DT) as usize {
+        if let Setpoint::Attitude(setpoint) = guide(&mut guidance, &input, &state) {
+            last = setpoint;
+        }
+    }
+    (last, guidance)
+}
+
+/// At rest under a wing, guidance asks for level at the present heading, idle, with its lateral
+/// loop cleared, and still reads airborne. A copter there reads landed and goes on asking for the
+/// tilt toward its target (#1068).
+#[test]
+fn a_rest_levels_and_clears_the_lateral_loop() {
+    let (setpoint, mut guidance) = landed_off_target(true);
+    check!(setpoint.idle);
+    check!(setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0);
+    approx::assert_relative_eq!(setpoint.heading_rad, 0.7, epsilon = 1e-6);
+    check!(setpoint.thrust == 0.0);
+    check!(guidance.landed() == Some(false));
+    check!(!guidance.saturation().tilt);
+    check!(guidance.requested_accel_mps2 == Vec2::zeros());
+    check!(guidance.lateral.commanded_velocity_mps() == Vec2::zeros());
+    check!(guidance.tilt_ramp.is_fresh());
+    check!(guidance.lateral_rate.due(DT, 10.0).is_some());
+
+    let (setpoint, guidance) = landed_off_target(false);
+    check!(setpoint.idle);
+    check!(guidance.landed() == Some(true));
+    let tilt_rad = Vec2::new(setpoint.roll_rad, setpoint.pitch_rad).norm();
+    check!(tilt_rad > 0.05, "{tilt_rad}");
 }
 
 /// Armed on the ground, a waypoint below a quarter of the leash above it idles at zero thrust;

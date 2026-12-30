@@ -758,21 +758,27 @@ impl CopterGuidance {
             .is_some_and(|off_m| off_m.abs() <= self.config.airborne_height_m)
     }
 
+    /// Clears the lateral loop and what it asked for: its next run is due at once, and starts
+    /// from what the vehicle flies then.
+    fn reset_lateral(&mut self) {
+        self.lateral = LateralController::default();
+        self.requested_accel_mps2 = Vec2::zeros();
+        self.lateral_rate.reset();
+        self.tilt_ramp.reset();
+    }
+
     /// Clears the loops and what they hold, and latches the current heading as the yaw-hold
     /// target. The wind and the ground reading are the caller's.
     fn restart(&mut self, state: &VehicleState) {
         self.altitude = AltitudeController::default();
-        self.lateral = LateralController::default();
+        self.reset_lateral();
         self.altitude_target_m = None;
         self.descent_speed_mps = 0.0;
         self.thrust_floored = false;
         self.heading = state.heading_rad;
         self.leg_heading.reset();
-        self.lateral_rate.reset();
         self.tilt_rad = Vec2::zeros();
-        self.tilt_ramp.reset();
         self.tilt_capped = false;
-        self.requested_accel_mps2 = Vec2::zeros();
         self.saturation = Saturation::default();
         self.hold = HoldState::default();
     }
@@ -832,11 +838,10 @@ impl Guidance for CopterGuidance {
             // The lateral loop is idle: clear it so re-entering waypoint mode starts fresh,
             // runs the lateral loop at once instead of holding a stale tilt, and carries no
             // integral from an earlier leg.
-            self.lateral = LateralController::default();
-            self.requested_accel_mps2 = Vec2::zeros();
-            self.lateral_rate.reset();
-            self.tilt_ramp.reset();
+            self.reset_lateral();
             self.leg_heading.reset();
+            // Only waypoint and land flight rest: the next one counts its own.
+            self.ground.forget_rest();
         }
         if !matches!(input, ControlInput::Waypoint(_)) {
             // The next waypoint's leg starts from where the vehicle is then.
@@ -1347,7 +1352,9 @@ impl CopterGuidance {
     /// waypoint flight aims a waypoint at the known ground's height below it
     /// ([`aim_waypoint`](Self::aim_waypoint)). On the ground
     /// ([`update_ground`](Self::update_ground)), a target within the ground margin above the
-    /// vehicle idles the motors, and one past it lifts the vehicle off.
+    /// vehicle idles the motors, and one past it lifts the vehicle off. One that may be on the
+    /// ground under a wing ([`rests_under_a_wing`](Self::rests_under_a_wing)) is asked to stay
+    /// level, idle, while its altitude loop keeps flying the target.
     fn fly_to(
         &mut self,
         dt: f32,
@@ -1388,7 +1395,14 @@ impl CopterGuidance {
         } else {
             self.altitude_thrust(dt, target, estimated_state)
         };
-        self.saturation.tilt = self.tilt_capped;
+        let resting = self.rests_under_a_wing(dt, climb, ground, thrust, estimated_state);
+        let tilt_rad = if resting {
+            self.reset_lateral();
+            Vec2::zeros()
+        } else {
+            tilt_rad
+        };
+        self.saturation.tilt = self.tilt_capped && !resting;
 
         AttitudeSetpoint {
             roll_rad: tilt_rad.x,
@@ -1396,7 +1410,7 @@ impl CopterGuidance {
             heading_rad: self.heading,
             thrust,
             transition: false,
-            idle: ground.idle(),
+            idle: ground.idle() || resting,
         }
     }
 

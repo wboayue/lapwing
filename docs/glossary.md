@@ -41,7 +41,8 @@ Code comments and docs link here instead of redefining a term.
   Altitude mode). The other sticks command attitude as usual. `ControlInput::AltitudeHold`.
 - **Ground idle:** armed on the ground with the motors idling: the piloted throttle at or
   below `idle_throttle`, or guidance reading the vehicle landed (`GroundConfig`) with nothing
-  asking it up. The setpoint is marked `idle`; the stabilizer holds its integrals and keeps
+  asking it up, or at rest with no thrust in a wind its [wing may carry it](#wing-may-carry) in.
+  The setpoint is marked `idle`; the stabilizer holds its integrals and keeps
   them out of the moments, and the heading target follows the vehicle. A piloted throttle
   chopped in the air idles the same way. ArduPilot's `GROUND_IDLE` spool state.
 - **Contact point:** a point of the frame that touches the ground in the simulator (a box's
