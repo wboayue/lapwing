@@ -362,8 +362,9 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   headwind and 1.5 m/s of updraft, which those lands leave out. Against the same land without the
   rest, it costs at most 1.13 m of height within 3 s and 4.6° more peak tilt, and none disarms in
   the air. On an airspeed sensor frozen at the cruise airspeed it costs at most 1.5 m and 8.8°, and
-  lasts 2.0 s, or 5.5 s with the CG 2 cm off in pitch; with no reading, 0.73 s and less height. The
-  wing starts a rest and the rest then holds by itself: ended by each lull under the airspeed
+  lasts 2.0 s over the 1,728 lands (5.5 s with the CG 2 cm off in pitch) and 7.9 s in 10 m/s; with
+  no reading, 0.73 s over them and less height. The wing starts a rest and the rest then holds by
+  itself: ended by each lull under the airspeed
   limit, moments reached 1.00 in gusts, their limit. Rejected: counting a collective up to 0.15 of
   hover's as none, which idled for up to 11 s in the air. Rejected
   for the fast leg: no large tilt request, as ArduPilot's land detector requires
