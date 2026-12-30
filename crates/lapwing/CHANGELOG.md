@@ -81,8 +81,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wing may carry it in rests, instead of winding its loops up, and a vehicle whose height reads up
   to about 0.4 m low, or that lands on ground that much lower than where it armed, idles instead of
   standing there flying. Landed so on a waypoint at the known ground, up to 0.5 m low, it takes off
-  again only for a waypoint more than 0.25 m over the ground it knew, not over where it stands. On core's altitude
-  gains a craft with a big wing still may not rest there in a strong wind, as after a land.
+  again only for a waypoint more than 0.25 m over the ground it knew, not over where it stands. On
+  core's altitude gains a craft with a big wing still may not rest there in a strong wind, as after
+  a land.
 - **Breaking (behavior):** the copter design search tunes an axis too weak for its motor lag, where
   it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
   `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now
