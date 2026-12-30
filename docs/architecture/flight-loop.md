@@ -351,18 +351,21 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   descent stopped while its [wing may carry it](../glossary.md#wing-may-carry) isn't the ground
   either (`Guidance::wing_may_carry`,
   [#1068](https://github.com/wboayue/lapwing/issues/1068)): in rising air the sim's quadplane read
-  landed, its lift rotors idle, for up to 4.3 s in the air. On the ground in a wind that leaves a
+  landed, its lift rotors idle, for up to 23.8 s in the air. On the ground in a wind that leaves a
   quadplane flying its land against its gear, its lateral, angle, and rate integrals winding up:
   X-Plane's Alia reared up 10 times past 8° in 160 s. So once it has flown exactly no
   collective, still, for the touchdown hold, it rests (`rests_under_a_wing`): level, at its present
   heading, idle, with the lateral loop cleared, and still read as in the air. In rising air a wing
-  can hold it there in flight too, past the 0.3 s a false landed reading may last (#1067), since
-  the first sink ends it: over 1,584 lands through updrafts the longest rest lasts 0.54 s, costs at
-  most 0.94 m of height within 3 s and 4.8° more peak tilt, and none disarms in the air. On an airspeed sensor frozen at the cruise
-  airspeed the longest is 2.0 s, 1.5 m, and 8.8°; with no reading, 0.73 s and less height. The
+  can hold it still in flight too, past the 0.3 s a false landed reading may last (#1067), and it
+  rests there for as long as the wing does: the first sink ends it. On the sim that is 0.54 s at
+  most over 1,728 lands through updrafts in 0–16 m/s of headwind, but 8.1 s, level, in 10 m/s of
+  headwind and 1.5 m/s of updraft, which those lands leave out. Against the same land without the
+  rest, it costs at most 1.13 m of height within 3 s and 4.6° more peak tilt, and none disarms in
+  the air. On an airspeed sensor frozen at the cruise airspeed it costs at most 1.5 m and 8.8°, and
+  lasts 2.0 s, or 5.5 s with the CG 2 cm off in pitch; with no reading, 0.73 s and less height. The
   wing starts a rest and the rest then holds by itself: ended by each lull under the airspeed
-  limit, moments reached 0.45 in gusts, against 0.19. Rejected: counting a collective up to 0.15 of hover's
-  as none, which idled for up to 11 s in the air. Rejected
+  limit, moments reached 1.00 in gusts, their limit. Rejected: counting a collective up to 0.15 of
+  hover's as none, which idled for up to 11 s in the air. Rejected
   for the fast leg: no large tilt request, as ArduPilot's land detector requires
   (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°), which kept a landing in an 8 m/s crosswind from ever
   idling; and low filtered acceleration (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise

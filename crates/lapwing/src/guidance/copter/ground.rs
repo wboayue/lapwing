@@ -655,12 +655,12 @@ impl CopterGuidance {
     /// 160 s (#1068). With no collective, tilting moves it nowhere, so guidance asks for level at
     /// the present heading and marks the setpoint idle, which holds the stabilizer's integrals.
     /// It isn't read landed: the altitude loop keeps flying, and any thrust, motion, or climb
-    /// ends the rest. In the air a wing holding it level can do the same, for up to 0.54 s on
-    /// the sim (2.0 s on a frozen airspeed sensor), and it flies on as soon as it sinks.
+    /// ends the rest. In the air a wing holding it still does the same, for as long as it does
+    /// (8.1 s at most on the sim), and it flies on as soon as it sinks.
     ///
     /// The wing starts a rest, but the rest then holds by itself: ended by each gust that falls
-    /// below the airspeed the wing may carry at, it let moments of 0.45 build on the sim, against
-    /// 0.19. A thrust floor above 0, or altitude gains that leave some collective on the ground,
+    /// below the airspeed the wing may carry at, it let moments build to 1.00, their limit, on
+    /// the sim. A thrust floor above 0, or altitude gains that leave some collective on the ground,
     /// keep it from starting. An unknown (NaN) speed isn't still.
     pub(super) fn rests_under_a_wing(
         &mut self,

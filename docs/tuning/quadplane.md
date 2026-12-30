@@ -402,9 +402,9 @@ later) or someone disarms it:
 | Alia 250 | 40 m/s | 20 m/s |
 | Core's default | 9 m/s | 4.5 m/s |
 
-- **At rest there:** once the land's collective has been exactly 0 for `GUID_GND_DOWN_S` (1 s) with the vehicle still,
-  guidance asks for level at the present heading and marks the setpoint idle, so nothing winds up,
-  though it still reads the vehicle in the air. Flying its land on instead, X-Plane's Alia reared
+- **At rest there:** once the land's collective has been exactly 0 for `GUID_GND_DOWN_S` (1 s) with
+  the vehicle still, guidance asks for level at the present heading and marks the setpoint idle, so
+  nothing winds up, though it still reads the vehicle in the air. Flying its land on instead, X-Plane's Alia reared
   up on its gear in 23 m/s of wind, 10 times past 8° of pitch in 160 s and 17–19° at the highest.
   The rest needs the collective to reach 0: a `GUID_THR_MIN` above 0, or altitude gains too weak
   for the wind (**Altitude, for landing in wind**, above), keep it from starting, and the vehicle
