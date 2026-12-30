@@ -259,8 +259,8 @@ fn quadplane(airframe: QuadPlaneAirframe, row: &Row) -> Landing {
 }
 
 /// A quadplane that loses its link in a hover, never having left it.
-fn hovering_quadplane(row: &Row) -> Landing {
-    let (vehicle, parts) = quadplane_parts(airframes::quadplane(), row.wind);
+fn hovering_quadplane(airframe: QuadPlaneAirframe, row: &Row) -> Landing {
+    let (vehicle, parts) = quadplane_parts(airframe, row.wind);
     lose_the_link(row, Hovers::at(row.to_m), vehicle, parts)
 }
 
@@ -513,6 +513,30 @@ fn an_airspeed_sensor_stuck_at_0_does_not_disarm_in_the_air() {
     lands_on_a_failed_sensor(Airspeed::Zero);
 }
 
+/// The Alia with the lift X-Plane's gained hovering in a wind: its rotors', on their 11.4 m² discs,
+/// in place of its wing's, which on top of it carries more than was measured (#1083).
+fn alia_lifted_by_the_wind() -> QuadPlaneAirframe {
+    let mut airframe = airframes::alia250();
+    airframe.model.lift.disc_area_m2 = 11.4;
+    airframe.model.wing.aero.c_lift_0 = 0.0;
+    airframe.model.wing.aero.c_lift_alpha = 0.0;
+    airframe
+}
+
+/// The Alia comes down through the lift of a 25 m/s wind, and stays armed there. On core's altitude
+/// gains it doesn't come down in the two minutes flown; X-Plane's hung 23 m up until the wind fell,
+/// then disarmed there (#1083).
+#[test]
+fn an_alia_lands_through_the_lift_of_a_strong_wind() {
+    let row = Row {
+        wind: headwind(25.0),
+        ..Row::default()
+    };
+    let landing = hovering_quadplane(alia_lifted_by_the_wind(), &row);
+    check!(landing.touched_s.is_some(), "{row:?}: {landing:?}");
+    check!(landing.disarm.is_none(), "{row:?}: {landing:?}");
+}
+
 /// A quadplane landed in a wind above half its least airspeed (4.5 m/s) stays armed, its rotors
 /// turning, as long as the wind blows: its wing could be what stopped it. It disarms once the
 /// wind drops (#1068).
@@ -562,7 +586,7 @@ fn a_dead_airspeed_sensor_keeps_a_landed_quadplane_armed_once_it_flew_on_its_win
         check!(landing.touched_s.is_some(), "{row:?}: {landing:?}");
         check!(landing.disarm.is_none(), "{row:?}: {landing:?}");
 
-        let landing = hovering_quadplane(&row);
+        let landing = hovering_quadplane(airframes::quadplane(), &row);
         check!(
             landing
                 .disarmed_after_s()

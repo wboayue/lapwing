@@ -120,6 +120,14 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
 - **Position:** core's lateral loop swayed into the tilt cap after a 5° step;
   `GUID_LAT_POS_P` 0.2 and `GUID_LAT_VEL_P` 0.4, `_I` 0.05 hold a hover through a gust and fly waypoint legs to within
   lat/lon resolution.
+- **Altitude, for landing in wind:** a land's target sits at most the 1 m leash below the vehicle
+  and sinks at the land speed, so the most lift it gives up is `GUID_ALT_P` × 1 m +
+  `GUID_ALT_D` × 0.7 m/s. Whatever lifts more than that holds it up. In 25 m/s of wind the Alia
+  carried 0.27 of its weight beyond its rotors' still-air thrust. On core's 1.5, 0.2, 2 a land
+  gives up 0.30 g; it hung 23 m up, and disarmed there when the wind fell. On 3× core's (4.5, 0.6,
+  6) it gives up 0.89 g and came down at 0.74 m/s in the same wind. Give a new quadplane at least
+  0.85 g; the Titan Cobra's 4× gives 1.18 g
+  ([#1083](https://github.com/wboayue/lapwing/issues/1083)).
 
 **Worked example (Alia 250 plane side, on the sim, #392):** the same route for the wing: fit a
 sim model to X-Plane's level flight, pulses, roll holds (`plane-probe-xplane`), and full-power

@@ -261,12 +261,22 @@ const ALIA_MIXER: MixerConfig = MixerConfig {
     yaw_ratio: 1.0,
 };
 
+/// 3× core's altitude gains, the sim `alia250()`'s: a land gives up at most P × the 1 m leash
+/// plus D × the land speed, 0.89 g here. On core's gains it gives up 0.30 g, and in 25 m/s of wind
+/// something carried 0.27 of the weight, so the land hung 23 m up (#1083).
+const ALIA_ALTITUDE_GAINS: Gains = Gains {
+    p: 4.5,
+    i: 0.6,
+    d: 6.0,
+};
+
 /// The Alia's hover guidance: see [`alia250`].
 fn alia250_hover_guidance() -> CopterGuidanceConfig {
     CopterGuidanceConfig {
         altitude: AltitudeControllerConfig {
             hover_thrust: (ALIA_LIFTOFF_THROTTLE / ALIA_THRUST_FACTOR)
                 .powf(1.0 / ALIA_THRUST_CURVE_EXPONENT),
+            gains: ALIA_ALTITUDE_GAINS,
             ..CopterGuidanceConfig::default().altitude
         },
         lateral: LateralControllerConfig {

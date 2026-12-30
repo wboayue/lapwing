@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` disarm a
   copter that tips over while lifting off, `crash check: disarmed` in the log (core's
   `FS_TKO_CHECK`, #985).
+- **Breaking (behavior):** `alia250` flies 3× core's altitude gains (`GUID_ALT_P` 4.5, `_I` 0.6,
+  `_D` 6): on core's, a land in 25 m/s of wind hung 23 m up (#1083).
 
 ### Fixed
 
