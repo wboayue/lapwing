@@ -656,7 +656,7 @@ impl CopterGuidance {
     /// the present heading and marks the setpoint idle, which holds the stabilizer's integrals.
     /// It isn't read landed: the altitude loop keeps flying, and any thrust, motion, or climb
     /// ends the rest. In the air a wing holding it level can do the same, for up to 0.54 s on
-    /// the sim, and it flies on as soon as it sinks.
+    /// the sim (2.0 s on a frozen airspeed sensor), and it flies on as soon as it sinks.
     ///
     /// The wing starts a rest, but the rest then holds by itself: ended by each gust that falls
     /// below the airspeed the wing may carry at, it let moments of 0.45 build on the sim, against
