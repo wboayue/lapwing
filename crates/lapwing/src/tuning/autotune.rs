@@ -1489,7 +1489,7 @@ pub enum AutotuneEvent<T = TunedLoop, G = Gains> {
     ///
     /// It names only its own loop. A copter rate search that puts back the run's start gains
     /// ([`Outcome::Kept`]) also puts the angle loop designed over it back, and no event says so:
-    /// read the angle gains from the stabilizer's config, or from the angle stage's own
+    /// read the angle gains from the stabilizer's config, or from the angle search's later
     /// `StageDone`.
     StageDone {
         /// The tuned loop.
