@@ -13,7 +13,7 @@ use lapwing_link::lapwing::commanders::ArmBlockers;
 use lapwing_link::lapwing::{Command, ControlInput};
 use lapwing_link::{Control, Downlink, Uplink};
 use lapwing_mavlink::mission::MissionItem;
-use log::info;
+use log::{info, warn};
 
 use crate::fc::{ARM_TIMEOUT, CONTROL_INTERVAL, DEFAULT_FC_TIMEOUT};
 use crate::service::{Service, ServiceActivity};
@@ -87,8 +87,8 @@ pub enum ArmOutcome {
     /// when it didn't arm in time and names no blocker: the re-arm quiet after a touchdown
     /// (`FS_REARM_QUIET`), or its link not handed over yet.
     Refused(ArmBlockers),
-    /// A disarm refused: guidance reads the vehicle in the air (`landed` false), which only
-    /// altitude-hold, waypoint, and land flight report.
+    /// A disarm refused, not forced: guidance reads the vehicle in the air (`landed` false), which
+    /// only altitude-hold, waypoint, and land flight report.
     Flying,
     /// Not tried: a mission commands the vehicle, another request is pending, or a ground
     /// station or mission took control mid-request. Says which.
@@ -103,8 +103,13 @@ pub enum ArmOutcome {
 /// What an agent asks the [`ArmService`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Request {
-    Arm { hold: Duration },
-    Disarm,
+    Arm {
+        hold: Duration,
+    },
+    /// `force`: even while guidance reads the vehicle in the air.
+    Disarm {
+        force: bool,
+    },
 }
 
 /// What the switch and the service share.
@@ -150,9 +155,16 @@ impl ArmSwitch {
         self.submit(Request::Arm { hold })
     }
 
-    /// Asks the service to disarm the vehicle.
+    /// Asks the service to disarm the vehicle, unless guidance reads it in the air.
     pub fn disarm(&self) -> Receiver<ArmOutcome> {
-        self.submit(Request::Disarm)
+        self.submit(Request::Disarm { force: false })
+    }
+
+    /// Asks the service to disarm the vehicle even while guidance reads it in the air, where it
+    /// falls: for one seen standing on the ground that guidance can't tell is there, as a
+    /// quadplane landed in a wind its wing may carry it in.
+    pub fn force_disarm(&self) -> Receiver<ArmOutcome> {
+        self.submit(Request::Disarm { force: true })
     }
 
     /// Ends the service's claim on control at once, for a ground station taking over: the
@@ -235,7 +247,8 @@ const TAKEN_OVER: &str = "a ground station or a mission took control";
 ///   vehicle there stays armed.
 /// - **Disarm:** refused ([`Flying`](ArmOutcome::Flying)) while the heartbeat reads the
 ///   vehicle in the air (`landed` false), as ArduCopter's `AP_Arming_Copter::disarm` and PX4's
-///   `Commander::disarm` refuse a ground station's disarm in flight unless forced. Only
+///   `Commander::disarm` refuse a ground station's disarm in flight unless forced, and forced
+///   ([`ArmSwitch::force_disarm`]) it goes through. Only
 ///   altitude-hold, waypoint, and land flight read the ground: in attitude and rate flight
 ///   `landed` is unknown and a disarm goes through, as the bridge passes QGC's. Otherwise it
 ///   claims control and sends a heartbeat and a disarm every 100 ms until the heartbeat shows
@@ -501,14 +514,17 @@ impl ArmService {
                 answer(&reply, ArmOutcome::AlreadyArmed { hold: Some(hold) });
                 State::Holding { until: now + hold }
             }
-            (state @ (State::Idle | State::Holding { .. }), Request::Disarm) => {
+            (state @ (State::Idle | State::Holding { .. }), Request::Disarm { force }) => {
                 if !fc.armed {
                     answer(&reply, ArmOutcome::AlreadyDisarmed);
                     state
-                } else if fc.landed == Some(false) {
+                } else if fc.landed == Some(false) && !force {
                     answer(&reply, ArmOutcome::Flying);
                     state
                 } else {
+                    if force {
+                        warn!("arm: forced disarm, guidance reads landed {:?}", fc.landed);
+                    }
                     self.last_sent = None;
                     State::Disarming {
                         since: now,
@@ -530,7 +546,7 @@ impl ArmService {
                 }
             }
             // The hold's own disarm, joined by a request for one.
-            (State::Disarming { since, reply: None }, Request::Disarm) => State::Disarming {
+            (State::Disarming { since, reply: None }, Request::Disarm { .. }) => State::Disarming {
                 since,
                 reply: Some(reply),
             },

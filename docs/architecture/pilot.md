@@ -60,7 +60,14 @@ translation.
   taking over, or a mission's claim. A disarm is refused while guidance reads the vehicle in the
   air, as ArduCopter's `AP_Arming_Copter::disarm` and PX4's `Commander::disarm` refuse a ground
   station's unless forced; only altitude-hold, waypoint, and land flight read the ground, so in
-  attitude or rate flight a disarm goes through, as the bridge passes QGC's. An arm route with no holder was rejected: no source would heartbeat
+  attitude or rate flight a disarm goes through, as the bridge passes QGC's.
+  `POST /disarm?force=drop` disarms regardless, stopping a mission that commands the vehicle, as
+  QGC's disarm does: a quadplane landed in wind stays armed with its reading in the air
+  ([link failsafe](link.md#link-failsafe), **Landing**), and its mission, waiting for the disarm,
+  holds control. The value names what it does to a vehicle in the air, and any other query is
+  `400`: `force=1` or `force=true`, which a script adds without thinking, was rejected, as were a
+  second route (two disarms to keep apart) and a confirmation round trip (an agent would answer
+  its own). An arm route with no holder was rejected: no source would heartbeat
   the armed vehicle, and every armed bench would run in the flight controller's link failsafe.
   So was the bridge heartbeating the flight controller with no ground station while an HTTP arm
   stands: "QGC gone, failsafe" would then hold only sometimes. A hold with no end was rejected

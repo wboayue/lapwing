@@ -441,6 +441,42 @@ fn busy_while_a_mission_commands_or_a_request_is_pending() {
     drop(pending);
 }
 
+/// `?force=drop` disarms a vehicle in the air, taking it from the mission that commands it, as a
+/// ground station's disarm does: a mission's land that never reads the ground holds control
+/// until the vehicle disarms (#1068). Unforced, it stays refused.
+#[test]
+fn a_forced_disarm_takes_a_flying_vehicle_from_its_mission() {
+    /// `NAV_TAKEOFF` to 5 m, at no place.
+    const TAKEOFF: &str = r#"{"type": "SimpleItem", "command": 22, "frame": 3,
+        "params": [0, 0, 0, null, 0, 0, 5]}"#;
+    rig!(rig, TRUSTED);
+    rig.passes(Duration::from_secs(1));
+    let (status, json) =
+        json_of(
+            rig.api
+                .route("POST", "/mission", "", plan_file(TAKEOFF).as_bytes()),
+        );
+    check!(status == "200 OK", "{json}");
+    let (status, json) = rig.post("/mission/start", "");
+    check!(status == "200 OK", "{json}");
+    rig.passes(Duration::from_secs(4));
+    check!(height_m(&rig) > 1.0, "flying");
+    check!(rig.status()["active_source"] == MISSION);
+
+    let (status, json) = rig.post("/disarm", "");
+    check!(status == "409 Conflict");
+    check!(json["result"] == "busy");
+    check!(rig.fc_armed());
+
+    let (status, json) = rig.post("/disarm", "force=drop");
+    check!(status == "200 OK", "{json}");
+    check!(json["result"] == "disarmed");
+    check!(!rig.fc_armed());
+    check!(rig.status()["active_source"] != MISSION);
+    rig.passes(Duration::from_secs(2));
+    check!(!rig.fc_armed(), "nothing re-arms it");
+}
+
 #[test]
 fn the_hold_runs_out_and_disarms() {
     rig!(rig, TRUSTED);

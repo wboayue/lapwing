@@ -168,6 +168,14 @@ fn refuses_bad_requests_and_leaves_other_paths() {
         ("POST", "/arm", "hold_s=3601", "400 Bad Request"),
         ("POST", "/arm", "hold_s=1.5", "400 Bad Request"),
         ("POST", "/arm", "hold_s=-1", "400 Bad Request"),
+        // Only the exact query forces a disarm.
+        ("POST", "/disarm", "force", "400 Bad Request"),
+        ("POST", "/disarm", "force=", "400 Bad Request"),
+        ("POST", "/disarm", "force=1", "400 Bad Request"),
+        ("POST", "/disarm", "force=true", "400 Bad Request"),
+        ("POST", "/disarm", "force=dropped", "400 Bad Request"),
+        ("POST", "/disarm", "force=drop&hold_s=1", "400 Bad Request"),
+        ("POST", "/disarm", "hold_s=1", "400 Bad Request"),
     ];
     for (method, path, query, expected) in cases {
         let (status, json) = json_of(api.route(method, path, query, b""));
