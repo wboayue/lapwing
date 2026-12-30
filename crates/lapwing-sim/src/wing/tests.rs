@@ -468,3 +468,63 @@ fn belly_drag_pitches_from_behind_the_center_of_mass_and_thins_in_a_sink() {
     check!(sink_n / belly_n < sink_share / belly_share);
     assert_relative_eq!(sink_nm, 0.25 * sink_n, max_relative = 1e-4);
 }
+
+/// Edgewise air adds what X-Plane's Alia gained in a hover at the measured rotor thrust, within
+/// 0.04 of its weight (#1083), and at the still rotor's power.
+#[test]
+fn a_rotor_lifts_more_in_edgewise_air() {
+    const WEIGHT_N: f32 = 2_857.0 * GRAVITY;
+    const DISC_M2: f32 = 11.4;
+    const WITHIN: f32 = 0.045;
+    // (edgewise air, m/s; the rotors' still-air thrust and what else carried, shares of the weight)
+    for (edgewise_mps, still_share, measured_share) in [
+        (10.1, 0.944, 0.037),
+        (14.8, 0.812, 0.169),
+        (17.9, 0.784, 0.197),
+        (20.1, 0.765, 0.216),
+        (25.4, 0.717, 0.263),
+    ] {
+        let thrust_n = still_share * WEIGHT_N / 4.0;
+        let gain = edgewise_gain(thrust_n, edgewise_mps, DISC_M2);
+        let gained_share = still_share * gain;
+        check!(
+            (gained_share - measured_share).abs() < WITHIN,
+            "{edgewise_mps} m/s: {gained_share} vs {measured_share}"
+        );
+        // Glauert: v² = (√(V⁴ + 4 (T / 2ρA)²) − V²) / 2, at T · v = the still rotor's.
+        let loading = |n: f32| f64::from(n / (2.0 * AIR_DENSITY_KGPM3 * DISC_M2));
+        let edgewise2 = f64::from(edgewise_mps).powi(2);
+        let lifted = loading(thrust_n * (1.0 + gain));
+        let down2 = (edgewise2.hypot(2.0 * lifted) - edgewise2) / 2.0;
+        assert_relative_eq!(
+            lifted * down2.sqrt(),
+            loading(thrust_n).powf(1.5),
+            max_relative = 1e-4
+        );
+    }
+}
+
+/// No disc, no thrust, or no edgewise air gains nothing.
+#[test]
+fn a_rotor_gains_nothing_without_disc_thrust_or_edgewise_air() {
+    for (thrust_n, edgewise_mps, disc_m2) in [
+        (7_000.0, 20.0, 0.0),
+        (0.0, 20.0, 11.4),
+        (7_000.0, 0.0, 11.4),
+    ] {
+        check!(edgewise_gain(thrust_n, edgewise_mps, disc_m2).abs() < 1e-6);
+    }
+}
+
+/// A rotor spinning down in a wind gains a finite thrust that dies with its own.
+#[test]
+fn a_rotor_spinning_down_in_a_wind_stops_lifting() {
+    for thrust_n in [1.0, 1e-3, 1e-10, 1e-20, 1e-38, f32::from_bits(1)] {
+        let gained_n = thrust_n * edgewise_gain(thrust_n, 25.0, 11.4);
+        check!((0.0..100.0).contains(&gained_n), "{thrust_n} N: {gained_n}");
+        check!(
+            thrust_n > 1e-3 || gained_n < 1.0,
+            "{thrust_n} N: {gained_n}"
+        );
+    }
+}

@@ -148,6 +148,7 @@ pub fn alia250() -> QuadPlaneAirframe {
             // The hover model's drag on the whole airframe, here only the rotors' share at
             // full thrust; the wing's drag is the aero model's.
             drag_n_per_mps: lift.drag_n_per_mps,
+            disc_area_m2: 0.0,
         },
     };
     let mixer = TableMixer::quadplane()
