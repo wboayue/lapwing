@@ -115,11 +115,11 @@ impl QuadPlaneGuidanceConfig {
 ///    (`QuadPlane::get_vfwd_method`): sticks keep the pilot's tilt. A waypoint in
 ///    `Copter` reaches the hover guidance with its speed cut while the nose is off it
 ///    ([`OffNoseSpeed`]). A land that starts far from its point, as after a back transition
-///    from cruise, or fast over it, first flies back to it as a waypoint, at the height it is at and no faster
-///    than [`LandReturnConfig::speed_mps`]; within the distance where the position loop asks for
-///    no more than that, it descends to the point uncut. On the way back `Copter` is the mode
-///    reported, and [`wing_may_carry`](Guidance::wing_may_carry) is `true`. It lands where it is
-///    if it meets the ground, or can't get back in time
+///    from cruise, or fast over it, first flies back to it as a waypoint, at the height it is at
+///    and no faster than [`LandReturnConfig::speed_mps`]; within the distance where the position
+///    loop asks for no more than that, it descends to the point uncut. On the way back `Copter`
+///    is the mode reported, and [`wing_may_carry`](Guidance::wing_may_carry) is `true`. It lands
+///    where it is if it meets the ground, or can't get back in time
 ///    ([`margin_s`](LandReturnConfig::margin_s)).
 ///
 /// **Hand [`wing_may_carry`](Guidance::wing_may_carry) to the failsafe before each tick**

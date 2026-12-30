@@ -399,9 +399,12 @@ height it is at, then descends
 ([#1087](https://github.com/wboayue/lapwing/issues/1087)). So does one told to land over the point
 but still fast, in the forward transition.
 
+It doesn't climb first: told to land low and far off, it flies the whole way at that height, so
+rising ground and obstacles on the way are the operator's to clear.
+
 | Param | What it does | Raise it when | Lower it when |
 |---|---|---|---|
-| `LANDRET_SPD` | Fastest it flies back (5 m/s; `OFFNOSE_*` still cuts it tail first), and how far off counts as far: past `LANDRET_SPD / GUID_LAT_POS_P` | Coming down soon matters more, and it flies back level at this speed | It pitches up or sinks on the way back |
+| `LANDRET_SPD` | Fastest it flies back (5 m/s, at least 1; `OFFNOSE_*` still cuts it tail first), and how far off counts as far: past `LANDRET_SPD / GUID_LAT_POS_P` | Coming down soon matters more, and it flies back level at this speed | It pitches up or sinks on the way back |
 | `LANDRET_TIME` | Seconds it may take on top of twice the way at `LANDRET_SPD` (30); then it lands where it is | It gives up short in wind it was still beating | It hangs on in wind it can't beat, and the battery is short |
 
 ## Landing in wind

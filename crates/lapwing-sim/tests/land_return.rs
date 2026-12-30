@@ -64,7 +64,7 @@ enum Flown {
     Truth,
     /// [`FusionNav`] on sensors with their default noise from this seed, and the airspeed a
     /// sensor would add, noisy ([`PITOT_NOISE_MPS`]) from the land on. With that noise from the
-    /// start the sim's Alia sinks to 3 m as it enters plane flight, before any land.
+    /// start the sim's Alia sinks to 3 m as it enters plane flight, before any land (#1103).
     Estimate(u64),
     /// The same with no airspeed sensor, which `FusionNav` has none of.
     NoAirspeed(u64),
