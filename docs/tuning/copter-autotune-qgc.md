@@ -121,6 +121,7 @@ Nothing is saved on the flight controller.
 | `AutoTune: already running` | A run is in progress | Wait for it, or stop it |
 | A stage failed: `tilt`, `rate`, or `sank` | The copter left the envelope: the gains under test flew too hard, or wind or a bump moved it | Check the wind, hover higher, start again; the stages already kept stay |
 | A stage failed: `not settled` | The copter wouldn't hold still long enough between probes | Calmer air; if the copter drifts or rocks in a plain hover, fix that first |
+| A roll or pitch rate search ends `kept`, or `not settled` right after one | The axis can be too weak for how slowly its motors spin up. A slow result can still read `tuned`: only the flight controller's log has its rise | Bring mass inboard, or fit faster motors |
 | A stage failed: `host stalled` or `host fault` | The simulator froze or lost the vehicle for too long | Check RealFlight's frame rate and the link |
 | "command failed" from QGC | No report answered within 1 s: the flight controller isn't running `copter-companion-realflight`, or the link is down | Check the flight controller's terminal |
 | `reverted to the start gains` right after `started` | A roll or pitch stick sat more than 5% off center, measured from center: a transmitter's trim counts | Center the sticks and their trims, start again |

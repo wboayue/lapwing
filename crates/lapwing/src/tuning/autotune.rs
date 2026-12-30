@@ -2611,10 +2611,7 @@ impl<K: Side> Supervisor<K> {
         gains: K::Gains,
     ) -> Event<K> {
         let target = self.target(stage);
-        let designed = self
-            .committed
-            .zip(self.last_good)
-            .is_some_and(|(flown, kept)| K::gains(target, &flown) != K::gains(target, &kept));
+        let designed = self.flies_design(target);
         let Some(config) = self.set_gains(flight_loop, stage, gains) else {
             return self.fail(flight_loop, stage, AutotuneAbort::Rejected);
         };
@@ -2630,7 +2627,9 @@ impl<K: Side> Supervisor<K> {
 
     /// Commits a finished stage's gains and moves on. A design is flown but not yet kept: a
     /// failure before its loop's search puts the loop's earlier gains back. Any other stage
-    /// keeps its loop's gains, and only those: other loops' designs still wait on their own.
+    /// keeps its loop's gains, and only those: other loops' designs still wait on their own,
+    /// but for the angle design over a rate loop whose own design goes
+    /// ([`drop_design_over`](Self::drop_design_over)).
     fn commit<C, V, G, S: SideTunable<K>, M, T>(
         &mut self,
         flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
@@ -2638,12 +2637,17 @@ impl<K: Side> Supervisor<K> {
         gains: K::Gains,
         (outcome, steps, baseline): (Outcome, Option<StepSummary>, Option<StepSummary>),
     ) -> Event<K> {
+        let target = self.target(stage);
+        let designed = self.flies_design(target);
         let Some(config) = self.set_gains(flight_loop, stage, gains) else {
             return self.fail(flight_loop, stage, AutotuneAbort::Rejected);
         };
         self.committed = Some(config);
         if outcome != Outcome::Designed {
-            self.keep(self.target(stage), gains);
+            if designed && !self.flies_design(target) {
+                self.drop_design_over(flight_loop, target);
+            }
+            self.keep(target, gains);
         }
         self.phase = if stage + 1 < self.stages {
             Phase::Starting { stage: stage + 1 }
@@ -2651,11 +2655,34 @@ impl<K: Side> Supervisor<K> {
             Phase::Finishing
         };
         AutotuneEvent::StageDone {
-            target: self.target(stage),
+            target,
             gains,
             outcome,
             steps,
             baseline,
+        }
+    }
+
+    /// Whether `target` flies a design its search hasn't kept: gains other than its kept ones.
+    fn flies_design(&self, target: K::Target) -> bool {
+        self.committed
+            .zip(self.last_good)
+            .is_some_and(|(flown, kept)| K::gains(target, &flown) != K::gains(target, &kept))
+    }
+
+    /// Puts the angle loop over `target` back on its kept gains, once `target`'s search has put
+    /// the rate loop back on its own: the angle P was designed for the faster rate loop that just
+    /// went, and rings on the slow one until no later stage settles (#1084).
+    fn drop_design_over<C, V, G, S: SideTunable<K>, M, T>(
+        &mut self,
+        flight_loop: &mut FlightLoop<C, V, G, S, M, T>,
+        target: K::Target,
+    ) {
+        if let Some((over, kept)) = K::loop_over(target).zip(self.last_good)
+            && let Some(committed) = &mut self.committed
+        {
+            K::set_gains(over, committed, K::gains(over, &kept));
+            restore(flight_loop, *committed);
         }
     }
 
