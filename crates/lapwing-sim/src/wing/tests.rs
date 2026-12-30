@@ -504,6 +504,41 @@ fn a_rotor_lifts_more_in_edgewise_air() {
     }
 }
 
+/// The lift rotors' wrench carries what edgewise air adds to their thrust, upward with it.
+#[test]
+fn lift_rotors_with_a_disc_lift_more_in_edgewise_air() {
+    const EDGEWISE_MPS: f32 = 20.0;
+    const DISC_M2: f32 = 11.4;
+    let airframe = airframes::alia250();
+    // The force along body z, + down, of the four rotors at half command on discs this large.
+    let down_n = |disc_area_m2: f32, edgewise_mps: f32| {
+        let lift = Lift {
+            rotors: LiftRotors {
+                disc_area_m2,
+                ..airframe.model.lift
+            },
+            pusher_slot: 4,
+        };
+        let mut group = LiftGroup::new(&airframe.mixer, &lift);
+        group.alpha = 1.0;
+        let commands = [0.5; ActuatorCommand::SLOTS];
+        group
+            .wrench(&commands, Vec3::new(edgewise_mps, 0.0, 0.0))
+            .0
+            .z
+    };
+    let still_n = down_n(0.0, EDGEWISE_MPS);
+    check!(still_n < 0.0);
+    check!(down_n(DISC_M2, 0.0) == still_n);
+    let gain = edgewise_gain(-still_n / 4.0, EDGEWISE_MPS, DISC_M2);
+    check!(gain > 0.1);
+    assert_relative_eq!(
+        down_n(DISC_M2, EDGEWISE_MPS),
+        still_n * (1.0 + gain),
+        max_relative = 1e-4
+    );
+}
+
 /// No disc, no thrust, or no edgewise air gains nothing.
 #[test]
 fn a_rotor_gains_nothing_without_disc_thrust_or_edgewise_air() {

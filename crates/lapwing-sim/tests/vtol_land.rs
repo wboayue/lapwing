@@ -34,9 +34,10 @@ const DOWN_M: f32 = 0.05;
 /// most.
 const DISARM_WITHIN_S: f32 = 1.5;
 
-/// Longest a land rests in the air in rising air that holds it level at no thrust, in s: past the
-/// 0.3 s a false touchdown reading may last (#1067), since the vehicle's own sink ends it.
-/// Measured 0.54 s (#1068).
+/// Longest a land rests in the air in [`rising_air_does_not_disarm_a_quadplanes_land`]'s winds, in
+/// s: past the 0.3 s a false touchdown reading may last (#1067), since the vehicle's own sink ends
+/// it. Measured 0.54 s over 1,728 lands (#1068), and a fifth of margin. A wind that holds the
+/// vehicle still at no thrust rests it for longer ([`a_rest_in_rising_air_costs_little`]).
 const MOST_REST_IN_AIR_S: f32 = 0.65;
 
 /// How long after a vehicle first idles in the air its height and tilt are watched, in s.
@@ -415,23 +416,54 @@ fn rising_air_does_not_disarm_a_quadplanes_land() {
     }
 }
 
-/// The longest rest in the air of 1,584 lands through rising air, 113 m up, and what follows it:
-/// the vehicle sinks and flies on, level, its land's descent resumed (#1068).
+/// A rest in the air lasts as long as the wing holds the vehicle still at no thrust, and costs it
+/// little: once it sinks it flies on, and its land comes down. The rows are the longest rests
+/// measured over 0–22 m/s of headwind and 0.5–3 m/s of updraft: in 10 m/s of headwind, and in the
+/// rest of them (#1068).
 #[test]
-fn a_rest_in_rising_air_is_short_and_costs_little() {
-    let row = Row {
-        wind: rising(12.0, 2.0, (-4.0, 20.0)),
-        to_m: -20.0,
-        valley_m: 120.0,
-        ..Row::default()
-    };
-    let landing = quadplane(airframes::quadplane(), &row);
-    check!(landing.idle_in_air_s > 0.3, "rests: {landing:?}");
-    check!(landing.idle_in_air_s < MOST_REST_IN_AIR_S, "{landing:?}");
-    // Measured 0.8 m and 2.9°.
-    check!(landing.lost_m < 1.0, "{landing:?}");
-    check!(landing.most_tilt_rad < 5.0_f32.to_radians(), "{landing:?}");
-    check!(!landing.disarmed_in_the_air(), "{landing:?}");
+fn a_rest_in_rising_air_costs_little() {
+    // The most height lost, in m, and tilt, in degrees, within 3 s of the rest's start. Measured
+    // 0.8 m and 2.9° at most; the margins are 0.2 m and 2.1°.
+    const LOST_M: f32 = 1.0;
+    const TILT_DEG: f32 = 5.0;
+    // (headwind and updraft, m/s; gust start and length, s; to and valley, m; the land's wait after
+    // the loss, s; most rest, s). The most rest is the measured one, 8.10 s and 0.54 s, and a fifth of margin.
+    for (headwind_mps, up_mps, gust, (to_m, valley_m), land_after_s, most_rest_s) in [
+        (10.0, 1.5, (-10.0, 80.0), (0.0, 100.0), 0.01, 9.7),
+        (
+            12.0,
+            2.0,
+            (-4.0, 20.0),
+            (-20.0, 120.0),
+            10.0,
+            MOST_REST_IN_AIR_S,
+        ),
+    ] {
+        let row = Row {
+            wind: rising(headwind_mps, up_mps, gust),
+            to_m,
+            valley_m,
+            failsafe: FailsafeConfig {
+                land_after_s,
+                ..FailsafeConfig::default()
+            },
+            fly_s: 220.0,
+            ..Row::default()
+        };
+        let landing = quadplane(airframes::quadplane(), &row);
+        check!(landing.idle_in_air_s > 0.3, "rests: {row:?}: {landing:?}");
+        check!(landing.idle_in_air_s < most_rest_s, "{row:?}: {landing:?}");
+        check!(landing.lost_m < LOST_M, "{row:?}: {landing:?}");
+        check!(
+            landing.most_tilt_rad < TILT_DEG.to_radians(),
+            "{row:?}: {landing:?}"
+        );
+        check!(
+            landing.touched_s.is_some(),
+            "comes down: {row:?}: {landing:?}"
+        );
+        check!(!landing.disarmed_in_the_air(), "{row:?}: {landing:?}");
+    }
 }
 
 /// A land that starts in cruise, and so flies the back transition, doesn't disarm in it: the
