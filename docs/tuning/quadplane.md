@@ -348,6 +348,7 @@ thrust and one at least, or read them off a fitted model (the Alia's
 | Param | What it does | Raise it when | Lower it when |
 |---|---|---|---|
 | `TRAN_ASPD_MIN` | Airspeed that starts the lift ramp; half of it is the most a land disarms in ([below](#landing-in-wind)) | The wing sinks as the ramp begins | It waits long on the lift rotors |
+| `TRAN_ASPD_HOLD` | Seconds a land goes on by the last airspeed once readings stop ([below](#landing-in-wind)); keep it well under `FS_TD_HOLD` | A landed quadplane stays armed on a sensor with longer gaps | A sensor that dies as the wind rises lets a land read as down |
 | `TRAN_FW_RAMP` | Seconds the lift rotors take to hand over | The handover sinks or pitches | It's slow and the wing is clearly flying |
 | `TRAN_FW_THR` | Most pusher thrust going forward | It times out short of `TRAN_ASPD_MIN` | It overspeeds or balloons |
 | `TRAN_PSH_SLEW` | Fastest the pusher's thrust rises | The wait is long | The pitch jerks as the pusher spins up |
@@ -398,8 +399,9 @@ later) or someone disarms it:
   station `just fc-diag disarm --force drop` or
   `curl -X POST 'http://127.0.0.1:14580/disarm?force=drop'`. All three stop the motors wherever the
   vehicle is: in the air it falls.
-- **With a dead airspeed sensor**, one that has flown on its wing since it armed stays armed after
-  any land, in calm too. One built without a sensor lands as a copter does
+- **With a dead airspeed sensor** (no reading, or a frozen one at cruise airspeed), one that has
+  flown on its wing since it armed stays armed after any land, in calm too. An intermittent sensor
+  doesn't do this: the last airspeed stands in for up to `TRAN_ASPD_HOLD` (0.25 s). One built without a sensor lands as a copter does
   if it never asked for plane flight; a forward transition it tries, which times out, counts as
   having flown on the wing.
 - **A sensor stuck at 0** defeats the check, and the land can disarm in the air

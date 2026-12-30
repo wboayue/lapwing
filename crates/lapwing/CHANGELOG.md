@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inertia), as it does with no noise (#1084).
 - **Breaking:** `CrashDisarm::update` takes `wing_may_carry`
   (`flight_loop.guidance().wing_may_carry()`) after `landed` (#1068).
+- **Breaking:** `LiftTransitionConfig` has another field, `airspeed_hold_s` (param
+  `TRAN_ASPD_HOLD`, 0.25 s; #1068): how long quadplane guidance goes on by the last airspeed in
+  judging whether the wing may carry the vehicle, once readings stop.
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
 
 ### Fixed
@@ -58,7 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** a VTOL's land no longer disarms, or idles its lift rotors, in the air
   when its wing stops the descent: in rising air, or in the back transition (#1068). Two costs: a
   quadplane landed in a wind at or above half its `TRAN_ASPD_MIN` stays armed until the wind
-  drops or it is disarmed, and so does one whose airspeed reading stops after it flew on its wing.
+  drops or it is disarmed, and so does one whose airspeed reading stops for good after it flew on
+  its wing.
 
 ## [0.6.0] - 2026-12-29
 

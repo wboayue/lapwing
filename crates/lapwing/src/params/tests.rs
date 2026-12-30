@@ -222,6 +222,7 @@ fn plane_guidance_table_covers_every_config_field() {
 fn quadplane_tables_cover_every_config_field() {
     let LiftTransitionConfig {
         min_airspeed_mps: _,
+        airspeed_hold_s: _,
         lift_ramp_s: _,
         timeout_s: _,
         min_height_m: _,
@@ -244,7 +245,7 @@ fn quadplane_tables_cover_every_config_field() {
         tail_first_divisor: _,
     } = OffNoseSpeedConfig::default();
     // one param per field above
-    check!(names::<LiftTransitionConfig>().len() == 15);
+    check!(names::<LiftTransitionConfig>().len() == 16);
     check!(names::<OffNoseSpeedConfig>().len() == 4);
 }
 

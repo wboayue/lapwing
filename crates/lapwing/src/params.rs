@@ -178,6 +178,7 @@
 //! | Name | Field |
 //! |---|---|
 //! | `TRAN_ASPD_MIN` | `min_airspeed_mps` |
+//! | `TRAN_ASPD_HOLD` | `airspeed_hold_s` |
 //! | `TRAN_FW_RAMP` | `lift_ramp_s` |
 //! | `TRAN_TIMEOUT` | `timeout_s` |
 //! | `TRAN_MIN_HGT`, `TRAN_FW_MIN_HGT` | `min_height_m`, `plane_min_height_m` |

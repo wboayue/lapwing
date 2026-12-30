@@ -47,6 +47,14 @@ enum Airspeed {
     Zero,
     /// The last reading before.
     Frozen,
+    /// Nothing for 0.1 s in every 0.6 s, ArduPilot's limit for an I2C sensor's sample
+    /// (`AP_Airspeed_MS4525::get_differential_pressure`).
+    Gaps,
+    /// The true airspeed give or take up to 0.5 m/s, so under 0 half the time in still air.
+    Noisy,
+    /// Works until the airspeed, once under half the least one, rises back through it; nothing
+    /// from then on.
+    DiesAsItRises,
 }
 
 /// `inner`, its airspeed sensor failing at [`LOST_S`].
@@ -55,7 +63,17 @@ struct Senses<V> {
     airspeed: Airspeed,
     elapsed_s: f32,
     last_mps: Option<f32>,
+    ticks: usize,
+    /// [`Airspeed::DiesAsItRises`] has read an airspeed the wing can't fly at.
+    was_low: bool,
+    dead: bool,
 }
+
+/// Half the sim quadplane's least airspeed: its wing may carry it from here, in m/s.
+const WING_CARRIES_FROM_MPS: f32 = 4.5;
+
+/// [`Airspeed::Noisy`]'s errors, in turn, in m/s.
+const AIRSPEED_NOISE_MPS: [f32; 4] = [0.5, -0.5, 0.2, -0.3];
 
 impl<V: StateSource> StateSource for Senses<V> {
     fn state(&mut self, dt: Duration) -> VehicleState {
@@ -71,6 +89,22 @@ impl<V: StateSource> StateSource for Senses<V> {
             Airspeed::Nan => Some(f32::NAN),
             Airspeed::Zero => Some(0.0),
             Airspeed::Frozen => self.last_mps,
+            Airspeed::Gaps => state
+                .airspeed_mps
+                .filter(|_| (self.elapsed_s - LOST_S) % 0.6 >= 0.1),
+            Airspeed::Noisy => {
+                self.ticks += 1;
+                let error_mps = AIRSPEED_NOISE_MPS[self.ticks % AIRSPEED_NOISE_MPS.len()];
+                state.airspeed_mps.map(|mps| mps + error_mps)
+            }
+            Airspeed::DiesAsItRises => {
+                let low = state
+                    .airspeed_mps
+                    .is_some_and(|mps| mps < WING_CARRIES_FROM_MPS);
+                self.dead |= self.was_low && !low;
+                self.was_low |= low;
+                state.airspeed_mps.filter(|_| !self.dead)
+            }
         };
         state
     }
@@ -149,6 +183,9 @@ where
         airspeed: row.airspeed,
         elapsed_s: 0.0,
         last_mps: None,
+        ticks: 0,
+        was_low: false,
+        dead: false,
     };
     let vehicle = OverValley::new(senses, row.valley_m, SINK_AT_S + 5.0, 20.0)
         .with_ground_speed_known(row.ground_speed_known);
@@ -411,12 +448,47 @@ fn lands_on_a_failed_sensor(airspeed: Airspeed) {
     }
 }
 
-/// An airspeed sensor that stops reading, or sticks at the cruise airspeed, doesn't let a land
-/// disarm in the air: a vehicle that flew on its wing may still be on it (#1068).
+/// An airspeed sensor that stops reading, with the link or on a low reading as the wind rises, or
+/// sticks at the cruise airspeed, doesn't let a land disarm in the air: a vehicle that flew on its
+/// wing may still be on it (#1068).
 #[test]
 fn a_dead_airspeed_sensor_does_not_disarm_in_the_air() {
-    for airspeed in [Airspeed::None, Airspeed::Nan, Airspeed::Frozen] {
+    for airspeed in [
+        Airspeed::None,
+        Airspeed::Nan,
+        Airspeed::Frozen,
+        Airspeed::DiesAsItRises,
+    ] {
         lands_on_a_failed_sensor(airspeed);
+    }
+}
+
+/// Nor does one that misses readings, or reads noise: the last reading is held through a gap no
+/// longer than it stays true (#1068).
+#[test]
+fn an_intermittent_airspeed_sensor_does_not_disarm_in_the_air() {
+    for airspeed in [Airspeed::Gaps, Airspeed::Noisy] {
+        lands_on_a_failed_sensor(airspeed);
+    }
+}
+
+/// Such a sensor doesn't keep a landed quadplane armed, though it flew on its wing: a gap isn't
+/// a failure (#1068).
+#[test]
+fn an_intermittent_airspeed_sensor_disarms_on_touchdown() {
+    for airspeed in [Airspeed::Gaps, Airspeed::Noisy] {
+        let row = Row {
+            airspeed,
+            ..Row::default()
+        };
+        let landing = quadplane(airframes::quadplane(), &row);
+        check!(!landing.disarmed_in_the_air(), "{row:?}: {landing:?}");
+        check!(
+            landing
+                .disarmed_after_s()
+                .is_some_and(|s| s < DISARM_WITHIN_S),
+            "{row:?}: {landing:?}"
+        );
     }
 }
 

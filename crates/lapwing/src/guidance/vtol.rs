@@ -93,7 +93,8 @@ mod tailsitter;
 
 pub use forward::{ForwardSplit, ForwardThrust, ForwardThrustConfig};
 pub use lift::{
-    DEFAULT_FORWARD_PITCH_MAX_RAD, LiftTransition, LiftTransitionConfig, LiftTransitionStep,
+    DEFAULT_AIRSPEED_HOLD_S, DEFAULT_FORWARD_PITCH_MAX_RAD, LiftTransition, LiftTransitionConfig,
+    LiftTransitionStep,
 };
 pub use off_nose::{
     DEFAULT_OFF_NOSE_FREE_RAD, DEFAULT_OFF_NOSE_FULL_RAD, DEFAULT_OFF_NOSE_SPEED_MPS,

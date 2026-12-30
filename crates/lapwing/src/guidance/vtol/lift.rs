@@ -18,6 +18,12 @@ mod tests;
 /// `Q_TRAN_PIT_MAX` default.
 pub const DEFAULT_FORWARD_PITCH_MAX_RAD: f32 = 3.0 * DEG;
 
+/// Default [`LiftTransitionConfig::airspeed_hold_s`], in s: how long ArduPilot goes on using the
+/// last sample of a CAN airspeed sensor (`AP_Airspeed_DroneCAN::get_differential_pressure`; 0.1 s
+/// for its I2C drivers), and a quarter of the 1 s touchdown hold
+/// ([`TouchdownConfig::hold_s`](crate::commanders::TouchdownConfig::hold_s)).
+pub const DEFAULT_AIRSPEED_HOLD_S: f32 = 0.25;
+
 /// [`LiftTransition`] settings, and the pusher, handoff, pitch, and roll limits a quadplane
 /// guidance flies the transitions with ([`QuadPlaneGuidance`](super::QuadPlaneGuidance)).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -30,6 +36,14 @@ pub struct LiftTransitionConfig {
     /// landed in a lighter wind stays armed until it drops; at 0 one whose airspeed is known never
     /// disarms on touchdown.
     pub min_airspeed_mps: f32,
+    /// How long [`QuadPlaneGuidance`](super::QuadPlaneGuidance) goes on judging whether the wing
+    /// may carry the vehicle by the last airspeed read, once readings stop, in seconds; past it
+    /// the airspeed is unknown. Higher: rides out longer gaps, so a landed quadplane with an
+    /// intermittent sensor disarms. Keep it well under the touchdown hold
+    /// ([`TouchdownConfig::hold_s`](crate::commanders::TouchdownConfig::hold_s)): a sensor that
+    /// dies on a low reading in the air reads as calm for this long. `0`: unknown from the first
+    /// tick without a reading.
+    pub airspeed_hold_s: f32,
     /// How long the forward ramp takes the lift share from 1 to 0, in seconds.
     pub lift_ramp_s: f32,
     /// The longest a forward transition waits on airspeed before it falls back to copter, in
@@ -77,15 +91,16 @@ pub struct LiftTransitionConfig {
 }
 
 impl LiftTransitionConfig {
-    /// `Ok` when every field is in range: times, ramps, and the slew positive, airspeed, speed,
-    /// height, deceleration and its gain, and handoff non-negative, all finite; the thrust in
-    /// `[0, 1]`, the forward pitch limit in `(0, π/2)`, and the roll limit in `(0, π]`.
+    /// `Ok` when every field is in range: times, ramps, and the slew positive, airspeed and its
+    /// hold, speed, height, deceleration and its gain, and handoff non-negative, all finite; the
+    /// thrust in `[0, 1]`, the forward pitch limit in `(0, π/2)`, and the roll limit in `(0, π]`.
     ///
     /// # Errors
     ///
     /// [`InvalidConfig`] naming the first field out of range.
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_limit("min_airspeed_mps", self.min_airspeed_mps)?;
+        check_limit("airspeed_hold_s", self.airspeed_hold_s)?;
         check_positive("lift_ramp_s", self.lift_ramp_s)?;
         check_positive("timeout_s", self.timeout_s)?;
         check_limit("min_height_m", self.min_height_m)?;
@@ -119,13 +134,15 @@ impl Default for LiftTransitionConfig {
     /// ArduPilot's 9 m/s airspeed gate and 5 s lift ramp, PX4's 15 s forward timeout, 3 s back
     /// ramp, 5 m/s back speed, 10 s back timeout, 2 m/s² back deceleration at gain 0.1, and
     /// pusher thrust up to full rising at 0.33/s, and 5 m of height, no plane minimum height
-    /// (PX4's `VT_FW_MIN_ALT`), a 0.5 s handoff, ArduPilot's 3° forward pitch limit, and a 45°
+    /// (PX4's `VT_FW_MIN_ALT`), a 0.5 s handoff, ArduPilot's 0.25 s airspeed hold and
+    /// 3° forward pitch limit, and a 45°
     /// roll limit (as
     /// [`TransitionConfig`](super::TransitionConfig)); see [`LiftTransition`]'s
     /// [sources](LiftTransition#sources).
     fn default() -> Self {
         LiftTransitionConfig {
             min_airspeed_mps: 9.0,
+            airspeed_hold_s: DEFAULT_AIRSPEED_HOLD_S,
             lift_ramp_s: 5.0,
             timeout_s: 15.0,
             min_height_m: 5.0,
