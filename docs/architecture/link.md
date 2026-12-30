@@ -457,6 +457,8 @@ rules:
   `land_after_s` (10 s, `FS_LAND_AFTER`; 0 never lands), counted from when it took over, the
   failsafe tells it to land (`Fallback::land`), and `HoldCommander` lands at its hold point
   (level where it is, without a horizontal position); the land disarms on touchdown (below). A
+  quadplane that cruised past the point flies back first
+  ([land return](flight-regimes.md#land-return)). A
   copter already on the ground disarms sooner (next rule). With the 1 s `timeout_s` the descent starts 11 s after the last message. Both upstream stacks
   end a lost ground link in a land or return too, after a wait: ArduPilot Copter after
   `FS_GCS_TIMEOUT` (5 s) takes the `FS_GCS_ENABLE` action (`Copter::failsafe_gcs_on_event`;
@@ -586,7 +588,8 @@ rules:
   remembered, so the vehicle disarms `FS_TD_HOLD` after the wing lets go
   ([#1068](https://github.com/wboayue/lapwing/issues/1068)). The application hands the flag over
   before each tick (`set_wing_may_carry` on both failsafes, or `CrashDisarm::update`); guidance
-  keeps its own touchdown reading by the same flag, or the lift rotors idle in the air. PX4's
+  keeps its own touchdown reading by the same flag, or the lift rotors idle in the air (but for a
+  [land return](flight-regimes.md#land-return), which only the failsafes need told). PX4's
   `VtolLandDetector::_get_landed_state` never reads an armed vehicle landed in fixed-wing flight,
   and otherwise takes the multicopter's reading; ArduPilot's `QuadPlane::check_land_complete`
   waits for the motors at their lower limit for 5 s and the height within `Q_LAND_ALTCHG` (0.2 m)

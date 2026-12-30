@@ -1841,7 +1841,8 @@ pub trait Guidance {
 
     /// Whether a wing may be holding the vehicle up, as of the last [`guide`](Self::guide)
     /// call, so that a descent that stops isn't the ground: in rising air, or slowing from
-    /// cruise, a wing holds a vehicle level that is asked to sink. A commander that disarms on a
+    /// cruise, a wing holds a vehicle level that is asked to sink. Also while guidance itself flies
+    /// a land level, as a quadplane on the way back to its point. A commander that disarms on a
     /// touchdown waits while it is `true`
     /// ([`FailsafeCommander::set_wing_may_carry`](crate::commanders::FailsafeCommander::set_wing_may_carry)).
     /// When unsure, report `true`: a landed vehicle then stays armed longer, where `false` in the

@@ -161,6 +161,23 @@ stateDiagram-v2
   (+1.0/−0.7 m), or the plane's pitch on the elevator alone with the lift rotors holding 0,
   two controllers fighting over pitch (+0.6/−0.2 m). Going back the pusher is cut and drag
   alone slows it, both sides level (7.3 s, −0.5 m).
+* <a id="land-return"></a>**Land return.** A land asks for copter flight, so one told in cruise is
+  carried past its point by the back transition (the sim Alia's by 760 m from 50 m/s, in still air).
+  A land's own way to its point has no speed limit, since it assumes the vehicle is there, and tail
+  first that flips the Alia (#1087). So `LandReturn` first flies it back as a waypoint, at the
+  height it is at and `LANDRET_SPD` at most, through the same off-nose cut as any waypoint; near the
+  point and slow, the land takes over. It ends by itself: at the point, on the ground, or out of
+  time (`LANDRET_TIME` and twice the way), when it lands where it is, so a wind can't hold it up.
+  Level flight under a land that sank before reads as touchdown, so `wing_may_carry` is `true`
+  until it sinks again; the hover guidance isn't told, so its own ground reading still ends the
+  return. Over 56 flights of the sim's Alia (45 and 50 m/s, from 40 and 100 m, the link lost or a
+  land told, in still air and 8 and 14 m/s from ahead, behind, and across) none tilts past 27° and
+  each comes down within 8 m of its point, 126–429 s later; without it 32 tilt past 60° and 4 disarm
+  in the air. Rejected, on the same flights: landing where the back transition ends, which ignores a
+  point a mission gave (down in 72–172 s, 290–1,110 m from it); descending on the way, at the same
+  speed limit (up to 870 m short); and 10 m/s, down 26–128 s sooner, on a wing whose reverse flow the
+  sim doesn't fit. PX4 (`Land::on_active`) and ArduPilot (`ModeQLand::_enter`) land near where the
+  vehicle stops.
 * **Forward thrust in copter flight.** Tilted nose down to move ahead or hold into wind,
   the wing at negative α pushes a quadplane down: on the sim, 13 m lost on a 100 m leg, and
   no climb off the ground in an 11 m/s headwind; tail first it flips (#427). On a waypoint or

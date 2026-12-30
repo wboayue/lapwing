@@ -180,6 +180,7 @@ fn each_section_reads_its_field_name() {
         (Section::Transition, "transition"),
         (Section::Forward, "forward"),
         (Section::OffNose, "off_nose"),
+        (Section::LandReturn, "land_return"),
         (Section::Path, "path"),
         (Section::Recovery, "recovery"),
         (Section::Touchdown, "touchdown"),

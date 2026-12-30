@@ -35,8 +35,10 @@ rotors' thrust and moments are weighted by a lift share, and the wing flies in f
   waypoint, as ArduPilot's quadplane does: `OFFNOSE_SPD` (15 m/s) just past `OFFNOSE_FREE`
   (20°), divided by `OFFNOSE_DIV` (3: 5 m/s) from `OFFNOSE_FULL` (160°), tail first. Uncut,
   the Cobra flipped at 11–16 m/s backward, pitching up past its lift rotors' authority
-  ([#437](https://github.com/wboayue/lapwing/issues/437)). Sticks and land flight
-  aren't cut: fly sticks slow tail first.
+  ([#437](https://github.com/wboayue/lapwing/issues/437)). Sticks aren't cut: fly them slow
+  tail first. Nor is a land's last stretch to its point; one that starts further off flies back
+  first, at `LANDRET_SPD` at most
+  ([below](#landing-far-from-the-point)).
 - **Heading in wind:** the fin swings the nose into the wind, and the lift rotors' yaw can't
   hold it off: in the sim, 5 m/s from behind turned it around. When the heading stays more
   than `GUID_YAW_YLD_ERR` (30°) off its target without yawing toward it for `GUID_YAW_YLD_S`
@@ -388,6 +390,19 @@ slows on drag alone: at pitch 0 the X-Plane Alia reached its 28 s `TRAN_VT_TIMEO
 31 m/s, and the hover braking from there pitched it to 57° and sank 11 m (#496). With the
 pitch-up it ends on speed after 22 s from 45 m/s, climbing 9 m, and hands over at 5 m/s
 (the sim Alia: 21 s, 4.9 m).
+
+## Landing far from the point
+
+Told to land in cruise, or landing after a lost link there, a quadplane is carried past the point by
+its back transition: the sim Alia's by up to 760 m from 50 m/s in calm air. It flies back at the
+height it is at, then descends
+([#1087](https://github.com/wboayue/lapwing/issues/1087)). So does one told to land over the point
+but still fast, in the forward transition.
+
+| Param | What it does | Raise it when | Lower it when |
+|---|---|---|---|
+| `LANDRET_SPD` | Fastest it flies back (5 m/s; `OFFNOSE_*` still cuts it tail first), and how far off counts as far: past `LANDRET_SPD / GUID_LAT_POS_P` | Coming down soon matters more, and it flies back level at this speed | It pitches up or sinks on the way back |
+| `LANDRET_TIME` | Seconds it may take on top of twice the way at `LANDRET_SPD` (30); then it lands where it is | It gives up short in wind it was still beating | It hangs on in wind it can't beat, and the battery is short |
 
 ## Landing in wind
 
