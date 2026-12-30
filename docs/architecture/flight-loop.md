@@ -369,7 +369,10 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   the ground, so on the sim's Alia (X-Plane's roll and pitch gains) in 20 to 22 m/s the collective
   settles at 0.26 and the pitch moment winds up to 1.00, its limit, in level air (0.73 in 22 m/s
   with the air rising at 2 m/s). The wing's block on the touchdown is what costs it: without the
-  block the same landings read landed and idle 1.3 s after they touch down
+  block those Alia landings read landed and idle 1.3 s after they touch down. A small quadplane
+  needs no more than a breeze: from 4.5 m/s on core's default `TRAN_ASPD_MIN`, and from 5.5 m/s on
+  the Titan Cobra (its limit, not flown), a waypoint landing may never idle. The sim's `quadplane`,
+  in 5 to 12 m/s of headwind, idles in 0 of 20, and without the block in 8 of 20
   ([#1090](https://github.com/wboayue/lapwing/issues/1090)). Rejected: counting a collective up to
   0.15 of hover's as none, which idled for up to 11 s in the air. Rejected for the fast leg: no
   large tilt request, as ArduPilot's land detector requires (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°),

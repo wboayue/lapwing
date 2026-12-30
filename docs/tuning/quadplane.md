@@ -409,9 +409,12 @@ later) or someone disarms it:
   17–19° at the highest. The rest needs the collective to reach 0: a `GUID_THR_MIN` above 0, or
   altitude gains too weak for the wind (**Altitude, for landing in wind**, above), keep it from
   starting, and the vehicle can rear.
-- **Land there with a land, not on a waypoint.** On a waypoint at the ground's height the
-  collective settles above 0, in level air too, so the rest never starts and the moments wind up
-  ([#1090](https://github.com/wboayue/lapwing/issues/1090)); or, held off the waypoint by the wind,
+- **Land there with a land, not on a waypoint.** On a small quadplane "there" is an ordinary
+  breeze: from 4.5 m/s on core's default, and from 5.5 m/s on the Titan Cobra (its limit, not
+  flown), a waypoint landing may never idle. On a waypoint at the ground's height the collective
+  settles above 0, in level air too, so the rest never starts and the moments wind up; the sim's
+  `quadplane`, in 5 to 12 m/s of headwind, idles in 0 of 20 such landings and in all 20 lands
+  ([#1090](https://github.com/wboayue/lapwing/issues/1090)). Or, held off the waypoint by the wind,
   the vehicle never comes down ([#1093](https://github.com/wboayue/lapwing/issues/1093)).
 - **To disarm it in the wind:** once you see it standing on the ground, QGC's **Emergency Stop**
   (it reads the vehicle in the air, so it offers that in place of Disarm), or with no ground

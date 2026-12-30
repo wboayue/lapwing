@@ -67,8 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disarm in the air). Three costs: a
   quadplane landed in a wind at or above half its `TRAN_ASPD_MIN` stays armed until the wind
   drops or it is disarmed; so does one whose airspeed reading stops for good after it flew on
-  its wing; and one landed in such a wind on a waypoint, not with a land, no longer idles, and its
-  loops wind up (#1090).
+  its wing; and one landed in such a wind on a waypoint, not with a land, may never idle, and its
+  loops wind up (#1090). On a small quadplane that is an ordinary breeze: from 4.5 m/s on core's
+  default, and from 5.5 m/s on the Titan Cobra (its limit, not flown). Use a land there.
 
 ## [0.6.0] - 2026-12-29
 
