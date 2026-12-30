@@ -29,7 +29,8 @@ use lapwing::guidance::vtol::TailsitterGuidance;
 use lapwing::stabilizers::vtol::TailsitterStabilizer;
 use lapwing::view::tailsitter_rotation;
 use lapwing::{
-    Commander, FailsafeState, FlightLoop, FlightModeReport, TelemetryPublisher, TelemetryRecord,
+    Commander, FailsafeState, FlightLoop, FlightModeReport, Guidance, TelemetryPublisher,
+    TelemetryRecord,
 };
 use lapwing_link::fc::{FcLink, FcLinkConfig};
 use lapwing_link::publisher::LinkPublisherConfig;
@@ -154,6 +155,11 @@ fn main() {
         &shutdown,
         |flight_loop| flight_loop.vehicle().sim_time_s(),
         |flight_loop, _| {
+            // A land isn't down while the wing may hold the vehicle up.
+            let wing_may_carry = flight_loop.guidance().wing_may_carry();
+            flight_loop
+                .commander_mut()
+                .set_wing_may_carry(wing_may_carry);
             match poller.poll(flight_loop) {
                 Ok(stats) if stats.decode_errors > 0 || stats.dropped > 0 => {
                     debug!("link: {stats:?}");

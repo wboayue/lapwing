@@ -33,7 +33,7 @@ use lapwing::commanders::{
 };
 use lapwing::guidance::vtol::QuadPlaneGuidance;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizer;
-use lapwing::{Commander, FailsafeState, FlightLoop};
+use lapwing::{Commander, FailsafeState, FlightLoop, Guidance};
 use std::time::Duration;
 
 use lapwing_link::fc::{FcLink, FcLinkConfig};
@@ -123,8 +123,11 @@ fn main() {
             // Before the link is polled, so a request arriving this tick is latched after the
             // crash hold drops the last one.
             let setpoint = flight_loop.limited_setpoint();
+            let wing_may_carry = flight_loop.guidance().wing_may_carry();
             let commander = flight_loop.commander_mut();
             commander.observe(setpoint);
+            // A land isn't down while the wing may hold the vehicle up.
+            commander.inner_mut().set_wing_may_carry(wing_may_carry);
             if commander.holds_disarmed() {
                 commander.inner_mut().primary_mut().sync_arm(false);
             }

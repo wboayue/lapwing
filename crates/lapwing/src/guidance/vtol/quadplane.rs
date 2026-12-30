@@ -149,7 +149,21 @@ pub struct QuadPlaneGuidance {
     pusher_thrust: f32,
     /// The altitude a transition holds, latched as it begins, in m.
     hold_altitude_m: f32,
+    /// The vehicle has flown outside `Copter` since it was primed, so it may be in the air on
+    /// its wing.
+    left_hover: bool,
+    /// Whether the wing may carry the vehicle, as of the last tick
+    /// ([`Guidance::wing_may_carry`]).
+    wing_may_carry: bool,
 }
+
+/// The share of the transition's [`min_airspeed_mps`](LiftTransitionConfig::min_airspeed_mps)
+/// from which the wing may carry the vehicle. Lift goes with airspeed squared, so below it the
+/// wing carries under a quarter of what it does at the least airspeed it flies at. Over the sim's
+/// lands from cruise in wind and rising air (2,016 flights) none disarms in the air at 0.6 or
+/// under, on half the touchdown hold too; 17 do at 0.8 (#1068). Lower: a vehicle landed in a
+/// lighter wind stays armed.
+const WING_CARRIES_SHARE: f32 = 0.5;
 
 /// Added to the forward pitch limit before it doubles on the lift ramp, in rad: ArduPilot's
 /// `2 (Q_TRAN_PIT_MAX + 1°)` (`SLT_Transition::set_FW_roll_pitch`).
@@ -182,7 +196,28 @@ impl QuadPlaneGuidance {
             mode: FlightMode::Copter,
             pusher_thrust: 0.0,
             hold_altitude_m: f32::NAN,
+            left_hover: false,
+            wing_may_carry: false,
         }
+    }
+
+    /// The airspeed, in m/s, from which the wing may carry the vehicle.
+    fn wing_carries_from_mps(&self) -> f32 {
+        WING_CARRIES_SHARE * self.config.transition.min_airspeed_mps
+    }
+
+    /// Whether the wing may carry the vehicle flying `mode` in `state`: outside `Copter`, or in it
+    /// at an airspeed of at least [`wing_carries_from_mps`](Self::wing_carries_from_mps). An
+    /// unknown airspeed counts as one once the vehicle has [left hover](Self::left_hover): a
+    /// sensor that failed in cruise says nothing about the wing. A vehicle that never left hover
+    /// lands as a copter without one.
+    fn carries(&self, mode: FlightMode, state: &VehicleState) -> bool {
+        let by_airspeed = state
+            .valid_airspeed_mps()
+            .map_or(self.left_hover, |airspeed_mps| {
+                airspeed_mps >= self.wing_carries_from_mps()
+            });
+        mode != FlightMode::Copter || by_airspeed
     }
 
     /// This tick's step: the transition cut short if it has banked past the limit, else
@@ -239,9 +274,8 @@ impl QuadPlaneGuidance {
     /// it is near the height of the ground it last stood on
     /// ([`near_known_ground`](CopterGuidance::near_known_ground)), slower than the hover side's
     /// [`max_horizontal_mps`](crate::guidance::copter::GroundConfig::max_horizontal_mps) in any
-    /// direction, and its airspeed is known and below half the transition's
-    /// [`min_airspeed_mps`](LiftTransitionConfig::min_airspeed_mps). Lift goes with airspeed
-    /// squared, so the wing carries under a quarter of what it does there: in the air the vehicle
+    /// direction, and its airspeed is known and below what the wing may carry it at
+    /// ([`wing_carries_from_mps`](Self::wing_carries_from_mps)): in the air the vehicle
     /// would be falling, which the hover side reads as flight within
     /// [`airborne_sink_s`](crate::guidance::copter::GroundConfig::airborne_sink_s). The height
     /// covers an airspeed sensor that reads 0 in flight while a headwind stops the vehicle over
@@ -251,9 +285,9 @@ impl QuadPlaneGuidance {
         // `<` is false for a NaN speed.
         self.hover.near_known_ground(state)
             && state.velocity_mps.norm() < self.config.hover.ground.max_horizontal_mps
-            && state.valid_airspeed_mps().is_some_and(|airspeed_mps| {
-                airspeed_mps < 0.5 * self.config.transition.min_airspeed_mps
-            })
+            && state
+                .valid_airspeed_mps()
+                .is_some_and(|airspeed_mps| airspeed_mps < self.wing_carries_from_mps())
     }
 
     /// The hover side through a transition: the hover guidance holding
@@ -409,10 +443,14 @@ impl Guidance for QuadPlaneGuidance {
         if step.mode != self.mode {
             self.enter(step.mode, state);
         }
+        self.left_hover |= step.mode != FlightMode::Copter;
+        self.wing_may_carry = self.carries(step.mode, state);
         // The drag model needs all thrust along the lift rotors' axis: no transition, and no
         // pusher thrust on the last tick, which this tick's state still carries.
-        self.hover
-            .set_outside_hover(step.mode != FlightMode::Copter || self.pusher_thrust > 0.0);
+        self.hover.set_outside_hover(
+            step.mode != FlightMode::Copter || self.pusher_thrust > 0.0,
+            self.wing_may_carry,
+        );
         let transition = self.config.transition;
 
         let setpoint = match step.mode {
@@ -496,6 +534,8 @@ impl Guidance for QuadPlaneGuidance {
         self.mode = FlightMode::Copter;
         self.pusher_thrust = 0.0;
         self.hold_altitude_m = f32::NAN;
+        self.left_hover = false;
+        self.wing_may_carry = false;
     }
 
     /// The side that flew the last tick: plane in `Plane`, hover otherwise (its altitude loop
@@ -520,6 +560,15 @@ impl Guidance for QuadPlaneGuidance {
     /// The hover guidance's, as it last read the ground.
     fn landed(&self) -> Option<bool> {
         self.hover.landed()
+    }
+
+    /// Outside `Copter`; in it, at an airspeed of at least half the transition's
+    /// [`min_airspeed_mps`](LiftTransitionConfig::min_airspeed_mps), or at an unknown one once the
+    /// vehicle has flown outside `Copter` since it was primed. On the ground in a steady wind past
+    /// that airspeed it stays `true`, so a land there disarms only once the wind drops. A sensor
+    /// stuck at a low airspeed reads as a wing that carries nothing.
+    fn wing_may_carry(&self) -> bool {
+        self.wing_may_carry
     }
 }
 

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `copter-companion-realflight` disarms a copter told to land on the ground,
   after 1 s there, and it and `copter-manual-realflight` one whose estimator failsafe lands it there
   (core's `EstimatorFailsafe::set_landed`, #1066).
+- **Breaking (behavior):** `tailsitter-companion-realflight` doesn't take a descent its wing stops
+  in the back transition for the ground (core's `set_wing_may_carry`, #1068).
 
 ## [0.6.0] - 2026-12-29
 

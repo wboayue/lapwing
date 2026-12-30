@@ -166,6 +166,11 @@ impl<G: Guidance> Guidance for View<G> {
     fn landed(&self) -> Option<bool> {
         self.inner.landed()
     }
+
+    /// The inner guidance's.
+    fn wing_may_carry(&self) -> bool {
+        self.inner.wing_may_carry()
+    }
 }
 
 impl<S: Stabilizer> Stabilizer for View<S> {

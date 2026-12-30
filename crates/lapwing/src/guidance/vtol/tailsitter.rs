@@ -264,9 +264,10 @@ impl Guidance for TailsitterGuidance {
             self.hand_off(step.mode, state);
         }
         // The drag model holds in hover only, not pitched over with the wing lifting.
+        let outside_hover = step.mode != FlightMode::Copter;
         self.hover
             .inner_mut()
-            .set_outside_hover(step.mode != FlightMode::Copter);
+            .set_outside_hover(outside_hover, outside_hover);
         if step.mode == FlightMode::ToPlane && self.mode != FlightMode::ToPlane {
             self.forward_thrust = self.last_thrust.max(self.config.transition.forward_thrust);
         }
@@ -357,6 +358,12 @@ impl Guidance for TailsitterGuidance {
     /// The hover guidance's, as it last read the ground.
     fn landed(&self) -> Option<bool> {
         self.hover.landed()
+    }
+
+    /// Outside `Copter`. In a hover, nose up, rising air meets the wing edge on, and lifts it
+    /// little.
+    fn wing_may_carry(&self) -> bool {
+        self.mode != FlightMode::Copter
     }
 }
 

@@ -22,7 +22,13 @@ pub const DEFAULT_FORWARD_PITCH_MAX_RAD: f32 = 3.0 * DEG;
 /// guidance flies the transitions with ([`QuadPlaneGuidance`](super::QuadPlaneGuidance)).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LiftTransitionConfig {
-    /// The airspeed that starts the forward lift ramp, in m/s.
+    /// The airspeed that starts the forward lift ramp, in m/s. Half of it is also where
+    /// [`QuadPlaneGuidance`](super::QuadPlaneGuidance) reads the wing as possibly carrying the
+    /// vehicle in copter flight ([`Guidance::wing_may_carry`](crate::Guidance::wing_may_carry)).
+    /// Higher: the ramp waits longer; past the least airspeed the wing flies at, a land can
+    /// disarm in the air on its wing. Lower: the wing sinks as the ramp begins, and a vehicle
+    /// landed in a lighter wind stays armed until it drops; at 0 one whose airspeed is known never
+    /// disarms on touchdown.
     pub min_airspeed_mps: f32,
     /// How long the forward ramp takes the lift share from 1 to 0, in seconds.
     pub lift_ramp_s: f32,

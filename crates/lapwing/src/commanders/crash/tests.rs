@@ -885,7 +885,7 @@ fn update_drops_a_latched_arm_request_after_a_crash() {
     let guarded = EstimatorFailsafe::new(link, EstimatorFailsafeConfig::default()).expect("valid");
     let mut commander = CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid");
     let tick = |commander: &mut CrashDisarm<_>, state: &VehicleState| {
-        let held = commander.update(level(), None, TRUSTED);
+        let held = commander.update(level(), None, false, TRUSTED);
         (held, commander.next_command(DT, state).arm)
     };
     // The link failsafe hands the fresh link control.
@@ -928,14 +928,14 @@ fn update_reports_the_estimator_failsafes_hold() {
     let guarded = EstimatorFailsafe::new(link, EstimatorFailsafeConfig::default()).expect("valid");
     let mut commander = CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid");
     for _ in 0..QUIET_TICKS {
-        commander.update(level(), None, TRUSTED);
+        commander.update(level(), None, false, TRUSTED);
         commander.next_command(DT, &VehicleState::default());
     }
     // Asked to arm on an estimate it can't trust: refused, and held.
     commander.inner_mut().inner_mut().primary_mut().0 = true;
-    commander.update(level(), None, EstimatorHealth::default());
+    commander.update(level(), None, false, EstimatorHealth::default());
     check!(!commander.next_command(DT, &VehicleState::default()).arm);
-    check!(commander.update(level(), None, EstimatorHealth::default()));
+    check!(commander.update(level(), None, false, EstimatorHealth::default()));
     check!(!commander.holds_disarmed() && !commander.crashed());
 }
 
@@ -970,7 +970,7 @@ fn update_hands_the_link_failsafe_the_ground_reading() {
             commander.inner_mut().inner_mut().primary_mut().0 = since_s;
             let mut armed = false;
             for _ in 0..ticks {
-                commander.update(level(), landed, TRUSTED);
+                commander.update(level(), landed, false, TRUSTED);
                 armed = commander.next_command(TICK_S, &VehicleState::default()).arm;
             }
             armed
@@ -1002,12 +1002,54 @@ fn update_hands_the_estimator_failsafe_the_ground_reading() {
         let mut fly = |health, ticks| {
             let mut armed = false;
             for _ in 0..ticks {
-                commander.update(level(), landed, health);
+                commander.update(level(), landed, false, health);
                 armed = commander.next_command(TICK_S, &VehicleState::default()).arm;
             }
             armed
         };
         assert!(fly(TRUSTED, 20), "{landed:?}: armed by the link");
         check!(fly(lost, 40) == armed, "{landed:?}");
+    }
+}
+
+/// `update` hands both failsafes whether a wing may carry the vehicle: a land that stops
+/// descending stays armed while it may, and disarms without (#1068).
+#[test]
+fn update_hands_both_failsafes_the_wing() {
+    const TICK_S: f32 = 0.1;
+    let lost = EstimatorHealth {
+        horizontal: false,
+        ..TRUSTED
+    };
+    let land = ControlInput::Land(Default::default());
+    let waypoint = ControlInput::Waypoint(Default::default());
+    // (case, the link's input, the estimate): the link failsafe's land, then the estimator's.
+    for (case, input, health) in [("link", land, TRUSTED), ("estimator", waypoint, lost)] {
+        for wing_may_carry in [true, false] {
+            let link = crate::testing::ConstantCommander::new(Command::new(true, input));
+            let link =
+                FailsafeCommander::new(link, HoldCommander::default(), FailsafeConfig::default());
+            let guard =
+                EstimatorFailsafe::new(link.expect("valid"), EstimatorFailsafeConfig::default());
+            let mut commander =
+                CrashDisarm::new(guard.expect("valid"), CrashCheckConfig::default())
+                    .expect("valid");
+            let mut fly = |health, climb_mps, ticks| {
+                let state = VehicleState {
+                    velocity_mps: Vec3::new(0.0, 0.0, climb_mps),
+                    ..Default::default()
+                };
+                let mut armed = false;
+                for _ in 0..ticks {
+                    commander.update(level(), None, wing_may_carry, health);
+                    armed = commander.next_command(TICK_S, &state).arm;
+                }
+                armed
+            };
+            let what = format!("{case}, wing {wing_may_carry}");
+            assert!(fly(TRUSTED, -0.7, 20), "{what}: armed by the link");
+            assert!(fly(health, -0.7, 20), "{what}: sinking");
+            check!(fly(health, 0.0, 30) == wing_may_carry, "{what}");
+        }
     }
 }

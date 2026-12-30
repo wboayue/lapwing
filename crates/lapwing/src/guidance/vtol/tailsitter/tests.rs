@@ -356,3 +356,27 @@ fn the_wing_hands_over_to_a_hover_in_flight() {
     let viewed = guidance.hover.view_state(&low(0.0));
     assert_relative_eq!(setpoint.heading_rad, viewed.heading_rad, epsilon = 1e-4);
 }
+
+/// A tailsitter's wing may carry it outside `Copter` only, whatever the airspeed (#1068).
+#[test]
+fn the_wing_may_carry_outside_copter_only() {
+    let windy = |tilt_deg: f32| VehicleState {
+        airspeed_mps: Some(12.0),
+        ..at(tilt_deg, 0.0)
+    };
+    let mut guidance = primed();
+    check!(!guidance.wing_may_carry());
+    // (regime, tilt in degrees, mode, may carry)
+    let ticks = [
+        (FlightRegime::Copter, 0.0, FlightMode::Copter, false),
+        (FlightRegime::Plane, 0.0, FlightMode::ToPlane, true),
+        (FlightRegime::Plane, 50.0, FlightMode::Plane, true),
+        (FlightRegime::Copter, 90.0, FlightMode::ToCopter, true),
+        (FlightRegime::Copter, 0.0, FlightMode::Copter, false),
+    ];
+    for (regime, tilt_deg, expected, carries) in ticks {
+        guidance.guide(DT, regime, &sticks(0.6), &windy(tilt_deg));
+        check!(mode(&guidance) == expected);
+        check!(guidance.wing_may_carry() == carries, "{expected:?}");
+    }
+}

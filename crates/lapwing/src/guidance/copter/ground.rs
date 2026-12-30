@@ -219,9 +219,9 @@ pub(super) struct GroundState {
     grounded_s: f32,
     /// How long, in s, a vehicle read as landed has sunk faster than the ground lets it.
     sinking_s: f32,
-    /// A VTOL flies outside hover: a wing may be holding it up, so nothing reads as a
+    /// A wing may be holding a VTOL up, or its pusher pushing it, so nothing reads as a
     /// touchdown. Kept across [`reset`](Self::reset).
-    outside_hover: bool,
+    touchdown_blocked: bool,
     /// The altitude, in meters, of the ground the vehicle last stood on: where guidance was
     /// primed on it, or where it last read landed. `None` until either. Kept across
     /// [`reset`](Self::reset), so a waypoint flown after any flight aims for it
@@ -269,7 +269,7 @@ impl Default for GroundState {
             lifting_off: false,
             grounded_s: 0.0,
             sinking_s: 0.0,
-            outside_hover: false,
+            touchdown_blocked: false,
             known_ground_m: None,
             known_before_m: None,
             just_primed: true,
@@ -306,7 +306,7 @@ impl GroundState {
     pub(super) fn reset(&mut self) {
         *self = Self {
             last_idle: self.last_idle,
-            outside_hover: self.outside_hover,
+            touchdown_blocked: self.touchdown_blocked,
             known_ground_m: self.known_ground_m,
             known_before_m: self.known_before_m,
             just_primed: self.just_primed,
@@ -320,9 +320,10 @@ impl GroundState {
         self.leg = None;
     }
 
-    /// Marks a VTOL flying outside hover, or back in it.
-    pub(super) fn set_outside_hover(&mut self, outside: bool) {
-        self.outside_hover = outside;
+    /// Keeps anything from reading as a touchdown while `blocked`: a VTOL flies outside hover,
+    /// or its wing may carry it.
+    pub(super) fn block_touchdown(&mut self, blocked: bool) {
+        self.touchdown_blocked = blocked;
     }
 
     /// Notes whether this tick's setpoint, of any flight, idled.
@@ -398,7 +399,8 @@ impl CopterGuidance {
     ///   landed in the air, or left the ground without a climb, as off a ledge. PX4's land
     ///   detector leaves landed on vertical speed too (`MulticopterLandDetector`).
     /// - In flight, a sink the ground holds up lands it ([`Ground::Idle`]); outside a VTOL's
-    ///   hover ([`set_outside_hover`](Self::set_outside_hover)) nothing does.
+    ///   hover, or while its wing may carry it ([`set_outside_hover`](Self::set_outside_hover)),
+    ///   nothing does.
     ///
     /// Landed on entry means the last setpoint idled (or guidance was just primed, as at
     /// arming) no more than `airborne_height_m` above the ground it last stood on, where it was
@@ -603,7 +605,7 @@ impl CopterGuidance {
             }
             return self.on_the_ground(climb, estimated_state);
         }
-        if climb != Climb::Down || self.ground.outside_hover {
+        if climb != Climb::Down || self.ground.touchdown_blocked {
             self.ground.grounded_s = 0.0;
             return Ground::Airborne;
         }

@@ -852,3 +852,108 @@ fn a_quadplane_stands_only_near_its_known_ground() {
         }
     }
 }
+
+/// The quadplane's wing may carry it outside `Copter`, and in it from half the transition's
+/// least airspeed (4.5 m/s of 9). An unknown airspeed counts once it has left hover (#1068).
+#[test]
+fn the_wing_may_carry_from_half_its_least_airspeed() {
+    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
+    let (nan, inf) = (f32::NAN, f32::INFINITY);
+    // (case, airspeed in m/s, may carry having never left hover, and once back from the wing)
+    let rows = [
+        ("still", Some(0.0), false, false),
+        ("just under", Some(4.4), false, false),
+        ("at the limit", Some(4.5), true, true),
+        ("just over", Some(4.6), true, true),
+        ("infinite", Some(inf), true, true),
+        ("negative infinity", Some(-inf), false, true),
+        ("negative", Some(-1.0), false, true),
+        ("NaN", Some(nan), false, true),
+        ("none", None, false, true),
+    ];
+    for (case, airspeed_mps, hovering, back) in rows {
+        let state = VehicleState {
+            airspeed_mps,
+            ..at(HIGH_M, 0.0)
+        };
+        let mut never_left = primed();
+        fly(&mut never_left, 1.0, FlightRegime::Copter, &hold, &state);
+        check!(never_left.wing_may_carry() == hovering, "{case}: hovering");
+
+        let mut returned = in_plane_with(&sticks(0.6));
+        check!(returned.wing_may_carry(), "{case}: in Plane");
+        returned.guide(DT, FlightRegime::Copter, &hold, &state);
+        check!(mode(&returned) == FlightMode::ToCopter, "{case}");
+        check!(returned.wing_may_carry(), "{case}: in ToCopter");
+        fly(&mut returned, 60.0, FlightRegime::Copter, &hold, &state);
+        check!(mode(&returned) == FlightMode::Copter, "{case}");
+        check!(returned.wing_may_carry() == back, "{case}: back in hover");
+
+        // Armed again, it hasn't left hover; nor does the last flight's wing carry it.
+        returned.prime(&at(0.0, 0.0));
+        check!(!returned.wing_may_carry(), "{case}: primed");
+        fly(&mut returned, 1.0, FlightRegime::Copter, &hold, &state);
+        check!(returned.wing_may_carry() == hovering, "{case}: armed again");
+    }
+}
+
+/// The limit follows the transition's least airspeed.
+#[test]
+fn the_wing_limit_follows_the_configured_airspeed() {
+    let mut guidance = QuadPlaneGuidance::new(QuadPlaneGuidanceConfig {
+        transition: LiftTransitionConfig {
+            min_airspeed_mps: 20.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    guidance.prime(&at(0.0, 0.0));
+    for (airspeed_mps, expected) in [(9.9, false), (10.0, true)] {
+        let state = VehicleState {
+            airspeed_mps: Some(airspeed_mps),
+            ..hovering()
+        };
+        guidance.guide(DT, FlightRegime::Copter, &sticks(0.5), &state);
+        check!(guidance.wing_may_carry() == expected, "{airspeed_mps} m/s");
+    }
+}
+
+/// A land the wing may hold level never reads landed, so the lift rotors fly on; with the wind
+/// gone it does, and they idle (#1068).
+#[test]
+fn a_land_the_wing_may_hold_level_reads_airborne() {
+    let land = ControlInput::Land(LandCommand {
+        position_m: Vec2::zeros(),
+    });
+    let held_level = |airspeed_mps| VehicleState {
+        airspeed_mps: Some(airspeed_mps),
+        ..hovering()
+    };
+    let mut guidance = primed();
+    // Climbed off the ground first.
+    fly(
+        &mut guidance,
+        1.0,
+        FlightRegime::Copter,
+        &sticks(0.6),
+        &hovering(),
+    );
+    let setpoint = fly(
+        &mut guidance,
+        30.0,
+        FlightRegime::Copter,
+        &land,
+        &held_level(5.0),
+    );
+    check!(guidance.landed() == Some(false));
+    check!(!setpoint.idle());
+    let setpoint = fly(
+        &mut guidance,
+        5.0,
+        FlightRegime::Copter,
+        &land,
+        &held_level(1.0),
+    );
+    check!(guidance.landed() == Some(true));
+    check!(setpoint.idle());
+}

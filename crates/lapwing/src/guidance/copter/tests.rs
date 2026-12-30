@@ -4025,24 +4025,37 @@ fn taking_over_in_flight_keeps_the_wind_and_arming_forgets_it() {
     assert!(wind_after(&mut guidance, 6.1).is_some());
 }
 
+/// A hover in a wind the wing may carry the vehicle in is where the wind estimate is wanted: it
+/// runs on.
+#[test]
+fn a_wing_that_may_carry_a_hover_leaves_the_wind_estimate_running() {
+    let mut guidance = wind_guidance();
+    guidance.set_outside_hover(false, true);
+    for _ in 0..ticks_for(2.0) {
+        let hover = ControlInput::Waypoint(WaypointCommand::default());
+        guidance.guide(0.004, FlightRegime::Copter, &hover, &pushed_east_at(5.0));
+    }
+    assert!(guidance.wind().is_some());
+}
+
 /// Paused (a VTOL outside hover), the wind estimate doesn't update and keeps what it had;
 /// resumed, it updates again.
 #[test]
 fn a_paused_wind_estimate_keeps_its_value() {
     let hover = ControlInput::Waypoint(WaypointCommand::default());
     let mut guidance = wind_guidance();
-    guidance.set_outside_hover(true);
+    guidance.set_outside_hover(true, true);
     for _ in 0..ticks_for(2.0) {
         guidance.guide(0.004, FlightRegime::Copter, &hover, &pushed_east_at(5.0));
     }
     assert!(guidance.wind().is_none());
 
-    guidance.set_outside_hover(false);
+    guidance.set_outside_hover(false, false);
     for _ in 0..ticks_for(10.0) {
         guidance.guide(0.004, FlightRegime::Copter, &hover, &pushed_east_at(5.0));
     }
     let settled = guidance.wind();
-    guidance.set_outside_hover(true);
+    guidance.set_outside_hover(true, true);
     let calm = VehicleState {
         acceleration_mps2: Vec3::zeros(),
         ..pushed_east_at(5.0)

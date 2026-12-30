@@ -452,8 +452,10 @@ impl<P: LinkedCommander, F: Fallback> CrashDisarm<EstimatorFailsafe<FailsafeComm
     /// Before each tick, over the board's commander stack: takes the last tick's `setpoint`
     /// ([`observe`](Self::observe)), guidance's ground reading from it `landed`
     /// ([`Guidance::landed`](crate::Guidance::landed); `None` for a vehicle with a wing, which can
-    /// hold it level in the air on a wrong reading, [`FailsafeCommander::set_landed`]) for both
-    /// failsafes, and the estimator's `health` ([`EstimatorFailsafe::update_health`]), and, while
+    /// hold it level in the air on a wrong reading, [`FailsafeCommander::set_landed`]) and whether
+    /// a wing may carry the vehicle `wing_may_carry`
+    /// ([`Guidance::wing_may_carry`](crate::Guidance::wing_may_carry); always `false` for a
+    /// copter) for both failsafes, and the estimator's `health` ([`EstimatorFailsafe::update_health`]), and, while
     /// either holds the vehicle disarmed, drops the primary commander's latched arm request
     /// ([`LinkedCommander::sync_arm`]), so its next request is a fresh one. Returns whether
     /// the vehicle is held disarmed.
@@ -464,11 +466,15 @@ impl<P: LinkedCommander, F: Fallback> CrashDisarm<EstimatorFailsafe<FailsafeComm
         &mut self,
         setpoint: Setpoint,
         landed: Option<bool>,
+        wing_may_carry: bool,
         health: EstimatorHealth,
     ) -> bool {
         self.observe(setpoint);
         self.inner.set_landed(landed);
-        self.inner.inner_mut().set_landed(landed);
+        self.inner.set_wing_may_carry(wing_may_carry);
+        let link_failsafe = self.inner.inner_mut();
+        link_failsafe.set_landed(landed);
+        link_failsafe.set_wing_may_carry(wing_may_carry);
         let estimator_held = self.inner.update_health(health);
         let crash_held = self.holds_disarmed();
         if crash_held {

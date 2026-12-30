@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copter that tips over while lifting off, `crash check: disarmed` in the log (core's
   `FS_TKO_CHECK`, #985).
 
+### Fixed
+
+- **Breaking (behavior):** `copter-companion-xplane` no longer disarms the Alia in the air on a land
+  its wing holds level (core's `set_wing_may_carry`, #1068); landed in more than 20 m/s of wind it
+  stays armed.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added
