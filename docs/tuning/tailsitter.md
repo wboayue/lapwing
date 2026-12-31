@@ -459,13 +459,17 @@ direction error, speed ratio.
 | `PGUID_CRUISE` | `plane.cruise_thrust` | 0.522 (0.85 squared) |
 | `PGUID_THR_MIN` | `plane.min_thrust` | 0.0016 (core's 0.2 squared) |
 | `PGUID_CLMB_THR` | `plane.climb_thrust_per_rad` | 1.23 (core's 0.5 squared, at cruise) |
-| `PSTAB_ASPD_TRIM`, `_MIN`, `_MAX` | `plane.trim_airspeed_mps`, … | 14, 9, 25 m/s |
+| `PSTAB_ASPD_TRIM`, `_MIN`, `_MAX` | `plane.trim_airspeed_mps`, … | 14, 9, 18 m/s |
 | `PSTAB_THR_EXPO` | `plane.thrust_curve_exponent` | 0.5, the same as `STAB_THR_EXPO` |
 
 - **Cruise thrust:** the throttle that holds level flight at trim airspeed. The eXplora held
   14–15 m/s with the stick at 0.85–0.89 on the squared curve, 0.52–0.63 on the square root.
 - **Thrust curve:** match the hover side's, so a handoff keeps the motor commands continuous.
-- **Airspeeds:** still guesses until plane flights measure them. `PGUID_ASPD_MIN` and `_MAX`
+- **Airspeeds:** trim and minimum are still guesses until plane flights measure them. Set the
+  maximum just under the level top speed at full thrust: the eXplora's is 18.9 m/s
+  ([finding](../findings/explora-top-speed.md)). Past it, a fast leg gives up height for the
+  speed it can't reach. To measure it, fly `flights/explora_top_speed.csv` with
+  `PGUID_ASPD_MAX` raised, as its header says. `PGUID_ASPD_MIN` and `_MAX`
   (`plane.tecs`) take the same values: waypoint flight's total energy control holds its speed
   demand between them ([quadplane guide](quadplane.md#plane-altitude-and-airspeed-total-energy-control)).
 
@@ -632,11 +636,16 @@ plane, transitions back, hovers over the start, and lands there. It prints the g
   after a design measures the designed ones (roll and pitch rate and angle steps).
 - `--rate-scale` starts from scaled rate gains, to check that the design converges from
   either side.
+- The maximum airspeed (`PSTAB_ASPD_MAX`) ends a stage it is passed in, and holds the 10° pitch
+  steps no longer than a dive takes to gain the room over `PSTAB_ASPD_TRIM`: 2.35 s at 14 and
+  18 m/s. A trim at the maximum leaves no room and doesn't start, so
+  `flights/explora_plane_tune_18.csv`'s command raises both.
 - Fly it three times and commit each gain's median: the fit of a barely damped loop spreads.
 - Fly it in calm air. The rate steps are 8°/s, and in RealFlight's 5 km/h wind gusts roll the
   eXplora at up to 0.56 rad/s: the roll rate stage either never settles or reads a gust as a
   runaway (#535).
-- **eXplora in RealFlight** (Eli Field, calm, three runs at 13.9 m/s and thrust 0.854; #535):
+- **eXplora in RealFlight** (Eli Field, calm, three runs at 13.9 m/s and thrust 0.854, its
+  pitch steps held 4 s under a 25 m/s maximum; #535):
   - **Roll:** all damping (23/s) on a strong elevon (183 rad/s² per unit moment). It repeated
     to 0.5%.
   - **Pitch:** stiff (69–93/s²) and barely damped (0–1.3/s). P and the time constant repeated,

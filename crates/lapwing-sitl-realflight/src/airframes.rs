@@ -292,10 +292,15 @@ const EXPLORA_BACK_THRUST_ON_SQUARED_CURVE: f32 = 0.75;
 const EXPLORA_SINK_GAIN_ON_SQUARED_CURVE: f32 = 0.15;
 const EXPLORA_SINK_SPAN_MPS: f32 = 2.0;
 
-/// The eXplora's plane airspeeds, in m/s: least and most (guesses until plane flights measure
-/// them, #124).
+/// The eXplora's least plane airspeed, in m/s: a guess until plane flights measure it (#124).
 const EXPLORA_MIN_AIRSPEED_MPS: f32 = 9.0;
-const EXPLORA_MAX_AIRSPEED_MPS: f32 = 25.0;
+
+/// The eXplora's most plane airspeed, in m/s: just under the 18.9 m/s it tops out at, level at
+/// full thrust in RealFlight, as ArduPilot's `AIRSPEED_MAX` advises. At 18 m/s it holds its
+/// height on a thrust setpoint of 0.90, rising to 0.96 as the flight goes on. Higher: past its
+/// top speed, a fast leg gives up height for the missing speed (11 m on a 24 m/s leg,
+/// `docs/findings/explora-top-speed.md`).
+const EXPLORA_MAX_AIRSPEED_MPS: f32 = 18.0;
 
 /// The [eXplora VTOL](https://github.com/robustini/eXploraVTOL/tree/main/simulation) tailsitter
 /// in RealFlight: two motors on the wing and two elevons, hovering nose up.

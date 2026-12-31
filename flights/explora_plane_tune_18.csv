@@ -1,8 +1,10 @@
 # eXplora VTOL plane autotune lead at 18 m/s (plane-autotune-realflight with
-# --param PSTAB_ASPD_TRIM=18): explora_plane_tune.csv with its plane legs at 18 m/s, to fit
-# the plane's pitch at a second airspeed (#648). Climb in hover to 20 m over the start,
-# transition onto a 500 m leg north climbing to 100 m, then fly level south past the start to
-# 500 m beyond it; the hold takes over on that leg once it flies straight and level.
+# --param PSTAB_ASPD_TRIM=18 --param PSTAB_ASPD_MAX=25): explora_plane_tune.csv with its plane
+# legs at 18 m/s, to fit the plane's pitch at a second airspeed (#648). The autotune needs a
+# maximum above its trim, for its nose-down steps to speed up into; the airframe's is 18.
+# Climb in hover to 20 m over the start, transition onto a 500 m leg north climbing to 100 m,
+# then fly level south past the start to 500 m beyond it; the hold takes over on that leg once
+# it flies straight and level.
 # Coordinates are m north and east of where the vehicle starts, altitudes m above it.
 x,y,altitude,cruise_speed,regime
 0.00,0.00,20.0,3.0,copter

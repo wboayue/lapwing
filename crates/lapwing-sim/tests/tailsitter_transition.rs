@@ -530,6 +530,56 @@ fn median(mut values: Vec<f32>) -> f32 {
     values[values.len() / 2]
 }
 
+/// The speed the eXplora's fast leg asks for, in m/s: past its top speed, as RealFlight's did
+/// (`flights/explora_top_speed.csv`, `docs/findings/explora-top-speed.md`).
+const FAST_LEG_MPS: f32 = 24.0;
+
+/// When the fast leg starts, in s: settled on the line at trim airspeed.
+const FAST_LEG_AT_S: f32 = 60.0;
+
+/// How long the fast leg flies, in s: RealFlight's, 26 s, and the speed settling.
+const FAST_LEG_S: f32 = 60.0;
+
+/// Most the eXplora may leave its altitude on a leg that asks for more than its top speed, in m:
+/// #1110's 2 m, over the 1.4 m RealFlight's strayed under this limit. Measured 1.22 m here, as
+/// it speeds up; 11.0 m under a 25 m/s limit, where RealFlight's sank 10.7 m.
+const FAST_LEG_ALTITUDE_BAND_M: f32 = 2.0;
+
+/// Asked for more speed than it has, the eXplora flies its airspeed limit and holds its height.
+/// A limit past its top speed pins thrust at full, and total energy control gives up height for
+/// the speed it can't reach: past 10 m, a waypoint never counts as reached (#1110).
+#[test]
+fn explora_holds_its_height_when_asked_for_more_than_its_top_speed() {
+    let airframe = airframes::explora();
+    let plant = TailsitterPlant::clean(airframe);
+    let commander = Interlude::new(
+        forward(&airframe),
+        FAST_LEG_AT_S,
+        f32::INFINITY,
+        north_line_command(TRANSITION_ALTITUDE_M, FAST_LEG_MPS),
+    );
+    let mut flight_loop = tailsitter_loop(&plant, commander);
+    let (mut worst_m, mut airspeed_mps) = (0.0f32, None);
+    fly(
+        &mut flight_loop,
+        FAST_LEG_AT_S + FAST_LEG_S,
+        |flight_loop, t| {
+            let state = flight_loop.state();
+            if t >= FAST_LEG_AT_S {
+                worst_m = worst_m.max((state.position_m.z - TRANSITION_ALTITUDE_M).abs());
+                airspeed_mps = state.airspeed_mps;
+            }
+        },
+    );
+
+    check!(worst_m <= FAST_LEG_ALTITUDE_BAND_M);
+    let limit_mps = airframe.guidance.plane.tecs.max_airspeed_mps;
+    check!(
+        airspeed_mps.is_some_and(|mps| (mps - limit_mps).abs() <= AIRSPEED_BAND_MPS),
+        "{airspeed_mps:?} against {limit_mps}"
+    );
+}
+
 /// Sink past which a back ramp has stalled, in m/s: the eXplora's sink guard limit
 /// (`TRAN_VT_SINK_LIM`, `explora_vtol`), which its stalling ramps tripped and its clean ones
 /// didn't (#399).

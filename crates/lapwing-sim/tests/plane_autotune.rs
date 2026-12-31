@@ -67,8 +67,9 @@ impl Commander for LeadThenHold {
 enum Subject {
     Plane,
     Explora,
-    /// The eXplora with its plane side trimmed at this airspeed, in m/s, as RealFlight's fit
-    /// runs at 18 m/s flew it (`PSTAB_ASPD_TRIM`, #648).
+    /// The eXplora with its plane side trimmed at this airspeed, in m/s, under
+    /// [`FAST_FIT_MAX_AIRSPEED_MPS`], as RealFlight's fit runs at 18 m/s flew it
+    /// (`PSTAB_ASPD_TRIM`, #648).
     ExploraTrimmedAt(f32),
     Cobra,
     /// The quadplane with this many times its yaw-rate roll moment (`c_roll_r`): in a bank it
@@ -169,6 +170,7 @@ impl Subject {
         let mut airframe = airframes::explora();
         if let Subject::ExploraTrimmedAt(trim_mps) = self {
             airframe.stabilizer.plane.trim_airspeed_mps = trim_mps;
+            airframe.stabilizer.plane.max_airspeed_mps = FAST_FIT_MAX_AIRSPEED_MPS;
         }
         airframe
     }
@@ -1458,6 +1460,11 @@ fn explora_trim_falls_with_airspeed_as_in_realflight() {
 
 /// The airspeed RealFlight's second fit runs trimmed at, in m/s (#648).
 const FAST_FIT_MPS: f32 = 18.0;
+
+/// The maximum airspeed RealFlight's 18 m/s fit runs flew under, in m/s (#648): the
+/// `PSTAB_ASPD_MAX` of `flights/explora_plane_tune_18.csv`'s command. An autotune needs one
+/// above its trim.
+const FAST_FIT_MAX_AIRSPEED_MPS: f32 = 25.0;
 
 /// How the RealFlight eXplora's level trim command goes with airspeed: V^-0.74 over about 20k
 /// steady rows at 13.4–19 m/s (`docs/findings/explora-trim-vs-airspeed.md`).
