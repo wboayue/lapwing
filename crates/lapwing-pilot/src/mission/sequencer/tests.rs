@@ -408,6 +408,7 @@ fn a_raised_hover_reaches_a_low_waypoint_in_time() {
         ("off to the side", 0.5, -3.1, 1.4, 0.0, false),
         ("coming down", 0.5, 0.0, 1.4, -0.31, false),
         ("climbing", 0.5, 0.0, 1.4, 0.31, false),
+        ("climbing at the limit", 0.5, 0.0, 1.4, 0.3, false),
         ("NaN height", 0.5, 0.0, f32::NAN, 0.0, false),
         ("NaN position", 0.5, f32::NAN, 1.4, 0.0, false),
         ("NaN speed", 0.5, 0.0, 1.4, f32::NAN, false),

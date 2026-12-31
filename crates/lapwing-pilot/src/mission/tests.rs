@@ -6,7 +6,7 @@ use lapwing_link::lapwing::{
     ControlInput, ControlMode, FlightModeReport, FlightRegime, Vec2, VehicleState,
 };
 use lapwing_mavlink::DEFAULT_ORIGIN;
-use lapwing_mavlink::mission::{Altitude, AltitudeFrame};
+use lapwing_mavlink::mission::{Altitude, AltitudeFrame, GlobalPoint};
 
 use super::*;
 
@@ -541,4 +541,43 @@ fn a_new_plan_or_start_ends_the_arming() {
     let mut to_fc = Vec::new();
     service.step(t0, &mut to_fc);
     check!(to_fc.is_empty());
+}
+
+/// A vehicle that hovers too high over a low waypoint is told of once, with the item and how far
+/// over it, for the `reached_high` event; without a mission there's nothing to tell (#1104).
+#[test]
+fn tells_once_of_a_waypoint_reached_from_too_high() {
+    let t0 = Instant::now();
+    let (mut service, mut plan) = mission();
+    check!(plan.take_reached_high() == None);
+    armed_on_the_ground(&mut service, t0);
+    service.on_downlink(&state([0.0, 0.0, 2.0]), t0);
+    let waypoint = MissionItem::Waypoint {
+        at: GlobalPoint {
+            latitude_deg: DEFAULT_ORIGIN.latitude_deg,
+            longitude_deg: DEFAULT_ORIGIN.longitude_deg,
+        },
+        altitude: Altitude {
+            up_m: 0.5,
+            frame: AltitudeFrame::AboveHome,
+        },
+        hold_s: 0.0,
+        acceptance_radius_m: None,
+        heading_deg: None,
+    };
+    plan.replace(vec![waypoint]).expect("not flying");
+    plan.start(0).expect("placeable");
+    let mut to_fc = Vec::new();
+    for tenths in 0..60 {
+        let now = t0 + Duration::from_millis(100 * tenths);
+        service.on_downlink(&heartbeat(true, home_at_origin()), now);
+        service.on_downlink(&state([0.0, 0.0, 2.0]), now);
+        service.step(now, &mut to_fc);
+    }
+    let high = ReachedHigh {
+        item: 0,
+        over_m: 1.5,
+    };
+    check!(plan.take_reached_high() == Some(high));
+    check!(plan.take_reached_high() == None, "told once");
 }

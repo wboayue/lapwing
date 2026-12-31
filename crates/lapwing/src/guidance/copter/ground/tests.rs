@@ -778,6 +778,35 @@ fn rests_over_a_target_only_still_near_the_ground_and_well_above_it() {
     }
 }
 
+/// How near the known ground a vehicle standing still may rest on something grows with the leash:
+/// two of them, either side (#1104).
+#[test]
+fn a_rest_reads_within_two_leashes_of_the_ground() {
+    // (leash m, height over the known ground m, read)
+    let cases = [
+        (1.0, 1.5, true),
+        (1.0, 3.0, false),
+        (2.0, 3.0, true),
+        (2.0, -3.0, true),
+        (2.0, 5.0, false),
+        (0.5, 1.5, false),
+    ];
+    for (leash_m, up_m, read) in cases {
+        let mut guidance = CopterGuidance::new(CopterGuidanceConfig {
+            altitude_leash_m: leash_m,
+            ..CopterGuidanceConfig::default()
+        });
+        guidance.prime(&at(0.0, 0.0));
+        let target_m = up_m - 0.25;
+        guidance.altitude_target_m = Some(target_m);
+        let over_m = guidance.still_over_target_m(target_m, &at(up_m, 0.0));
+        check!(
+            over_m == read.then_some(0.25),
+            "{leash_m} m leash, {up_m} m up"
+        );
+    }
+}
+
 /// A tick of the rest over a target that has come down to `aim_m`.
 fn rests_tick(guidance: &mut CopterGuidance, aim_m: f32, state: &VehicleState) -> bool {
     let over_m = guidance.still_over_target_m(aim_m, state);
@@ -871,7 +900,8 @@ fn a_touchdown_read_over_a_low_waypoint_climbs_off() {
 fn a_vehicle_dragged_off_a_low_waypoint_touches_the_ground() {
     const NAN: f32 = f32::NAN;
     const INF: f32 = f32::INFINITY;
-    // (case, north m, north m/s, height m, climb m/s, waypoint m, dragged)
+    const WAYPOINT_NORTH_M: f32 = 30.0;
+    // (case, north of the waypoint m, north m/s, height m, climb m/s, waypoint m, dragged)
     let cases = [
         ("dragged", 2.0, 0.6, 0.5, 0.0, 0.0, true),
         ("dragged the other way", -2.0, -0.6, 0.5, 0.0, 0.0, true),
@@ -910,11 +940,12 @@ fn a_vehicle_dragged_off_a_low_waypoint_touches_the_ground() {
         guidance.altitude_target_m = Some(aim_m);
         guidance.ground.over_low_waypoint = guidance.lowest_hover_m(waypoint_m).is_some();
         let waypoint = WaypointCommand {
+            position_m: Vec2::new(WAYPOINT_NORTH_M, 0.0),
             altitude_m: waypoint_m,
             ..Default::default()
         };
         let mut state = at(up_m, climb_mps);
-        state.position_m.x = north_m;
+        state.position_m.x = WAYPOINT_NORTH_M + north_m;
         state.velocity_mps.x = north_mps;
         let mut dragged = |ticks: usize| {
             (0..ticks)
@@ -927,6 +958,31 @@ fn a_vehicle_dragged_off_a_low_waypoint_touches_the_ground() {
         // The hold is 1 s, 100 ticks; clear of rounding either side.
         check!(dragged(98) == Some(false), "{case}, early");
         check!(dragged(4) == Some(expected), "{case}");
+    }
+}
+
+/// At exactly the drag's distance, or exactly as far under its target as a hover sags, a vehicle
+/// isn't dragged; just past either, it is.
+#[test]
+fn a_drag_starts_past_its_limits() {
+    // (case, north m, over its target m, dragged): heights and distances exact in f32.
+    let cases = [
+        ("at the distance", DRAGGED_OFF_M, 0.0, false),
+        ("past the distance", DRAGGED_OFF_M + 0.01, 0.0, true),
+        ("at the sag", 2.0, -RESTS_OVER_TARGET_M, false),
+        ("over the sag", 2.0, -RESTS_OVER_TARGET_M + 0.01, true),
+    ];
+    for (case, north_m, over_m, expected) in cases {
+        let mut guidance = flying_over(armed_on_ground(), 0.5);
+        guidance.ground.over_low_waypoint = true;
+        let mut state = at(0.5, 0.0);
+        state.position_m.x = north_m;
+        state.velocity_mps.x = 0.75;
+        let low = WaypointCommand::default();
+        let dragged = (0..102)
+            .map(|_| guidance.is_dragged_off(DT, Some(over_m), &low, &state))
+            .last();
+        check!(dragged == Some(expected), "{case}");
     }
 }
 
@@ -1131,6 +1187,77 @@ fn a_touch_with_no_raise_left_sinks_until_the_vehicle_leaves() {
         guide(&mut guidance, &input, &at(0.7, 0.0));
         check!(guidance.ground.sinks_from_m == None, "{input:?}");
     }
+}
+
+/// A vehicle that has moved exactly the ground margin from where it touched, up or down, has left
+/// it; one a little less far sinks on.
+#[test]
+fn a_sinking_vehicle_leaves_its_touch_at_the_ground_margin() {
+    // (height m, sinks on), touched at 1 m with a 0.25 m margin: exact in f32.
+    for (up_m, sinks) in [(1.25, false), (0.75, false), (1.24, true), (0.76, true)] {
+        let mut guidance = flying_over(armed_on_ground(), 1.0);
+        check!(guidance.ground_margin_m() == 0.25);
+        guidance.ground.sinks_from_m = Some(1.0);
+        let low = WaypointCommand::default();
+        let toward_m = guidance.waypoint_target_m(DT, &low, &at(up_m, 0.0));
+        check!(
+            (toward_m == f32::NEG_INFINITY) == sinks,
+            "{up_m} m: {toward_m}"
+        );
+    }
+}
+
+/// A raise starts the touch cues over and ends a sink, so the vehicle climbs off it.
+#[test]
+fn a_raise_forgets_the_touch_it_answers() {
+    let mut ground = GroundState {
+        known_ground: KnownGround::at(0.0),
+        grounded_s: 1.0,
+        held_s: 1.0,
+        dragged_s: 1.0,
+        sinks_from_m: Some(0.8),
+        ..Default::default()
+    };
+    check!(ground.raise_ground(0.7, 2.0));
+    check!(ground.grounded_s == 0.0);
+    check!(ground.held_s == 0.0);
+    check!(ground.dragged_s == 0.0);
+    check!(ground.sinks_from_m == None);
+}
+
+/// Idled where a touch had no raise left, a vehicle sent well up keeps climbing once it is off the
+/// ground, though it is still within the ground margin of the touch.
+#[test]
+fn a_climb_after_a_touch_with_no_raise_left_goes_on_up() {
+    let mut guidance = flying_over(armed_raising(0.0), 0.7);
+    let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 10.0);
+    check!(idle_s.is_some());
+    check!(guidance.ground.sinks_from_m == Some(0.7));
+    guide(&mut guidance, &waypoint_at(3.0), &at(0.7, 0.0));
+    guide(&mut guidance, &waypoint_at(3.0), &at(0.75, 0.3));
+    check!(guidance.landed() == Some(false));
+    let up = WaypointCommand {
+        altitude_m: 3.0,
+        ..Default::default()
+    };
+    check!(guidance.waypoint_target_m(DT, &up, &at(0.75, 0.3)) == 3.0);
+}
+
+/// An altitude-hold push right after a low waypoint idles on the ground as soon as one right after
+/// a high waypoint: only waypoint flight climbs off a touch.
+#[test]
+fn a_push_after_a_low_waypoint_idles_at_once() {
+    let push = ControlInput::AltitudeHold(AltitudeHoldCommand {
+        climb: -1.0,
+        ..Default::default()
+    });
+    let idle_after = |waypoint_m: f32| {
+        let mut guidance = flying_over(armed_on_ground(), 1.5);
+        guide(&mut guidance, &waypoint_at(waypoint_m), &at(1.5, 0.0));
+        seconds_to_idle(&mut guidance, &push, &at(1.5, 0.0), 10.0).expect("idles")
+    };
+    // A climb off and a second touch would take the touchdown hold, 1 s, again.
+    check!((idle_after(0.0) - idle_after(6.5)).abs() < 0.5);
 }
 
 /// A land from a hover raised by a touch goes down and idles, and the ground it finds is the known
