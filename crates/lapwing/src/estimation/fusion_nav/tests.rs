@@ -392,6 +392,21 @@ fn an_unusable_reading_counts_as_a_missing_one() {
     }
 }
 
+/// Checks that fusion-nav's own estimate, before [`FusionNav`] withholds anything, and its
+/// covariance are finite.
+fn assert_own_state_finite(filter: &FusionNav, when: &str) {
+    let own = filter.filter().state();
+    let q = own.attitude.body_to_ned();
+    let state = [q.w, q.x, q.y, q.z].into_iter();
+    let mut state = state
+        .chain(own.position.to_array())
+        .chain(own.velocity.to_array());
+    assert!(state.all(f32::is_finite), "{when}: {own:?}");
+    let covariance = filter.filter().covariance().to_rows();
+    let finite = covariance.as_flattened().iter().all(|p| p.is_finite());
+    assert!(finite, "{when}: covariance");
+}
+
 /// Readings that contradict the estimate, at the ends of what counts as usable and past them,
 /// leave fusion-nav's own state finite: a horizontal position or velocity that reads NaN is one
 /// [`FusionNav`] withholds, reported unhealthy on the same tick (#1114).
@@ -553,13 +568,7 @@ fn a_nan_position_is_a_withheld_one_reported_on_the_same_tick() {
             }
             lost |= !health.horizontal;
 
-            // fusion-nav's own estimate, before anything is withheld.
-            let inside = filter.filter().state();
-            let q = inside.attitude.body_to_ned();
-            let own = [q.w, q.x, q.y, q.z].into_iter();
-            let own = own.chain(inside.position.to_array());
-            let mut own = own.chain(inside.velocity.to_array());
-            assert!(own.all(f32::is_finite), "{row}, tick {tick}: {inside:?}");
+            assert_own_state_finite(&filter, &format!("{row}, tick {tick}"));
 
             let finite = |v: Vec2| v.iter().all(|c| c.is_finite());
             let horizontal = finite(state.position_m.xy()) && finite(state.velocity_mps.xy());
@@ -578,6 +587,59 @@ fn a_nan_position_is_a_withheld_one_reported_on_the_same_tick() {
         }
     }
     check!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A push no sensor could read, held for minutes at slow ticks, overflows fusion-nav's covariance
+/// from usable readings. It refuses each step and fuse that isn't finite, so its own estimate
+/// stays finite and nothing healthy reads NaN. Which push overflows turns on rounding, so the
+/// test asks it of some of them, not of a given one (#1114).
+#[test]
+fn an_overflow_in_fusion_nav_never_reaches_the_estimate() {
+    /// Just under the longest gap the filter turns through (`max_predict_dt`, 0.1 s).
+    const SLOW_TICK: Duration = Duration::from_millis(90);
+
+    let directions = [
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(1.0, 0.4, -1.0),
+        Vec3::new(1.0, 0.0, -1.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    // In m/s², up to the largest that is usable (`ImuSample::is_usable`).
+    let pushes_mps2 = [
+        300.0, 1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 7000.0, 9000.0, 1e4,
+    ];
+    let mut overflowed = 0;
+    for direction in directions {
+        for push_mps2 in pushes_mps2 {
+            let specific_force_mps2 = direction * push_mps2;
+            let mut frame = still_with(None);
+            let mut filter = FusionNav::default();
+            hold(&mut filter, &frame, ALIGN_S);
+            filter.estimate(TICK, &still_with(Some(gnss_fix())));
+            frame.imu = Some(ImuSample {
+                specific_force_mps2,
+                ..Default::default()
+            });
+            assert!(frame.imu.is_some_and(|imu| imu.is_usable()));
+            for tick in 0..2500 {
+                let state = filter.estimate(SLOW_TICK, &frame);
+                let when = format!("{specific_force_mps2:?} m/s², tick {tick}");
+                assert_own_state_finite(&filter, &when);
+                let health = filter.health();
+                let finite = |v: Vec2| v.iter().all(|c| c.is_finite());
+                let horizontal = finite(state.position_m.xy()) && finite(state.velocity_mps.xy());
+                let vertical = state.position_m.z.is_finite() && state.velocity_mps.z.is_finite();
+                assert!(
+                    horizontal || !health.horizontal,
+                    "{when}: NaN while healthy"
+                );
+                assert!(vertical || !health.vertical, "{when}: NaN while healthy");
+            }
+            let refused = &filter.filter().diagnostics().propagation;
+            overflowed += usize::from(refused.refused_state_not_finite > 0);
+        }
+    }
+    check!(overflowed > 0, "no push overflowed: nothing was tested");
 }
 
 #[test]
