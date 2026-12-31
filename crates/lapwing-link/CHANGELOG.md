@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HealthReport::arm_blockers` can name `Leaning` (#993), a bit older readers skip; the message's
   shape and `PROTOCOL_VERSION` are unchanged.
 
+### Changed
+
+- **Breaking:** `PROTOCOL_VERSION` is 33: `ModeRefusal` has another variant, `AltitudeLoss` (#1121).
+  Update both ends of the link together.
+- `LinkPublisher` says "Quadchute: transition lost height" for it (#1121).
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

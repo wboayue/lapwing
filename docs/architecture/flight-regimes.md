@@ -92,12 +92,30 @@ deliberately. The pieces:
   up to 79 m where the vehicle rolled over; and the wing's tilt itself against the limit, which
   is defined at any pitch but reads so much less late in the ramp that elevons briefly hard over
   flew on into plane flight, and lost up to 30 m where the hover view's roll had cut them short
-  within 5 m. Nothing yet stops a wings-level dive in a forward ramp but the timeout
-  ([#1121](https://github.com/wboayue/lapwing/issues/1121)).
+  within 5 m. A wings-level dive is the altitude loss limit's to stop.
+- **Altitude loss:** a tailsitter's forward transition that loses more than `altitude_loss_limit_m`
+  (15 m) below where it began, until 5 s after it completes, falls back to hover, as PX4's does
+  past `VT_QC_T_ALT_LOSS` (20 m, `VtolType::isFrontTransitionAltitudeLoss`). ArduPilot has no such
+  check. Two things differ from the regime's other fallbacks, both from 325 flights with a failure
+  on the sim ([#1121](https://github.com/wboayue/lapwing/issues/1121)):
+  - *It counts the height still to be lost.* A limit on the height already lost has to clear the
+    11 m ordinary transitions lose in moderate turbulence, and by then a dive is too fast for it
+    to shorten much. So the loss counted adds what stopping the sink takes,
+    v² / (2 · `altitude_loss_decel_mps2`), which a gust's brief sink adds little to and a dive's
+    adds much to.
+  - *It goes straight to hover,* as PX4's does, even out of `Plane`. The back transition's ramp
+    starts from the vehicle's tilt and comes nose up at `back_rate_radps`, so a dive goes on
+    through it: that way more flights hit the ground than with no limit at all.
+
+  In `Plane` it watches only waypoint flight, and measures from the waypoint where that is below
+  the start: a descent asked for isn't a loss. It goes by the current waypoint alone, so one back
+  at the start's altitude inside the 5 s makes a loss of the descent before it: a healthy
+  `explora()` sent 30 m down, then back up 4.7 s into plane flight, fell back to hover. Quadplanes
+  don't have the limit yet ([#1128](https://github.com/wboayue/lapwing/issues/1128)).
 
 `Transition` moves through the modes as below (`TransitionConfig` names the limits). A forward
-transition that times out or hits the roll limit, or plane flight below `plane_min_height_m`,
-is a fallback (a quadchute): plane flight stays refused until copter is requested again, and
+transition that times out, hits the roll limit, or loses too much height, or plane flight below
+`plane_min_height_m`, is a fallback (a quadchute): plane flight stays refused until copter is requested again, and
 the guidance flies a waypoint as a hover where copter flight took over. A mission's plane
 waypoint can be kilometers off; chasing it on the rotors at the plane leg's speed is what this
 stops (#453). Sticks keep flying, as PX4's manual modes do after a quadchute. PX4 switches straight to hover below `VT_FW_MIN_ALT` and returns home
@@ -111,8 +129,9 @@ stateDiagram-v2
     [*] --> Copter: arm (prime)
     Copter --> ToPlane: plane requested, no fallback, height ≥ min_height_m and plane_min_height_m
     ToPlane --> Plane: tilt ≥ forward_done_rad and airspeed ≥ min if measured (handoff)
-    ToPlane --> Copter: copter requested, timeout, or roll limit
+    ToPlane --> Copter: copter requested, timeout, roll limit, or altitude loss
     Plane --> ToCopter: copter requested, or height < plane_min_height_m (fallback)
+    Plane --> Copter: altitude loss within 5 s of the transition (fallback, handoff)
     ToCopter --> Plane: plane requested, no fallback
     ToCopter --> Copter: tilt ≤ back_done_rad, timeout, or roll limit (handoff)
 ```

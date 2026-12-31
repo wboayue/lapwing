@@ -5,7 +5,9 @@ use assert2::check;
 use nalgebra::UnitQuaternion;
 
 use super::*;
-use crate::{AltitudeHoldCommand, AttitudeCommand, LandCommand, PlaneSetpoint, Vec3};
+use crate::{
+    AltitudeHoldCommand, AttitudeCommand, LandCommand, PlaneSetpoint, Vec3, WaypointCommand,
+};
 
 const DT: f32 = 0.01;
 const HIGH_M: f32 = 20.0;
@@ -449,6 +451,107 @@ fn a_nan_attitude_cuts_nothing_short() {
     for mode in [FlightMode::ToPlane, FlightMode::ToCopter] {
         check!(report_after(mode, 1.0, &state) == ramping(mode), "{mode:?}");
     }
+}
+
+/// A height-holding waypoint `below_m` under `HIGH_M`, where the transitions here begin.
+fn waypoint_below(below_m: f32) -> ControlInput {
+    ControlInput::Waypoint(WaypointCommand {
+        altitude_m: HIGH_M - below_m,
+        ..Default::default()
+    })
+}
+
+/// `state`, `lost_m` lower.
+fn sunk(state: VehicleState, lost_m: f32) -> VehicleState {
+    VehicleState {
+        position_m: state.position_m - Vec3::new(0.0, 0.0, lost_m),
+        ..state
+    }
+}
+
+/// With an altitude loss limit of `limit_m`, what flying `input` in `mode` reports once `lost_m`
+/// below where the forward transition began, still asked for `requested`.
+fn report_after_losing(
+    limit_m: f32,
+    mode: FlightMode,
+    requested: FlightRegime,
+    input: &ControlInput,
+    lost_m: f32,
+) -> FlightModeReport {
+    let mut guidance = primed();
+    let mut config = *guidance.config();
+    config.transition.altitude_loss_limit_m = limit_m;
+    guidance.set_config(config).expect("valid config");
+    guidance.guide(DT, FlightRegime::Plane, input, &at(0.0, 0.0));
+    if mode == FlightMode::Plane {
+        guidance.guide(DT, FlightRegime::Plane, input, &at(50.0, 0.0));
+    }
+    assert!(self::mode(&guidance) == mode);
+    // Short of the 45° that completes the transition, or level.
+    let tilt_deg = if mode == FlightMode::Plane {
+        90.0
+    } else {
+        30.0
+    };
+    let state = sunk(at(tilt_deg, 0.0), lost_m);
+    guidance.guide(DT, requested, input, &state);
+    guidance.flight_mode().expect("a mode")
+}
+
+/// A forward transition past its altitude loss limit falls back to a hover, and so does plane
+/// flight just after one, both saying why; short of the limit, at 0, or asked back to a hover
+/// anyway, neither does.
+#[test]
+fn a_forward_transition_past_its_altitude_loss_falls_back() {
+    use FlightMode::{Copter, Plane, ToCopter, ToPlane};
+    let lost = Some(ModeRefusal::AltitudeLoss);
+    let level = waypoint_below(0.0);
+    let to_plane = FlightRegime::Plane;
+    let to_copter = FlightRegime::Copter;
+    // (limit in m, mode, request, input, lost in m, mode after, refusal)
+    let cases = [
+        (8.0, ToPlane, to_plane, level, 7.5, ToPlane, None),
+        (8.0, ToPlane, to_plane, level, 8.5, Copter, lost),
+        (8.0, ToPlane, to_plane, sticks(0.6), 8.5, Copter, lost),
+        (8.0, ToPlane, to_copter, level, 8.5, Copter, None),
+        (8.0, Plane, to_plane, level, 7.5, Plane, None),
+        (8.0, Plane, to_plane, level, 8.5, Copter, lost),
+        (8.0, Plane, to_plane, waypoint_below(5.0), 8.5, Plane, None),
+        (8.0, Plane, to_plane, sticks(0.6), 8.5, Plane, None),
+        (8.0, Plane, to_copter, level, 8.5, ToCopter, None),
+        (0.0, ToPlane, to_plane, level, 500.0, ToPlane, None),
+        (0.0, Plane, to_plane, level, 500.0, Plane, None),
+    ];
+    for (limit_m, mode, requested, input, lost_m, after, refusal) in cases {
+        let report = report_after_losing(limit_m, mode, requested, &input, lost_m);
+        check!(
+            report
+                == FlightModeReport {
+                    mode: after,
+                    refusal
+                },
+            "limit {limit_m} m, {mode:?} on {input:?}, {requested:?} asked, {lost_m} m lost"
+        );
+    }
+}
+
+/// The dive that loses the height also completes the transition, the nose far enough down and the
+/// airspeed there: the loss counts first.
+#[test]
+fn a_transition_completing_past_its_altitude_loss_falls_back() {
+    let mut guidance = primed();
+    let limit_m = guidance.config().transition.altitude_loss_limit_m;
+    let level = waypoint_below(0.0);
+    guidance.guide(DT, FlightRegime::Plane, &level, &at(0.0, 0.0));
+    let diving = sunk(at(100.0, 0.0), limit_m + 0.5);
+    guidance.guide(DT, FlightRegime::Plane, &level, &diving);
+    check!(
+        guidance.flight_mode()
+            == Some(FlightModeReport {
+                mode: FlightMode::Copter,
+                refusal: Some(ModeRefusal::AltitudeLoss),
+            })
+    );
 }
 
 /// The limit holds in the transitions only: a banked plane still starts its back transition, and

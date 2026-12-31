@@ -4,7 +4,9 @@ use core::f32::consts::FRAC_PI_2;
 
 use nalgebra::UnitQuaternion;
 
-use super::{FallbackHold, ThrustHandoff, Transition, TransitionConfig, TransitionStep};
+use super::{
+    AltitudeLoss, FallbackHold, ThrustHandoff, Transition, TransitionConfig, TransitionStep,
+};
 use crate::controllers::{InvalidConfig, Section};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
@@ -69,7 +71,9 @@ impl TailsitterGuidanceConfig {
 ///    forward and the airplane's bank coming back (ArduPilot `tailsitter.cpp`,
 ///    `transition_fw_complete` and `transition_vtol_complete`). Each reads a tiny lean as a
 ///    large roll as its transition nears its end, so with the wing within 5° of horizontal and
-///    the airplane right side up, nothing is cut short.
+///    the airplane right side up, nothing is cut short. A forward transition that loses more
+///    height than [`altitude_loss_limit_m`](TransitionConfig::altitude_loss_limit_m), while it
+///    runs or within 5 s of completing, falls back to `Copter` ([`Transition::fall_back`]).
 /// 3. The mode picks the setpoint:
 ///
 ///    | Mode | Setpoint |
@@ -82,7 +86,7 @@ impl TailsitterGuidanceConfig {
 ///    A ramp's pitch isn't held to the stabilizer's limits (hover tilt, plane pitch), which
 ///    would stop it short of completing.
 ///
-/// 4. On a handoff (`ToPlane` → `Plane`, `ToCopter` → `Copter`) the plane guidance is primed,
+/// 4. On a handoff (`ToPlane` → `Plane`, `ToCopter` or `Plane` → `Copter`) the plane guidance is primed,
 ///    the hover guidance takes over in flight, keeping the wind and the known ground and
 ///    reading airborne even if the vehicle lies on its belly, and thrust blends from its last value over
 ///    [`handoff_s`](TransitionConfig::handoff_s) ([`ThrustHandoff`]).
@@ -124,6 +128,7 @@ pub struct TailsitterGuidance {
     hover: View<CopterGuidance>,
     plane: PlaneGuidance,
     transition: Transition,
+    altitude_loss: AltitudeLoss,
     handoff: ThrustHandoff,
     fallback_hold: FallbackHold,
     /// The mode the last tick flew.
@@ -153,6 +158,7 @@ impl TailsitterGuidance {
             hover: View::tailsitter(CopterGuidance::new(config.hover)),
             plane: PlaneGuidance::new(config.plane),
             transition: Transition::new(config.transition),
+            altitude_loss: AltitudeLoss::new(),
             handoff: ThrustHandoff::new(config.transition.handoff_s),
             fallback_hold: FallbackHold::default(),
             mode: FlightMode::Copter,
@@ -163,10 +169,21 @@ impl TailsitterGuidance {
         }
     }
 
-    /// This tick's step: the transition cut short if it has rolled past the limit, else
-    /// stepped. The check comes first: a sideways lean also tilts the nose from vertical,
-    /// which the transition would otherwise count as progress.
-    fn step(&mut self, dt: f32, requested: FlightRegime, state: &VehicleState) -> TransitionStep {
+    /// This tick's step: the transition cut short if it has rolled past the limit, `Plane` given
+    /// up if a forward transition has lost too much height ([`AltitudeLoss`]), else stepped. The
+    /// checks come first: a sideways lean also tilts the nose from vertical, which the transition
+    /// would otherwise count as progress, and a dive gains the airspeed that completes it.
+    fn step(
+        &mut self,
+        dt: f32,
+        requested: FlightRegime,
+        input: &ControlInput,
+        state: &VehicleState,
+    ) -> TransitionStep {
+        let config = &self.config.transition;
+        let sank = self
+            .altitude_loss
+            .exceeds(dt, config, self.mode, input, state);
         let attitude = &state.attitude;
         let roll_rad = match self.mode {
             // The hover view's roll: the thrust axis leaning out of the ramp's plane.
@@ -181,6 +198,8 @@ impl TailsitterGuidance {
             && !wings_level(attitude, WINGS_LEVEL_RAD.min(limit_rad));
         if rolled_over {
             self.transition.cut_short(ModeRefusal::RollError)
+        } else if sank && requested == FlightRegime::Plane {
+            self.transition.fall_back(ModeRefusal::AltitudeLoss)
         } else {
             self.transition.update(dt, requested, state)
         }
@@ -283,7 +302,7 @@ impl Guidance for TailsitterGuidance {
         } else {
             regime
         };
-        let step = self.step(dt, requested, state);
+        let step = self.step(dt, requested, input, state);
         if step.handoff {
             self.hand_off(step.mode, state);
         }

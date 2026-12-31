@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The liftoff guard's `FS_TKO_*` params in the QGC param metadata (#985), and copter guidance's
   `GUID_GND_EXIT_*` (#1067), and a quadplane's `TRAN_ASPD_HOLD` (#1068).
+- A tailsitter's `TRAN_ALT_LOSS` and `TRAN_ALT_DEC` in the QGC param metadata (#1121).
+
+### Changed
+
+- **Breaking:** speaks link protocol 33 (#1121): update the flight controller with it.
 
 ## [0.6.0] - 2026-12-29
 

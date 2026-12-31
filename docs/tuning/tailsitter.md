@@ -479,6 +479,8 @@ direction error, speed ratio.
 |---|---|---|
 | `TRAN_MIN_HGT` | `transition.min_height_m` | 20 m |
 | `TRAN_FW_MIN_HGT` | `transition.plane_min_height_m` | 15 m |
+| `TRAN_ALT_LOSS` | `transition.altitude_loss_limit_m` | 15 m (default) |
+| `TRAN_ALT_DEC` | `transition.altitude_loss_decel_mps2` | 3 m/s² (default) |
 | `TRAN_FW_THR` | `transition.forward_thrust` | 0.656 (0.9 squared) |
 | `TRAN_ASPD_MIN` | `transition.min_airspeed_mps` | 9 m/s |
 | `TRAN_FW_RATE`, `TRAN_FW_DONE`, `TRAN_FW_MAX` (deg) | `forward_rate_radps`, … | 50°/s, 45°, 80° (defaults) |
@@ -493,8 +495,17 @@ direction error, speed ratio.
   through the back transition (3.3 m lost at a 4.6 m/s sink on the sim), joystick flight
   included. Keep plane legs and low passes above it. Plane stays refused until copter is
   requested (D-pad Left); a script's waypoint is then held where the hover took over.
+- **Altitude loss:** a transition that dives falls back straight to a hover ("Quadchute:
+  transition lost height") once it has lost, or can't help losing, `TRAN_ALT_LOSS` below where it
+  began, until 5 s after it completes. What it can't help losing is v² / (2 · `TRAN_ALT_DEC`) at
+  a sink of v: 4 m at 5 m/s. Moderate turbulence counted up to 13.3 m on the sim, and severe
+  passed 15 m in 7 of 360 transitions; raise `TRAN_ALT_LOSS` to ride that out, or set 0 to turn it
+  off. The hover can lose more on top while it recovers, so start transitions well above
+  `TRAN_ALT_LOSS`. A mission that descends right after the transition should stay down until the
+  5 s are over: climbing again sooner can count the descent as a loss.
 - **Symptoms:**
   - Height lost right after `mode` turns 1: raise `TRAN_ASPD_MIN` or `TRAN_FW_THR`.
+  - Falls back for lost height in calm air: as above, before raising `TRAN_ALT_LOSS`.
   - Times out back to hover: raise `TRAN_FW_THR`, or check that `TRAN_FW_MAX` reaches
     `TRAN_FW_DONE`.
 

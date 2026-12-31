@@ -614,8 +614,8 @@ fn announces_each_crash_disarm_once() {
 #[test]
 fn announces_each_new_mode_refusal_once() {
     use ModeRefusal::{
-        BelowMinAltitude, BelowPlaneMinAltitude, OnGround, RollError, TransitionTimeout,
-        Unsupported,
+        AltitudeLoss, BelowMinAltitude, BelowPlaneMinAltitude, OnGround, RollError,
+        TransitionTimeout, Unsupported,
     };
     // (refusal this tick, expected status text sent)
     let ticks = [
@@ -629,6 +629,10 @@ fn announces_each_new_mode_refusal_once() {
         (
             Some(BelowPlaneMinAltitude),
             Some("Quadchute: below plane minimum height"),
+        ),
+        (
+            Some(AltitudeLoss),
+            Some("Quadchute: transition lost height"),
         ),
         (Some(Unsupported), None), // the airframe's (a plane refusing copter), not the pilot's
         (None, None),

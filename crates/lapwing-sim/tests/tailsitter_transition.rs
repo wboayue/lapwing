@@ -792,13 +792,18 @@ fn ends_a_forward_transition_early() {
     }
 }
 
-/// A failure that rolls the vehicle over: onto a wingtip nose up, about its nose in flight.
+/// A failure of the motors or elevons: the first two roll the vehicle over, onto a wingtip nose up
+/// or about its nose in flight, and the others leave its wings level.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Failure {
     /// The second motor stops, and the other's thrust swings the vehicle over its wingtip.
     MotorOut,
     /// The elevons go hard over, apart.
     ElevonsOver,
+    /// Both elevons deflect together to push the nose down, by this share of their travel.
+    ElevonsDown(f32),
+    /// Both motors stop.
+    MotorsOut,
 }
 
 /// The airframe's mixer, its outputs overridden by a failure once one is set.
@@ -813,6 +818,10 @@ impl Mixer for Failing {
         match self.failure.get() {
             Some(Failure::MotorOut) => command.motors[1] = 0.0,
             Some(Failure::ElevonsOver) => (command.servos[0], command.servos[1]) = (1.0, -1.0),
+            Some(Failure::ElevonsDown(share)) => {
+                (command.servos[0], command.servos[1]) = (-share, -share);
+            }
+            Some(Failure::MotorsOut) => (command.motors[0], command.motors[1]) = (0.0, 0.0),
             None => {}
         }
         command
@@ -979,6 +988,122 @@ fn a_gust_through_level_doesnt_cut_a_transition_short() {
         );
         // The gust did what the row is for.
         check!(tilt_deg < 4.0 && nose_deg < -1.0, "{case}");
+    }
+}
+
+/// A forward transition that dived.
+struct Dive {
+    /// The modes flown from the transition's start, each once in a row.
+    modes: Vec<FlightMode>,
+    /// What the guidance reported at the end.
+    report: FlightModeReport,
+    /// The most height lost below the transition's start, in m.
+    lost_m: f32,
+}
+
+/// Seconds a dive is flown from the transition's start: the failures here are over within 2.8 s of
+/// it, and the lowest point comes within 8 s.
+const DIVE_FLOWN_S: f32 = 20.0;
+
+/// Flies `plant` into a forward transition, `failure` starting `after_s` into it and clearing
+/// `lasts_s` later.
+fn dive(plant: &TailsitterPlant, failure: Option<Failure>, after_s: f32, lasts_s: f32) -> Dive {
+    let airframe = plant.airframe;
+    let failing = Rc::new(Cell::new(None));
+    let mixer = Failing {
+        inner: airframe.mixer,
+        failure: failing.clone(),
+    };
+    let mut flight_loop = FlightLoop::new(
+        forward(&airframe),
+        plant.vehicle(),
+        TailsitterGuidance::new(airframe.guidance),
+        TailsitterStabilizer::new(airframe.stabilizer),
+        mixer,
+        (),
+    );
+    flight_loop.prime();
+    let mut began: Option<(f32, f32)> = None;
+    let mut dive = Dive {
+        modes: Vec::new(),
+        report: FlightModeReport::default(),
+        lost_m: 0.0,
+    };
+    fly(
+        &mut flight_loop,
+        FORWARD_AT_S + DIVE_FLOWN_S,
+        |flight_loop, time_s| {
+            let report = flight_loop.guidance().flight_mode().expect("a mode");
+            let altitude_m = flight_loop.state().position_m.z;
+            if began.is_none() && report.mode == FlightMode::ToPlane {
+                began = Some((time_s, altitude_m));
+            }
+            let Some((began_s, began_m)) = began else {
+                return;
+            };
+            let on = (after_s..after_s + lasts_s).contains(&(time_s - began_s));
+            failing.set(failure.filter(|_| on));
+            dive.lost_m = dive.lost_m.max(began_m - altitude_m);
+            dive.report = report;
+            if dive.modes.last() != Some(&report.mode) {
+                dive.modes.push(report.mode);
+            }
+        },
+    );
+    dive
+}
+
+/// A forward transition that dives with its wings level, from a failure that clears, falls back to
+/// copter flight for the height it loses, out of the transition or out of the plane flight just
+/// after it, before it has lost what it loses without the limit (#1121).
+#[test]
+fn a_dive_out_of_a_forward_transition_falls_back() {
+    use Failure::{ElevonsDown, MotorsOut};
+    use FlightMode::{Copter, Plane, ToPlane};
+    let tailsitter = TailsitterPlant::clean(airframes::tailsitter());
+    let explora = TailsitterPlant::clean(airframes::explora());
+    let in_ramp = [ToPlane, Copter].as_slice();
+    let in_plane = [ToPlane, Plane, Copter].as_slice();
+    // (plant, failure, seconds into the ramp it begins, seconds it lasts, modes flown, most height
+    // lost in m: measured, with 2 m of margin)
+    let cases = [
+        // 20.0 m without the limit.
+        (tailsitter, MotorsOut, 0.1, 0.8, in_ramp, 13.0),
+        // 23.4 m without it.
+        (tailsitter, ElevonsDown(1.0), 2.0, 0.8, in_plane, 16.4),
+        // 18.2 m without it.
+        (explora, ElevonsDown(0.5), 0.1, 0.6, in_ramp, 10.1),
+        // 17.4 m without it.
+        (explora, ElevonsDown(1.0), 0.1, 0.4, in_plane, 9.9),
+    ];
+    for (plant, failure, after_s, lasts_s, modes, most_m) in cases {
+        let case = format!("{failure:?} at {after_s} s for {lasts_s} s");
+        let dived = dive(&plant, Some(failure), after_s, lasts_s);
+        check!(dived.modes == modes, "{case}");
+        let fell_back = FlightModeReport {
+            mode: Copter,
+            refusal: Some(ModeRefusal::AltitudeLoss),
+        };
+        check!(dived.report == fell_back, "{case}");
+        check!(dived.lost_m <= most_m, "{case}: lost {} m", dived.lost_m);
+    }
+}
+
+/// An ordinary transition, and one on an elevon failure too brief to dive far, go on to plane
+/// flight: the altitude loss limit ends neither.
+#[test]
+fn a_transition_that_keeps_its_height_isnt_cut_short() {
+    let brief = Some(Failure::ElevonsDown(0.5));
+    for airframe in [airframes::tailsitter(), airframes::explora()] {
+        let plant = TailsitterPlant::clean(airframe);
+        for failure in [None, brief] {
+            let flown = dive(&plant, failure, 0.4, 0.2);
+            check!(
+                flown.modes == [FlightMode::ToPlane, FlightMode::Plane],
+                "{failure:?}"
+            );
+            check!(flown.report.refusal == None, "{failure:?}");
+        }
     }
 }
 
