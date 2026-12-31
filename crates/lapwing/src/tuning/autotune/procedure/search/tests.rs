@@ -877,6 +877,181 @@ fn a_weak_axis_with_no_pass_keeps_the_run_start_whole() {
     check!(finished(&run) == (run_start, Outcome::Kept(KeepReason::NoPass)));
 }
 
+/// Where the weak axis's steps clip in the tests below: under [`START`]'s P.
+const CLIPS_ABOVE_P: f32 = 0.45;
+
+/// A step that clips past the allowance above [`CLIPS_ABOVE_P`], and else rises in
+/// `rise_s(gains flown)`, within the limits.
+fn moment_limited(rise_s: impl Fn(Gains) -> f32) -> impl Fn(Gains) -> Option<StepMetrics> {
+    move |gains| {
+        Some(StepMetrics {
+            saturated_s: if gains.p > CLIPS_ABOVE_P { 0.1 } else { 0.0 },
+            rise_time_s: Some(rise_s(gains)),
+            ..metrics(0.0, 0.0)
+        })
+    }
+}
+
+/// A rise that D slows, as it does on a weak axis: 0.2 s at [`START`]'s D/P, late in the 0.25 s
+/// window.
+fn braked_rise_s(gains: Gains) -> f32 {
+    0.2 * (gains.d / gains.p) / (START.d / START.p)
+}
+
+/// The run's start under a design ([`START`]).
+const DESIGNED_FROM: Gains = Gains {
+    p: 0.15,
+    i: 0.03,
+    d: 0.003,
+};
+
+/// A design under `max` whose P the clipping holds down, and whose steps then rise late, is
+/// searched again with D falling with P, and that result is kept: it rises faster (#1100).
+#[test]
+fn a_late_result_on_a_moment_limited_axis_is_searched_again_with_less_d() {
+    let run = drive_from(
+        SearchPlan::copter_rate(),
+        DESIGNED_FROM,
+        moment_limited(braked_rise_s),
+    );
+
+    let (gains, outcome) = finished(&run);
+    check!(outcome == Outcome::Tuned);
+    check!(gains.p < CLIPS_ABOVE_P && gains.p > 0.8 * CLIPS_ABOVE_P);
+    check!(
+        relative_eq!(gains.d, weak_axis_d(gains.p), max_relative = 1e-5),
+        "{gains:?}"
+    );
+    check!(run.committed.is_empty());
+    // One bracket on the design's D, then one on D falling with P below the design's.
+    let second = run.flown.iter().position(|gains| gains.d != START.d);
+    assert2::assert!(let Some(second) = second);
+    check!(
+        run.flown[second].p == run.flown[second - 1].p,
+        "starts at the first result's P"
+    );
+    for gains in &run.flown[second..] {
+        let expected = weak_axis_d(gains.p.min(START.p));
+        check!(
+            relative_eq!(gains.d, expected, max_relative = 1e-5),
+            "{gains:?}, D {expected} expected"
+        );
+    }
+}
+
+/// A search runs once, on the design's D, unless its axis is moment limited, its result rises
+/// late, and it started from a design with a D whose steps must rise.
+#[test]
+fn only_a_late_moment_limited_design_is_searched_again() {
+    let plan = SearchPlan::copter_rate();
+    let any_rise = SearchPlan {
+        must_rise: false,
+        ..plan
+    };
+    let late = |_: Gains| 0.2;
+    // Half the 0.25 s window, exactly: both are binary fractions.
+    let in_time = |_: Gains| 0.125;
+    // (case, plan, run's start, rise, clips)
+    type Rise = fn(Gains) -> f32;
+    let rows: [(&str, SearchPlan, Gains, Rise, bool); 4] = [
+        ("rises in time", plan, DESIGNED_FROM, in_time, true),
+        ("overshoot bounds P", plan, DESIGNED_FROM, late, false),
+        ("the run's own start", plan, START, late, true),
+        ("steps needn't rise", any_rise, DESIGNED_FROM, late, true),
+    ];
+    for (case, plan, run_start, rise_s, clips) in rows {
+        let run = drive_from(plan, run_start, |gains| {
+            let clipping = moment_limited(rise_s)(gains)?;
+            Some(StepMetrics {
+                saturated_s: if clips { clipping.saturated_s } else { 0.0 },
+                overshoot: if gains.p > CLIPS_ABOVE_P { 1.0 } else { 0.0 },
+                ..clipping
+            })
+        });
+        let (gains, outcome) = finished(&run);
+        check!(outcome == Outcome::Tuned, "{case}");
+        check!(gains.d == START.d, "{case}");
+        check!(run.flown.iter().all(|gains| gains.d == START.d), "{case}");
+        // Searched again, it would verify twice: the last four steps are the only verify.
+        let verified = run.flown.iter().filter(|flown| **flown == gains).count();
+        check!(verified == 2 * plan.test.pairs, "{case}");
+    }
+}
+
+/// Without a D to lower, a late result is kept as it is, not searched again.
+#[test]
+fn a_design_without_d_is_not_searched_again() {
+    let no_d = Gains { d: 0.0, ..START };
+    let mut procedure = Procedure::new(Method::Search(SearchPlan::copter_rate()));
+    let mut action = procedure.next(Input::Start {
+        gains: no_d,
+        inner: None,
+        run_start: DESIGNED_FROM,
+        gyro: GyroFilters::low_pass(0.0),
+    });
+    let mut flown = Vec::new();
+    while let Action::Probe { gains, .. } = action {
+        let gains = gains.unwrap_or(no_d);
+        flown.push(gains);
+        assert2::assert!(flown.len() < MAX_PROBES);
+        assert2::assert!(let Some(metrics) = moment_limited(|_| 0.2)(gains));
+        action = procedure.next(Input::Measured {
+            measurement: Measurement::Step(metrics),
+            gains: no_d,
+            stalled: false,
+        });
+    }
+    assert2::assert!(let Action::Finish { gains, outcome, .. } = action);
+    check!(outcome == Outcome::Tuned);
+    let verified = flown.iter().filter(|flown| **flown == gains).count();
+    check!(verified == 2 * SearchPlan::copter_rate().test.pairs);
+}
+
+/// The second search's result is kept only if every step of it rises, on average faster than the
+/// first's: else the first result stays, `Tuned`, with the steps that verified it. Here steps
+/// with less D than the design's fly as each row says.
+#[test]
+fn a_second_search_that_is_no_faster_keeps_the_first_result() {
+    let with_less_d = |overshoot: f32, rise_time_s: Option<f32>| StepMetrics {
+        rise_time_s,
+        ..metrics(overshoot, 0.0)
+    };
+    // (case, the steps' overshoot, the up steps' rise in s, the down steps')
+    let rows = [
+        ("overshoots at every P", 1.0, Some(0.1), Some(0.1)),
+        ("as slow", 0.0, Some(0.2), Some(0.2)),
+        ("slower", 0.0, Some(0.22), Some(0.22)),
+        ("one way stops short", 0.0, Some(0.1), None),
+    ];
+    for (case, overshoot, up_s, down_s) in rows {
+        let steps = Cell::new(0);
+        let run = drive_from(SearchPlan::copter_rate(), DESIGNED_FROM, |gains| {
+            if gains.d == START.d {
+                return moment_limited(|_| 0.2)(gains);
+            }
+            steps.set(steps.get() + 1);
+            let rise_s = if steps.get() % 2 == 1 { up_s } else { down_s };
+            Some(with_less_d(overshoot, rise_s))
+        });
+        let (gains, outcome) = finished(&run);
+        check!(steps.get() > 0, "{case}: not searched again");
+        check!(outcome == Outcome::Tuned, "{case}");
+        check!(gains.d == START.d, "{case}");
+        check!(gains.p < CLIPS_ABOVE_P, "{case}");
+        assert2::assert!(let
+            Action::Finish {
+                steps: Some(steps),
+                ..
+            } = run.end
+        );
+        check!(steps.rise_time_s.mean() == Some(0.2), "{case}");
+        check!(
+            steps.count() == 2 * SearchPlan::copter_rate().test.pairs,
+            "{case}"
+        );
+    }
+}
+
 /// A start above `max` is lowered and committed either way, but only the run's own start stays
 /// lowered when nothing passes; a seeded start (a design) gives way to the run's start.
 #[test]

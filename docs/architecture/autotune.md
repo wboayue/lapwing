@@ -145,7 +145,7 @@ feedback and a search from the start gains were rejected (see the [design search
   nothing better passes or the stage fails, since a gain that high can ring once disturbed and
   never settle (#375). A start whose steps keep clipping leaves no baseline rather than ending
   the stage. Each loop's search starts from its design (`SearchPlan::copter`):
-  * Rate: D as designed (from a design above the search's `max` it falls with P:
+  * Rate: D as designed (on an axis too weak for its design it falls with P:
     [weak axis](autotune-design-search.md#search)), P searched on overshoot ≤ 0.05 and
     bounce-back ≤ 0.1 (ArduPilot's default aggressiveness). Rate P has a sharp limit
     (QuadCopterX: P 1.14 flew clean, 1.22 overshot 0.18; #298), so a bracket point passes only on

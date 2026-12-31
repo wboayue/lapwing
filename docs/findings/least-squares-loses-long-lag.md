@@ -195,22 +195,22 @@ design's D. With D falling with P from a design above the search's maximum
 ([#1084](https://github.com/wboayue/lapwing/issues/1084)), 13 runs a row (no noise, and
 0.0005–0.005 rad/s at 3 seeds) all complete at the table's scales but ×1.8, which wasn't run, and
 miss 8 steps at ×1.35, 4 at ×1.5, and none at the others
-([design search](../architecture/autotune-design-search.md#search)). Between and past those scales it
-isn't clean. In 4 runs a row (no noise, 0.001 rad/s at 2 seeds, and 0.003 rad/s at one) every run
-with D falling completes, and of 32 steps these miss. A completed run's are all slow rate steps
-([#1100](https://github.com/wboayue/lapwing/issues/1100)):
+([design search](../architecture/autotune-design-search.md#search)). Between and past those scales that
+rule alone isn't clean. At ×1.6 every design's P is under 3, so it holds D there still; a second
+search with D falling with P, when clipping stops P and the steps still rise late, clears those
+([#1100](https://github.com/wboayue/lapwing/issues/1100)). In 4 runs a row (no noise, 0.001 rad/s
+at 2 seeds, and 0.003 rad/s at one) every run with D falling completes, and of 32 steps these miss.
+A completed run's are all slow rate steps:
 
-| Inertia | D held | D falling with P |
-|---|---|---|
-| ×1.3 | 0 | 0 |
-| ×1.4 | 12 | 8 |
-| ×1.45 | 16 | 6 |
-| ×1.55 | 16 | 6 |
-| ×1.6 | 16 | 16 |
-| ×1.9, ×2.1, ×2.2 | 32, every run fails | 0 |
-| ×2.3 | 32, every run fails | 16 |
-
-At ×1.6 every design's P is under 3, so D is held there still.
+| Inertia | D held | D falling with P from above 3 | and searched twice from under 3 |
+|---|---|---|---|
+| ×1.3 | 0 | 0 | 0 |
+| ×1.4 | 12 | 8 | 0 |
+| ×1.45 | 16 | 6 | 0 |
+| ×1.55 | 16 | 6 | 0 |
+| ×1.6 | 16 | 16 | 0 |
+| ×1.9, ×2.1, ×2.2 | 32, every run fails | 0 | 0 |
+| ×2.3 | 32, every run fails | 16 | 16 |
 
 With D held, `quadcopter_x` passes to ×2.25; at ×2.5 it
 ends at P 2.70 with four slow steps a run, against P 1.17–1.24 with none at up to 0.003 rad/s before.

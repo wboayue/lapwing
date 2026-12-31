@@ -10,7 +10,12 @@ use crate::tuning::autotune::{
 #[cfg(test)]
 mod tests;
 
-/// A [`SearchPlan`] as a pure state machine: baseline, bracket and bisect, verify.
+/// The share of its window a step may take to rise before it's late: the window should hold a few
+/// rise times ([`StepConfig::duration_s`](crate::tuning::StepConfig::duration_s)).
+const LATE_RISE_SHARE: f32 = 0.5;
+
+/// A [`SearchPlan`] as a pure state machine: baseline, bracket and bisect, verify, and on a weak
+/// axis the bracket and verify once more, with less D ([`accept`](Search::accept)).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::tuning::autotune) struct Search {
     plan: SearchPlan,
@@ -33,9 +38,15 @@ pub(in crate::tuning::autotune) struct Search {
     verdict: Option<Verdict>,
     /// Times the start was lowered for not settling.
     lowerings: usize,
-    /// The design a search of P started from, when its P is above `max`: more than an axis this
-    /// weak can use, so its D falls with P ([`with`](Self::with)). `None` otherwise.
+    /// The design a search of P started from, once it proves more than an axis this weak can use:
+    /// its P is above `max`, or its search ended on late steps ([`accept`](Self::accept)). Its D
+    /// then falls with P ([`with`](Self::with)). `None` otherwise.
     weak_design: Option<Gains>,
+    /// Whether steps on some gain kept clipping.
+    clipped: bool,
+    /// Whether the search is on its second bracket, with less D: `start` is then the first
+    /// one's result and `baseline` the steps that verified it.
+    retrying: bool,
 }
 
 /// Where a search is.
@@ -66,6 +77,8 @@ impl Search {
             verdict: None,
             lowerings: 0,
             weak_design: None,
+            clipped: false,
+            retrying: false,
         }
     }
 
@@ -176,17 +189,20 @@ impl Search {
     /// with P lets the search climb past where overshoot would stop it
     /// (`docs/architecture/autotune-design-search.md#search`, #683).
     ///
-    /// The exception is a [weak axis's design](Self::weak_design), whose P only comes down. D
+    /// The exception is a [weak axis's design](Self::weak_design). Below the design's P, D
     /// brakes on the measured rate, so held while P falls it slows the loop until no P the
     /// motors can follow rises in time. There D falls with P, and a little faster, since in
     /// proportion the loop still rises late at twice the inertia (#1084):
-    /// `D = design D × (P ÷ design P)^1.5`.
+    /// `D = design D × (P ÷ design P)^1.5`. Above it, D stays the design's.
     fn with(&self, gain: f32) -> Gains {
         let gains = with_i_per_p(self.plan.term.with(self.start, gain), self.plan.i_per_p);
         let Some(design) = self.weak_design else {
             return gains;
         };
-        // `design.p` is above `max`, so positive.
+        if gain >= design.p {
+            return gains;
+        }
+        // `design.p` is above `gain`, so positive.
         let p_share = gain / design.p;
         Gains {
             d: design.d * p_share * libm::sqrtf(p_share),
@@ -203,6 +219,7 @@ impl Search {
     /// move the bracket up as passing ones do, since a higher P is what speeds them up.
     fn judge(&mut self, complete: bool) -> Action {
         let steps = self.pairs.summary;
+        self.clipped |= self.pairs.clipped();
         let within_limits = complete && self.plan.criterion.passes(&steps);
         let (gains, bracketed) = match self.leg {
             // The baseline is the first bracket point. Incomplete, it's no baseline: the start
@@ -261,6 +278,9 @@ impl Search {
     /// Steps that don't rise as the plan asks ([`must_rise`](SearchPlan::must_rise)) are never
     /// kept, and need no recheck; a baseline whose steps don't is one that failed.
     ///
+    /// A [retry](Self::accept) must also rise faster than the result it started from, every step
+    /// of it, and gets no recheck: the vehicle flies the design between steps, not that result.
+    ///
     /// Else the [`kept`](Self::kept) gains stay. A start that fails the criterion isn't a
     /// standard to hold the result's settling to: a too-high rate P settles fast because it
     /// overshoots within the settle band (#361). Nor is it a gain to go back to over a result
@@ -274,6 +294,7 @@ impl Search {
         let baseline_passed = self.plan.meets(&self.baseline);
         let usable = complete && self.plan.rises(&steps);
         let accepted = usable
+            && (!self.retrying || self.rises_faster(&steps))
             && if baseline_passed {
                 self.acceptance_at(gain)
                     .accepts(&criterion, &self.baseline, &steps)
@@ -281,9 +302,9 @@ impl Search {
                 criterion.passes(&steps) || criterion.no_further_than(&self.baseline, &steps)
             };
         if accepted {
-            return self.finish(self.with(gain), Outcome::Tuned, Some(steps), self.baseline);
+            return self.accept(gain, steps, self.baseline);
         }
-        if usable && baseline_passed {
+        if usable && baseline_passed && !self.retrying {
             self.leg = Leg::Recheck {
                 gain,
                 verify: steps,
@@ -315,7 +336,7 @@ impl Search {
     /// ([`AutotuneAbort::NotSettled`]), as it does before a verify step, and a breach during
     /// one fails it as on the baseline.
     fn rechecked(
-        &self,
+        &mut self,
         gain: f32,
         verify: StepSummary,
         complete: bool,
@@ -330,7 +351,7 @@ impl Search {
                 criterion.passes(&verify) || criterion.no_further_than(&recheck, &verify)
             };
         if accepted {
-            self.finish(self.with(gain), Outcome::Tuned, Some(verify), recheck)
+            self.accept(gain, verify, recheck)
         } else {
             self.finish(
                 self.kept(),
@@ -339,6 +360,53 @@ impl Search {
                 recheck,
             )
         }
+    }
+
+    /// Finishes on `gain`, whose `steps` were judged against `baseline`, unless its axis is weak:
+    /// then searches once more, with less D.
+    ///
+    /// A weak axis shows as steps that rise late on a P the moment limit held down (steps on some
+    /// gain kept clipping). The design's D is sized for the design's P, so on the lower P it
+    /// brakes too hard. The second bracket starts at the first one's result, D falling with P
+    /// ([`with`](Self::with)), and that result stays unless the second one's steps rise faster
+    /// ([`finish`](Self::finish)). D falls only then, not from the first clipped step: under a
+    /// trim, steps overshoot one way at any P with less D, and a bracket chasing that ends at a
+    /// tenth of the design's P (#1100).
+    ///
+    /// Only a design's D falls, not the run's own start's, and only where steps must rise
+    /// ([`must_rise`](SearchPlan::must_rise)). Without a D there is nothing to lower.
+    fn accept(&mut self, gain: f32, steps: StepSummary, baseline: StepSummary) -> Action {
+        let result = self.with(gain);
+        let has_design_d = self.fallback != self.start && self.start.d > 0.0;
+        let retries = has_design_d
+            && self.plan.must_rise
+            && self.weak_design.is_none()
+            && self.clipped
+            && self.rises_late(&steps);
+        if !retries {
+            return self.finish(result, Outcome::Tuned, Some(steps), baseline);
+        }
+        self.weak_design = Some(self.start);
+        self.start = result;
+        self.baseline = steps;
+        self.pass = None;
+        self.fail = None;
+        self.retrying = true;
+        self.advance()
+    }
+
+    /// Whether `steps` rose late on average ([`LATE_RISE_SHARE`]), of those that rose.
+    fn rises_late(&self, steps: &StepSummary) -> bool {
+        let late_s = LATE_RISE_SHARE * self.plan.test.step.duration_s;
+        steps
+            .rise_time_s
+            .mean()
+            .is_some_and(|rise_s| rise_s > late_s)
+    }
+
+    /// Whether every one of `steps` rose, on average faster than the baseline's.
+    fn rises_faster(&self, steps: &StepSummary) -> bool {
+        steps.not_risen == 0 && steps.rise_time_s.mean() < self.baseline.rise_time_s.mean()
     }
 
     /// The plan's [`Acceptance`] for a result at `gain`: below the start's gain, its settling
@@ -409,7 +477,8 @@ impl Search {
     }
 
     /// Ends the search on `gains`, reporting the verify's `steps` and the `baseline` they were
-    /// last judged against.
+    /// last judged against. A retry that kept nothing better ends on the result it started from,
+    /// which was accepted, with the steps that verified it.
     fn finish(
         &self,
         gains: Gains,
@@ -417,6 +486,11 @@ impl Search {
         steps: Option<StepSummary>,
         baseline: StepSummary,
     ) -> Action {
+        let (gains, outcome, steps) = if self.retrying && outcome != Outcome::Tuned {
+            (self.start, Outcome::Tuned, Some(self.baseline))
+        } else {
+            (gains, outcome, steps)
+        };
         Action::Finish {
             gains,
             outcome,

@@ -385,7 +385,7 @@ each loop from its design, so the search starts near its answer.
 * *Search* (`SearchPlan::copter`, after every loop is designed): the step search from the
   design, P bracketed from it in either direction, D as designed. Designing everything first keeps a loop still on its start gains from ringing through
   another's steps: `racer`'s pitch on its high start with 25 ms of delay (±2.8 rad/s, #518).
-  D stays fixed while P moves (but on a weak axis, next), even though D/P then no longer matches
+  D stays fixed while P moves (but on a weak axis, below), even though D/P then no longer matches
   the fitted lag: the fixed D is what lets overshoot bound P. Rejected: D scaled with every P tried, so D/P stays
   the lag. Larger P then brings larger D, and most searches end at the top of the range (2.7
   after the back-off). Of the 49 robustness tests (48 rows and the noise-seeds test, 72 runs
@@ -403,16 +403,39 @@ each loop from its design, so the search starts near its answer.
   they overshoot. No robustness row reaches this path: every design on those plants sits under `max`
   (#683). Rejected: D falling with P from any design (it fails two of the robustness table's rows
   and one of its noise seeds), and only once a step rises slower than 0.14 s (it needs a public
-  threshold, and `quad_x` and `quadcopter_x` at 2–2.5 times their inertia end slower). Both clear
-  the band below that this rule leaves slow.
+  threshold, and `quad_x` and `quadcopter_x` at 2–2.5 times their inertia end slower).
+* A weak axis whose design sits under `max` is searched twice (#1100). On `quail_x4` at 1.4 to 1.7
+  times its inertia the design is mostly P 2.4–2.95. The moment limit, not overshoot, stops P there:
+  steps on the design, or on the next P up, keep clipping, so the search ends below the design on
+  the design's D, rising in 0.15–0.19 s. That is how the search tells such an axis: steps on some P
+  kept clipping, and the verified result still rises late, in over half its step's window (0.125 s
+  of 0.25 s). It then brackets and verifies again from that result, D falling with P from the design
+  as above, and keeps the second result only if every step rises, faster than the first's. Every
+  run from 1.35 to 2.2 times the inertia meets the step spec, rising in 0.104–0.140 s, for up to 124 s more
+  (4 runs each: no noise, 0.001 rad/s of gyro noise at 2 seeds, 0.003 rad/s at one).
 
-  Limits: a weak axis whose design sits just under `max` keeps its D, and ends slow. On `quail_x4`
-  that is some runs from 1.35 to 1.55 times its inertia, with and without gyro noise, and every run
-  at 1.6. The designed P doesn't rise steadily with inertia under noise: at 0.001 rad/s, seed 1, it
-  is 3.36 at 1.55 times, and 2.78–2.94 from 1.6 to 1.7. Also slow: twice the inertia with 10–20 ms of
-  delay, and 2.3 times or more; at four times it fails. A slow tune still reads `tuned` over the
-  link: only the flight controller's log has its rise
-  ([#1100](https://github.com/wboayue/lapwing/issues/1100)).
+  Measured on `quail_x4`, `quad_x`, `quadcopter_x`, `heavy_quad`, and `racer` at 1 to 3 times their
+  roll and pitch inertia, on those 4 noises, with no delay and 10 ms (640 runs), and with a 1 cm CG
+  offset either way (160 runs: 1 to 2 times, no noise and 0.001 rad/s at one seed):
+
+  | Rule for a design under `max` | Runs missing the step spec, of 640 | Worse with the CG offset, of 160 | Robustness table |
+  |---|---|---|---|
+  | D held | 108 | (the reference) | passes |
+  | D falls once any step clips | 56 | not run | `quad_x`'s two CG-offset rows clip 1 tick too long |
+  | the same, if the start's steps also rose late | 56 | not run | the same two |
+  | the same, once any gain's steps rose late | 56 | 12 | the same two |
+  | **searched twice** | 58 | 1, by one step's clipping | passes |
+
+  D falling during the first bracket is what fails under a trim: with less D the steps one way
+  overshoot at any P, so the bracket takes P, and D with it, down to a tenth of the design's.
+  `quail_x4` at 1.6 times its inertia then ends at P 0.37, or fails.
+
+  With 10 ms of delay two of the 640 runs, at 2 and 2.5 times the inertia, end worse than with D
+  held: roll ends faster, and pitch's first search, on other noise, keeps nothing.
+
+  Limits: 2.3 times the inertia or more, 1.6 times or more with 10 ms of delay, and a CG offset on a
+  weak axis can still end slow; at four times it fails. A slow tune reads `tuned` over the link:
+  only the flight controller's log has its rise.
 * At least half of a roll or pitch rate search's steps must rise (`SearchPlan::must_rise`): a
   step that stops short of 90% never overshoots, so the criterion alone passes it. Steps within
   the limits that mostly don't rise still send P up, since a higher P speeds them up, but such a

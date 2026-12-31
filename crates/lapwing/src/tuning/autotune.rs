@@ -602,7 +602,7 @@ impl StepTestPlan {
 ///    steps abort or keep clipping leaves no baseline. A design whose P is above `max` asks more
 ///    than its axis can use: from there D falls with P, as P^1.5, since D held while P falls
 ///    slows the loop (#1084). Every other search leaves the terms it doesn't search as they
-///    start, but for I ([`i_per_p`](Self::i_per_p)).
+///    start, but for I ([`i_per_p`](Self::i_per_p)) and in step 5.
 /// 2. **Bracket** from the start's gain: `× factor` per point while points pass, up to `max`;
 ///    `÷ factor` while they fail, down to `min` (nothing passing: see below). A
 ///    point passes when `confirm` pairs in a row pass, so one lucky pair near a sharp limit
@@ -615,6 +615,14 @@ impl StepTestPlan {
 ///    that fails [`Acceptance`] is judged once more against the start gains flown again right
 ///    after it, `test.pairs` pairs: under a trim, the steps before a step change how it flies,
 ///    and the baseline flew before the bracket.
+/// 5. **Search again with less D**, once, on an axis too weak for its design (#1100): clipping
+///    stopped P on some gain, and the result's steps still rise in over half their window on
+///    average. The design's D is sized for the design's P, and brakes too hard on the lower one.
+///    From that result, steps 2 to 4 run again with D falling with P as from a design above `max`,
+///    and the second result is kept only if every one of its steps rises, on average faster than
+///    the first's; else the first stays, `Tuned`. Only from a design with a D, and with
+///    [`must_rise`](Self::must_rise). `StageDone` then gives the first result's steps as the
+///    baseline.
 ///
 /// With [`must_rise`](Self::must_rise), steps that meet the criterion but mostly stop short of
 /// 90% are too slow. The bracket goes up from them, as from a pass, since a higher P speeds them
@@ -689,8 +697,8 @@ fn check_i_per_p(field: &'static str, i_per_p: Option<f32>) -> Result<(), Invali
 
 impl SearchPlan {
     /// The copter defaults for a rate loop's P, with I at [`RATE_I_PER_P`] of it and D as it
-    /// starts (a design sets it, [`StagePlan::copter_design_search`]; D falls with P from a
-    /// design above `max`, [`SearchPlan`]):
+    /// starts (a design sets it, [`StagePlan::copter_design_search`]; D falls with P on an
+    /// axis too weak for its design, [`SearchPlan`]):
     /// [`Criterion::Overshoot`] at ArduPilot's default aggressiveness (0.1: overshoot 0.05,
     /// bounce-back 0.1) in [0.1, 3]. Steps of [`COPTER_RATE_STEP`], two pairs for the baseline
     /// and the verify; a bracket point passes on two pairs in a row; brackets of `× 1.3`
