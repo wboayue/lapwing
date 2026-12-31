@@ -13,9 +13,11 @@ mod tests;
 /// Default [`GroundCheckConfig::push_share`].
 pub const DEFAULT_GROUND_CHECK_PUSH_SHARE: f32 = 0.3;
 
-/// Default [`GroundCheckConfig::push_s`], in s: long enough for lift rotors with 0.2 s of lag. With
-/// 0.2 s and twice [`DEFAULT_GROUND_CHECK_MAX_RESPONSE`], 0.15 s of lag disarms 25 of the sim's 96
-/// worst lands in rising air, and with these none; the Alia 250's rotors have 0.17 s (#1098).
+/// Default [`GroundCheckConfig::push_s`], in s: long enough for lift rotors with up to 0.2 s of lag,
+/// and not for slower ones. With 0.2 s and twice [`DEFAULT_GROUND_CHECK_MAX_RESPONSE`], 0.15 s of lag
+/// disarms 25 of the sim's 96 worst lands in rising air, and with these none; the Alia 250's rotors
+/// have 0.17 s. At 0.2 s of lag 373 of some 13,200 pushes in the air still read as ground, and no
+/// flight disarmed: that takes two in a row and a failsafe's 1 s hold after (#1098).
 pub const DEFAULT_GROUND_CHECK_PUSH_S: f32 = 0.3;
 
 /// Default [`GroundCheckConfig::still_s`], in s.
