@@ -396,12 +396,15 @@ and from about 0.07 m/s the waits grow to seconds ([#937](https://github.com/wbo
 Airspeed is exact unless a test adds noise to it, as `tests/noisy_airspeed.rs` does; its levels
 are two autopilots' simulators' and datasheets', with no pitot measured
 ([finding](../../docs/findings/airspeed-noise-entering-cruise.md)). The wind is steady or a single
-gust, with no turbulence. In a throwaway probe light turbulence stalled the Alia entering cruise,
-more often with airspeed noise, and `explora()`, `tailsitter()`, and `quadplane()` lost at most
-13.6 m in moderate, with no stall. No flight backs the probe's turbulence: X-Plane's Alia sinks
-there too, but in gusts 3 to 4 times as strong, and RealFlight's Titan Cobra, which has no model
-here, held through 1.0–1.7 m/s gusts, losing at most 4.5 m
-([#1105](https://github.com/wboayue/lapwing/issues/1105)).
+gust, with no turbulence. In a throwaway probe, light turbulence stalled the Alia entering cruise, more
+often with airspeed noise. `explora()`, `tailsitter()`, and `quadplane()` didn't stall in light or
+moderate turbulence, dropping at most 13.6 m from a peak, though the two tailsitters sometimes
+gave up the transition ([#1111](https://github.com/wboayue/lapwing/issues/1111)). That rests on
+their 27° stall angle, `plane()`'s and not measured: `quadplane()` at 12°, and with the Titan
+Cobra's drag and pusher at 10°, does stall there. No flight backs the probe's turbulence.
+X-Plane's Alia sinks entering cruise too, but in gusts 3 to 4 times as strong as light.
+RealFlight's Titan Cobra, which has no model here, didn't stall in 0.9–1.7 m/s gusts, dropping at
+most 11.2 m from a peak ([#1105](https://github.com/wboayue/lapwing/issues/1105)).
 
 Core's synthetic accelerometer is white noise, with no vibration, so an estimator setting that
 trades tilt against vibration goes unjudged here: halving `FusionNav`'s accelerometer noise

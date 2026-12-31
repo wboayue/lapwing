@@ -91,7 +91,7 @@ So #1103's 5 m bound holds at 0.5% with a margin of about 1.5. Other rates, the 
 
 Here the 5 m bound fails at 0.5% of the reading. The Alia also sinks in this air with an exact
 airspeed, and both are [#1105](https://github.com/wboayue/lapwing/issues/1105)'s. The turbulence and
-the gust are the probe's. X-Plane's Alia stalls entering cruise in turbulence too, but in gusts 3 to
+the gust are the probe's. X-Plane's Alia sinks entering cruise in turbulence too, but in gusts 3 to
 4 times as strong as the light case here (#1105), so that doesn't confirm these numbers.
 
 Light turbulence (MIL-F-8785C at 100 m: σ 1.06 m/s along, 0.77 vertical), 60 seeds, at 100 Hz:
