@@ -401,10 +401,10 @@ often with airspeed noise. `explora()`, `tailsitter()`, and `quadplane()` didn't
 moderate turbulence, dropping at most 13.6 m from a peak, though the two tailsitters sometimes
 gave up the transition ([#1111](https://github.com/wboayue/lapwing/issues/1111)). That rests on
 their 27° stall angle, `plane()`'s and not measured: `quadplane()` at 12°, and with the Titan
-Cobra's drag and pusher at 10°, does stall there. No flight backs the probe's turbulence.
+Cobra's drag and pusher at 10°, does stall in moderate. No flight backs the probe's turbulence.
 X-Plane's Alia sinks entering cruise too, but in gusts 3 to 4 times as strong as light.
-RealFlight's Titan Cobra, which has no model here, didn't stall in 0.9–1.7 m/s gusts, dropping at
-most 11.2 m from a peak ([#1105](https://github.com/wboayue/lapwing/issues/1105)).
+RealFlight's Titan Cobra, which has no model here, didn't stall entering cruise in 0.9–1.7 m/s
+gusts, dropping at most 11.2 m from a peak ([#1105](https://github.com/wboayue/lapwing/issues/1105)).
 
 Core's synthetic accelerometer is white noise, with no vibration, so an estimator setting that
 trades tilt against vibration goes unjudged here: halving `FusionNav`'s accelerometer noise
