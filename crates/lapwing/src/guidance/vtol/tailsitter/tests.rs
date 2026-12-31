@@ -220,6 +220,249 @@ fn roll_error_cuts_transitions_short() {
     check!(mode(&guidance) == FlightMode::ToCopter);
 }
 
+/// The airframe with its nose `pitch_deg` above level, leaned `lean_deg` onto its right wingtip
+/// about the horizontal line under its nose: in a hover the hover view's roll, in level flight
+/// the bank.
+fn leaned(pitch_deg: f32, lean_deg: f32) -> VehicleState {
+    let turned = |roll_deg: f32, pitch_deg: f32, heading_rad: f32| {
+        UnitQuaternion::from_euler_angles(
+            roll_deg.to_radians(),
+            pitch_deg.to_radians(),
+            heading_rad,
+        )
+    };
+    VehicleState {
+        attitude: turned(lean_deg, 0.0, 0.3) * turned(0.0, pitch_deg, 0.0),
+        // Short of `slow_to_complete`'s airspeed gate.
+        airspeed_mps: Some(4.0),
+        ..at(0.0, 0.0)
+    }
+}
+
+/// In `mode`, a transition no attitude in these tests completes: forward waits on airspeed, and
+/// back ends within 1° of vertical.
+fn slow_to_complete(mode: FlightMode) -> TailsitterGuidance {
+    let mut guidance = TailsitterGuidance::new(TailsitterGuidanceConfig::default());
+    guidance.prime(&VehicleState::default());
+    let config = TailsitterGuidanceConfig {
+        transition: TransitionConfig {
+            min_airspeed_mps: 10.0,
+            back_done_rad: 1f32.to_radians(),
+            ..TransitionConfig::default()
+        },
+        ..TailsitterGuidanceConfig::default()
+    };
+    guidance.set_config(config).expect("valid config");
+    let fast = VehicleState {
+        airspeed_mps: Some(12.0),
+        ..leaned(0.0, 0.0)
+    };
+    guidance.guide(DT, FlightRegime::Plane, &sticks(0.6), &leaned(90.0, 0.0));
+    if mode == FlightMode::ToCopter {
+        guidance.guide(DT, FlightRegime::Plane, &sticks(0.6), &fast);
+        guidance.guide(DT, FlightRegime::Copter, &sticks(0.6), &fast);
+    }
+    assert!(self::mode(&guidance) == mode);
+    guidance
+}
+
+/// What a tick at `state` leaves a transition of `mode` reporting, with `roll_limit_deg`.
+fn report_after(mode: FlightMode, roll_limit_deg: f32, state: &VehicleState) -> FlightModeReport {
+    report_at_limit(mode, roll_limit_deg.to_radians(), state)
+}
+
+/// [`report_after`], the limit in rad.
+fn report_at_limit(
+    mode: FlightMode,
+    roll_limit_rad: f32,
+    state: &VehicleState,
+) -> FlightModeReport {
+    let mut guidance = slow_to_complete(mode);
+    let mut config = *guidance.config();
+    config.transition.roll_limit_rad = roll_limit_rad;
+    guidance.set_config(config).expect("valid config");
+    let regime = if mode == FlightMode::ToPlane {
+        FlightRegime::Plane
+    } else {
+        FlightRegime::Copter
+    };
+    guidance.guide(DT, regime, &sticks(0.6), state);
+    guidance.flight_mode().expect("a mode")
+}
+
+/// What `mode` reports once cut short: forward says why, back is just the hover it asked for.
+fn cut_short(mode: FlightMode) -> FlightModeReport {
+    FlightModeReport {
+        mode: FlightMode::Copter,
+        refusal: (mode == FlightMode::ToPlane).then_some(ModeRefusal::RollError),
+    }
+}
+
+/// Still flying `mode`'s ramp.
+fn ramping(mode: FlightMode) -> FlightModeReport {
+    FlightModeReport {
+        mode,
+        refusal: None,
+    }
+}
+
+/// With the wing within 5° of horizontal neither transition is cut short, though the nose passes
+/// through level (#1111), dives, or nears vertical; leaned past the 45° limit, either is, at any
+/// pitch.
+#[test]
+fn a_transition_is_cut_short_leaned_over_but_not_with_its_wing_level() {
+    for mode in [FlightMode::ToPlane, FlightMode::ToCopter] {
+        for pitch_deg in [
+            90.0, 88.0, 70.0, 45.0, 20.0, 3.0, 0.04, 0.0, -0.04, -20.0, -60.0,
+        ] {
+            for (lean_deg, cut) in [(0.1, false), (3.9, false), (46.0, true), (80.0, true)] {
+                // Straight up is where the back transition ends, cut short or not.
+                if mode == FlightMode::ToCopter && !cut && pitch_deg > 89.0 {
+                    continue;
+                }
+                for lean_deg in [lean_deg, -lean_deg] {
+                    let state = leaned(pitch_deg, lean_deg);
+                    let expected = if cut { cut_short(mode) } else { ramping(mode) };
+                    check!(
+                        report_after(mode, 45.0, &state) == expected,
+                        "{mode:?}, nose {pitch_deg}°, leaned {lean_deg}°"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Past the 5° that counts as level, each transition's own roll decides: the hover view's going
+/// forward, the bank coming back. So a vehicle leaning as its nose drops is caught early.
+#[test]
+fn past_a_level_wing_each_transition_reads_its_own_roll() {
+    use FlightMode::{ToCopter, ToPlane};
+    // (transition, limit °, nose above level °, lean °, cut short)
+    let cases = [
+        (ToPlane, 45.0, 3.0, 4.5, false),
+        (ToPlane, 45.0, 3.0, 6.0, true),
+        (ToPlane, 45.0, -3.0, 6.0, true),
+        (ToPlane, 45.0, 30.0, 6.0, false),
+        (ToCopter, 45.0, 3.0, 6.0, false),
+        (ToCopter, 45.0, 87.0, 4.5, false),
+        (ToCopter, 45.0, 87.0, 6.0, true),
+        // A limit under 5° is its own.
+        (ToPlane, 1.0, 20.0, 0.9, false),
+        (ToPlane, 1.0, 20.0, 1.1, true),
+        (ToCopter, 1.0, 20.0, 0.9, false),
+        (ToCopter, 1.0, 20.0, 1.1, true),
+    ];
+    for (mode, limit_deg, pitch_deg, lean_deg, cut) in cases {
+        for lean_deg in [lean_deg, -lean_deg] {
+            let expected = if cut { cut_short(mode) } else { ramping(mode) };
+            check!(
+                report_after(mode, limit_deg, &leaned(pitch_deg, lean_deg)) == expected,
+                "{mode:?}, limit {limit_deg}°, nose {pitch_deg}°, leaned {lean_deg}°"
+            );
+        }
+    }
+}
+
+/// A roll of exactly the limit isn't past it.
+#[test]
+fn a_roll_at_the_limit_cuts_nothing_short() {
+    let state = leaned(20.0, 30.0);
+    let roll_rad = bank_rad(&state.attitude);
+    let mode = FlightMode::ToCopter;
+    check!(report_at_limit(mode, roll_rad, &state) == ramping(mode));
+    check!(report_at_limit(mode, roll_rad.next_down(), &state) == cut_short(mode));
+}
+
+/// Upside down the wing can be horizontal too, and isn't level.
+#[test]
+fn a_transition_upside_down_is_cut_short() {
+    for mode in [FlightMode::ToPlane, FlightMode::ToCopter] {
+        for pitch_deg in [-1.0, -44.0, -85.0] {
+            let state = VehicleState {
+                airspeed_mps: Some(4.0),
+                ..at(90.0 - pitch_deg, 180.0)
+            };
+            check!(
+                report_after(mode, 45.0, &state) == cut_short(mode),
+                "{mode:?}, nose {pitch_deg}°"
+            );
+        }
+    }
+}
+
+/// The wing is level by its tilt, below the angle asked and right side up; an attitude that isn't
+/// finite never is, nor one straight down, neither side up.
+#[test]
+fn wings_level_reads_the_wing_tilt_right_side_up() {
+    let within_rad = 5.0 * DEG;
+    // (nose above level °, lean °, level)
+    let cases = [
+        (85.0, 4.9, true),
+        (85.0, -4.9, true),
+        (85.0, 5.1, false),
+        (0.0, 4.9, true),
+        (0.0, -5.1, false),
+        (-60.0, 4.9, true),
+        (-60.0, 5.1, false),
+        (0.0, 179.0, false),
+    ];
+    for (pitch_deg, lean_deg, level) in cases {
+        check!(
+            wings_level(&leaned(pitch_deg, lean_deg).attitude, within_rad) == level,
+            "nose {pitch_deg}°, leaned {lean_deg}°"
+        );
+    }
+    let bank_only = UnitQuaternion::from_euler_angles(0.05, 0.0, 0.0);
+    let tilt_rad = libm::asinf(bank_only.to_rotation_matrix()[(2, 1)]);
+    check!(!wings_level(&bank_only, tilt_rad));
+
+    let quaternion =
+        |w, x, y, z| UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(w, x, y, z));
+    let half = core::f32::consts::FRAC_1_SQRT_2;
+    check!(!wings_level(&quaternion(half, 0.0, -half, 0.0), within_rad));
+    for bad in [f32::NAN, f32::INFINITY, -f32::INFINITY] {
+        for attitude in [
+            quaternion(bad, 0.5, 0.5, 0.5),
+            quaternion(0.5, bad, 0.5, 0.5),
+            quaternion(0.5, 0.5, bad, 0.5),
+            quaternion(0.5, 0.5, 0.5, bad),
+            quaternion(bad, bad, bad, bad),
+        ] {
+            check!(!wings_level(&attitude, within_rad), "{attitude:?}");
+        }
+    }
+}
+
+/// An unknown attitude leaves either transition to its timeout, even at a limit of 1°.
+#[test]
+fn a_nan_attitude_cuts_nothing_short() {
+    let state = VehicleState {
+        airspeed_mps: Some(4.0),
+        ..at(f32::NAN, 0.0)
+    };
+    for mode in [FlightMode::ToPlane, FlightMode::ToCopter] {
+        check!(report_after(mode, 1.0, &state) == ramping(mode), "{mode:?}");
+    }
+}
+
+/// The limit holds in the transitions only: a banked plane still starts its back transition, and
+/// a leaning hover reports nothing.
+#[test]
+fn a_lean_outside_a_transition_changes_nothing() {
+    let mut plane = in_plane();
+    plane.guide(DT, FlightRegime::Plane, &sticks(0.6), &at(85.0, 60.0));
+    check!(mode(&plane) == FlightMode::Plane);
+    plane.guide(DT, FlightRegime::Copter, &sticks(0.6), &at(85.0, 60.0));
+    check!(mode(&plane) == FlightMode::ToCopter);
+
+    let mut hover = primed();
+    hover.guide(DT, FlightRegime::Copter, &sticks(0.6), &leaned(90.0, 60.0));
+    check!(hover.flight_mode() == Some(FlightModeReport::default()));
+    hover.guide(DT, FlightRegime::Plane, &sticks(0.6), &leaned(90.0, 60.0));
+    check!(mode(&hover) == FlightMode::ToPlane);
+}
+
 /// `prime` returns to copter and clears a blend.
 #[test]
 fn prime_returns_to_copter() {
