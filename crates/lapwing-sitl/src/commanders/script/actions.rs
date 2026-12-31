@@ -78,6 +78,13 @@ impl Actions {
         self.runner = ManeuverRunner::new(config);
     }
 
+    /// Whether row `index` flies a maneuver at its waypoint.
+    pub fn has_maneuver(&self, index: usize) -> bool {
+        self.rows
+            .get(index)
+            .is_some_and(|row| row.maneuver.is_some())
+    }
+
     /// The action in progress after `dt` more of it at `state`; `None` once none is left.
     pub fn step(&mut self, dt: f32, state: &VehicleState) -> Option<Step> {
         match self.active? {

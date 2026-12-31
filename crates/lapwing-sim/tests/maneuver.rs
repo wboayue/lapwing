@@ -1,18 +1,21 @@
 //! Scripted maneuvers on `airframes::plane()` and the plane sides of the sim tailsitter and the
 //! eXplora: a roll, a loop, and roll and pitch doublets, each flown by a `ManeuverRunner` from
-//! level flight up the north line, then the line again.
+//! level flight up the north line, then the line again; and the eXplora's scripts whole, for the
+//! bank their maneuvers start at.
 
 mod common;
 
 use assert2::check;
+use lapwing::commanders::RouteEnd;
 use lapwing::commanders::maneuver::{
     Axis, Maneuver, ManeuverConfig, ManeuverPhase, ManeuverRunner,
 };
 use lapwing::{
-    AbsoluteRateCommand, Command, Commander, ControlInput, FlightLoop, Guidance, Mixer, Stabilizer,
-    TelemetryPublisher, VehicleState,
+    AbsoluteRateCommand, Command, Commander, ControlInput, FlightLoop, Guidance, Mixer, Setpoint,
+    Stabilizer, TelemetryPublisher, VehicleState,
 };
 use lapwing_sim::airframes;
+use lapwing_sitl::commanders::ScriptCommander;
 
 use common::plane::{ALTITUDE_BAND_M, Interlude, PlanePlant, plane_command, plane_loop};
 use common::tailsitter::{TailsitterPlant, forward, tailsitter_loop};
@@ -569,3 +572,87 @@ fn centered_sticks(vehicle: Vehicle) -> CenteredSticks {
 
 /// Seconds centered rate sticks are held.
 const HOLD_S: f32 = 10.0;
+
+/// A maneuver before a corner starts wings level (#1116): both pauses of `explora_loops.csv`, a
+/// 45° turn after each, start within [`START_BANK_DEG`] of the bank `explora_acro.csv`'s
+/// maneuvers start at on the same leg with their next waypoint straight ahead, and hold their
+/// height within [`ALTITUDE_BAND_M`].
+#[test]
+fn a_pause_before_a_corner_starts_wings_level() {
+    let straight_on = east_leg_maneuvers("explora_acro.csv");
+    let before_corner = east_leg_maneuvers("explora_loops.csv");
+    check!(straight_on.len() == 2, "{straight_on:?}");
+    check!(before_corner.len() == 2, "{before_corner:?}");
+    let straight_bank_deg = straight_on
+        .iter()
+        .fold(0.0_f32, |most, start| most.max(start.bank_deg.abs()));
+    for pause in &before_corner {
+        check!(
+            pause.bank_deg.abs() <= straight_bank_deg + START_BANK_DEG,
+            "{pause:?}, straight on {straight_bank_deg}°"
+        );
+        check!(pause.lost_m <= ALTITUDE_BAND_M, "{pause:?}");
+    }
+}
+
+/// How much more bank than on a leg without a corner after it a maneuver may start with, in
+/// degrees: measured 0.24° on both, where turning early started the pauses at 17.7° (RealFlight's
+/// at 21°) and lost 19 m.
+const START_BANK_DEG: f32 = 1.0;
+
+/// Seconds that fly either eXplora script to its landing: measured under 200 s.
+const SCRIPT_S: f32 = 300.0;
+
+/// How a script's maneuver began, and what it cost.
+#[derive(Debug)]
+struct ScriptedManeuver {
+    /// Bank on its first tick, in degrees.
+    bank_deg: f32,
+    /// Altitude on its first tick, in m.
+    entry_m: f32,
+    /// Most height lost below the entry while it rotates, in m.
+    lost_m: f32,
+}
+
+/// Flies the eXplora through `flights/<script>` to its landing, returning the maneuvers of its
+/// east 0 legs (those along the north axis).
+fn east_leg_maneuvers(script: &str) -> Vec<ScriptedManeuver> {
+    let airframe = airframes::explora();
+    let path = format!("{}/../../flights/{script}", env!("CARGO_MANIFEST_DIR"));
+    let commander = ScriptCommander::new(&path)
+        .expect("a valid script")
+        .with_route_end(RouteEnd::Land)
+        .with_maneuver_config(ManeuverConfig {
+            cruise_thrust: airframe.guidance.plane.cruise_thrust,
+            ..ManeuverConfig::default()
+        });
+    let mut flight_loop = tailsitter_loop(&TailsitterPlant::clean(airframe), commander);
+    let mut maneuvers: Vec<ScriptedManeuver> = Vec::new();
+    let (mut rotating, mut on_east_leg) = (false, false);
+    fly(&mut flight_loop, SCRIPT_S, |flight_loop, _| {
+        let state = flight_loop.state();
+        let altitude_m = state.position_m.z;
+        let was_rotating = rotating;
+        rotating = matches!(flight_loop.setpoint(), Setpoint::PlaneRate(_));
+        if rotating && !was_rotating {
+            // The other maneuvers fly the leg at 120 m east.
+            on_east_leg = state.position_m.y.abs() < 60.0;
+            if on_east_leg {
+                maneuvers.push(ScriptedManeuver {
+                    bank_deg: lapwing::euler_angles(&state.attitude).0.to_degrees(),
+                    entry_m: altitude_m,
+                    lost_m: 0.0,
+                });
+            }
+        }
+        if rotating
+            && on_east_leg
+            && let Some(maneuver) = maneuvers.last_mut()
+        {
+            maneuver.lost_m = maneuver.lost_m.max(maneuver.entry_m - altitude_m);
+        }
+    });
+    let landed = !flight_loop.armed();
+    check!(landed, "{script}: {:?}", flight_loop.state().position_m);
+    maneuvers
+}
