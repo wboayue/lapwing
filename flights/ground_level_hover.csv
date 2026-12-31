@@ -1,0 +1,7 @@
+# Hover at the ground's height (QuadCopterX, #395, #717, #1104): hop to 2 m and hold 10 s, then a
+# waypoint at the start's height for 20 s, which guidance holds 0.5 m over the ground
+# (GUID_GND_CLR) without touching it; then a land from there: run with `--end land`.
+# Coordinates are m north and east of the start, altitudes m above it.
+x,y,altitude,cruise_speed,regime,heading,hold_s
+0.00,0.00,2.0,1.0,,,10
+0.00,0.00,0.0,1.0,,,20

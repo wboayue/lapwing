@@ -14,7 +14,7 @@ Pick the check that isolates what changed, then fly the integration route once:
 | Copter rate or angle gains (a tune) | `copter-autotune-realflight --stages none --step-test`: no script, each loop stepped alone in hover and scored (overshoot, settling, bounce-back) | `figure_eight.csv` |
 | Copter guidance (climb, descent, legs, stops, switches) | `copter_legs.csv` | `figure_eight.csv` |
 | Copter heading loop | `heading_steps.csv` | `figure_eight.csv` |
-| Copter touchdown and ground idle | `ground_idle_hops.csv`, `ground_idle_turn_land.csv`, `ground_idle_fast_leg.csv` | |
+| Copter hover at the ground's height, and a land from it | `ground_level_hover.csv`, `ground_level_fast_leg.csv`, `ground_higher_than_known.csv` | |
 | VTOL hover guidance (eXplora) | `explora_legs.csv`, `explora_descent.csv` | `explora_figure_eight.csv` |
 | VTOL hover guidance (Titan Cobra) | `cobra_legs.csv`, `cobra_out_back.csv` | |
 | Transitions | `explora_transition_lap.csv`, `cobra_transition_lap.csv`, `alia_transition_lap.csv` | the two-lap `explora_transition.csv` |
@@ -32,7 +32,7 @@ switch mid-maneuver reads like a loop's fault there. Judge the change on the iso
 without a position.
 
 **Copter guidance:** `copter_legs.csv` (one behavior per leg), `heading_steps.csv`,
-`ground_idle_hops.csv`, `ground_idle_turn_land.csv`, `ground_idle_fast_leg.csv`.
+`ground_level_hover.csv`, `ground_level_fast_leg.csv`, `ground_higher_than_known.csv`.
 
 **Integration:** `figure_eight.csv` (copters; regenerate with `generate_figure_eight`),
 `explora_figure_eight.csv` (eXplora in hover).

@@ -1,0 +1,10 @@
+# Touch ground higher than known (QuadCopterX, #1104): hop to 3 m and hold until 30 s, while
+# `--height-misread-m` 0.5, 0.7 or 1.0 brings the height to read that much too high, then a waypoint
+# at the start's height for 60 s, which would be under that ground. Guidance must climb off a touch
+# and hover 0.5 m over where it touched (GUID_GND_CLR), not idle or slide off downwind; then a land
+# from there. Run with `--altitude-acceptance-m 4 --end land`: the raised hover is too far over the
+# waypoint to count as reaching it otherwise. Fly it in still air and in 6 m/s of wind.
+# Coordinates are m north and east of the start, altitudes m above it.
+x,y,altitude,cruise_speed,regime,heading,hold_s
+0.00,0.00,3.0,1.0,,,30
+0.00,0.00,0.0,1.0,,,60

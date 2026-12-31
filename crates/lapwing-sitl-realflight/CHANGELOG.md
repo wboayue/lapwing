@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   estimator's estimate, arming once it is trusted, with an `EstimatorFailsafe` that lands it on a
   lost position; `--gnss-loss-at-s <s>` loses the GNSS fix from then on. Its recordings gain
   the estimation columns (`true_*`, `est_*`), also on the truth, still the default.
+- `copter-auto-realflight --height-misread-m <m>` (#1104): the height comes to read that much too
+  high from `--height-misread-at-s` (10 s) on, so the ground is higher than the flight knows.
+  Its record ends in `true_up_m`, the height that reads right.
+- `copter-auto-realflight --altitude-acceptance-m <m>` (#1104; default 0.8): how far off a waypoint's
+  altitude the script counts it as reached.
 
 ### Changed
 

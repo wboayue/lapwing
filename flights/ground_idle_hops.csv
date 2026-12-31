@@ -1,8 +1,0 @@
-# Ground idle hops (QuadCopterX, #395, #397, #717): hop to 2 m and hold 10 s, descend to a
-# waypoint at the start's height (guidance aims it below the ground it was armed on, reads the
-# touchdown, and idles, armed, for the 10 s hold), hop again without disarming, then land.
-# Coordinates are m north and east of the start, altitudes m above it.
-x,y,altitude,cruise_speed,regime,heading,hold_s
-0.00,0.00,2.0,1.0,,,10
-0.00,0.00,0.0,1.0,,,10
-0.00,0.00,2.0,1.0,,,10

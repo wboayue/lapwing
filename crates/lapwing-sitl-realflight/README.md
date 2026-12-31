@@ -110,6 +110,8 @@ cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estim
 # The same with a 0.5°/s gyro bias about body z added to the estimator's readings from 30 s on:
 # how far its heading turns off, whether est_heading_ok drops, and how fast it comes back
 cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
+# A low waypoint over ground 0.7 m higher than the flight knows: the height reads that much too high from 10 s on
+cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- flights/ground_higher_than_known.csv --height-misread-m 0.7 --altitude-acceptance-m 4 --end land --record high.csv
 # flights/heading_steps.csv turns the heading 30° each way over the start, holding 8 s each
 # (absolute headings, from Eli Field's spawn), to check the heading loop's damping
 
