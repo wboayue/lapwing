@@ -123,9 +123,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on the sim, 35 before). Read the limits (`docs/tuning/quadplane.md`, The ground check) before
   flying it on soft landing gear, slow lift rotors, or a `hover_thrust` far off.
 - **Breaking (behavior):** a quadplane that loses its position and has no airspeed disarms by itself
-  once it has landed (#1123), about 2.9 s after touchdown and up to 39 s in wind; it stayed
-  armed for good. While its speed across is unknown its pushes last `GNDCHK_LOST_S`. With lift
-  rotors that lag more than 0.3 s it can disarm in the air in rising air.
+  once it has landed (#1123), about 2.9 s after touchdown, up to 39 s in wind, and up to
+  72 s for the sim's Alia after losing it in cruise; it stayed armed for good. While its speed
+  across is unknown its pushes last `GNDCHK_LOST_S`. In rising air it can disarm in the air with
+  lift rotors that lag more than 0.3 s, and from 0.1 s with a thrust curve left linear or 0.2 s
+  with a `hover_thrust` at half the true one.
 - **Breaking (behavior):** the copter design search tunes an axis too weak for its motor lag, where
   it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
   `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now
