@@ -34,6 +34,14 @@ const LOW_WAYPOINT_SLOPE: f32 = 0.1;
 /// have flown it down.
 const RESTS_OVER_TARGET_M: f32 = 0.1;
 
+/// How long, in s, the altitude target must have stood at its aim before a vehicle still over it
+/// rests on something. Until then it may be settling, slow enough to look still: after a climb
+/// overshoots, after a bounce, or as the altitude loop's integral from a fast leg unwinds.
+/// RealFlight's QuadCopterX eased down at 0.06 m/s, 0.35 m over its target, and paused for 1 s
+/// 0.3 m over it. Higher: a vehicle that did touch climbs off later; lower: at 5 s, 11 of 675
+/// takeoffs to 0.3 to 0.6 m on the sim still read as a touch, and at 8 s none (#1104).
+const TARGET_SETTLES_S: f32 = 10.0;
+
 /// How far off its waypoint, in m, a vehicle the wind drags along the ground is
 /// ([`is_dragged_off`](CopterGuidance::is_dragged_off)): clear of a hover's wander.
 const DRAGGED_OFF_M: f32 = 1.0;
@@ -279,7 +287,8 @@ pub(super) struct GroundState {
     /// [`reset`](Self::reset).
     just_primed: bool,
     /// How long, in s, the vehicle has rested over a waypoint target it can't sink to
-    /// ([`rests_over_its_target`](CopterGuidance::rests_over_its_target)).
+    /// ([`rests_over_its_target`](CopterGuidance::rests_over_its_target)); below 0, how long until
+    /// that counts.
     held_s: f32,
     /// How long, in s, the vehicle has been dragged off a low waypoint
     /// ([`is_dragged_off`](CopterGuidance::is_dragged_off)).
@@ -307,7 +316,7 @@ impl Default for GroundState {
             known_ground: None,
             known_before: None,
             just_primed: true,
-            held_s: 0.0,
+            held_s: -TARGET_SETTLES_S,
             dragged_s: 0.0,
             sinks_from_m: None,
             over_low_waypoint: false,
@@ -360,7 +369,7 @@ impl GroundState {
     /// Forgets a touch under a waypoint, for when flight other than waypoint flight runs: a land
     /// goes on down. The raises it made stay.
     pub(super) fn forget_touch(&mut self) {
-        self.held_s = 0.0;
+        self.held_s = -TARGET_SETTLES_S;
         self.dragged_s = 0.0;
         self.sinks_from_m = None;
     }
@@ -540,8 +549,9 @@ impl CopterGuidance {
         let altitude_m = state.position_m.z;
         let aim_m = self.aim_waypoint(waypoint.altitude_m, waypoint.position_m, state.position_m);
         self.ground.over_low_waypoint = self.lowest_hover_m(waypoint.altitude_m).is_some();
-        let over_m = self.still_over_target_m(aim_m, state);
-        let rests = self.rests_over_its_target(dt, over_m);
+        let arrived = self.target_is_at(aim_m);
+        let over_m = self.still_over_target_m(state).filter(|_| arrived);
+        let rests = self.rests_over_its_target(dt, arrived, over_m);
         let dragged = self.is_dragged_off(dt, over_m, waypoint, state);
         if self.ground.landed != Some(false) {
             self.ground.forget_touch();
@@ -604,19 +614,26 @@ impl CopterGuidance {
     }
 
     /// Whether something near the ground holds the vehicle up over a waypoint: for the touchdown
-    /// hold it has stood still [`RESTS_OVER_TARGET_M`] or more above a target that has come down to
-    /// its aim, `over_m` as [`still_over_target_m`](Self::still_over_target_m) reads it. A target
-    /// stopped just under the vehicle never reads a touchdown
-    /// ([`update_ground`](Self::update_ground)).
+    /// hold it has stood still [`RESTS_OVER_TARGET_M`] or more above a target that has stood at its
+    /// aim (`arrived`) for [`TARGET_SETTLES_S`], `over_m` as
+    /// [`still_over_target_m`](Self::still_over_target_m) reads it. A target stopped just under the
+    /// vehicle never reads a touchdown ([`update_ground`](Self::update_ground)).
     ///
     /// One resting closer over its target, on ground about the clearance higher than known, isn't
     /// told from a hover, and flies on, until the wind drags it off
     /// ([`is_dragged_off`](Self::is_dragged_off)) (#1104). An unknown height, speed, or known
     /// ground doesn't rest.
-    fn rests_over_its_target(&mut self, dt: f32, over_m: Option<f32>) -> bool {
+    fn rests_over_its_target(&mut self, dt: f32, arrived: bool, over_m: Option<f32>) -> bool {
         // `>=` is false for NaN.
         let rests = over_m.is_some_and(|over_m| over_m >= RESTS_OVER_TARGET_M);
-        self.ground.held_s = if rests { self.ground.held_s + dt } else { 0.0 };
+        let settling = self.ground.held_s < 0.0;
+        self.ground.held_s = if !arrived {
+            -TARGET_SETTLES_S
+        } else if rests || settling {
+            self.ground.held_s + dt
+        } else {
+            0.0
+        };
         self.ground.held_s >= self.config.ground.touchdown.hold_s
     }
 
@@ -652,9 +669,9 @@ impl CopterGuidance {
         self.ground.dragged_s >= self.config.ground.touchdown.hold_s
     }
 
-    /// How far, in meters, a vehicle vertically still near the known ground is above its target,
-    /// once that is at `aim_m`; `None` when it isn't all of that, or any is unknown.
-    fn still_over_target_m(&self, aim_m: f32, state: &VehicleState) -> Option<f32> {
+    /// How far, in meters, a vehicle vertically still near the known ground is above its target;
+    /// `None` when it isn't both, or any is unknown.
+    fn still_over_target_m(&self, state: &VehicleState) -> Option<f32> {
         let altitude_m = state.position_m.z;
         // Within two leashes of the known ground, either side. Higher up, the leash keeps a low
         // waypoint's target sinking, so ground there reads without this, and rising air doesn't
@@ -663,11 +680,17 @@ impl CopterGuidance {
         let low = off_ground_m.abs() <= 2.0 * self.config.altitude_leash_m;
         let still = state.velocity_mps.z.abs() < self.config.ground.touchdown.stopped_mps;
         let target_m = self.altitude_target_m?;
-        // Half the gap of slack: the slope down to the waypoint leaves the target a little over
-        // it. A target well under it is on its way up, as after a climb off a touch, and the
-        // vehicle hasn't had the lift to follow yet. `<=` and `<` are false for NaN.
-        let arrived = (target_m - aim_m).abs() <= 0.5 * RESTS_OVER_TARGET_M;
-        (low && still && arrived).then_some(altitude_m - target_m)
+        // `<=` and `<` are false for NaN.
+        (low && still).then_some(altitude_m - target_m)
+    }
+
+    /// Whether the altitude target is at `aim_m`, within half the gap a rest leaves: the slope down
+    /// to the waypoint leaves the target a little over it. A target well under it is on its way up,
+    /// as after a climb off a touch, and the vehicle hasn't had the lift to follow yet.
+    fn target_is_at(&self, aim_m: f32) -> bool {
+        // `<=` is false for NaN.
+        self.altitude_target_m
+            .is_some_and(|target_m| (target_m - aim_m).abs() <= 0.5 * RESTS_OVER_TARGET_M)
     }
 
     /// The altitude, in meters, a target must pass by the ground margin to lift a landed vehicle

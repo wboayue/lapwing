@@ -2024,13 +2024,15 @@ fn a_position_lost_to_a_touch_is_reported_and_the_failsafe_lands() {
     /// the most over the 56 losses in 1,200 such flights (#1114), with half again.
     const DISARM_WITHIN_S: f32 = 35.0;
     /// Most time the position may be withheld before the land, in s, every loss counted: one that
-    /// flickers restarts the failsafe's delay each time it comes back. 2.09 s was the most over
-    /// the 340 lands in 600 such flights (#1104), with half again.
+    /// flickers restarts the failsafe's delay each time it comes back. 2.22 s was the most over
+    /// the 335 lands in 600 such flights (#1104); this is 1.4 times that.
     const WITHHELD_WITHIN_S: f32 = 3.2;
 
     let rows = [
         ("quail_x4", airframes::quail_x4(), 1.0, 4),
         ("quail_x4", airframes::quail_x4(), 1.0, 5),
+        // Loses the position for 0.3 s, then for good 5 s later (#1104).
+        ("quail_x4", airframes::quail_x4(), 1.0, 2),
         ("quadcopter_x", airframes::quadcopter_x(), 0.7, 2),
         ("quadcopter_x", airframes::quadcopter_x(), 1.0, 1),
     ];

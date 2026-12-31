@@ -146,10 +146,10 @@ fn fly(
     (landed, items_left, sequencer.take_reached_high())
 }
 
-/// On ground 1.6 m higher than known, or raised by 4 m/s of rising air that looks like a touch
-/// while it holds a low waypoint, the vehicle hovers too high over the next one to reach it, counts
-/// it as reached, and lands. On ground the altitude acceptance covers, in the same air with no hold
-/// to be raised in, and on known ground, it reaches each waypoint and lands as usual.
+/// On ground 1.6 m higher than known, the vehicle hovers too high over a low waypoint to reach it,
+/// and over the next one after a hold there, counts each as reached, and lands. On ground the
+/// altitude acceptance covers, in 4 m/s of rising air, held or not, and on known ground, it reaches
+/// each waypoint and lands as usual.
 #[test]
 fn a_mission_to_a_low_waypoint_it_hovers_over_still_lands() {
     let rising = Some(Gust {
@@ -159,10 +159,11 @@ fn a_mission_to_a_low_waypoint_it_hovers_over_still_lands() {
     });
     // (case, ground m over the known, gust, low waypoints' holds in s, item reached high)
     type Case<'a> = (&'a str, f32, Option<Gust>, &'a [f32], Option<u16>);
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         ("higher ground", 1.6, None, &[0.0], Some(2)),
+        ("higher ground, held", 1.6, None, &[20.0, 0.0], Some(3)),
         ("ground within the acceptance", 1.2, None, &[0.0], None),
-        ("rising air, held", 0.0, rising, &[30.0, 0.0], Some(3)),
+        ("rising air, held", 0.0, rising, &[30.0, 0.0], None),
         ("rising air", 0.0, rising, &[0.0], None),
         ("known ground", 0.0, None, &[30.0, 0.0], None),
     ];
