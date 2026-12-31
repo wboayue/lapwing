@@ -109,8 +109,9 @@ pub use altitude_loss::{DEFAULT_ALTITUDE_LOSS_DECEL_MPS2, DEFAULT_ALTITUDE_LOSS_
 pub use forward::{ForwardSplit, ForwardThrust, ForwardThrustConfig};
 pub(crate) use ground_check::GroundCheck;
 pub use ground_check::{
-    DEFAULT_GROUND_CHECK_MAX_RESPONSE, DEFAULT_GROUND_CHECK_PUSH_S,
-    DEFAULT_GROUND_CHECK_PUSH_SHARE, DEFAULT_GROUND_CHECK_STILL_S, GroundCheckConfig,
+    DEFAULT_GROUND_CHECK_LOST_PUSH_S, DEFAULT_GROUND_CHECK_MAX_RESPONSE,
+    DEFAULT_GROUND_CHECK_PUSH_S, DEFAULT_GROUND_CHECK_PUSH_SHARE, DEFAULT_GROUND_CHECK_STILL_S,
+    GroundCheckConfig,
 };
 pub(crate) use land_return::LandReturn;
 pub use land_return::{

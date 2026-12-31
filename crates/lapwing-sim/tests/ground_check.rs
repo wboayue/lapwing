@@ -4,13 +4,17 @@
 
 mod common;
 
+use std::time::Duration;
+
 use assert2::check;
 use lapwing::commanders::{
     CrashCheckConfig, CrashDisarm, EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander,
     FailsafeConfig, HoldCommander,
 };
 use lapwing::estimation::fusion_nav::FusionNav;
-use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
+use lapwing::estimation::synthetic::{
+    GnssFault, GnssFaultKind, GnssFaults, GnssModelConfig, SensorModel, SensorModelConfig,
+};
 use lapwing::guidance::vtol::QuadPlaneGuidance;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizer;
 use lapwing::{
@@ -37,6 +41,7 @@ const IN_AIR_M: f32 = 0.1;
 
 /// Hovers over where it armed, then lands there, if told to.
 struct Hovers {
+    height_m: f32,
     lands: bool,
     elapsed_s: f32,
 }
@@ -50,7 +55,7 @@ impl Commander for Hovers {
         } else {
             ControlInput::Waypoint(WaypointCommand {
                 position_m,
-                altitude_m: HOVER_M,
+                altitude_m: self.height_m,
                 ..Default::default()
             })
         };
@@ -65,6 +70,20 @@ enum Down {
     Land,
     /// Its link is lost: the failsafe holds, then lands it.
     LinkLost,
+    /// Its receiver goes silent for good: the estimator failsafe lands it with no position.
+    PositionLost,
+}
+
+/// A flight down from a hover.
+#[derive(Clone, Copy, Debug)]
+struct Flight {
+    down: Down,
+    hover_m: f32,
+    /// When the GNSS receiver goes silent for good, in s; [`FusionNav`] withholds the position and
+    /// the velocity across from up to 2 s later.
+    silent_from_s: f32,
+    wind: Wind,
+    seed: u64,
 }
 
 /// How a flight ended.
@@ -89,22 +108,54 @@ impl Ended {
     }
 }
 
-/// Flies `airframe` on [`FusionNav`], wired as the companion examples wire a winged vehicle, on
-/// sensors with noise from `seed`.
+/// A receiver that sends nothing from `from_s` on; never silent at infinity.
+fn silent_from(from_s: f32) -> GnssFaults {
+    if from_s.is_infinite() {
+        return GnssFaults::NONE;
+    }
+    GnssFaults::NONE.with(GnssFault {
+        start: Duration::from_secs_f32(from_s),
+        end: Duration::MAX,
+        kind: GnssFaultKind::Silent,
+    })
+}
+
+/// Flies `airframe` down from [`HOVER_M`], its receiver heard throughout.
 fn fly(airframe: QuadPlaneAirframe, down: Down, wind: Wind, seed: u64) -> Ended {
+    fly_down(
+        airframe,
+        Flight {
+            down,
+            hover_m: HOVER_M,
+            silent_from_s: f32::INFINITY,
+            wind,
+            seed,
+        },
+    )
+}
+
+/// Flies `airframe` on [`FusionNav`], wired as the companion examples wire a winged vehicle, on
+/// sensors with noise from the flight's seed.
+fn fly_down(airframe: QuadPlaneAirframe, flight: Flight) -> Ended {
     let sim = SimQuadPlane::new(airframe.model, &airframe.mixer)
         .expect("valid airframe")
-        .with_wind(wind);
+        .with_wind(flight.wind);
     let sensors = SensorModel::new(SensorModelConfig {
-        seed,
+        seed: flight.seed,
+        gnss: Some(GnssModelConfig {
+            faults: silent_from(flight.silent_from_s),
+            ..GnssModelConfig::default()
+        }),
         ..SensorModelConfig::default()
     });
     let vehicle = Sensed::new(sim, sensors, FusionNav::default(), FlyOn::Estimate);
-    let (lands, heard_until_s) = match down {
+    let (lands, heard_until_s) = match flight.down {
         Down::Land => (true, f32::INFINITY),
         Down::LinkLost => (false, DOWN_S),
+        Down::PositionLost => (false, f32::INFINITY),
     };
     let pilot = Hovers {
+        height_m: flight.hover_m,
         lands,
         elapsed_s: 0.0,
     };
@@ -244,6 +295,103 @@ fn it_disarms_by_itself_on_the_ground_in_level_wind() {
                     check!(ended.hop_m < HOP_M, "{row}: {ended:?}");
                 }
             }
+        }
+    }
+}
+
+/// Longest from touchdown to disarm with the position lost, in s: as [`DISARM_WITHIN_S`], with longer
+/// pushes, and a climb rate that drifts without GNSS. Measured 6.68 s at most over 240 flights
+/// (#1123), and a fifth of margin.
+const LOST_DISARM_WITHIN_S: f32 = 8.0;
+
+/// A quadplane that loses its position for good from a 30 m hover lands and disarms by itself, in
+/// calm and in wind (#1123).
+#[test]
+fn a_quadplane_that_loses_its_position_disarms_on_the_ground() {
+    for headwind_mps in [0.0, 6.0] {
+        for (name, airframe) in [
+            ("quadplane", airframes::quadplane()),
+            ("alia250", airframes::alia250()),
+        ] {
+            for seed in 0..4 {
+                let ended = fly_down(
+                    airframe,
+                    Flight {
+                        down: Down::PositionLost,
+                        hover_m: 30.0,
+                        silent_from_s: DOWN_S,
+                        wind: rising(headwind_mps, 0.0),
+                        seed,
+                    },
+                );
+                let row = format!("{name}, {headwind_mps} m/s, seed {seed}");
+                check!(!ended.disarmed_in_the_air(), "{row}: {ended:?}");
+                check!(
+                    ended
+                        .disarmed_after_s()
+                        .is_some_and(|s| s < LOST_DISARM_WITHIN_S),
+                    "{row}: {ended:?}"
+                );
+                check!(ended.hop_m < HOP_M, "{row}: {ended:?}");
+            }
+        }
+    }
+}
+
+/// Losing the position around a land in rising air doesn't disarm it in the air either: a speed it
+/// doesn't know isn't taken for the ground, only for no proof of moving, and the pushes still ask
+/// (#1098, #1123).
+#[test]
+fn rising_air_does_not_disarm_a_quadplane_that_loses_its_position() {
+    for (down, headwind_mps, up_mps) in [
+        (Down::Land, 8.0, 1.0),
+        (Down::Land, 12.0, 1.5),
+        (Down::LinkLost, 10.0, 1.5),
+        (Down::LinkLost, 12.0, 1.5),
+    ] {
+        for (seed, silent_after_s) in [(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)] {
+            let ended = fly_down(
+                airframes::quadplane(),
+                Flight {
+                    down,
+                    hover_m: HOVER_M,
+                    silent_from_s: DOWN_S + silent_after_s,
+                    wind: rising(headwind_mps, up_mps),
+                    seed,
+                },
+            );
+            check!(
+                !ended.disarmed_in_the_air(),
+                "{down:?}, {headwind_mps}/{up_mps}, silent {silent_after_s} s in: {ended:?}"
+            );
+        }
+    }
+}
+
+/// The longer pushes with the speed across unknown hold on lift rotors slower than the airframe's
+/// too, where pushes of 0.3 s disarm in the air (#1123).
+#[test]
+fn slow_lift_rotors_do_not_disarm_a_quadplane_that_loses_its_position() {
+    /// The airframe's own is 0.05 s.
+    const ROTOR_LAG_S: f32 = 0.3;
+    let mut airframe = airframes::quadplane();
+    airframe.model.lift.motor_time_constant_s = ROTOR_LAG_S;
+    for (headwind_mps, up_mps) in [(8.0, 1.0), (10.0, 1.0), (10.0, 1.5), (12.0, 1.5)] {
+        for seed in 0..4 {
+            let ended = fly_down(
+                airframe,
+                Flight {
+                    down: Down::Land,
+                    hover_m: HOVER_M,
+                    silent_from_s: DOWN_S - 2.0,
+                    wind: rising(headwind_mps, up_mps),
+                    seed,
+                },
+            );
+            check!(
+                !ended.disarmed_in_the_air(),
+                "{headwind_mps}/{up_mps}, seed {seed}: {ended:?}"
+            );
         }
     }
 }

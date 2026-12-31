@@ -465,12 +465,15 @@ doesn't. After two pushes in a row that don't move it, the land reads as down, a
 later ([#1098](https://github.com/wboayue/lapwing/issues/1098)).
 
 **What you see:** on the ground the lift rotors spin up twice for 0.3 s, 0.8 s apart, and the
-vehicle disarms about 2.6 s after touchdown. Keep clear until then.
+vehicle disarms about 2.6 s after touchdown. Keep clear until then. With its position lost too, it
+doesn't know its speed across, and each push lasts `GNDCHK_LOST_S`: it disarms after about 2.9 s
+([#1123](https://github.com/wboayue/lapwing/issues/1123)).
 
 | Param | What it does | Raise it when | Lower it when |
 |---|---|---|---|
 | `GNDCHK_PUSH` | Thrust of a push, as a share of hover thrust (0.3) | It disarms in the air, with the thrust curve and hover thrust right | It hops on the ground in gusts (up to 1.1 m in the sim's turbulence) |
 | `GNDCHK_PUSH_S` | How long a push lasts, s (0.3) | Pushes in the air barely move it, with lift rotors lagging up to 0.2 s; slower ones aren't covered at any setting tried | A push in rising air throws it too high |
+| `GNDCHK_LOST_S` | How long a push lasts once the position is lost, s (0.45) | Lift rotors lag more than 0.3 s: 0.6 held up to 0.5 s | It hops, or stays armed, on the ground in gusts |
 | `GNDCHK_STILL_S` | How long it is still before each push, s (0.5) | It still bounces on its gear as a push starts | It must disarm sooner |
 | `GNDCHK_RESP` | Most a push may change its climb rate on the ground, as a share of what it would in free air (0.1) | It stays armed on soft landing gear | The lift rotors answer slowly |
 
@@ -483,13 +486,20 @@ vehicle disarms about 2.6 s after touchdown. Keep clear until then.
   command (3 of 96). A `GUID_ALT_HOVER` at half the true hover thrust does too, rarely (2 of 2,021).
   **Lift rotors slower than 0.2 s aren't covered:** give such a quadplane an airspeed sensor. Up to
   0.2 s none did, though single pushes there do read as ground.
+- **With the position lost it can disarm in the air** on lift rotors lagging more than 0.3 s: 4 of
+  480 lands at 0.4 s and 97 of 480 at 0.5 s, in 6–12 m/s of headwind and 1–1.5 m/s of updraft (none
+  up to 0.3 s).
 - **It can take long to disarm**: with 0.2 s of rotor lag, 22.6 s after touchdown at most on level
-  ground (0.3 s: 35 s).
+  ground (0.3 s: 35 s). With the position lost, 39 s in level wind of 8–12 m/s, since the
+  climb rate drifts without GNSS, and 72 s for an `alia250` that loses its position in cruise (26 s
+  by the median).
 - **It can stay armed on the ground**, its lift rotors pushing every 0.8 s until someone disarms it,
   when the vehicle bounces or carries too little of its weight: on landing gear that sinks more than
   about 6 cm under it standing still (2 Hz), or 4 cm (2.5 Hz) if it bounces for long; and with a
   `GUID_THR_MIN` of half the hover thrust or more. Lightly loaded (0.7 of the weight
-  `GUID_ALT_HOVER` was set for) it did in 4 of 24 lands, all in 12 m/s of wind.
+  `GUID_ALT_HOVER` was set for) it did in 4 of 24 lands, all in 12 m/s of wind. So it can in rising
+  air, whose lift the wing keeps on the ground (130 of 480 lands; 120 with the position lost), and in
+  turbulence (58 of 540; 67 lost).
 - **Its program should hand `Guidance::wing_may_carry` to the failsafes.** Without it they don't wait
   for the check's answer: what stops a disarm in rising air is only that each push moves the vehicle
   within the 1 s `FS_TD_HOLD`, so a longer `GNDCHK_STILL_S` or a shorter hold loses it.
