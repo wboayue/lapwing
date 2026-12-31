@@ -87,6 +87,7 @@ companion replaces it as the vehicle passes each one. The pair is PX4's
 * **No next target across a back transition.** A plane leg into a rotor-borne leg carries
   none, so the plane flies level to the waypoint the back transition starts at instead of
   starting it mid-turn (24° of bank on the eXplora, #658); `ScriptCommander` leaves it out,
+  and on a leg ending in a maneuver too, which would start and stay banked (#1116),
   and a mission streams the horizon only from a waypoint to the waypoint after it (none into
   a transition, land, or return).
 * **The horizon runs out** (the last target passed, the companion quiet): plane guidance loiters

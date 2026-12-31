@@ -784,6 +784,89 @@ fn only_plane_legs_turning_early_pass_a_corner_on_its_bisector() {
     }
 }
 
+/// A plane leg ending in a maneuver flies straight to its waypoint, as one ending in a back
+/// transition does: it carries no next target, and being off to the next leg's side short of the
+/// corner doesn't pass it. A leg without a maneuver, the one before or after it, turns early.
+#[test]
+fn a_leg_ending_in_a_maneuver_flies_straight_in() {
+    use FlightRegime::{Copter, Plane};
+    let pause = Maneuver::pause(0.1).expect("valid");
+    // A staircase of 90° corners: north to (1000, 0), east to (1000, 1000), north again.
+    let corners = [
+        (0.0, 0.0),
+        (1000.0, 0.0),
+        (1000.0, 1000.0),
+        (2000.0, 1000.0),
+    ];
+    // (name, the row with the maneuver, regime of the last leg, whether the legs to waypoints
+    // 1 and 2 turn early)
+    let cases = [
+        ("no maneuver", None, Plane, [true, true]),
+        (
+            "a maneuver, then a plain leg",
+            Some(1),
+            Plane,
+            [false, true],
+        ),
+        (
+            "a plain leg, then a maneuver",
+            Some(2),
+            Plane,
+            [true, false],
+        ),
+        ("a back transition", None, Copter, [true, false]),
+        (
+            "a maneuver into a back transition",
+            Some(2),
+            Copter,
+            [true, false],
+        ),
+    ];
+    for (name, maneuver_row, last_regime, turns_early) in cases {
+        let legs = corners
+            .iter()
+            .enumerate()
+            .map(|(i, &(north, east))| Leg {
+                waypoint: wp(north, east),
+                regime: if i == 3 { last_regime } else { Plane },
+                actions: RowActions {
+                    maneuver: (maneuver_row == Some(i)).then_some(pause),
+                    hold_s: 0.0,
+                },
+            })
+            .collect();
+        let mut commander = ScriptCommander::from_legs(legs)
+            .expect("non-empty")
+            .with_route_end(RouteEnd::Hold);
+        commander.next_command(0.25, &state_at(0.0, 0.0));
+        // Short of each corner: on the leg into it, then off to the next leg's side.
+        let approaches = [
+            (1, state_at(900.0, 0.0), state_at(980.0, 30.0)),
+            (2, state_at(1000.0, 900.0), state_at(1030.0, 980.0)),
+        ];
+        for (index, on_leg, inside_corner) in approaches {
+            let case = format!("{name}, leg to {index}");
+            let early = turns_early[index - 1];
+            let leg = waypoint(commander.next_command(0.25, &on_leg));
+            check!(commander.follower().current_index() == index, "{case}");
+            let (north, east) = corners[index + 1];
+            let next = early.then_some(Vec2::new(north, east));
+            check!(leg.next_position_m == next, "{case}");
+
+            commander.next_command(0.25, &inside_corner);
+            let passed = commander.follower().current_index() == index + 1;
+            check!(passed == early, "{case}");
+
+            // On the waypoint every leg passes it; then the pause and its recovery, if any, end.
+            let (north, east) = corners[index];
+            for _ in 0..4 {
+                commander.next_command(0.25, &state_at(north, east));
+            }
+            check!(commander.follower().current_index() == index + 1, "{case}");
+        }
+    }
+}
+
 /// An anchored script flies relative to the first position it sees: waypoints and the land
 /// move by it, and a waypoint is reached on the state seen from it.
 #[test]

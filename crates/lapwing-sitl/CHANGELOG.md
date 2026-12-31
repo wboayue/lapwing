@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Breaking (behavior):** `ScriptCommander` flies a plane leg ending in a maneuver straight to
+  its waypoint, with no early turn onto the next leg, so the maneuver starts wings level unless the
+  plane loiters there for its altitude first (#1116).
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

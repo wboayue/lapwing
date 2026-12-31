@@ -32,7 +32,10 @@
 //!   | `pause:<s>` | [`Maneuver::pause`]: centered rate sticks that long |
 //!
 //!   The maneuver flies at [`ManeuverConfig`]'s thrust
-//!   ([`ScriptCommander::with_maneuver_config`]); the route resumes once it has recovered.
+//!   ([`ScriptCommander::with_maneuver_config`]); the route resumes once it has recovered. The
+//!   leg to its waypoint is flown straight in, with no early turn onto the next leg, so the
+//!   maneuver starts wings level. A waypoint reached off its altitude is loitered at until the
+//!   altitude is met, and its maneuver then starts banked: leave the leg room to climb.
 //!
 //! Positions are meters north (`x`) and east (`y`) and altitude up, in the vehicle's frame, or
 //! of where the vehicle starts once [`ScriptCommander::anchored`].
@@ -477,6 +480,17 @@ impl ScriptCommander {
         regime == FlightRegime::Plane && self.next_regime() != FlightRegime::Plane
     }
 
+    /// Whether the active leg, flown in `regime`, flies straight to its waypoint instead of
+    /// turning early onto the next leg: a plane leg ending in a back transition or a maneuver,
+    /// so that either starts wings level, unless the plane loiters for its altitude first.
+    /// Centered rate sticks hold whatever bank a maneuver starts with, and a banked plane on
+    /// them spirals down (#1116).
+    fn flies_straight_in(&self, regime: FlightRegime) -> bool {
+        regime == FlightRegime::Plane
+            && (self.ends_in_back_transition(regime)
+                || self.actions.has_maneuver(self.follower.current_index()))
+    }
+
     /// The regime flown after the active waypoint: the next leg's, the first leg's on a
     /// looping route's wrap, copter for the route's land, and the active leg's on its hold.
     fn next_regime(&self) -> FlightRegime {
@@ -608,9 +622,9 @@ impl ScriptCommander {
         self.follower
             .set_wait_for_altitude(regime == FlightRegime::Plane);
         // A plane turns early, so it passes a corner on its bisector; a rotor-borne leg, or a
-        // plane leg ending in a back transition (sent no next target), flies to its waypoint,
-        // so only the line square to the leg passes it.
-        let turns_early = regime == FlightRegime::Plane && !self.ends_in_back_transition(regime);
+        // plane leg flown straight in (sent no next target), flies to its waypoint, so only the
+        // line square to the leg passes it.
+        let turns_early = regime == FlightRegime::Plane && !self.flies_straight_in(regime);
         self.follower.set_corner_range(if turns_early {
             DEFAULT_CORNER_RANGE_M
         } else {
@@ -626,20 +640,16 @@ impl ScriptCommander {
             return self.step_command(step);
         }
         let regime = self.active_regime();
-        let command = self.without_next_across_back_transition(command, regime);
+        let command = self.without_next_when_straight_in(command, regime);
         command.with_regime(regime)
     }
 
-    /// `command` without its waypoint's next target when its leg, flown in `regime`, ends in a
-    /// back transition: the plane then flies level to the waypoint the transition starts at,
-    /// rather than turning early toward a target it reaches rotor-borne.
-    fn without_next_across_back_transition(
-        &self,
-        mut command: Command,
-        regime: FlightRegime,
-    ) -> Command {
+    /// `command` without its waypoint's next target when its leg, flown in `regime`, flies
+    /// straight in: the plane then reaches the waypoint level, rather than turning early toward
+    /// the target after it.
+    fn without_next_when_straight_in(&self, mut command: Command, regime: FlightRegime) -> Command {
         if let ControlInput::Waypoint(waypoint) = &mut command.input
-            && self.ends_in_back_transition(regime)
+            && self.flies_straight_in(regime)
         {
             waypoint.next_position_m = None;
         }
