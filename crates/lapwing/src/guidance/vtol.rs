@@ -20,7 +20,7 @@
 //! | Mode | Condition | Next | Handoff | Refusal reported |
 //! |---|---|---|---|---|
 //! | `Copter` | `Copter` requested | `Copter` | | none; clears a timeout |
-//! | `Copter` | `Plane` requested after a fallback | `Copter` | | why: `TransitionTimeout`, `RollError`, `BelowPlaneMinAltitude` |
+//! | `Copter` | `Plane` requested after a fallback | `Copter` | | why: `TransitionTimeout`, `RollError`, `BelowPlaneMinAltitude`, `AltitudeLoss` |
 //! | `Copter` | `Plane` requested below `min_height_m` or `plane_min_height_m` (or NaN altitude) | `Copter` | | `BelowMinAltitude` |
 //! | `Copter` | `Plane` requested | `ToPlane`, ramp from the current tilt | | |
 //! | `ToPlane` | `Copter` requested | `Copter` (same hover controller) | | |
@@ -32,10 +32,14 @@
 //! | `ToCopter` | tilt ≤ `back_done_rad`, or longer than `timeout_s` | `Copter` | yes | |
 //!
 //! The caller can cut a transition short ([`Transition::cut_short`], e.g. on a roll error it
-//! measures): forward is abandoned like a timeout, back completes with a handoff.
+//! measures): forward is abandoned like a timeout, back completes with a handoff. It can also give
+//! up plane flight along with the transition to it ([`Transition::fall_back`]), as a tailsitter's
+//! guidance does past `altitude_loss_limit_m`: straight to `Copter`, with a handoff out of
+//! `Plane`, reporting `AltitudeLoss`.
 //!
-//! A fallback is a forward transition abandoned (timed out or cut short) or plane flight
-//! below `plane_min_height_m` sent back to copter (a quadchute). After one, `Plane` is
+//! A fallback is a forward transition abandoned (timed out, cut short, or sunk too far) or plane
+//! flight below `plane_min_height_m`, or sunk too far just after its transition, sent back to
+//! copter (a quadchute). After one, `Plane` is
 //! refused until `Copter` is requested (`ToCopter` completes as if it were, reporting the
 //! fallback), and the VTOL guidance flies a waypoint as a hover where copter flight took
 //! over, so a plane leg's distant waypoint isn't chased on the rotors. A standing `Plane` request refused for height starts the transition once
@@ -66,6 +70,12 @@
 //!   flight is watched: a forward transition starts above the floor and holds height.
 //!   ArduPilot instead assists on the lift motors below `Q_ASSIST_ALT` and stays in plane
 //!   flight (`VTOL_Assist::should_assist`).
+//! - PX4 falls back to hover once a front transition is more than `VT_QC_T_ALT_LOSS` (20 m; 0 off)
+//!   below where it began, until 5 s after it completes, and only where it controls the altitude
+//!   (`VtolType::isFrontTransitionAltitudeLoss`, main read 2026-12-31). ArduPilot (master, same
+//!   day) has no such check: a tailsitter's forward transition goes on whatever the height
+//!   (`Tailsitter_Transition::update`), and `Q_ASSIST_ALT` (off by default), a height above the
+//!   ground, never assists a tailsitter with control surfaces (`VTOL_Assist::should_assist`).
 //! - PX4 blends thrust over 0.5 s when the back transition takes over from the plane
 //!   controller (tailsitter `B_TRANS_THRUST_BLENDING_DURATION`).
 //! - Through the back ramp ArduPilot flies a fixed throttle (`Q_TAILSIT_THR_VT`, by default
@@ -84,6 +94,7 @@ use crate::{
     VehicleState, WaypointCommand,
 };
 
+mod altitude_loss;
 mod forward;
 mod ground_check;
 mod land_return;
@@ -93,6 +104,8 @@ mod params;
 mod quadplane;
 mod tailsitter;
 
+use altitude_loss::AltitudeLoss;
+pub use altitude_loss::{DEFAULT_ALTITUDE_LOSS_DECEL_MPS2, DEFAULT_ALTITUDE_LOSS_LIMIT_M};
 pub use forward::{ForwardSplit, ForwardThrust, ForwardThrustConfig};
 pub(crate) use ground_check::GroundCheck;
 pub use ground_check::{
@@ -148,6 +161,18 @@ pub struct TransitionConfig {
     /// more height to lose in the back transition (3.3 m at a 4.6 m/s sink on the sim
     /// tailsitter). `0` turns it off.
     pub plane_min_height_m: f32,
+    /// The most height a forward transition may lose, in m, below the altitude it began at,
+    /// while it runs and for 5 s after it completes. The height counted is what is lost already
+    /// and what stopping the sink will take, at
+    /// [`altitude_loss_decel_mps2`](Self::altitude_loss_decel_mps2). Past it the guidance falls
+    /// back to copter flight ([`Transition::fall_back`]). Higher: rides out more turbulence, and
+    /// catches a dive later. `0` turns it off.
+    pub altitude_loss_limit_m: f32,
+    /// How hard copter flight is taken to stop a sink, in m/s², for
+    /// [`altitude_loss_limit_m`](Self::altitude_loss_limit_m): sinking at `v`, it takes
+    /// `v² / (2 · decel)` more height. Positive. Lower: a fast sink falls back sooner. Very high
+    /// (1,000): only the height already lost counts, as PX4 counts it.
+    pub altitude_loss_decel_mps2: f32,
     /// Least linear thrust through the forward transition, `[0, 1]`: the hover thrust when it
     /// began, if higher, holds.
     pub forward_thrust: f32,
@@ -201,6 +226,8 @@ impl TransitionConfig {
         check_positive("timeout_s", self.timeout_s)?;
         check_limit("min_height_m", self.min_height_m)?;
         check_limit("plane_min_height_m", self.plane_min_height_m)?;
+        check_limit("altitude_loss_limit_m", self.altitude_loss_limit_m)?;
+        check_positive("altitude_loss_decel_mps2", self.altitude_loss_decel_mps2)?;
         let unit = |value: f32| (0.0..=1.0).contains(&value);
         check("forward_thrust", unit(self.forward_thrust), "in [0, 1]")?;
         check("back_thrust", unit(self.back_thrust), "in [0, 1]")?;
@@ -219,7 +246,8 @@ impl Default for TransitionConfig {
     /// ArduPilot's tailsitter rates and angles (50°/s each way, complete at 45° from vertical
     /// both ways) and roll limit (45°), the forward ramp stopping at 80°, PX4's 15 s timeout
     /// and 0.5 s thrust blend, no airspeed gate, 5 m of height, no plane minimum height (PX4's
-    /// `VT_FW_MIN_ALT`), half thrust each way (an airframe sets its own), and a back sink guard
+    /// `VT_FW_MIN_ALT`), half thrust each way (an airframe sets its own), an altitude loss limit
+    /// under PX4's ([`DEFAULT_ALTITUDE_LOSS_LIMIT_M`]), and a back sink guard
     /// of 0.4 per m/s past 1 m/s; see the [module sources](self#sources).
     fn default() -> Self {
         TransitionConfig {
@@ -232,6 +260,8 @@ impl Default for TransitionConfig {
             timeout_s: 15.0,
             min_height_m: 5.0,
             plane_min_height_m: 0.0,
+            altitude_loss_limit_m: DEFAULT_ALTITUDE_LOSS_LIMIT_M,
+            altitude_loss_decel_mps2: DEFAULT_ALTITUDE_LOSS_DECEL_MPS2,
             forward_thrust: 0.5,
             back_thrust: 0.5,
             // Measured on the sim tailsitter (#343): a 25°/s ramp at thrust 0.3–0.5, which
@@ -253,7 +283,8 @@ pub struct TransitionStep {
     /// plane flight in `ToPlane`, toward hover in `ToCopter`. `None` otherwise.
     pub tilt_target_rad: Option<f32>,
     /// Control passed between the hover and the plane controller this tick
-    /// (`ToPlane` → `Plane`, `ToCopter` → `Copter`): prime the incoming one and start a
+    /// (`ToPlane` → `Plane`, `ToCopter` → `Copter`, and `Plane` → `Copter` on
+    /// [`Transition::fall_back`]): prime the incoming one and start a
     /// [`ThrustHandoff`].
     pub handoff: bool,
 }
@@ -433,8 +464,47 @@ impl Transition {
         }
     }
 
-    /// Gives up a forward transition: back to `Copter`, refused for `refusal` until `Copter`
-    /// is requested.
+    /// Gives up plane flight, or the forward transition to it, for `refusal`, something the caller
+    /// measures ([`ModeRefusal::AltitudeLoss`]), returning the step to fly this tick instead of
+    /// the one [`update`](Self::update) gave: straight to `Copter`, with a handoff out of `Plane`.
+    /// `Plane` is then held refused until `Copter` is requested. In `Copter` or `ToCopter` it
+    /// returns the current mode, unchanged.
+    ///
+    /// Out of `Plane` it skips the back transition, whose slow nose-up ramp starts from the
+    /// vehicle's tilt, so a vehicle diving would go on losing height on it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::guidance::vtol::{Transition, TransitionConfig};
+    /// use lapwing::{FlightMode, FlightRegime, ModeRefusal, Vec3, VehicleState};
+    ///
+    /// let mut transition = Transition::new(TransitionConfig::default());
+    /// transition.prime(&VehicleState::default());
+    /// // The nose level: past the tilt that completes the transition.
+    /// let level = VehicleState { position_m: Vec3::new(0.0, 0.0, 30.0), ..Default::default() };
+    /// transition.update(0.01, FlightRegime::Plane, &level);
+    /// transition.update(0.01, FlightRegime::Plane, &level);
+    /// assert_eq!(transition.report().mode, FlightMode::Plane);
+    ///
+    /// let step = transition.fall_back(ModeRefusal::AltitudeLoss);
+    /// assert_eq!((step.mode, step.handoff), (FlightMode::Copter, true));
+    /// assert_eq!(transition.report().refusal, Some(ModeRefusal::AltitudeLoss));
+    /// ```
+    pub fn fall_back(&mut self, refusal: ModeRefusal) -> TransitionStep {
+        let handoff = self.mode == FlightMode::Plane;
+        if handoff || self.mode == FlightMode::ToPlane {
+            self.abandon(refusal);
+        }
+        TransitionStep {
+            mode: self.mode,
+            tilt_target_rad: self.tilt_target_rad(),
+            handoff,
+        }
+    }
+
+    /// Gives up a forward transition, or plane flight: back to `Copter`, refused for `refusal`
+    /// until `Copter` is requested.
     fn abandon(&mut self, refusal: ModeRefusal) {
         self.mode = FlightMode::Copter;
         self.gate.abandon(refusal);

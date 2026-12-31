@@ -14,6 +14,8 @@ impl ParamTable for TransitionConfig {
         param!("TRAN_TIMEOUT", timeout_s),
         param!("TRAN_MIN_HGT", min_height_m),
         param!("TRAN_FW_MIN_HGT", plane_min_height_m),
+        param!("TRAN_ALT_LOSS", altitude_loss_limit_m),
+        param!("TRAN_ALT_DEC", altitude_loss_decel_mps2),
         param!("TRAN_FW_THR", forward_thrust),
         param!("TRAN_VT_THR", back_thrust),
         param!("TRAN_VT_SINK_LIM", back_sink_limit_mps),
@@ -92,6 +94,20 @@ mod metadata {
                 )
                 .with_units("m")
                 .at_least(0.0),
+            LIMITS
+                .param(
+                    "TRAN_ALT_LOSS",
+                    "Height a forward transition may lose before it falls back (0: off)",
+                )
+                .with_units("m")
+                .at_least(0.0),
+            LIMITS
+                .param(
+                    "TRAN_ALT_DEC",
+                    "Deceleration stopping a sink, for the height TRAN_ALT_LOSS counts",
+                )
+                .with_units("m/s/s")
+                .above(0.0),
             FORWARD
                 .param("TRAN_FW_THR", "Least thrust through the forward transition")
                 .at_least(0.0)

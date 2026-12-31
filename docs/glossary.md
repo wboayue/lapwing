@@ -32,9 +32,9 @@ Code comments and docs link here instead of redefining a term.
   until the wing carries the weight. Back: plane to copter; a quadplane's back transition pitches
   the nose up to slow it, as the pusher stops and the wing carries less and less.
 - **Quadchute / fallback:** a VTOL giving up plane flight for copter flight on its own: a
-  forward transition that times out or rolls too far, or plane flight below its minimum
-  height (`TRAN_FW_MIN_HGT`). Plane flight is then refused until copter flight is asked for,
-  and a waypoint is flown as a hover where copter flight took over; sticks keep flying (PX4's
+  forward transition that times out, rolls too far, or loses too much height (`TRAN_ALT_LOSS`,
+  a tailsitter's), or plane flight below its minimum height (`TRAN_FW_MIN_HGT`). Plane flight is
+  then refused until copter flight is asked for, and a waypoint is flown as a hover where copter flight took over; sticks keep flying (PX4's
   name; `ModeRefusal` says why). A quadplane's lift rotors take all the lift at once, without
   the back transition's ramp.
 - **Blend:** during a quadplane transition, the hover and wing-borne setpoints flown together,

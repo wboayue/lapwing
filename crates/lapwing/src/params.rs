@@ -166,6 +166,7 @@
 //! | `TRAN_VT_RATE`, `TRAN_VT_DONE` | `back_rate_radps`, `back_done_rad` |
 //! | `TRAN_TIMEOUT` | `timeout_s` |
 //! | `TRAN_MIN_HGT`, `TRAN_FW_MIN_HGT` | `min_height_m`, `plane_min_height_m` |
+//! | `TRAN_ALT_LOSS`, `TRAN_ALT_DEC` | `altitude_loss_limit_m`, `altitude_loss_decel_mps2` |
 //! | `TRAN_FW_THR`, `TRAN_VT_THR` | `forward_thrust`, `back_thrust` |
 //! | `TRAN_VT_SINK_LIM`, `TRAN_VT_SINK_GN` | `back_sink_limit_mps`, `back_sink_gain` |
 //! | `TRAN_HANDOFF` | `handoff_s` |

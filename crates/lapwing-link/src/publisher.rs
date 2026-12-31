@@ -442,6 +442,7 @@ fn refusal_status(refusal: ModeRefusal) -> Option<StatusText> {
         ModeRefusal::TransitionTimeout => "Transition timed out",
         ModeRefusal::RollError => "Transition aborted: roll error",
         ModeRefusal::BelowPlaneMinAltitude => "Quadchute: below plane minimum height",
+        ModeRefusal::AltitudeLoss => "Quadchute: transition lost height",
         ModeRefusal::Unsupported => return None,
         // `ModeRefusal` is non-exhaustive: a new refusal announces nothing until mapped here.
         _ => return None,

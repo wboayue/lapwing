@@ -539,7 +539,7 @@ fn prime_resets_mode_and_timeout() {
 #[test]
 fn validates_each_config_field() {
     type Break = fn(&mut TransitionConfig);
-    let cases: [(Break, &str); 17] = [
+    let cases: [(Break, &str); 20] = [
         (|c| c.forward_rate_radps = 0.0, "forward_rate_radps"),
         (|c| c.forward_done_rad = 0.0, "forward_done_rad"),
         (|c| c.forward_done_rad = FRAC_PI_2, "forward_done_rad"),
@@ -551,6 +551,15 @@ fn validates_each_config_field() {
         (|c| c.timeout_s = 0.0, "timeout_s"),
         (|c| c.min_height_m = f32::INFINITY, "min_height_m"),
         (|c| c.plane_min_height_m = -1.0, "plane_min_height_m"),
+        (|c| c.altitude_loss_limit_m = -1.0, "altitude_loss_limit_m"),
+        (
+            |c| c.altitude_loss_limit_m = f32::NAN,
+            "altitude_loss_limit_m",
+        ),
+        (
+            |c| c.altitude_loss_decel_mps2 = 0.0,
+            "altitude_loss_decel_mps2",
+        ),
         (|c| c.forward_thrust = 1.1, "forward_thrust"),
         (|c| c.back_thrust = f32::NAN, "back_thrust"),
         (|c| c.back_sink_limit_mps = -1.0, "back_sink_limit_mps"),
@@ -696,5 +705,41 @@ fn cut_short_abandons_forward_and_completes_back() {
         let before = transition.report().mode;
         let step = transition.cut_short(ModeRefusal::RollError);
         check!((step.mode, step.handoff) == (before, false));
+    }
+}
+
+/// Falling back goes straight to copter flight, out of a forward transition or, with a handoff,
+/// out of plane flight, `Plane` refused until `Copter` is requested; in copter flight or on the
+/// way to it nothing changes.
+#[test]
+fn fall_back_goes_straight_to_copter_flight() {
+    use FlightRegime::{Copter, Plane};
+    let refused = FlightModeReport {
+        mode: FlightMode::Copter,
+        refusal: Some(ModeRefusal::AltitudeLoss),
+    };
+    let mut in_to_plane = primed();
+    in_to_plane.update(DT, Plane, &hover());
+    for (mut transition, handoff) in [(in_to_plane, false), (in_plane(), true)] {
+        let step = transition.fall_back(ModeRefusal::AltitudeLoss);
+        check!(
+            (step.mode, step.handoff, step.tilt_target_rad) == (FlightMode::Copter, handoff, None)
+        );
+        check!(transition.report() == refused);
+        check!(transition.fallen_back());
+        check!(transition.update(DT, Plane, &hover()).mode == FlightMode::Copter);
+        check!(transition.report() == refused);
+        transition.update(DT, Copter, &hover());
+        check!(transition.update(DT, Plane, &hover()).mode == FlightMode::ToPlane);
+    }
+
+    let mut in_to_copter = in_plane();
+    in_to_copter.update(DT, Copter, &state(80.0, CLEAR_M, None));
+    for mut transition in [primed(), in_to_copter] {
+        let before = transition.report();
+        let step = transition.fall_back(ModeRefusal::AltitudeLoss);
+        check!((step.mode, step.handoff) == (before.mode, false));
+        check!(transition.report() == before);
+        check!(!transition.fallen_back());
     }
 }

@@ -361,6 +361,9 @@ pub enum ModeRefusal {
     /// Plane flight sank below its minimum height and fell back to copter flight (a
     /// quadchute).
     BelowPlaneMinAltitude,
+    /// A forward transition, or the plane flight just after it, sank too far below where it
+    /// began and fell back to copter flight.
+    AltitudeLoss,
 }
 
 /// The flight mode guidance is flying, and why it isn't the requested regime when it can't

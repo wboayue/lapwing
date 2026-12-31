@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `guidance::vtol::GroundCheckConfig` (#1098): the pushes a quadplane landing without an airspeed
   tells the ground by, with params `GNDCHK_PUSH` (0.3 of hover thrust), `GNDCHK_PUSH_S` (0.3 s),
   `GNDCHK_STILL_S` (0.5 s), and `GNDCHK_RESP` (0.1).
+- `guidance::vtol::Transition::fall_back` (#1121): gives up plane flight, or the forward
+  transition to it, straight to copter flight, for a `ModeRefusal` the caller names.
 
 ### Changed
 
@@ -37,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped for `FS_CRASH_QUIET`. One disarmed in the air still arms again at any
   lean: the lean is judged from about 0.5 s after a disarm, and not while the copter falls. Set
   `FS_ARM_LEAN` to 180 for an airframe that rests nose up or a copter flown in `View::tailsitter`.
+- **Breaking (behavior):** a tailsitter's forward transition that dives falls back to copter flight
+  (#1121), reporting `ModeRefusal::AltitudeLoss`: past 15 m (`TransitionConfig::altitude_loss_limit_m`,
+  param `TRAN_ALT_LOSS`; 0 turns it off) below where it began, counting the height it takes to
+  stop the sink at `altitude_loss_decel_mps2` (`TRAN_ALT_DEC`, 3 m/s²), until 5 s after it
+  completes. It used to dive until the airspeed gate, the roll limit, or the timeout ended it.
 - **Breaking (behavior):** `CrashDisarm` also disarms a copter that tips while lifting off (#985):
   within 0.5 m of where it stood, more than 30° off its attitude setpoint, leaning past 15°,
   and not coming back, for 0.1 s. It reads `crashed` and holds disarmed as after a crash.
@@ -61,6 +68,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `LiftTransitionConfig` has another field, `airspeed_hold_s` (param
   `TRAN_ASPD_HOLD`, 0.25 s, at most 1; #1068): how long quadplane guidance goes on by the last
   airspeed in judging whether the wing may carry the vehicle, once readings stop.
+- **Breaking:** `ModeRefusal` has another variant, `AltitudeLoss`, and `TransitionConfig` two more
+  fields, `altitude_loss_limit_m` and `altitude_loss_decel_mps2` (#1121).
 - **Breaking:** `GroundConfig` has two more fields, `airborne_sink_mps` and `airborne_sink_s`.
 - **Breaking:** `QuadPlaneGuidanceConfig` has two more fields, `land_return` (#1087) and
   `ground_check` (#1098).
@@ -70,8 +79,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** a tailsitter's forward transition no longer gives up on a tiny lean when
   a gust drops the nose to level (#1111). With the wing within 5° of horizontal and the vehicle
   right side up, neither transition is cut short for `TransitionConfig::roll_limit_rad`
-  (`TRAN_ROLL_MAX`); a limit under 5° applies from its own angle. A wings-level dive goes on until
-  the airspeed gate or the timeout ends it.
+  (`TRAN_ROLL_MAX`); a limit under 5° applies from its own angle.
 - **Breaking (behavior):** the large-copter design search no longer ends `Saturated` in its roll
   angle stage under a little gyro noise, from 0.0003 rad/s (#1078). `DesignPlan::large_copter`
   excites each axis at 0.2 rad/s, 0.4 extended, in place of 0.7 and 1.4, and
