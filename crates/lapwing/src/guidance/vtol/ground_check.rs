@@ -22,8 +22,8 @@ pub const DEFAULT_GROUND_CHECK_PUSH_S: f32 = 0.3;
 
 /// Default [`GroundCheckConfig::lost_push_s`], in s. A vehicle that lost its position no longer
 /// leans into the wind, and in rising air its wing takes back more of a push. On the sim's lift
-/// rotors with 0.3 s of lag, pushes of 0.3 s disarmed 186 of 480 lands in the air, and these none
-/// (#1123).
+/// rotors with 0.3 s of lag, pushes of 0.3 s disarmed 186 of 480 lands in the air, and these none.
+/// With the thrust curve wrong too, these do from 0.1 s of lag (#1123).
 pub const DEFAULT_GROUND_CHECK_LOST_PUSH_S: f32 = 0.45;
 
 /// Default [`GroundCheckConfig::still_s`], in s.
@@ -53,7 +53,8 @@ pub struct GroundCheckConfig {
     /// How long each push lasts instead of [`push_s`](Self::push_s) once the speed across has been
     /// unknown (NaN) in it, in s, as after the position is lost. Longer: slower rotors have time to
     /// answer, but the vehicle hops higher in gusts and is left armed more often on the ground in
-    /// rising air. Positive and finite.
+    /// rising air. Raise it with [`push_s`](Self::push_s), which raises the most a push may add
+    /// ([`max_response`](Self::max_response)) for this one too. Positive and finite.
     pub lost_push_s: f32,
     /// How long the vehicle is still before each push, in s. Longer: a later disarm. Positive and
     /// finite.
@@ -197,8 +198,9 @@ impl GroundCheck {
         // `>=` is false for a NaN speed: an unknown speed across doesn't show it moving.
         let moving_across = across_mps >= hover.ground.max_horizontal_mps;
         // `<` is false for a NaN climb rate: nothing is known to stand still at one.
-        let still = !moving_across && climb_mps.abs() < hover.ground.touchdown.stopped_mps;
         let stands = !moving_across && climb_mps.abs() < DESCENDING_MPS;
+        // Read only once it stands, so not moving across.
+        let still = climb_mps.abs() < hover.ground.touchdown.stopped_mps;
         match self.phase {
             Phase::Waiting { .. } if !stands => self.reset(),
             Phase::Waiting { .. } if self.on_ground() => {}
