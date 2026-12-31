@@ -929,6 +929,10 @@ fn a_transition_rolling_over_is_cut_short() {
 /// An updraft late in the eXplora's forward ramp drops its nose through level, with a little wind
 /// along the span to lean it. The wing tilts under 4°, and the transition goes on into plane
 /// flight: with the nose there, the hover view's roll reads such a lean as up to 173° (#1111).
+///
+/// The gusts sit in a narrow window: with each up to 20% stronger or weaker and 0.1 s earlier or
+/// later, 22, 24, 24, and 42 of 49 variants still meet the row's conditions. So retuning the
+/// eXplora may need new gusts here without anything being wrong.
 #[test]
 fn a_gust_through_level_doesnt_cut_a_transition_short() {
     let airframe = airframes::explora();
