@@ -33,8 +33,6 @@ exclude_re = [
     'replace Fallback::land with \(\)',
     # A dt of exactly 0 moves neither the acceleration filter nor the crash count, valid or not.
     'crash\.rs:.*replace > with >= in CrashDetector::update',
-    # A dt of exactly 0 takes nothing off the wait to judge the arming lean, counted or not.
-    'crash\.rs:.*replace > with >= in <impl Commander for CrashDisarm',
     # A dt of exactly 0 adds nothing to the time the liftoff has been tipping, counted or not.
     'liftoff\.rs:.*replace > with >= in LiftoffGuard::count_tipping',
     # No param of the VTOL composites' parts is disarmed only, so forwarding the question and

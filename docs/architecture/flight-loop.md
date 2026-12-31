@@ -236,13 +236,17 @@ supplies pacing.
   arms again at any lean. A fall takes a moment to show: the motors spin down, and the filter
   still holds what the copter flew. On the sim a disarmed copter read as still for up to 0.08 s
   from a steady lean into the wind, 0.21 s after a full-throttle pull-up, and 0.29 s with 0.17 s
-  motors. So the lean isn't judged for the first 0.5 s after a disarm, or three of the filter's
-  time constants (`FS_CRASH_FILT`) if longer; at 0.5 s of filter the sim's worst was 0.50 s. A
-  copter disarmed leaning on the ground can be armed there for that long, the crash check and the
-  liftoff guard watching it; after a crash or a tip nothing waits. Still refused in the air: a fall
-  that has settled at a steady speed under `FS_CRASH_SPD`, or at an unknown one. The sim's frames
-  fall faster, and telling such a fall from rest takes more than speed and acceleration. An
-  unreadable attitude refuses too, as ArduCopter's unhealthy AHRS does.
+  motors. So a disarm starts the filter over from an assumed fall of 20 times `FS_CRASH_ACC`, which
+  a real fall keeps up and a copter at rest loses in three of the filter's time constants (0.48 s
+  at the default `FS_CRASH_FILT`); the lean is judged from then on. With it the sim's copters never
+  read as still in the air, with filters from 0.05 to 0.5 s; at 0.03 s one with 0.17 s motors did
+  for up to 0.15 s. An acceleration that reads NaN from the disarm on leaves the lean unjudged.
+  Armed again within that time, a crash is counted from its end. A copter disarmed leaning on the
+  ground can be armed there for that long, the crash check and the liftoff guard watching it; after
+  a crash or a tip nothing waits. Still refused in the air: a fall that has settled at a steady
+  speed under `FS_CRASH_SPD`, or at an unknown one. The sim's frames fall faster, and telling such
+  a fall from rest takes more than speed and acceleration. An unreadable attitude refuses too, as
+  ArduCopter's unhealthy AHRS does.
   `CrashDisarm::arm_blockers` adds `Leaning` to the estimator failsafe's for the
   [health report](link.md#diagnostics-over-the-link). The check reads the body frame, where a
   tailsitter rests at 90°: an airframe that rests nose up, or flies in `View::tailsitter`, sets
@@ -252,7 +256,8 @@ supplies pacing.
   reading for "in the air" (it can read a falling copter as landed for a moment,
   [#1067](https://github.com/wboayue/lapwing/issues/1067), and a winged vehicle hands none over);
   PX4's 60° (the crash check reads a still copter 30° off level as crashed); judging it from the
-  first tick disarmed (it refused a copter disarmed for 0.07 s in the air); and tying it to
+  first tick disarmed (it refused a copter disarmed for 0.07 s in the air); a clock of its own for
+  the wait (no better, and one more field in the loop's state cost 0.5 KB of flash); and tying it to
   `FS_CRASH_CHECK` (switching off a check that disarms in the air shouldn't let a copter arm on its
   back).
 * <a id="liftoff-guard"></a>**Liftoff guard**: `CrashDisarm`'s second rule

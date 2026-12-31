@@ -1062,51 +1062,101 @@ fn arms_at_any_lean_while_it_isnt_still() {
     }
 }
 
-/// Just disarmed, a copter may be falling and not show it yet: its lean is judged from 0.5 s
-/// after, or three of a slower filter's time constants. A tick without a valid `dt` counts no
-/// time.
+/// Just disarmed, a copter may be falling and not show it yet: its lean is judged after three of
+/// the acceleration filter's time constants (0.48 s by default), whatever the acceleration limit.
+/// A tick without a valid `dt` or a finite acceleration counts no time.
 #[test]
 fn judges_the_lean_once_a_fall_would_show() {
-    // (case, accel_filter_s, seconds disarmed and leaning, dt of ten more ticks, judged)
+    let nan_accel = VehicleState {
+        acceleration_mps2: Vec3::new(f32::NAN, 0.0, 0.0),
+        ..upside_down()
+    };
+    let default = CrashCheckConfig::default();
+    let filter = |accel_filter_s| CrashCheckConfig {
+        accel_filter_s,
+        ..default
+    };
+    let limit = |max_accel_mps2| CrashCheckConfig {
+        max_accel_mps2,
+        ..default
+    };
+    // (case, config, seconds disarmed and leaning, dt and state of ten more ticks, judged)
     let rows = [
-        ("0.1 s", DEFAULT_CRASH_ACCEL_FILTER_S, 0.1, DT, false),
-        ("0.4 s", DEFAULT_CRASH_ACCEL_FILTER_S, 0.4, DT, false),
-        ("0.6 s", DEFAULT_CRASH_ACCEL_FILTER_S, 0.6, DT, true),
-        ("a 0.01 s filter, 0.4 s", 0.01, 0.4, DT, false),
-        ("a 0.01 s filter, 0.6 s", 0.01, 0.6, DT, true),
-        ("a 0.5 s filter, 1.4 s", 0.5, 1.4, DT, false),
-        ("a 0.5 s filter, 1.6 s", 0.5, 1.6, DT, true),
-        ("NaN dt", DEFAULT_CRASH_ACCEL_FILTER_S, 0.4, f32::NAN, false),
+        ("0.1 s", default, 0.1, DT, upside_down(), false),
+        ("0.4 s", default, 0.4, DT, upside_down(), false),
+        ("0.6 s", default, 0.6, DT, upside_down(), true),
         (
-            "infinite dt",
-            DEFAULT_CRASH_ACCEL_FILTER_S,
-            0.4,
-            f32::INFINITY,
+            "0.05 s filter, 0.08 s",
+            filter(0.05),
+            0.08,
+            DT,
+            upside_down(),
             false,
         ),
-        ("no dt", DEFAULT_CRASH_ACCEL_FILTER_S, 0.4, 0.0, false),
         (
-            "negative dt",
-            DEFAULT_CRASH_ACCEL_FILTER_S,
-            0.6,
-            -0.03,
+            "0.05 s filter, 0.2 s",
+            filter(0.05),
+            0.2,
+            DT,
+            upside_down(),
             true,
         ),
+        (
+            "0.5 s filter, 1.4 s",
+            filter(0.5),
+            1.4,
+            DT,
+            upside_down(),
+            false,
+        ),
+        (
+            "0.5 s filter, 1.6 s",
+            filter(0.5),
+            1.6,
+            DT,
+            upside_down(),
+            true,
+        ),
+        (
+            "limit 1 m/s², 0.6 s",
+            limit(1.0),
+            0.6,
+            DT,
+            upside_down(),
+            true,
+        ),
+        (
+            "limit 6 m/s², 0.4 s",
+            limit(6.0),
+            0.4,
+            DT,
+            upside_down(),
+            false,
+        ),
+        ("NaN dt", default, 0.4, f32::NAN, upside_down(), false),
+        (
+            "infinite dt",
+            default,
+            0.4,
+            f32::INFINITY,
+            upside_down(),
+            false,
+        ),
+        ("no dt", default, 0.4, 0.0, upside_down(), false),
+        ("negative dt", default, 0.6, -0.03, upside_down(), true),
+        ("NaN acceleration", default, 0.4, 0.1, nan_accel, false),
     ];
-    for (case, accel_filter_s, leaning_s, dt, judged) in rows {
-        let (mut commander, script) = scripted_on(CrashCheckConfig {
-            accel_filter_s,
-            ..CrashCheckConfig::default()
-        });
+    for (case, config, leaning_s, dt, state, judged) in rows {
+        let (mut commander, script) = scripted_on(config);
         // Twice: the time starts over on each disarm.
         for flight in 1..=2 {
             script.arm.set(false);
-            fly(&mut commander, 3 * QUIET_TICKS, &VehicleState::default());
+            fly(&mut commander, 6 * QUIET_TICKS, &VehicleState::default());
             arm_level(&mut commander, &script);
             script.arm.set(false);
             fly(&mut commander, (leaning_s / DT) as usize, &upside_down());
             for _ in 0..10 {
-                commander.next_command(dt, &upside_down());
+                commander.next_command(dt, &state);
             }
             let case = format!("{case}, flight {flight}");
             check!(commander.leans_too_far_to_arm() == judged, "{case}");

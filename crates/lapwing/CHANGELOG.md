@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `CrashDisarm` refuses to arm a copter leaning more than 30° from level,
   or whose attitude is unreadable (#993), and holds it disarmed until the request has stayed
   dropped for `FS_CRASH_QUIET`. One disarmed in the air still arms again at any
-  lean: the lean is judged from 0.5 s after a disarm, and not while the copter falls. Set
+  lean: the lean is judged from about 0.5 s after a disarm, and not while the copter falls. Set
   `FS_ARM_LEAN` to 180 for an airframe that rests nose up or a copter flown in `View::tailsitter`.
 - **Breaking (behavior):** `CrashDisarm` also disarms a copter that tips while lifting off (#985):
   within 0.5 m of where it stood, more than 30° off its attitude setpoint, leaning past 15°,
