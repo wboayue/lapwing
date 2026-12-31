@@ -11,7 +11,7 @@ measured facts behind these rules are in [`docs/findings/`](../../../docs/findin
 
 Read the file for the simulator before a run:
 
-- [realflight.md](realflight.md): fields, tick rate, stopping, disconnects.
+- [realflight.md](realflight.md): setup (model, field, wind), tick rate, stopping, disconnects.
 - [xplane.md](xplane.md): reset, Oceano, plane legs, watchdog.
 - [comparable-runs.md](comparable-runs.md): one knob per run, tick-rate screening, explaining a trace.
 - [link-setups.md](link-setups.md): flights through the link (bridge + QGC, `link_pilot`, offboard MAVLink).
@@ -30,9 +30,9 @@ Read the file for the simulator before a run:
   someone flies it.
 - **Confirm the loaded model before every run.** On RealFlight, set it with
   the `realflight-control` skill
-  ([Setting up RealFlight](realflight.md#setting-up-realflight)), whose exit 0 confirms it. Otherwise
-  name it when asking for the go ("Titan Cobra loaded?") and wait for the answer, every run and
-  always when the next run's airframe differs from the last one's. A go, or the last run's
+  ([Setting up RealFlight](realflight.md#setting-up-realflight)), whose exit 0 confirms it.
+  Otherwise name it when asking for the go ("Titan Cobra loaded?") and wait for the answer, every
+  run and always when the next run's airframe differs from the last one's. A go, or the last run's
   model, doesn't say what's loaded: a QuadCopterX run on a loaded Titan Cobra sits on the ground
   with its yaw moment winding up until the watchdog stops it. Keep a watchdog on the run starting as a backstop.
 - **Scripted over manual.** Fly from a waypoint script with `--record` (the `*-auto-*`
