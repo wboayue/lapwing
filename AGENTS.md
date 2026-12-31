@@ -389,6 +389,11 @@ file takes the level of its row; a new file takes its module's.
   behind it are in [`docs/findings/`](docs/findings/README.md).
 - Tuning an airframe's loops with autotune (baseline, design runs, median gains, laps against
   `main`, docs): [`.claude/skills/airframe-autotune`](.claude/skills/airframe-autotune/SKILL.md).
+- **RealFlight runs unattended.** While RealFlight and its bridge proxy are up
+  ([how to check](.claude/skills/realflight-control/SKILL.md#rules)), an agent sets the model,
+  field, and wind and flies scripted runs without asking. One agent uses it at a time. With
+  either down, ask the maintainer to start it. X-Plane runs, and flights that need someone at the
+  sticks, wait for the maintainer's go.
 - Confirm which model is loaded before every run, with whoever is at the simulator or, for
   RealFlight, by setting it ([realflight-control](.claude/skills/realflight-control/SKILL.md));
   never assume it from the last run or a go.
