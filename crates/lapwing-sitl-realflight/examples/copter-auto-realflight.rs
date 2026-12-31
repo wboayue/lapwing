@@ -27,7 +27,15 @@
 //! it trusts its heading, height, and horizontal position too. `--gyro-bias-step-degps` adds a
 //! gyro bias about body z to the estimator's readings from `--gyro-bias-step-at-s` on, one it
 //! didn't measure at its start: the recording shows how far its heading turns off, whether it is
-//! distrusted (`est_heading_ok`), and how fast it comes back.
+//! distrusted (`est_heading_ok`), and how fast it comes back. `--height-misread-m` makes the height
+//! read that much too high (too low, below 0), at 0.1 m/s from `--height-misread-at-s` on, for
+//! guidance, the estimator, and the record alike: the ground is then higher (lower) than the flight
+//! knows, as after a barometer's drift, and still RealFlight's own ground to touch. A vehicle that
+//! climbs off such ground hovers well over a low waypoint, which the script then never counts as
+//! reached: `--altitude-acceptance-m` widens how far off its altitude it does. RealFlight's ground
+//! stays where it is, only the reading is off, so every other height of the flight is off as much
+//! (a 3 m waypoint flies 3 m less the misreading over the ground), and the ground is as flat as
+//! ever. The record's `true_up_m` is the height that reads right: judge a touch by it.
 //!
 //! A `CrashDisarm` wraps the script: a copter that stays far off its attitude setpoint, leaning
 //! and still, for 2 s (upside down after a crash) disarms and stays disarmed, the log says
@@ -43,15 +51,21 @@
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --record fig8.csv
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --fly-on estimate --record fig8.csv
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- --estimator fusion-nav --gyro-bias-step-degps 0.5 --record fig8.csv
+//! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- flights/ground_higher_than_known.csv --height-misread-m 0.7 --altitude-acceptance-m 4 --end land --record high.csv
 //! cargo run -p lapwing-sitl-realflight --example copter-auto-realflight -- flights/wide.csv --host 192.168.1.20:8080
 //! ```
 
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::io::{self, Write};
+use std::rc::Rc;
 use std::time::Duration;
 
 use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, info, warn};
 
+use lapwing::commanders::waypoint::DEFAULT_ALTITUDE_ACCEPTANCE_M;
 use lapwing::commanders::{CrashCheckConfig, CrashDisarm, RouteEnd};
 use lapwing::estimation::complementary::ComplementaryFilter;
 use lapwing::estimation::synthetic::{SensorModel, SensorModelConfig};
@@ -59,13 +73,18 @@ use lapwing::estimation::{Estimator, EstimatorHealth, SensorFrame};
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::params::Params;
 use lapwing::stabilizers::copter::CopterStabilizer;
-use lapwing::{Command, Commander, FlightLoop, FlyOn, Sensed, VehicleState};
+use lapwing::{
+    Actuator, ActuatorCommand, Command, Commander, FlightLoop, FlightRegime, FlyOn, Sensed,
+    StateSource, TelemetryRecord, VehicleState,
+};
 use lapwing_link::fc::FcLink;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use lapwing_sitl::cli::parse_param;
 use lapwing_sitl::commanders::ScriptCommander;
 use lapwing_sitl::estimation::{EstimatorChoice, RecordedSensed};
-use lapwing_sitl::recorder::{CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns};
+use lapwing_sitl::recorder::{
+    Columns, CopterColumns, CsvRecorder, ParamSnapshot, RunMeta, SimTimeColumns,
+};
 use lapwing_sitl::{RealTimeRunner, ShutdownSignal};
 use lapwing_sitl_realflight::realflight_bridge::RealFlightRemoteBridge;
 use lapwing_sitl_realflight::{
@@ -115,6 +134,17 @@ struct Args {
     /// When the gyro bias step begins, in s after the start.
     #[arg(long, default_value_t = 30.0)]
     gyro_bias_step_at_s: f32,
+    /// How far too high the height comes to read, in m (too low, below 0), from
+    /// `--height-misread-at-s` on. 0 reads it right. RealFlight's ground stays where it is, so
+    /// every height of the flight is off as much; the record's `true_up_m` has the right one.
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    height_misread_m: f32,
+    /// When the height starts to misread, in s after the start.
+    #[arg(long, default_value_t = 10.0)]
+    height_misread_at_s: f32,
+    /// How far off a waypoint's altitude, in m either way, the script counts it as reached.
+    #[arg(long, default_value_t = DEFAULT_ALTITUDE_ACCEPTANCE_M)]
+    altitude_acceptance_m: f32,
     /// Set a param before takeoff, as `NAME=VALUE` (repeatable).
     #[arg(long = "param", value_parser = parse_param)]
     params: Vec<(String, f32)>,
@@ -140,6 +170,56 @@ impl<E: Estimator> Estimator for GyroBiasStep<E> {
 
     fn health(&self) -> EstimatorHealth {
         self.estimator.health()
+    }
+}
+
+/// How fast a misread height goes off, in m/s: slow enough that a hover follows it.
+const HEIGHT_MISREAD_MPS: f32 = 0.1;
+
+/// A vehicle whose height comes to read `off_m` too high from `at_s` on, at
+/// [`HEIGHT_MISREAD_MPS`].
+struct MisreadHeight<V> {
+    vehicle: V,
+    off_m: f32,
+    at_s: f32,
+    elapsed_s: f32,
+    /// The height before misreading, in m, for [`TrueHeightColumn`].
+    true_up_m: Rc<Cell<f32>>,
+}
+
+/// `true_up_m`: the vehicle's height read right, in m, after another set's columns.
+struct TrueHeightColumn<C> {
+    columns: C,
+    true_up_m: Rc<Cell<f32>>,
+}
+
+impl<C: Columns> Columns for TrueHeightColumn<C> {
+    const HEADER: &'static str = "true_up_m";
+
+    fn header(&self) -> Cow<'static, str> {
+        Cow::Owned(format!("{},{}", self.columns.header(), Self::HEADER))
+    }
+
+    fn write_row(&mut self, out: &mut impl Write, record: &TelemetryRecord) -> io::Result<()> {
+        self.columns.write_row(out, record)?;
+        write!(out, ",{:.4}", self.true_up_m.get())
+    }
+}
+
+impl<V: StateSource> StateSource for MisreadHeight<V> {
+    fn state(&mut self, dt: Duration) -> VehicleState {
+        self.elapsed_s += dt.as_secs_f32();
+        let mut state = self.vehicle.state(dt);
+        self.true_up_m.set(state.position_m.z);
+        let gone_m = HEIGHT_MISREAD_MPS * (self.elapsed_s - self.at_s).max(0.0);
+        state.position_m.z += gone_m.min(self.off_m.abs()).copysign(self.off_m);
+        state
+    }
+}
+
+impl<V: Actuator> Actuator for MisreadHeight<V> {
+    fn actuate(&mut self, command: &ActuatorCommand) {
+        self.vehicle.actuate(command);
     }
 }
 
@@ -267,10 +347,16 @@ fn main() {
         std::process::exit(2);
     }
 
+    if args.altitude_acceptance_m.is_nan() || args.altitude_acceptance_m < 0.0 {
+        eprintln!("--altitude-acceptance-m must be 0 or more");
+        std::process::exit(2);
+    }
+
     // Replays the waypoints from the CSV script, then holds the last, loops, or lands.
     let script = ScriptCommander::new(&args.script)
         .expect("failed to load flight script")
         .with_route_end(args.end.into())
+        .with_altitude_acceptance(FlightRegime::Copter, args.altitude_acceptance_m)
         .anchored();
     let commander = ArmWhenReady {
         script,
@@ -294,8 +380,15 @@ fn main() {
     // Sensor readings synthesized from the true state feed the `--estimator`; the loop flies on
     // the state `--fly-on` picks, and both are recorded.
     let sensors = SensorModelConfig::default();
+    let true_up_m = Rc::new(Cell::new(f32::NAN));
     let vehicle = RecordedSensed::new(Sensed::new(
-        vehicle,
+        MisreadHeight {
+            vehicle,
+            off_m: args.height_misread_m,
+            at_s: args.height_misread_at_s,
+            elapsed_s: 0.0,
+            true_up_m: Rc::clone(&true_up_m),
+        },
         SensorModel::new(sensors),
         GyroBiasStep {
             estimator: args.estimator.estimator(&sensors),
@@ -322,8 +415,11 @@ fn main() {
     let (mut poller, telemetry) = fc_link.wire(link_rx, link_tx);
 
     // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
-    let sim_time = vehicle.sensed().vehicle().sim_time();
-    let columns = SimTimeColumns::new(vehicle.columns(CopterColumns), move || sim_time.seconds());
+    let sim_time = vehicle.sensed().vehicle().vehicle.sim_time();
+    let columns = TrueHeightColumn {
+        columns: SimTimeColumns::new(vehicle.columns(CopterColumns), move || sim_time.seconds()),
+        true_up_m,
+    };
     let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
@@ -366,7 +462,14 @@ fn main() {
     let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
-        |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
+        |flight_loop| {
+            flight_loop
+                .vehicle()
+                .sensed()
+                .vehicle()
+                .vehicle
+                .sim_time_s()
+        },
         |flight_loop, _| {
             let setpoint = flight_loop.limited_setpoint();
             flight_loop.commander_mut().observe(setpoint);

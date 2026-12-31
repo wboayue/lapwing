@@ -1,0 +1,11 @@
+# Fast leg to a ground-level waypoint (QuadCopterX, #720, #1104): hop to 3 m and hold 5 s, then a
+# 100 m leg ahead along the default field's spawn heading (38°) with no speed cap (cruise_speed
+# 0: the tilt cap bounds it) to a waypoint at the start's height. Guidance must stay clear of the
+# ground on the way, not read the full-tilt sink as a touchdown and idle in the air, and hold
+# 0.5 m over the ground for the 10 s hold. Then climb to 3 m, fly home at 3 m/s, and land: run with
+# `--end land`. Coordinates are m north and east of the start, altitudes m above it.
+x,y,altitude,cruise_speed,regime,heading,hold_s
+0.00,0.00,3.0,1.0,,,5
+78.80,61.57,0.0,0.0,,,10
+78.80,61.57,3.0,1.0,,,
+0.00,0.00,3.0,3.0,,,

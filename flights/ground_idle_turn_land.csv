@@ -1,9 +1,0 @@
-# Ground idle after a turning descent (QuadCopterX, #443): hop to 1 m facing 2° and hold 5 s,
-# then descend to a waypoint 0.6 m below the start while turning to 182°, so the vehicle
-# touches down short of its heading target; guidance idles, armed, for the 10 s hold. Then hop
-# to 1 m still facing 182°, hold 5 s, and land. Coordinates are m north and east of the start,
-# altitudes m above it.
-x,y,altitude,cruise_speed,regime,heading,hold_s
-0.00,0.00,1.0,1.0,,2,5
-0.00,0.00,-0.6,1.0,,182,10
-0.00,0.00,1.0,1.0,,182,5
