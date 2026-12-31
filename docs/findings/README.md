@@ -53,6 +53,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [A little gyro noise costs the least squares a long motor lag: it reads the Quail X4's 60 ms as delay, and the design rings](least-squares-loses-long-lag.md) | 2026-12-29 | #959, #1055 |
 | [The eXplora's roll can fit a 110 ms motor lag; cancelling it whole stops its rate steps short](explora-roll-lag.md) | 2026-12-27 | #1051 |
 | [RealFlight holds a corner of the Quail X4's box down while the rest of it lifts](quail-x4-corner-hold.md) | 2026-12-27 | #985, #1028 |
+| [Airspeed noise sinks the sim Alia entering cruise from about 10 Pa RMS, ten times a sensor's own](airspeed-noise-entering-cruise.md) | 2026-12-30 | #1103 |
 
 ## Format
 
