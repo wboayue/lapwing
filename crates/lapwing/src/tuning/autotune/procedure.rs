@@ -312,7 +312,7 @@ impl Pairs {
         self.stalled = 0;
         if metrics.saturated_s > self.plan.max_saturated_s {
             self.invalid += 1;
-            if self.invalid >= self.plan.max_invalid {
+            if self.clipped() {
                 return Err(AutotuneAbort::Invalid);
             }
             return Ok(());
@@ -333,6 +333,11 @@ impl Pairs {
             return Err(AutotuneAbort::Stalled);
         }
         Ok(())
+    }
+
+    /// Whether the batch ended on steps that kept clipping.
+    fn clipped(&self) -> bool {
+        self.invalid >= self.plan.max_invalid
     }
 
     /// Whether the batch has all its valid steps.

@@ -52,12 +52,13 @@ fn design_search_tunes_core_defaults_to_the_airframes_gains() {
     }
 }
 
-/// [`from_core_defaults`] with twice the roll and pitch inertia, under white gyro noise: an axis
-/// whose designed rate P is above the search's maximum.
-fn weak_axis(noise_radps: f32, seed: u64) -> Plant {
+/// [`from_core_defaults`] with `inertia_scale` times the roll and pitch inertia, under white gyro
+/// noise: an axis weak for its motor lag. At twice the inertia its designed rate P is above the
+/// search's maximum, from 1.4 to 1.7 times mostly just under it, where the steps clip.
+fn weak_axis(inertia_scale: f32, noise_radps: f32, seed: u64) -> Plant {
     let mut airframe = from_core_defaults();
-    airframe.model.inertia_kgm2.x *= 2.0;
-    airframe.model.inertia_kgm2.y *= 2.0;
+    airframe.model.inertia_kgm2.x *= inertia_scale;
+    airframe.model.inertia_kgm2.y *= inertia_scale;
     let mut plant = Plant::clean(airframe);
     plant.perturbations.gyro = GyroNoise {
         rms_radps: Vec3::repeat(noise_radps),
@@ -68,30 +69,32 @@ fn weak_axis(noise_radps: f32, seed: u64) -> Plant {
 }
 
 /// On a [`weak_axis`], with no noise and with a little, the design search from core's defaults
-/// completes and every loop it tuned meets the step spec (#1084).
+/// completes and every loop it tuned meets the step spec (#1084, #1100).
 #[test]
 fn design_search_tunes_a_weak_axis_to_the_step_spec() {
-    for (noise_radps, seed) in [(0.0, 1), (0.001, 1), (0.001, 2)] {
-        let plant = weak_axis(noise_radps, seed);
+    let noises = [(0.0, 1), (0.001, 1), (0.001, 2)];
+    let rows = [1.4, 1.6, 1.7, 2.0].map(|scale| noises.map(|noise| (scale, noise)));
+    for (inertia_scale, (noise_radps, seed)) in rows.into_iter().flatten() {
+        let plant = weak_axis(inertia_scale, noise_radps, seed);
         let run = common::autotune(
             &plant,
             &StagePlan::copter_design_search(),
             AUTOTUNE_TIMEOUT_S,
         );
-        let row = format!("{noise_radps} rad/s, seed {seed}");
+        let row = format!("inertia x{inertia_scale}, {noise_radps} rad/s, seed {seed}");
         check!(run.all_designed_and_searched(), "{row}: {:?}", run.stages);
         let misses = spec::misses(&plant.with_config(run.config), &TUNED);
         check!(misses.is_empty(), "{row}: {misses:#?}");
     }
 }
 
-/// On a [`weak_axis`] with 10 ms of delay, where a design can sit under the search's maximum and
+/// On a [`weak_axis`] of twice the inertia with 10 ms of delay, where a design can sit under the search's maximum and
 /// its rate search keep nothing, every stage still completes: the angle design goes back with the
 /// rate design, instead of ringing the next stage past its settle (#1084). The tune is slow, so
 /// its steps aren't checked.
 #[test]
 fn design_search_completes_on_a_weak_late_axis() {
-    let mut plant = weak_axis(0.001, 2);
+    let mut plant = weak_axis(2.0, 0.001, 2);
     plant.perturbations.actuator_delay_s = 0.010;
     let run = common::autotune(
         &plant,
