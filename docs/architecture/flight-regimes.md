@@ -92,7 +92,8 @@ deliberately. The pieces:
   up to 79 m where the vehicle rolled over; and the wing's tilt itself against the limit, which
   is defined at any pitch but reads so much less late in the ramp that elevons briefly hard over
   flew on into plane flight, and lost up to 30 m where the hover view's roll had cut them short
-  within 5 m.
+  within 5 m. Nothing yet stops a wings-level dive in a forward ramp but the timeout
+  ([#1121](https://github.com/wboayue/lapwing/issues/1121)).
 
 `Transition` moves through the modes as below (`TransitionConfig` names the limits). A forward
 transition that times out or hits the roll limit, or plane flight below `plane_min_height_m`,

@@ -421,6 +421,11 @@ fn wings_level_reads_the_wing_tilt_right_side_up() {
         |w, x, y, z| UnitQuaternion::new_unchecked(nalgebra::Quaternion::new(w, x, y, z));
     let half = core::f32::consts::FRAC_1_SQRT_2;
     check!(!wings_level(&quaternion(half, 0.0, -half, 0.0), within_rad));
+    // Rounding can take the wing's sine past 1, still a hair right side up.
+    let long = quaternion(half + 1e-3, half, 0.0, 0.0);
+    let body_to_ned = long.to_rotation_matrix();
+    assert!(body_to_ned[(2, 1)] > 1.0 && body_to_ned[(2, 2)] > 0.0);
+    check!(!wings_level(&long, within_rad));
     for bad in [f32::NAN, f32::INFINITY, -f32::INFINITY] {
         for attitude in [
             quaternion(bad, 0.5, 0.5, 0.5),

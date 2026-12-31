@@ -249,7 +249,8 @@ fn wings_level(attitude: &UnitQuaternion<f32>, within_rad: f32) -> bool {
     // The down shares of the body `y` and `z` axes: the sine of the wing's tilt, positive right
     // wing down, and positive with the belly below the top.
     let (right_wing_down, belly_down) = (body_to_ned[(2, 1)], body_to_ned[(2, 2)]);
-    let wing_tilt_rad = libm::asinf(right_wing_down.abs().min(1.0));
+    // NaN where rounding takes the sine past 1, the wing vertical: `<` is false, so not level.
+    let wing_tilt_rad = libm::asinf(right_wing_down.abs());
     belly_down > 0.0 && wing_tilt_rad < within_rad
 }
 
