@@ -16,7 +16,7 @@ use lapwing_mavlink::mission::MissionItem;
 use crate::fc::{ARM_TIMEOUT, CONTROL_INTERVAL, DEFAULT_FC_TIMEOUT};
 use crate::service::{Service, ServiceActivity};
 pub use sequencer::Settings;
-use sequencer::{Order, Sequencer, Vehicle, place};
+use sequencer::{Order, ReachedHigh, Sequencer, Vehicle, place};
 
 #[cfg(test)]
 mod tests;
@@ -84,6 +84,15 @@ impl MissionPlan {
         let disarmed = shared.vehicle.is_some_and(|v| !v.armed);
         shared.arming = disarmed.then_some(Arming::Since(now));
         Ok(())
+    }
+
+    /// The low waypoint the mission counted as reached from too high since the last call, if any,
+    /// for [`Event::ReachedHigh`](crate::events::Event::ReachedHigh).
+    pub(crate) fn take_reached_high(&self) -> Option<ReachedHigh> {
+        self.lock()
+            .run
+            .as_mut()
+            .and_then(Sequencer::take_reached_high)
     }
 }
 
@@ -245,6 +254,7 @@ impl Service for MissionService {
                 let vehicle = shared.vehicle.get_or_insert(Vehicle {
                     armed: false,
                     position_m: Vec3::from_element(f32::NAN),
+                    climb_mps: f32::NAN,
                     flight_mode: FlightMode::default(),
                 });
                 vehicle.armed = *armed;
@@ -254,6 +264,7 @@ impl Service for MissionService {
             Downlink::State(state) => {
                 if let Some(vehicle) = &mut shared.vehicle {
                     vehicle.position_m = state.position_m;
+                    vehicle.climb_mps = state.velocity_mps.z;
                 }
             }
             _ => {}

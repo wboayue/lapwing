@@ -80,6 +80,13 @@ fn serializes_as_one_flat_object_per_event() {
             Event::Crashed,
             r#"{"seq":6,"time_s":1.5,"event":"crashed"}"#,
         ),
+        (
+            Event::ReachedHigh {
+                item: 3,
+                over_m: 1.5,
+            },
+            r#"{"seq":7,"time_s":1.5,"event":"reached_high","item":3,"over_m":1.5}"#,
+        ),
     ];
     for (event, json) in cases {
         let record = log.push(event, 1.5);

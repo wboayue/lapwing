@@ -60,6 +60,14 @@ pub enum Event {
         #[serde(flatten)]
         mission: MissionStatus,
     },
+    /// The mission counted a low copter waypoint as reached from over it: the vehicle hovers there,
+    /// above its altitude acceptance, after touching ground higher than known, or in rising air.
+    ReachedHigh {
+        /// The waypoint's item, counted from 0.
+        item: u16,
+        /// How far over the waypoint it hovers, in m.
+        over_m: f32,
+    },
     /// Which service commands the flight controller changed.
     Source {
         /// The service that commanded before; `None`: none.

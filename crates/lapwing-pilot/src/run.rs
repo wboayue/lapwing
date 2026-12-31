@@ -196,6 +196,12 @@ fn serve(args: &Args) -> Result<(), RunError> {
         let time_s = now.duration_since(start).as_secs_f64();
         let status = status_at(&hub, now);
         let mut shared = shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(high) = progress.take_reached_high() {
+            hub.record(Event::ReachedHigh {
+                item: high.item,
+                over_m: high.over_m,
+            });
+        }
         if status.mission != reported_mission {
             reported_mission = status.mission;
             if let Some(mission) = status.mission {
