@@ -108,14 +108,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** the copter design search tunes an axis too weak for its motor lag, where
   it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
   `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now
-  meets the step spec at twice its roll and pitch inertia. With 10 ms of delay, or at more than
+  meets the step spec at twice its roll and pitch inertia. With 5 ms of delay or more, or at more than
   2.2 times the inertia, it can still end slow, reported `Tuned`. Other tunes are unchanged, but
   for the next entry's.
 - **Breaking (behavior):** the copter design search also speeds up an axis moderately weak for its
-  motor lag, where it ended slow and reported `Tuned` (#1100). When clipping, not overshoot, stops a
-  design's rate P, and the result still rises in over half its step's window, it searches once more
-  with D falling with P, and keeps that result if it rises faster. The sim Quail X4 now meets the
-  step spec at 1.35 to 2.2 times its roll and pitch inertia. Such a run takes up to 124 s longer on
+  motor lag, where it ended slow and reported `Tuned` (#1100). When clipping, not overshoot, stops
+  rate P below its design, and the result still rises in over half its step's window, it searches
+  once more with D falling with P, and keeps that result if it rises faster. The sim Quail X4 now meets the
+  step spec at 1.35 to 2.2 times its roll and pitch inertia. Such a run takes up to 133 s longer on
   the sim.
 - **Breaking (behavior):** a copter rate search that puts back the run's start gains puts the angle
   loop designed over it back too (#1084). Left on, the angle P rang on the slow rate loop until the

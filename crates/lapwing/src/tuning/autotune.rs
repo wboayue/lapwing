@@ -616,13 +616,13 @@ impl StepTestPlan {
 ///    after it, `test.pairs` pairs: under a trim, the steps before a step change how it flies,
 ///    and the baseline flew before the bracket.
 /// 5. **Search again with less D**, once, on an axis too weak for its design (#1100): clipping
-///    stopped P on some gain, and the result's steps still rise in over half their window on
-///    average. The design's D is sized for the design's P, and brakes too hard on the lower one.
-///    From that result, steps 2 to 4 run again with D falling with P as from a design above `max`,
-///    and the second result is kept only if every one of its steps rises, on average faster than
-///    the first's; else the first stays, `Tuned`. Only from a design with a D, and with
-///    [`must_rise`](Self::must_rise). `StageDone` then gives the first result's steps as the
-///    baseline.
+///    stopped P on some gain, the result's P is below the design's, and its steps still rise in
+///    over half their window on average. The design's D is sized for the design's P, and brakes too
+///    hard on the lower one. From that result, steps 2 to 4 run again with D falling with P below
+///    the design's, as from a design above `max`. The second result is kept only if every one of
+///    its steps rises, on average faster than the first's; else the first stays, `Tuned`. Only
+///    from a design with a D, and with [`must_rise`](Self::must_rise). `StageDone` then gives the
+///    first result's steps as the baseline.
 ///
 /// With [`must_rise`](Self::must_rise), steps that meet the criterion but mostly stop short of
 /// 90% are too slow. The bracket goes up from them, as from a pass, since a higher P speeds them
