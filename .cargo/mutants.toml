@@ -4,9 +4,10 @@
 # fail to compile doctests, which counts as caught.
 test_package = ["lapwing", "lapwing-sim"]
 profile = "release"
-# The auto-set timeout comes from a baseline of core's tests alone; a mutant also runs the sim's
-# (about 20 s in all), so the floor keeps a healthy run from timing out.
-minimum_test_timeout = 120
+# The auto-set timeout comes from a baseline of core's tests alone; a mutant also runs the sim's.
+# One no test catches runs them all, 93 to 147 s on a busy machine (#1104), so the floor keeps it
+# from reading as a timeout.
+minimum_test_timeout = 300
 # Equivalent mutants (no test can tell them apart), one regex per mutant with why.
 exclude_re = [
     # The default body only discards its arguments, so it already is `()`.
