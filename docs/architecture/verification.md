@@ -9,7 +9,7 @@ what was proved holds on a richer plant and on real hardware. The rules are in A
 | Tier | What it shows | Runs | Who |
 |---|---|---|---|
 | **Automated** | Core flight logic, on unit tests and the deterministic in-repo sim (behaviors still shown only by flights: [#821](https://github.com/wboayue/lapwing/issues/821)) | `cargo test` on every PR, in CI | CI |
-| **RealFlight suite** | Scripted flights per airframe hold their pass bands on a plant with effects the sim leaves out | PRs that change flight behavior (the flights that cover the change), settings that depend on a sim gap, releases | maintainer at the simulator |
+| **RealFlight suite** | Scripted flights per airframe hold their pass bands on a plant with effects the sim leaves out | PRs that change flight behavior (the flights that cover the change), settings that depend on a sim gap, releases | an agent, while RealFlight and its bridge proxy are up; else the maintainer |
 | **Board suite** | The board, its sensors, and its outputs work as the firmware assumes | Firmware and driver changes, before any flight on hardware | whoever has the board |
 
 ### Automated: the proof

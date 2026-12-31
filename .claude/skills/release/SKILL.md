@@ -14,7 +14,7 @@ release itself.
    [#819](https://github.com/wboayue/lapwing/issues/819), planned: until then, a
    flight-check of `hover.csv` and `figure_eight.csv` on the QuadCopterX,
    `explora_transition_lap.csv` on the eXplora, and `cobra_transition_lap.csv` on the Titan
-   Cobra), on the maintainer's go. A release with firmware changes also passes the board suite
+   Cobra). A release with firmware changes also passes the board suite
    ([#820](https://github.com/wboayue/lapwing/issues/820), planned).
 2. `cargo publish --workspace --dry-run --locked`.
 3. A `Release x.y.z` PR: each changelog's `[Unreleased]` becomes `## [x.y.z] - YYYY-MM-DD`

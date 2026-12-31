@@ -31,9 +31,9 @@ Read the file for the simulator before a run:
 - **Confirm the loaded model before every run.** On RealFlight, set it with
   [realflight-control](../realflight-control/SKILL.md), whose exit 0 confirms it. Otherwise
   name it when asking for the go ("Titan Cobra loaded?") and wait for the answer, every run and
-  always when the next run's airframe differs from the last one's. A go, or the last run's model, doesn't say what's loaded:
-  a QuadCopterX run on a loaded Titan Cobra sits on the ground with its yaw moment winding up
-  until the watchdog stops it. Keep a watchdog on the run starting as a backstop.
+  always when the next run's airframe differs from the last one's. A go, or the last run's
+  model, doesn't say what's loaded: a QuadCopterX run on a loaded Titan Cobra sits on the ground
+  with its yaw moment winding up until the watchdog stops it. Keep a watchdog on the run starting as a backstop.
 - **Scripted over manual.** Fly from a waypoint script with `--record` (the `*-auto-*`
   examples on `flights/*.csv`, `plane-probe-xplane`), started and stopped from the command line.
   [`flights/README.md`](../../../flights/README.md) says which script checks which kind of
