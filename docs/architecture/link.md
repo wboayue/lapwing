@@ -655,7 +655,7 @@ rules:
   s, nothing winds up. The `quadplane` rests, its integrals held, but for a second or two, 5 times,
   when the estimate's noise breaks the rest and the land asks for up to 12° of tilt and full moment.
   The `alia250` rests for as little as 29% of its first minute, asking for little meanwhile (2.1° of
-  tilt, 0.15 of the moment), and for all of it after.
+  tilt, 0.15 of the moment), and for nearly all of it after.
 
   The cost is about 1.6 s more on the ground with the rotors live, and in gusts a hop: in turbulence of
   1 m/s RMS over 10–12 m/s of level wind, 53 of 384 flights leave the ground by over 0.1 m, 1.10 m at
