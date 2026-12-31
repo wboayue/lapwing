@@ -167,7 +167,7 @@ def running_flights(processes):
 
     Matched on the program, not the whole line: another agent's shell can name an example.
     """
-    flight = re.compile(r"\s*\d+ (\S*/)?([a-z-]+-realflight(\s|$)|cargo (\+\S+ )?run\b.*-realflight\b)")
+    flight = re.compile(r"\s*\d+ (\S*/)?([a-z0-9-]+-realflight(\s|$)|cargo (\+\S+ )?run\b.*-realflight\b)")
     return [line.strip() for line in processes.splitlines() if flight.match(line)]
 
 
@@ -181,8 +181,9 @@ def refuse_in_flight(vm):
 
 def refuse_untypable(commands):
     for c in commands:
-        # A newline would type as Enter and run what follows it as another command.
-        if not c.strip() or not c.isascii() or not c.isprintable() or c.split()[0].lower() in REFUSED:
+        # A newline would type as Enter and run what follows it as another command; ` and ~ are the
+        # console's own key, which closes it and leaves the rest of the text to RealFlight's shortcuts.
+        if not c.strip() or not c.isascii() or not c.isprintable() or set(c) & set("`~") or c.split()[0].lower() in REFUSED:
             raise Failed(4, f"refused: {c!r}")
 
 
