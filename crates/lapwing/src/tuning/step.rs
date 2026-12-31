@@ -324,7 +324,7 @@ pub struct Stat {
 impl Stat {
     /// Adds a sample.
     // Out of line: `StepSummary::add` calls it nine times, and inlined it costs the ARK FPV
-    // firmware 688 B of flash (#1100).
+    // firmware about 700 B of flash (#1100).
     #[inline(never)]
     pub fn add(&mut self, value: f32) {
         if self.count == 0 {
