@@ -1,8 +1,8 @@
 //! `POST /arm` and `POST /disarm` end to end: the pilot's routes, its hub (the ground station,
 //! the mission, and the arm service), and a flight controller on a loopback, whose stack is a
 //! board's: `FcLink::wire_linked` feeding a `CrashDisarm` over an `EstimatorFailsafe` over a
-//! `FailsafeCommander` (`LinkCommander`, `HoldCommander`) in a `FlightLoop`, answering health requests with its arm
-//! blockers and flying `lapwing-sim`'s copter. A mission started over HTTP flies on the same rig.
+//! `FailsafeCommander` (`LinkCommander`, `HoldCommander`) in a `FlightLoop`, answering health
+//! requests with its arm blockers and flying `lapwing-sim`'s copter. A mission started over HTTP flies on the same rig.
 //! Both sides step on one synthetic clock; each route runs on its own thread, as the
 //! HTTP server's does.
 

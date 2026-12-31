@@ -225,8 +225,10 @@ supplies pacing.
   ([#993](https://github.com/wboayue/lapwing/issues/993)). ArduCopter's "Leaning" check does the
   same at arm time, not among its pre-arm checks (`AP_Arming_Copter::arm_checks`), past its
   largest flight lean (`ATC_ANGLE_MAX`, 30° by default), unless `ARMING_SKIPCHK` skips the INS
-  checks or the arm is forced; PX4's `failureDetectorCheck` refuses past 60° of roll or pitch held
-  0.3 s (`FD_FAIL_R`, `FD_FAIL_P`). A refused request holds the vehicle disarmed for
+  checks or the arm is forced. PX4's `failureDetectorCheck` refuses past 60°: up to 1.18, of roll
+  or pitch held 0.3 s (`FD_FAIL_R`, `FD_FAIL_P`); on its `main` since, of tilt off the attitude
+  setpoint, or off level without one, held 1 s (`FD_TILT_ERROR`, `FD_TILT_ERROR_T`). A refused
+  request holds the vehicle disarmed for
   `FS_CRASH_QUIET` as a crash does, longer than the estimator failsafe's refusal: a companion
   repeating its request would otherwise arm the copter in the hands of whoever rights it. The
   lean is judged only while disarmed, so it never disarms, and only on a vehicle that is still by

@@ -85,7 +85,8 @@ pub enum ArmOutcome {
     AlreadyDisarmed,
     /// The flight controller refused the arm: what blocks it, from its health report. Empty
     /// when it didn't arm in time and names no blocker: the re-arm quiet after a touchdown
-    /// (`FS_REARM_QUIET`), or its link not handed over yet.
+    /// (`FS_REARM_QUIET`), or after a crash, a tipped liftoff, or an arm refused for its lean
+    /// (`FS_CRASH_QUIET`), or its link not handed over yet.
     Refused(ArmBlockers),
     /// A disarm refused, not forced: guidance reads the vehicle in the air (`landed` false), which
     /// only altitude-hold, waypoint, and land flight report.

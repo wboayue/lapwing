@@ -98,8 +98,8 @@ Code comments and docs link here instead of redefining a term.
   `FS_CRASH_*`). Rate setpoints count nothing ([architecture](architecture/flight-loop.md#crash-check)).
   It can't arm again while it leans past the [arming lean](#arming-lean).
 - <a id="arming-lean"></a>**Arming lean:** the most a copter at rest may lean from level to arm, 30°
-  (`FS_ARM_LEAN`, ArduCopter's "Leaning" check). Past it an arm request is refused, the blocker named
-  `Leaning` ([architecture](architecture/flight-loop.md#arming-lean)).
+  (`FS_ARM_LEAN`, ArduCopter's "Leaning" check). Past it an arm request is refused, the blocker
+  named `Leaning` ([architecture](architecture/flight-loop.md#arming-lean)).
 - <a id="liftoff-guard"></a>**Liftoff guard:** disarming a copter that tips over while lifting off:
   within 0.5 m of where it stood, more than 30° off the attitude setpoint, leaning past 15°,
   and not coming back, for 0.1 s (`FS_TKO_*`). It limits the damage of a tip rather than

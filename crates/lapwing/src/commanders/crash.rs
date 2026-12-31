@@ -45,7 +45,8 @@ pub const DEFAULT_CRASH_TRIGGER_S: f32 = 2.0;
 
 /// Default [`CrashCheckConfig::max_arm_lean_rad`], 30°: ArduCopter refuses to arm past its
 /// `ATC_ANGLE_MAX` (the "Leaning" check in `AP_Arming_Copter::arm_checks`), 30° by default. PX4
-/// refuses past 60° of roll or pitch (`FD_FAIL_R`, `FD_FAIL_P`).
+/// refuses past 60°: up to 1.18, of roll or pitch (`FD_FAIL_R`, `FD_FAIL_P`); on its `main` since,
+/// of tilt off the attitude setpoint, or off level without one (`FD_TILT_ERROR`).
 pub const DEFAULT_MAX_ARM_LEAN_RAD: f32 = 30.0 * DEG;
 
 /// How long after a disarm the lean is judged, in s: by then a vehicle falling through the air is
@@ -322,7 +323,8 @@ impl CrashDetector {
 
     /// Whether a disarmed vehicle in `state` leans too far to arm: past
     /// [`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), or with any part of its
-    /// attitude not finite, and still. One falling through the air isn't, so it may arm again there.
+    /// attitude not finite, and still. One falling through the air isn't, so it may arm again
+    /// there.
     fn leans_too_far_to_arm(&self, state: &VehicleState) -> bool {
         // The lean reads only the quaternion's x and y: a bad w or z would pass for level.
         let readable = state.attitude.coords.norm_squared().is_finite();
@@ -339,14 +341,14 @@ impl CrashDetector {
 /// each tick ([`observe`](Self::observe), from
 /// [`FlightLoop::limited_setpoint`](crate::FlightLoop::limited_setpoint)):
 /// the commander sees the state that setpoint was given for, but never the setpoint itself.
-/// Without one, it never reads a crash or a tip. Wrap the whole commander stack, outermost, so it acts
-/// whoever flies.
+/// Without one, it never reads a crash or a tip. Wrap the whole commander stack, outermost,
+/// so it acts whoever flies.
 ///
 /// - **On a crash, or a liftoff that tips,** the vehicle disarms,
 ///   [`crashed`](Commander::crashed) reads `true` until it next arms, and it stays
-///   disarmed until the inner commander's arm request has stayed dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s) and comes back: a script or
-///   a switch held at arm, or a companion repeating its request, never re-arms the wreck.
-///   ArduCopter disarms the same way (`AP_Arming::Method::CRASH`) and needs a new arm.
+///   disarmed until the inner commander's arm request has stayed dropped for
+///   [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s) and comes back: a script or a switch
+///   held at arm, or a companion repeating its request, never re-arms the wreck. ArduCopter disarms the same way (`AP_Arming::Method::CRASH`) and needs a new arm.
 /// - **An arm request while it leans** past
 ///   [`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), or with an unreadable attitude, is
 ///   refused, as ArduCopter's "Leaning" check refuses one: a crashed copter stays disarmed where
@@ -358,7 +360,8 @@ impl CrashDetector {
 ///   [`max_speed_mps`](CrashCheckConfig::max_speed_mps)). A long fall at a steady speed under
 ///   `max_speed_mps`, or an unknown one, does read as at rest, and is refused. A crash or a tip
 ///   puts the copter on the ground, so nothing waits after one.
-///   [`leans_too_far_to_arm`](Self::leans_too_far_to_arm) says a request would be refused, and [`arm_blockers`](CrashDisarm::arm_blockers) names it.
+///   [`leans_too_far_to_arm`](Self::leans_too_far_to_arm) says a request would be refused, and
+///   [`arm_blockers`](CrashDisarm::arm_blockers) names it.
 /// - **Otherwise** the inner commander's command passes through, and so do its
 ///   [`failsafe`](Commander::failsafe) state and params, followed by its own `FS_CRASH_` and
 ///   `FS_TKO_` params ([`params`](Commander::params)).
