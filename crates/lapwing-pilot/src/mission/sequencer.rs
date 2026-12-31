@@ -26,8 +26,8 @@ const MAX_RAISED_HOVER_M: f32 = DEFAULT_WAYPOINT_CLEARANCE_M + DEFAULT_MAX_GROUN
 
 /// Fastest a raised hover moves vertically, in m/s. Higher: a slow descent looks like a hover; lower:
 /// the estimate's noise keeps starting the time over. On the sim, over ground 1.5 m higher than
-/// known, every multirotor's and quadplane's hover counts within 12.2 s at 0.3 m/s, and within
-/// 25.1 s at 0.2 (101 flights) (#1104). A flight controller set to descend slower than this
+/// known, every multirotor's and quadplane's hover counts within 11.9 s at 0.3 m/s, and within
+/// 13.3 s at 0.1 (100 flights) (#1104). A flight controller set to descend slower than this
 /// (`GUID_DESC_MAX`) can count a low waypoint early, up to 2.8 m over it.
 const RAISED_HOVER_CLIMB_MPS: f32 = 0.3;
 

@@ -49,9 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   land. Waypoint flight holds one up to 1 m under the known ground, or less than 0.5 m over it,
   0.5 m over it (`GroundConfig::waypoint_clearance_m`, param `GUID_GND_CLR`), and a leg to it comes
   down along a 1:10 slope. A vehicle that touches the ground by accident there climbs off and hovers
-  0.5 m over where it touched, by 2 m in all until it lands (`GroundConfig::max_ground_raise_m`,
-  param `GUID_GND_RAISE`; 0 idles it instead); only a land brings it down to stay. One on the
-  ground lifts off only for a waypoint a quarter of the leash above both where it landed and where
+  0.5 m over where it touched, as its height reads, by 2 m in all until it lands
+  (`GroundConfig::max_ground_raise_m`, param `GUID_GND_RAISE`; 0 idles it instead); only a land
+  brings it down to stay. One on the ground lifts off only for a waypoint a quarter of the leash above both where it landed and where
   it reads, so a height drifting low no longer lifts it off.
 - **Breaking:** `GroundConfig::landing_radius_m`, `DEFAULT_LANDING_RADIUS_M`, and param
   `GUID_GND_RAD` are gone (#1104). A board's saved `GUID_GND_RAD` is ignored and goes at the next

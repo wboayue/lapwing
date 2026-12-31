@@ -760,6 +760,7 @@ fn rests_over_a_target_only_still_near_the_ground_and_well_above_it() {
         let mut guidance = armed_on_ground();
         guidance.altitude_target_m = target_m;
         guidance.ground.known_ground = known_m.and_then(KnownGround::at);
+        guidance.ground.held_s = 0.0; // settled
         let state = at(up_m, climb_mps);
         // The hold is 1 s, 100 ticks; clear of rounding either side.
         for _ in 0..98 {
@@ -799,7 +800,7 @@ fn a_rest_reads_within_two_leashes_of_the_ground() {
         guidance.prime(&at(0.0, 0.0));
         let target_m = up_m - 0.25;
         guidance.altitude_target_m = Some(target_m);
-        let over_m = guidance.still_over_target_m(target_m, &at(up_m, 0.0));
+        let over_m = guidance.still_over_target_m(&at(up_m, 0.0));
         check!(
             over_m == read.then_some(0.25),
             "{leash_m} m leash, {up_m} m up"
@@ -809,12 +810,39 @@ fn a_rest_reads_within_two_leashes_of_the_ground() {
 
 /// A tick of the rest over a target that has come down to `aim_m`.
 fn rests_tick(guidance: &mut CopterGuidance, aim_m: f32, state: &VehicleState) -> bool {
-    let over_m = guidance.still_over_target_m(aim_m, state);
-    guidance.rests_over_its_target(DT, over_m)
+    let arrived = guidance.target_is_at(aim_m);
+    let over_m = guidance.still_over_target_m(state).filter(|_| arrived);
+    guidance.rests_over_its_target(DT, arrived, over_m)
 }
 
-/// Anything that moves the vehicle, or another flight, makes the next rest over a target wait out
-/// the hold again (#1104).
+/// A vehicle over its target rests only once that has stood at its aim for the settling time and
+/// the touchdown hold, however still it is meanwhile; a target that moves starts both over (#1104).
+#[test]
+fn nothing_rests_while_the_target_settles() {
+    /// Ticks to a rest, clear of rounding: 10 s of settling and the 1 s hold.
+    const RESTS_BY: usize = 1105;
+    let rests = |guidance: &mut CopterGuidance, up_m: f32, ticks: usize| {
+        (0..ticks)
+            .map(|_| rests_tick(guidance, 0.5, &at(up_m, 0.0)))
+            .last()
+            == Some(true)
+    };
+    let mut guidance = armed_on_ground();
+    for moved_m in [Some(0.6), Some(0.4), Some(f32::NAN), None] {
+        guidance.altitude_target_m = moved_m;
+        check!(!rests(&mut guidance, 0.8, 200), "{moved_m:?}: on its way");
+        guidance.altitude_target_m = Some(0.5);
+        check!(!rests(&mut guidance, 0.7, RESTS_BY - 10), "{moved_m:?}");
+        check!(rests(&mut guidance, 0.7, 10), "{moved_m:?}");
+    }
+    // Settled on its target, then stopped over it: only the hold is left.
+    check!(!rests(&mut guidance, 0.5, RESTS_BY));
+    check!(!rests(&mut guidance, 0.7, 95));
+    check!(rests(&mut guidance, 0.7, 10));
+}
+
+/// Anything that moves the vehicle makes the next rest over a target wait out the hold again, and
+/// another flight the settling time too (#1104).
 #[test]
 fn a_rest_over_a_target_starts_over_once_interrupted() {
     let rest = |guidance: &mut CopterGuidance, ticks: usize| {
@@ -825,29 +853,31 @@ fn a_rest_over_a_target_starts_over_once_interrupted() {
             .last()
             == Some(true)
     };
+    /// Ticks the target settles for.
+    const SETTLES: usize = 1000;
     type Interrupts = fn(&mut CopterGuidance);
-    let ends: [(&str, Interrupts); 5] = [
-        ("moved", |guidance| {
+    let ends: [(&str, usize, Interrupts); 5] = [
+        ("moved", 0, |guidance| {
             rests_tick(guidance, 0.5, &at(0.7, -0.5));
         }),
-        ("sticks", |guidance| {
+        ("sticks", SETTLES, |guidance| {
             guide(guidance, &flying(), &at(0.7, 0.0));
         }),
-        ("altitude hold", |guidance| {
+        ("altitude hold", SETTLES, |guidance| {
             guide(guidance, &hold(), &at(0.7, 0.0));
         }),
-        ("land", |guidance| {
+        ("land", SETTLES, |guidance| {
             guide(guidance, &land(), &at(0.7, 0.0));
         }),
-        ("takeover", |guidance| {
+        ("takeover", SETTLES, |guidance| {
             guidance.take_over_in_flight(&at(0.7, 0.0));
         }),
     ];
-    for (case, end) in ends {
+    for (case, settles, end) in ends {
         let mut guidance = armed_on_ground();
-        check!(rest(&mut guidance, 110), "{case}");
+        check!(rest(&mut guidance, SETTLES + 110), "{case}");
         end(&mut guidance);
-        check!(!rest(&mut guidance, 90), "{case}: waits again");
+        check!(!rest(&mut guidance, settles + 90), "{case}: waits again");
         check!(rest(&mut guidance, 20), "{case}: rests again");
     }
 }
@@ -859,7 +889,7 @@ fn a_rest_over_a_target_starts_over_once_interrupted() {
 fn an_accidental_touch_climbs_off_to_hover_over_it() {
     for (case, held_m, hover_m) in [("touched", 0.7, 1.2), ("hovering", 0.5, 0.5)] {
         let mut guidance = flying_over(armed_on_ground(), held_m);
-        let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(held_m, 0.0), 10.0);
+        let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(held_m, 0.0), 20.0);
         check!(idle_s == None, "{case}");
         check!(guidance.landed() == Some(false), "{case}");
         let target_m = guidance.altitude_target_m;
@@ -950,7 +980,9 @@ fn a_vehicle_dragged_off_a_low_waypoint_touches_the_ground() {
         let mut dragged = |ticks: usize| {
             (0..ticks)
                 .map(|_| {
-                    let over_m = guidance.still_over_target_m(aim_m, &state);
+                    let over_m = guidance
+                        .still_over_target_m(&state)
+                        .filter(|_| guidance.target_is_at(aim_m));
                     guidance.is_dragged_off(DT, over_m, &waypoint, &state)
                 })
                 .last()
@@ -1015,6 +1047,13 @@ fn a_drag_climbs_off_once_it_has_lasted() {
         check!(is(known_ground_m(&guidance), 0.0), "{between:?}");
         fly(&mut guidance, &at(0.5, 0.0), 1);
     }
+    // Nor does the target's climb back to the hover, when the vehicle hasn't the lift to follow yet.
+    for _ in 0..110 {
+        guidance.altitude_target_m = Some(0.2);
+        guide(&mut guidance, &waypoint_at(0.0), &dragged);
+    }
+    check!(is(known_ground_m(&guidance), 0.0), "target climbing");
+    fly(&mut guidance, &at(0.5, 0.0), 1);
     fly(&mut guidance, &dragged, 110);
     check!(is(known_ground_m(&guidance), 0.5));
     check!(guidance.altitude_target_m > Some(0.5));
@@ -1039,7 +1078,7 @@ fn the_raises_end_at_their_most() {
             .take_while(|&&up_m| {
                 // Held up over the hover it has settled at.
                 guidance.altitude_target_m = known_ground_m(&guidance).map(|m| m + 0.5);
-                seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(up_m, 0.0), 10.0).is_none()
+                seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(up_m, 0.0), 20.0).is_none()
             })
             .count();
         check!(climbed_off == climbs, "{max_m} m, {touches_m:?}");
@@ -1166,7 +1205,8 @@ fn a_touch_with_no_raise_left_sinks_until_the_vehicle_leaves() {
         let mut guidance = flying_over(armed_raising(0.0), 0.7);
         guidance.altitude_target_m = Some(0.5);
         let low = WaypointCommand::default();
-        for _ in 0..110 {
+        // 10 s of settling and the 1 s hold.
+        for _ in 0..1110 {
             guidance.waypoint_target_m(DT, &low, &at(0.7, 0.0));
         }
         check!(guidance.ground.sinks_from_m == Some(0.7));
@@ -1220,7 +1260,7 @@ fn a_raise_forgets_the_touch_it_answers() {
     };
     check!(ground.raise_ground(0.7, 2.0));
     check!(ground.grounded_s == 0.0);
-    check!(ground.held_s == 0.0);
+    check!(ground.held_s == -TARGET_SETTLES_S);
     check!(ground.dragged_s == 0.0);
     check!(ground.sinks_from_m == None);
 }
@@ -1230,7 +1270,7 @@ fn a_raise_forgets_the_touch_it_answers() {
 #[test]
 fn a_climb_after_a_touch_with_no_raise_left_goes_on_up() {
     let mut guidance = flying_over(armed_raising(0.0), 0.7);
-    let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 10.0);
+    let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 20.0);
     check!(idle_s.is_some());
     check!(guidance.ground.sinks_from_m == Some(0.7));
     guide(&mut guidance, &waypoint_at(3.0), &at(0.7, 0.0));
@@ -1265,7 +1305,7 @@ fn a_push_after_a_low_waypoint_idles_at_once() {
 #[test]
 fn a_land_from_a_raised_hover_idles() {
     let mut guidance = flying_over(armed_on_ground(), 0.7);
-    seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 10.0);
+    seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 20.0);
     check!(is(known_ground_m(&guidance), 0.7));
     guide(&mut guidance, &land(), &at(1.2, -0.5));
     let idle_s = seconds_to_idle(&mut guidance, &land(), &at(0.68, 0.0), 5.0);
@@ -1290,7 +1330,7 @@ fn only_a_waypoint_well_over_where_it_landed_lifts_it_off() {
     ];
     for (case, waypoint_m, reads_m, stays) in cases {
         let mut guidance = flying_over(armed_raising(0.0), 0.7);
-        seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 10.0);
+        seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 20.0);
         check!(guidance.landed() == Some(true), "{case}");
         let setpoint = guide(&mut guidance, &waypoint_at(waypoint_m), &at(reads_m, 0.0));
         check!(setpoint.idle() == stays, "{case}");

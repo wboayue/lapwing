@@ -453,13 +453,80 @@ fn a_fast_leg_to_the_ground_stays_clear_of_it() {
     }
 }
 
+/// Highest a takeoff to 0.6 m goes, in m: measured 1.0 over 24 seeds on every airframe (#1104).
+const LOW_TAKEOFF_M: f32 = 1.2;
+
+/// A takeoff to a low waypoint overshoots it and settles there: that isn't a touch, so it doesn't
+/// raise the hover, on an estimate that has just started too. Each seed read as one on at least one
+/// airframe before the target had to stand first (#1104).
+#[test]
+fn a_takeoff_to_a_low_waypoint_stays_low() {
+    let asks: [(f32, Asks); 2] = [
+        (0.3, |_| waypoint_at(0.0, 0.3)),
+        (0.6, |_| waypoint_at(0.0, 0.6)),
+    ];
+    for (name, craft, _) in crafts() {
+        for (waypoint_m, asks) in asks {
+            for seed in [None, Some(2), Some(9), Some(10), Some(15), Some(17)] {
+                let flown = craft.fly(&Flight {
+                    asks,
+                    seed,
+                    from_s: ARM_AT_S,
+                    ..Flight::default()
+                });
+                let case = format!("{name}, {waypoint_m} m, {seed:?}: {flown:?}");
+                check!(flown.highest_m < LOW_TAKEOFF_M, "{case}");
+                // Under about 0.3 m, a height that reads a little high keeps it on the ground.
+                check!(flown.end_m > LOWEST_M || waypoint_m < 0.5, "{case}");
+            }
+        }
+    }
+}
+
+/// A vehicle that arrives low from a fast leg with its altitude loop still holding up against a
+/// downforce eases down to its target too slowly to look like flying: that isn't a touch either.
+/// RealFlight's QuadCopterX flies such a leg at 0.91 of thrust and hovers at 0.66; the sim's air has
+/// no such downforce, so sinking air that fades on arrival stands in for it (#1104).
+#[test]
+fn a_slow_arrival_from_a_fast_leg_is_not_a_touch() {
+    for (name, craft, _) in crafts() {
+        if !matches!(craft, Craft::Copter(_)) {
+            continue;
+        }
+        for seed in SEEDS {
+            let flown = craft.fly(&Flight {
+                asks: |t| match t {
+                    ..LOW_AT_S => waypoint_at(0.0, 3.0),
+                    _ => waypoint_at(100.0, 0.0),
+                },
+                wind: Wind {
+                    steady_mps: Vec3::zeros(),
+                    gust: Some(Gust {
+                        start_s: LOW_AT_S,
+                        duration_s: 12.0,
+                        peak_mps: Vec3::new(0.0, 0.0, -8.0),
+                    }),
+                },
+                seed,
+                from_s: LOW_AT_S + 25.0,
+                end_s: LOW_AT_S + 45.0,
+                ..Flight::default()
+            });
+            check!(flown.highest_m < HELD_M, "{name}, {seed:?}: {flown:?}");
+            check!(flown.lowest_m > LOWEST_M, "{name}, {seed:?}: {flown:?}");
+        }
+    }
+}
+
 /// Highest a vehicle that climbed off ground higher than known hovers over it, in m: the 0.5 m
 /// clearance, the height it touched at reading up to 0.4 m high, and the estimate's wander.
 const RAISED_M: f32 = 1.5;
 
 /// On ground 0.7 to 1.5 m higher than known, a vehicle sent to hold a waypoint at the known ground
 /// touches, climbs off without idling, and hovers over where it touched; a land from there touches
-/// down and disarms (#1104).
+/// down and disarms (#1104). On `FusionNav` the height reads up to half a meter off after the
+/// touch, so it can meet the ground again, and it hovers clear once that settles: none of 432 such
+/// flights was on the ground 55 s after the waypoint went low, against 28 at 25 s.
 #[test]
 fn an_accidental_touch_climbs_off_until_a_land() {
     const LAND_AT_S: f32 = 60.0;
@@ -481,16 +548,11 @@ fn an_accidental_touch_climbs_off_until_a_land() {
                     asks: hover,
                     misreads: ground_off(off_m),
                     seed,
-                    from_s: LAND_AT_S - 5.0,
-                    end_s: LAND_AT_S,
+                    from_s: LAND_AT_S + 25.0,
+                    end_s: LAND_AT_S + 30.0,
                     ..Flight::default()
                 });
-                // The estimate's height drifts after the touch: the racer hovers 0.3 m lower than
-                // it reads (#1104).
-                check!(
-                    settled.lowest_m > LOWEST_M || seed.is_some(),
-                    "{case}: {settled:?}"
-                );
+                check!(settled.lowest_m > LOWEST_M, "{case}: {settled:?}");
                 check!(settled.highest_m < RAISED_M, "{case}: {settled:?}");
 
                 let landed = craft.fly(&Flight {
@@ -546,7 +608,8 @@ fn wind_that_drags_a_vehicle_along_the_ground_lifts_it_off() {
 }
 
 /// Highest a low hover goes in rising air or on a height drifting high, in m: the 2 m of raises, the
-/// 0.5 m clearance, and the height estimate's wander. Measured 2.75 for the hovering airframes.
+/// 0.5 m clearance, and the height estimate's wander. The multirotors and quadplanes ended 8,640
+/// flights through rising air at most 2.25 m high (#1104).
 const RAISED_MOST_M: f32 = 3.2;
 
 /// A height that drifts high brings a low hover down to the ground again and again: each touch
