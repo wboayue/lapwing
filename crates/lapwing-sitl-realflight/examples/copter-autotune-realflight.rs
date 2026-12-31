@@ -490,14 +490,22 @@ fn main() -> ExitCode {
         .expect("failed to create the record CSV");
     let telemetry = (link, recorder);
 
-    // Disarms a copter that crashed or tips lifting off. Off for the eXplora: both read the attitude in the vehicle's
-    // frame against a setpoint in the viewed one, so a nose-up hover would read as 90° off.
+    // Disarms a copter that crashed or tips lifting off, and refuses to arm one that leans. Off
+    // for the eXplora: all read the attitude in the vehicle's frame, where a nose-up rest or hover
+    // is 90° off level and off a setpoint in the viewed frame.
+    let level_rest = view == UnitQuaternion::identity();
+    let defaults = CrashCheckConfig::default();
     let crash_check = CrashCheckConfig {
-        enabled: view == UnitQuaternion::identity(),
-        ..CrashCheckConfig::default()
+        enabled: level_rest,
+        max_arm_lean_rad: if level_rest {
+            defaults.max_arm_lean_rad
+        } else {
+            std::f32::consts::PI
+        },
+        ..defaults
     };
     let liftoff_guard = LiftoffGuardConfig {
-        enabled: crash_check.enabled,
+        enabled: level_rest,
         ..LiftoffGuardConfig::default()
     };
     let commander = CrashDisarm::new(commander, crash_check)

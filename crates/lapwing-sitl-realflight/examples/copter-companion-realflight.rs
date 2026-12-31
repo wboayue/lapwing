@@ -471,7 +471,7 @@ fn main() {
                     period: runner.period(),
                     sensors: sensed.sensor_stats().report(),
                     estimator: sensed.health(),
-                    arm_blockers: flight_loop.commander().inner().inner().arm_blockers(),
+                    arm_blockers: flight_loop.commander().inner().arm_blockers(),
                     link: LinkHealth::new(
                         received,
                         publisher.frames_sent(),

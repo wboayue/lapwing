@@ -1,23 +1,28 @@
 //! Crash check: a copter armed and upside down on the ground disarms within ArduCopter's 2 s
 //! (`CRASH_CHECK_TRIGGER_SEC`), and nothing that flies does: hard maneuvers in the air (righting
 //! rolls from upside down, full stick reversals, a dash reversed) and normal landings, calm and
-//! in a gusty crosswind, with the liftoff guard on too. `CrashDisarm` wraps each commander, handed the setpoint before each
-//! tick, as the examples and the board wire it.
+//! in a gusty crosswind, with the liftoff guard on too. A copter that leans on the ground is
+//! refused an arm, crashed or not; one falling through the air arms again. `CrashDisarm` wraps
+//! each commander, handed the setpoint before each tick, as the examples and the board wire it.
 
 mod common;
 
+use core::f32::consts::PI;
+
 use assert2::check;
 use lapwing::commanders::{
-    CrashCheckConfig, CrashDisarm, Fallback, HoldCommander, LiftoffGuardConfig, RouteEnd,
-    WaypointFollower,
+    ArmBlocker, CrashCheckConfig, CrashDisarm, EstimatorFailsafe, EstimatorFailsafeConfig,
+    Fallback, HoldCommander, LiftoffGuardConfig, RouteEnd, WaypointFollower,
 };
+use lapwing::estimation::EstimatorHealth;
 use lapwing::guidance::copter::CopterGuidance;
 use lapwing::nalgebra::UnitQuaternion;
 use lapwing::stabilizers::copter::CopterStabilizer;
 use lapwing::testing::RecordingTelemetry;
 use lapwing::{
     AbsoluteAttitudeCommand, AbsoluteRateCommand, AttitudeCommand, Command, Commander,
-    ControlInput, FlightLoop, LandCommand, Vec2, Vec3, VehicleState,
+    ControlInput, FlightLoop, Guidance, LandCommand, Mixer, Stabilizer, TelemetryPublisher, Vec2,
+    Vec3, Vehicle, VehicleState,
 };
 use lapwing_link::fc::FcLink;
 use lapwing_link::loopback::{Loopback, LoopbackLink};
@@ -25,6 +30,8 @@ use lapwing_link::{Downlink, MAX_FRAME_LEN, RecvMessage};
 use lapwing_sim::airframes::{self, Airframe};
 use lapwing_sim::{Gust, Start, Wind};
 
+use common::quadplane::{QuadPlanePlant, quadplane_loop};
+use common::tailsitter::{TailsitterPlant, hover_view_loop, tailsitter_loop};
 use common::{Pipeline, Plant, TICK, fly_checked, waypoint};
 
 /// ArduCopter's `CRASH_CHECK_TRIGGER_SEC`, the default `trigger_s`.
@@ -50,6 +57,15 @@ fn frames() -> [(&'static str, Airframe); 2] {
 /// `commander` under the default crash check.
 fn checked<C: Commander>(commander: C) -> CrashDisarm<C> {
     CrashDisarm::new(commander, CrashCheckConfig::default()).expect("valid config")
+}
+
+/// `commander` under the default crash check, arming upside down too.
+fn armed_at_any_lean<C: Commander>(commander: C) -> CrashDisarm<C> {
+    let any_lean = CrashCheckConfig {
+        max_arm_lean_rad: PI,
+        ..CrashCheckConfig::default()
+    };
+    CrashDisarm::new(commander, any_lean).expect("valid config")
 }
 
 /// What a run showed of the crash check.
@@ -107,8 +123,9 @@ fn upside_down_at(altitude_m: f32) -> Start {
     }
 }
 
-/// `plant` placed at `start`, flown by `commander` under the crash check, recording, primed. The
-/// liftoff guard is off: a copter armed upside down trips it 0.1 s in, before the crash check.
+/// `plant` placed at `start`, flown by `commander` under the crash check, recording, primed. It
+/// arms at any lean, to be armed upside down, and the liftoff guard is off: a copter armed upside
+/// down trips it 0.1 s in, before the crash check.
 fn placed<C: Commander>(
     plant: &Plant,
     start: Start,
@@ -119,7 +136,7 @@ fn placed<C: Commander>(
         enabled: false,
         ..LiftoffGuardConfig::default()
     };
-    let commander = checked(commander)
+    let commander = armed_at_any_lean(commander)
         .with_liftoff_guard(unguarded)
         .expect("valid config");
     let mut flight_loop = FlightLoop::new(
@@ -250,6 +267,292 @@ fn a_fresh_arm_request_re_arms_and_a_held_one_doesnt() {
     check!(crashed_at.iter().any(|(_, crashed)| *crashed));
     check!(flight_loop.armed(), "the fresh request arms");
     check!(!flight_loop.commander().crashed(), "cleared on arming");
+}
+
+/// `commander` as the board wraps it, short of the link: the crash check over an estimator
+/// failsafe trusting everything.
+fn guarded<C: Commander>(commander: C) -> CrashDisarm<EstimatorFailsafe<C>> {
+    let mut failsafe = EstimatorFailsafe::new(commander, EstimatorFailsafeConfig::default())
+        .expect("valid config");
+    failsafe.set_health(EstimatorHealth {
+        tilt: true,
+        heading: true,
+        vertical: true,
+        horizontal: true,
+    });
+    checked(failsafe)
+}
+
+fn lean_deg(state: &VehicleState) -> f32 {
+    lapwing::tilt_cosine(&state.attitude)
+        .clamp(-1.0, 1.0)
+        .acos()
+        .to_degrees()
+}
+
+/// Rolls over 3 m up and falls on its back, where the crash check disarms it. A fresh arm there
+/// is refused by name; set back on its feet it stays disarmed through the request it was refused,
+/// and arms on the next (#993).
+#[test]
+fn a_crashed_copter_is_refused_an_arm_until_righted() {
+    // Arm requests: to 20 s, 22–31 s on its back and through being righted at 30 s, then from
+    // 33 s.
+    const ASKED_AGAIN_S: f32 = 22.0;
+    const RIGHTED_S: f32 = 30.0;
+    const DROPPED_S: f32 = 31.0;
+    const ASKED_LAST_S: f32 = 33.0;
+    for (name, airframe) in frames() {
+        let (mut rolled_over, mut down) = (false, false);
+        let commander = script(move |t, _, state| {
+            let asks =
+                !(20.0..ASKED_AGAIN_S).contains(&t) && !(DROPPED_S..ASKED_LAST_S).contains(&t);
+            rolled_over |= lean_deg(state) > 150.0;
+            down |= rolled_over && state.position_m.z <= 0.05;
+            let input = if t < 10.0 {
+                ControlInput::Waypoint(waypoint(0.0, 0.0, 3.0))
+            } else if down {
+                ControlInput::Attitude(AttitudeCommand::default())
+            } else {
+                ControlInput::AbsoluteRate(AbsoluteRateCommand {
+                    roll_radps: if rolled_over { 0.0 } else { 2.0 * PI },
+                    thrust: if rolled_over { 0.0 } else { 0.5 },
+                    ..Default::default()
+                })
+            };
+            Command::new(asks, input)
+        });
+        let plant = Plant::clean(airframe);
+        let mut flight_loop = common::sim_loop_with(&plant, guarded(commander));
+        let mut watch = Watch::new();
+        fly_checked(&mut flight_loop, ASKED_AGAIN_S - 0.1, |flight_loop, t_s| {
+            watch.tick(flight_loop, t_s);
+        });
+        check!(watch.crashed, "{name}: {watch:?}");
+        check!(lean_deg(flight_loop.state()) > 150.0, "{name}: on its back");
+        let commander = flight_loop.commander();
+        check!(!commander.holds_disarmed(), "{name}: the quiet has passed");
+        let blockers: Vec<_> = commander.arm_blockers().iter().collect();
+        check!(blockers == [ArmBlocker::Leaning], "{name}");
+
+        let mut armed = false;
+        fly_checked(
+            &mut flight_loop,
+            RIGHTED_S - ASKED_AGAIN_S + 0.1,
+            |flight_loop, _| {
+                armed |= flight_loop.armed();
+            },
+        );
+        check!(!armed, "{name}: refused on its back");
+
+        let (commander, ..) = flight_loop.into_parts();
+        let mut flight_loop = common::sim_loop_with(&plant, commander);
+        fly_checked(
+            &mut flight_loop,
+            ASKED_LAST_S - RIGHTED_S - 0.1,
+            |flight_loop, _| {
+                armed |= flight_loop.armed();
+            },
+        );
+        check!(!armed, "{name}: righted, on the request it was refused");
+        check!(flight_loop.commander().arm_blockers().is_empty(), "{name}");
+        fly_checked(&mut flight_loop, 0.2, |_, _| {});
+        check!(flight_loop.armed(), "{name}: righted, asked again");
+        check!(!flight_loop.commander().crashed(), "{name}");
+    }
+}
+
+/// A copter disarmed in the air may arm again there however it leans, its lean first judged once
+/// free fall is past the crash check's limits.
+#[test]
+fn a_copter_disarmed_in_the_air_arms_again_at_any_lean() {
+    const DISARMED_S: f32 = 20.0;
+    for (name, airframe) in frames() {
+        for off_s in [0.1, 0.5, 2.0] {
+            let commander = script(move |t, _, state| {
+                let asks = !(DISARMED_S..DISARMED_S + off_s).contains(&t);
+                let input = if t < DISARMED_S - 1.0 {
+                    ControlInput::Waypoint(waypoint(0.0, 0.0, 60.0))
+                } else {
+                    // Rolls to 90° in 0.5 s, stops there, and falls so.
+                    ControlInput::AbsoluteRate(AbsoluteRateCommand {
+                        roll_radps: if lean_deg(state) < 90.0 { PI } else { 0.0 },
+                        thrust: 0.5,
+                        ..Default::default()
+                    })
+                };
+                Command::new(asks, input)
+            });
+            let mut flight_loop =
+                common::sim_loop_with(&Plant::clean(airframe), guarded(commander));
+            fly_checked(&mut flight_loop, DISARMED_S + off_s - 0.02, |_, _| {});
+            let case = format!("{name}, off for {off_s} s");
+            check!(!flight_loop.armed(), "{case}");
+            check!(lean_deg(flight_loop.state()) > 45.0, "{case}");
+            check!(
+                flight_loop.state().position_m.z > 10.0,
+                "{case}: in the air"
+            );
+            check!(flight_loop.commander().arm_blockers().is_empty(), "{case}");
+            fly_checked(&mut flight_loop, 0.04, |_, _| {});
+            check!(flight_loop.armed(), "{case}: armed again");
+        }
+    }
+}
+
+/// A copter disarmed for a moment in the air arms again on the first request, though the crash
+/// check still reads it as at rest: one held leaning at the 45° limit into a headwind, where it
+/// neither accelerates nor (at some winds) moves fast, and one pulled out of a drop at full thrust,
+/// whose upward acceleration the filter must forget before a fall shows. It read as at rest for up
+/// to 0.08 s after the first and 0.21 s after the second (#993).
+#[test]
+fn a_copter_disarmed_for_a_moment_in_the_air_arms_again_at_once() {
+    const DISARMED_S: f32 = 26.4;
+    for (name, airframe) in frames() {
+        let hover_thrust = airframe.guidance.altitude.hover_thrust;
+        for off_ms in [4.0f32, 40.0, 60.0, 72.0, 100.0, 150.0, 200.0, 300.0] {
+            for (headwind_mps, pulls_up) in
+                [(10.0f32, false), (20.0, false), (40.0, false), (10.0, true)]
+            {
+                let on_again_s = DISARMED_S + off_ms / 1000.0;
+                let commander = script(move |t, _, _| {
+                    let asks = !(DISARMED_S..on_again_s).contains(&t);
+                    let input = if t < 20.0 || (pulls_up && t < 25.7) {
+                        ControlInput::Waypoint(waypoint(0.0, 0.0, 60.0))
+                    } else if pulls_up {
+                        // Drops for 0.3 s, then pulls up; its lean into the wind stays.
+                        ControlInput::AbsoluteRate(AbsoluteRateCommand {
+                            thrust: if t < 26.0 { 0.0 } else { 1.0 },
+                            ..Default::default()
+                        })
+                    } else {
+                        ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
+                            roll_rad: 80f32.to_radians(),
+                            pitch_rad: 0.0,
+                            heading_rad: 0.0,
+                            thrust: (hover_thrust * core::f32::consts::SQRT_2).min(1.0),
+                        })
+                    };
+                    Command::new(asks, input)
+                });
+                let headwind = Wind {
+                    steady_mps: Vec3::new(0.0, -headwind_mps, 0.0),
+                    gust: None,
+                };
+                let mut commander = guarded(commander);
+                if pulls_up {
+                    // Every lean is too far, so only the wait lets it arm.
+                    let no_lean = CrashCheckConfig {
+                        max_arm_lean_rad: 0.0,
+                        ..CrashCheckConfig::default()
+                    };
+                    commander.set_config(no_lean).expect("valid config");
+                }
+                let plant = Plant::in_wind(airframe, headwind);
+                let mut flight_loop = common::sim_loop_with(&plant, commander);
+                let case = format!(
+                    "{name}, off for {off_ms} ms, {headwind_mps} m/s, pulling up {pulls_up}"
+                );
+                let (mut disarmed, mut refused) = (false, false);
+                fly_checked(&mut flight_loop, on_again_s + 0.02, |flight_loop, t_s| {
+                    if t_s >= DISARMED_S {
+                        disarmed |= !flight_loop.armed();
+                        refused |= !flight_loop.commander().arm_blockers().is_empty();
+                    }
+                });
+                check!(disarmed, "{case}");
+                check!(!refused, "{case}: no blocker named");
+                check!(flight_loop.armed(), "{case}: armed again");
+            }
+        }
+    }
+}
+
+/// Whether `flight_loop`'s vehicle, at rest, arms when asked, and whether it's refused for its
+/// lean.
+fn arms_at_rest<V, G, S, M, T, C>(
+    mut flight_loop: FlightLoop<CrashDisarm<C>, V, G, S, M, T>,
+) -> (bool, bool)
+where
+    V: Vehicle,
+    G: Guidance,
+    S: Stabilizer,
+    M: Mixer,
+    T: TelemetryPublisher,
+    C: Commander,
+{
+    for _ in 0..5 {
+        let setpoint = flight_loop.limited_setpoint();
+        flight_loop.commander_mut().observe(setpoint);
+        flight_loop.step(TICK);
+    }
+    (
+        flight_loop.armed(),
+        flight_loop.commander().leans_too_far_to_arm(),
+    )
+}
+
+/// Each airframe type at rest: a copter and a quadplane rest level and arm on the defaults, as
+/// does a copter on a slope under the limit. A tailsitter rests nose up, 90° off level in the
+/// body frame the check reads: refused by name on the defaults, it arms with the limit at π,
+/// whether its own guidance flies it or a copter's in the nose-up view.
+#[test]
+fn each_airframe_type_arms_at_rest() {
+    let asks =
+        || script(|_, _, _| Command::new(true, ControlInput::Waypoint(waypoint(0.0, 0.0, 5.0))));
+    let nose_up = || {
+        CrashDisarm::new(
+            asks(),
+            CrashCheckConfig {
+                enabled: false,
+                max_arm_lean_rad: PI,
+                ..CrashCheckConfig::default()
+            },
+        )
+        .expect("valid config")
+    };
+    const ARMS: (bool, bool) = (true, false);
+    const REFUSED: (bool, bool) = (false, true);
+
+    for (name, airframe) in frames() {
+        let flight_loop = common::sim_loop_with(&Plant::clean(airframe), checked(asks()));
+        check!(arms_at_rest(flight_loop) == ARMS, "{name}");
+    }
+
+    let airframe = airframes::quail_x4_on_box();
+    for (slope_deg, expected) in [
+        (25.0f32, ARMS),
+        (-25.0, ARMS),
+        (35.0, REFUSED),
+        (-35.0, REFUSED),
+    ] {
+        let vehicle = Plant::clean(airframe)
+            .vehicle()
+            .with_ground_slope(0.0, slope_deg.to_radians())
+            .expect("contact points");
+        let mut flight_loop = FlightLoop::new(
+            checked(asks()),
+            vehicle,
+            CopterGuidance::new(airframe.guidance),
+            CopterStabilizer::new(airframe.stabilizer),
+            airframe.mixer,
+            (),
+        );
+        flight_loop.prime();
+        check!(
+            arms_at_rest(flight_loop) == expected,
+            "a {slope_deg}° slope"
+        );
+    }
+
+    let quadplane = QuadPlanePlant::clean(airframes::alia250());
+    check!(arms_at_rest(quadplane_loop(&quadplane, checked(asks()))) == ARMS);
+
+    let tailsitter = TailsitterPlant::clean(airframes::explora());
+    check!(arms_at_rest(tailsitter_loop(&tailsitter, checked(asks()))) == REFUSED);
+    check!(arms_at_rest(tailsitter_loop(&tailsitter, nose_up())) == ARMS);
+    let hover = tailsitter.airframe.stabilizer.hover;
+    check!(arms_at_rest(hover_view_loop(&tailsitter, hover, checked(asks()))) == REFUSED);
+    check!(arms_at_rest(hover_view_loop(&tailsitter, hover, nose_up())) == ARMS);
 }
 
 /// A body-rate roll at `rate_degps` for `stream_s` from 40 s, from a hover at `altitude_m`, then
@@ -480,7 +783,7 @@ fn the_link_reports_the_crash_disarm() {
     let commander =
         script(|_, _, _| Command::new(true, ControlInput::Waypoint(waypoint(0.0, 0.0, 5.0))));
     let mut flight_loop = FlightLoop::new(
-        checked(commander),
+        armed_at_any_lean(commander),
         Plant::clean(airframe)
             .vehicle()
             .with_start(upside_down_at(0.0)),

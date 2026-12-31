@@ -629,7 +629,7 @@ pub struct HealthReport {
     /// ([`Estimator::health`](lapwing::estimation::Estimator::health)).
     pub estimator: EstimatorHealth,
     /// What refuses an arm request now
-    /// ([`EstimatorFailsafe::arm_blockers`](lapwing::commanders::EstimatorFailsafe::arm_blockers));
+    /// ([`CrashDisarm::arm_blockers`](lapwing::commanders::CrashDisarm::arm_blockers));
     /// empty when the vehicle may arm.
     pub arm_blockers: ArmBlockers,
     /// Each sensor's row ([`SensorStats::report`](lapwing::estimation::SensorStats::report)).

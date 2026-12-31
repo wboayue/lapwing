@@ -138,7 +138,8 @@ fn arm_blockers_and_the_estimate_are_shown_not_judged() {
     let (text, status) = answer(&DiagnosticsReply::Health(report), false);
     check!(status == ANSWERED);
     check!(text.contains(
-        "arm blockers: EstimatorTilt, EstimatorHeading, EstimatorVertical, EstimatorHorizontal"
+        "arm blockers: EstimatorTilt, EstimatorHeading, EstimatorVertical, EstimatorHorizontal, \
+         Leaning"
     ));
     check!(text.contains("estimate trusted: tilt no, heading no, vertical no, horizontal no"));
 }
@@ -1550,6 +1551,12 @@ fn an_arm_answer_prints_and_exits_by_its_status() {
             409,
             json!({"result": "refused", "blockers": ["EstimatorTilt", "EstimatorHeading"], "error": "e"}),
             "refused: EstimatorTilt, EstimatorHeading",
+            ANSWERED_NO,
+        ),
+        (
+            409,
+            json!({"result": "refused", "blockers": ["Leaning"], "error": "e"}),
+            "refused: Leaning",
             ANSWERED_NO,
         ),
         (

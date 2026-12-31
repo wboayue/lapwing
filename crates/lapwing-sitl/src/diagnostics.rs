@@ -70,7 +70,7 @@ pub struct HostHealth {
     /// [`EstimatorFailsafe`](lapwing::commanders::EstimatorFailsafe) is handed.
     pub estimator: EstimatorHealth,
     /// What refuses an arm now
-    /// ([`EstimatorFailsafe::arm_blockers`](lapwing::commanders::EstimatorFailsafe::arm_blockers)).
+    /// ([`CrashDisarm::arm_blockers`](lapwing::commanders::CrashDisarm::arm_blockers)).
     pub arm_blockers: ArmBlockers,
     /// The link's counters ([`LinkHealth::new`]).
     pub link: LinkHealth,

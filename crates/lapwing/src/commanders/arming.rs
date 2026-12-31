@@ -20,15 +20,19 @@ pub enum ArmBlocker {
     /// The estimate's position isn't trusted
     /// ([`EstimatorHealth::horizontal`](crate::estimation::EstimatorHealth::horizontal)).
     EstimatorHorizontal,
+    /// The copter leans too far from level to lift off, or its attitude is unreadable
+    /// ([`CrashCheckConfig::max_arm_lean_rad`](crate::commanders::CrashCheckConfig::max_arm_lean_rad)).
+    Leaning,
 }
 
 impl ArmBlocker {
     /// Every blocker, in [`ArmBlockers::iter`] order.
-    pub const ALL: [ArmBlocker; 4] = [
+    pub const ALL: [ArmBlocker; 5] = [
         ArmBlocker::EstimatorTilt,
         ArmBlocker::EstimatorHeading,
         ArmBlocker::EstimatorVertical,
         ArmBlocker::EstimatorHorizontal,
+        ArmBlocker::Leaning,
     ];
 
     /// This blocker's bit in [`ArmBlockers`].

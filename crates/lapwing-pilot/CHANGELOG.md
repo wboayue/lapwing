@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `POST /arm` refuses a copter that leans past the flight controller's `FS_ARM_LEAN` (30°), the
+  blocker named `Leaning` (#993).
 - `POST /disarm?force=drop` and `ArmSwitch::force_disarm` (#1068): disarm even while guidance reads
   the vehicle in the air, stopping a mission that commands it; a vehicle in the air falls.
 

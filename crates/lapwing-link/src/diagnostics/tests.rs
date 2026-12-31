@@ -538,8 +538,14 @@ fn every_reply_round_trips_through_json() {
 #[test]
 fn arm_blockers_read_as_names_in_json_and_bits_on_the_wire() {
     // (case, blockers, JSON, postcard bytes)
-    let cases: [(&str, &[ArmBlocker], &str, &[u8]); 3] = [
+    let cases: [(&str, &[ArmBlocker], &str, &[u8]); 4] = [
         ("none", &[], "[]", &[0]),
+        (
+            "leaning",
+            &[ArmBlocker::Leaning],
+            r#"["Leaning"]"#,
+            &[0b1_0000],
+        ),
         (
             "tilt",
             &[ArmBlocker::EstimatorTilt],
@@ -549,8 +555,8 @@ fn arm_blockers_read_as_names_in_json_and_bits_on_the_wire() {
         (
             "every one",
             &ArmBlocker::ALL,
-            r#"["EstimatorTilt","EstimatorHeading","EstimatorVertical","EstimatorHorizontal"]"#,
-            &[0b1111],
+            r#"["EstimatorTilt","EstimatorHeading","EstimatorVertical","EstimatorHorizontal","Leaning"]"#,
+            &[0b1_1111],
         ),
     ];
     for (case, list, json, wire) in cases {

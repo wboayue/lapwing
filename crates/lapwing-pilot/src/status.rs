@@ -157,7 +157,7 @@ pub struct Shared {
 ///   |---|---|---|
 ///   | `armed`, `already_armed` | `200` | `"armed": true`, `hold_s` (`null`: armed by another source, which keeps it) |
 ///   | `disarmed`, `already_disarmed` | `200` | `"armed": false` |
-///   | `refused`: the flight controller didn't arm | `409` | `"armed": false`, `blockers` by name (none: the re-arm quiet after a touchdown, or its link not handed over), `error` |
+///   | `refused`: the flight controller didn't arm | `409` | `"armed": false`, `blockers` by name (none: the re-arm quiet after a touchdown, a crash, or an arm refused for its lean, or its link not handed over), `error` |
 ///   | `flying`: an unforced disarm with the vehicle in the air | `409` | `"armed": true`, `error` |
 ///   | `busy`: another source commands, or a request is pending | `409` | `error` |
 ///   | `no_flight_controller` | `503` | `error` |
@@ -370,7 +370,8 @@ fn arm_response(outcome: ArmOutcome) -> Response {
         ArmOutcome::Refused(blockers) => {
             let error = if blockers.is_empty() {
                 "the flight controller didn't arm and names no blocker: the re-arm quiet after \
-                 a touchdown (FS_REARM_QUIET), or its link not handed over yet"
+                 a touchdown (FS_REARM_QUIET), or after a crash, a tipped liftoff, or an arm \
+                 refused for its lean (FS_CRASH_QUIET), or its link not handed over yet"
             } else {
                 "the flight controller refuses to arm: its arm blockers stand"
             };
