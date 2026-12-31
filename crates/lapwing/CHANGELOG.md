@@ -45,6 +45,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   param `TRAN_ALT_LOSS`; 0 turns it off) below where it began, counting the height it takes to
   stop the sink at `altitude_loss_decel_mps2` (`TRAN_ALT_DEC`, 3 m/s²), until 5 s after it
   completes. It used to dive until the airspeed gate, the roll limit, or the timeout ended it.
+- **Breaking (behavior):** a waypoint at the ground no longer lands (#1104): end a flight with a
+  land. Waypoint flight holds one up to 1 m under the known ground, or less than 0.5 m over it,
+  0.5 m over it (`GroundConfig::waypoint_clearance_m`, param `GUID_GND_CLR`), and a leg to it comes
+  down along a 1:10 slope. A vehicle that touches the ground by accident there climbs off and hovers
+  0.5 m over where it touched, by 2 m in all until it lands (`GroundConfig::max_ground_raise_m`,
+  param `GUID_GND_RAISE`; 0 idles it instead); only a land brings it down to stay. One on the
+  ground lifts off only for a waypoint a quarter of the leash above both where it landed and where
+  it reads, so a height drifting low no longer lifts it off.
+- **Breaking:** `GroundConfig::landing_radius_m`, `DEFAULT_LANDING_RADIUS_M`, and param
+  `GUID_GND_RAD` are gone (#1104). A board's saved `GUID_GND_RAD` is ignored and goes at the next
+  save.
 - **Breaking (behavior):** `CrashDisarm` also disarms a copter that tips while lifting off (#985):
   within 0.5 m of where it stood, more than 30° off its attitude setpoint, leaning past 15°,
   and not coming back, for 0.1 s. It reads `crashed` and holds disarmed as after a crash.

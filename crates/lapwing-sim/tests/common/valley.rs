@@ -71,6 +71,8 @@ impl<V: Actuator> Actuator for OverValley<V> {
 
 /// Arms at [`ARM_S`](Self::ARM_S), flies `input`, and chops the throttle at `chop_s`.
 pub struct ChopsThrottle {
+    /// Flown until its time in s, before `input`.
+    first: Option<(ControlInput, f32)>,
     input: ControlInput,
     chop_s: f32,
     elapsed_s: f32,
@@ -81,9 +83,19 @@ impl ChopsThrottle {
 
     pub fn new(input: ControlInput, chop_s: f32) -> Self {
         Self {
+            first: None,
             input,
             chop_s,
             elapsed_s: 0.0,
+        }
+    }
+
+    /// Flies `first` until `until_s`, then its input: a liftoff before a waypoint below the
+    /// arming height, which lifts nothing off.
+    pub fn after(self, first: ControlInput, until_s: f32) -> Self {
+        Self {
+            first: Some((first, until_s)),
+            ..self
         }
     }
 }
@@ -94,7 +106,10 @@ impl Commander for ChopsThrottle {
         let input = if self.elapsed_s >= self.chop_s {
             ControlInput::Attitude(AttitudeCommand::default())
         } else {
-            self.input
+            match self.first {
+                Some((first, until_s)) if self.elapsed_s < until_s => first,
+                _ => self.input,
+            }
         };
         Command::new(self.elapsed_s >= Self::ARM_S, input)
     }

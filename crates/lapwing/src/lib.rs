@@ -902,8 +902,11 @@ pub struct WaypointCommand {
 
     /// Target altitude in meters.
     ///
-    /// Typically non-negative; negative values may be interpreted as ground level
-    /// or cause undefined behavior depending on the flight system.
+    /// Copter guidance never lands on a waypoint ([`ControlInput::Land`] does): it holds one at the
+    /// ground [`waypoint_clearance_m`](crate::guidance::copter::GroundConfig::waypoint_clearance_m)
+    /// over it, and climbs off ground it touches there, by up to
+    /// [`max_ground_raise_m`](crate::guidance::copter::GroundConfig::max_ground_raise_m), so a
+    /// commander that waits to be near a low waypoint's altitude can wait for good.
     pub altitude_m: f32,
 
     /// Cruise speed in meters per second: the most guidance asks for while flying to the

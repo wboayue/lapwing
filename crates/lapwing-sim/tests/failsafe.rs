@@ -714,15 +714,22 @@ fn on_the_ground() -> [(&'static str, Plan, f32); 4] {
         ..Default::default()
     });
     let idle = ControlInput::Attitude(AttitudeCommand::default());
+    let down = ControlInput::AltitudeHold(AltitudeHoldCommand {
+        climb: -1.0,
+        ..Default::default()
+    });
+    let hover_then_down = std::iter::once((0.0, waypoint(5.0)))
+        .chain(
+            stream(down, 20.0)
+                .into_iter()
+                .map(|(t, input)| (t + 10.0, input)),
+        )
+        .collect();
     [
         ("a waypoint at 0 m", vec![(0.0, waypoint(0.0))], 3.0),
         ("sticks at zero throttle", stream(idle, 3.0), 3.0),
         ("altitude hold, spooling up", vec![(0.0, spooling)], 0.1),
-        (
-            "back on the ground after a hover",
-            vec![(0.0, waypoint(5.0)), (10.0, waypoint(0.0))],
-            30.0,
-        ),
+        ("back on the ground after a hover", hover_then_down, 30.0),
     ]
 }
 
@@ -863,20 +870,20 @@ fn a_hover_whose_link_is_lost_disarms_only_once_down() {
         steady_mps: Vec3::new(0.0, 8.0, 0.0),
         gust: None,
     };
-    // (hover height in m, wind)
+    // (waypoint in m, the height it hovers at in m: a low one is held 0.5 m up, wind)
     let cases = [
-        (0.3, Wind::default()),
-        (1.0, Wind::default()),
-        (5.0, Wind::default()),
-        (5.0, crosswind),
+        (0.3, 0.5, Wind::default()),
+        (1.0, 1.0, Wind::default()),
+        (5.0, 5.0, Wind::default()),
+        (5.0, 5.0, crosswind),
     ];
-    for (height_m, wind) in cases {
+    for (waypoint_m, height_m, wind) in cases {
         let flown = fly_loss(Loss {
-            plan: vec![(0.0, waypoint(height_m))],
+            plan: vec![(0.0, waypoint(waypoint_m))],
             wind,
             ..Loss::default()
         });
-        let case = format!("{height_m} m, {wind:?}: {flown:?}");
+        let case = format!("{waypoint_m} m, {wind:?}: {flown:?}");
         check!((flown.lost_at_m - height_m).abs() < 0.1, "{case}");
         // The hold flies out its time first.
         let land_s = flown.landing_s.expect("lands");

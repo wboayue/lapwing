@@ -67,6 +67,11 @@ pub enum RouteEnd {
 /// (`MissionBlock::is_mission_item_reached_or_completed`). So a waypoint straight above the
 /// vehicle is reached at the end of the climb, not on the ground.
 ///
+/// Nor does it reach a low copter waypoint guidance holds the vehicle over by more than the
+/// acceptance, after a touch of ground higher than known
+/// ([`max_ground_raise_m`](crate::guidance::copter::GroundConfig::max_ground_raise_m)): it waits
+/// there, unless [`with_altitude_acceptance`](Self::with_altitude_acceptance) covers the raise.
+///
 /// With [`with_wait_for_altitude`](Self::with_wait_for_altitude) on, for wing-borne legs,
 /// the follower waits on a waypoint it reaches or passes outside the altitude acceptance: it
 /// emits the waypoint without a velocity until within the acceptance, wherever the vehicle

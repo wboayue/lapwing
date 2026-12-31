@@ -64,7 +64,8 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_GND_STOP", ground.touchdown.stopped_mps),
         param!("GUID_GND_DOWN_S", ground.touchdown.hold_s),
         param!("GUID_GND_SHARE", ground.grounded_target_share),
-        param!("GUID_GND_RAD", ground.landing_radius_m),
+        param!("GUID_GND_CLR", ground.waypoint_clearance_m),
+        param!("GUID_GND_RAISE", ground.max_ground_raise_m),
         param!("GUID_GND_XY_SPD", ground.max_horizontal_mps),
         param!("GUID_GND_EXIT_V", ground.airborne_sink_mps),
         param!("GUID_GND_EXIT_T", ground.airborne_sink_s),
@@ -421,11 +422,18 @@ mod metadata {
                 .at_most(1.0),
             LANDING
                 .param(
-                    "GUID_GND_RAD",
-                    "Distance across from a ground-level waypoint within which the vehicle lands on it",
+                    "GUID_GND_CLR",
+                    "Lowest a waypoint at the ground is held over it; a land goes down",
                 )
                 .with_units("m")
                 .above(0.0),
+            LANDING
+                .param(
+                    "GUID_GND_RAISE",
+                    "Most that touches under a low waypoint raise the hover before it idles",
+                )
+                .with_units("m")
+                .at_least(0.0),
             LANDING
                 .param(
                     "GUID_GND_XY_SPD",

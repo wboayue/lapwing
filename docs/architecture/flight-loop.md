@@ -414,16 +414,8 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   lasts 2.0 s over the 1,728 lands (5.5 s with the CG 2 cm off in pitch) and 7.9 s in 10 m/s; with
   no reading, 0.73 s over them and less height. The wing starts a rest and the rest then holds by
   itself: ended by each lull under the airspeed limit, moments reached 1.00 in gusts, their limit.
-  A landing on a waypoint, not with a land, never rests there: its target stops half a meter under
-  the ground, so on the sim's Alia (X-Plane's roll and pitch gains) in 20 to 22 m/s the collective
-  settles at 0.26 and the pitch moment winds up to 1.00, its limit, in level air (0.73 in 22 m/s
-  with the air rising at 2 m/s). The wing's block on the touchdown is what costs it: without the
-  block those Alia landings read landed and idle 1.3 s after they touch down. A small quadplane
-  needs no more than a breeze: from 4.5 m/s on core's default `TRAN_ASPD_MIN`, and from 5.5 m/s on
-  the Titan Cobra (its limit, not flown), a waypoint landing may never idle. The sim's `quadplane`,
-  in 5 to 12 m/s of headwind, idles in 0 of 20, and without the block in 8 of 20
-  ([#1090](https://github.com/wboayue/lapwing/issues/1090)). Rejected: counting a collective up to
-  0.15 of hover's as none, which idled for up to 11 s in the air. Rejected for the fast leg: no
+  Rejected: counting a collective up to 0.15 of hover's as none, which idled for up to 11 s in the
+  air. Rejected for the fast leg: no
   large tilt request, as ArduPilot's land detector requires (`LAND_CHECK_LARGE_ANGLE_RAD`, 15°),
   which kept a landing in an 8 m/s crosswind from ever idling; and low filtered acceleration
   (`LAND_DETECTOR_ACCEL_MAX`), which a steady cruise passes. Entering one of those flights, a
@@ -443,28 +435,53 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   hover thrust; and a 0.2 m/s exit, which `ComplementaryFilter` passes for 0.5 s after its
   barometer steps 0.5 m. A climb lifts it off; waypoint flight's climb must
   be a quarter of the leash, so a waypoint just over the ground idles there instead of
-  flipping between idle and a spool-up on the altitude estimate's noise. From the air, a
-  target stopped at the ground's own height would read no touchdown, so a waypoint within
-  that margin of the known ground (where the vehicle armed, or last read landed) lands: once within a landing radius across, its target aims half a leash
-  below the ground at the land speed, still descending when the ground stops the vehicle,
-  and the depth caps how far below the waypoint it flies over lower ground; further out it
-  descends along the straight line from where the leg began to the margin over the ground at
-  the waypoint, never below that margin, so a leg to the waypoint doesn't meet the ground on
-  the way. ArduPilot's and PX4's legs descend along the same line (`SCurve::calculate_track`
-  under `AC_WPNav`, PX4's `PositionSmoothing`). Holding the margin from the leg's start, at
-  full tilt alia250_hover met the ground 91 m short of a 100 m leg and never idled
-  ([#726](https://github.com/wboayue/lapwing/issues/726)). Rejected for that leg:
-  serving altitude before tilt, as PX4's `PositionControl` does with `MPC_THR_XY_MARG`, which
-  never binds on the sim (alia250_hover holds level legs at full tilt within 4 cm); and
-  capping the lean from the throttle, as ArduPilot's
-  `AC_AttitudeControl_Multi::update_althold_lean_angle_max` does from thrust as a share of
-  the maximum, which guidance doesn't know (its thrust passes through the stabilizer's
-  thrust curve and the mixer), while the line alone keeps the leg clear of the ground.
+  flipping between idle and a spool-up on the altitude estimate's noise. **Only a land goes
+  down to the ground.** A waypoint says to be at a height, not to come down until something stops
+  the vehicle, and the height estimate is tenths of a meter off, so waypoint flight holds a
+  waypoint at the known ground (where the vehicle armed, or last read landed) `GUID_GND_CLR`
+  (0.5 m) over it, and so one up to a leash (1 m) under it; a deeper one is flown as given, into a
+  valley below the takeoff ([#1104](https://github.com/wboayue/lapwing/issues/1104)). On
+  `FusionNav`'s estimate, in winds to 25 m/s, 0.4 m touched the ground in 14 of 224 flights on the
+  sim, 0.5 m in 4, and 0.6 m in 2 (in the strongest winds the lightest are blown off the waypoint
+  and stay up on the slope). On the way there the target comes down no lower than a 1:10
+  slope from the waypoint, and never climbs for it: dropped there at once, a 100 m leg from 3 m met
+  the ground at up to 1.7 m/s. Rejected: the straight line from where the leg began, as
+  ArduPilot's and PX4's legs descend (`SCurve::calculate_track` under `AC_WPNav`, PX4's
+  `PositionSmoothing`), since straight down the line has no length and the estimate's noise along
+  it raised the hover by up to 9 m. **A vehicle that touches the ground there by accident climbs
+  off** (ground higher than known, a height drifting high): the ground is where it touched, so the
+  known ground rises to it, and the vehicle hovers `GUID_GND_CLR` over that. Left on the ground it
+  would stand near hover thrust, unable to tilt into the wind, its integrals building. Three things
+  read as a touch: a descending target the vehicle doesn't follow, as under a land; for the touchdown
+  hold, standing still 0.1 m or more over a target that has reached its waypoint, near the known
+  ground; and as long, keeping its height while carried off the waypoint, more than 1 m from it and
+  faster than 0.5 m/s, since in the air it would tilt into the wind and come back. Rising air can
+  look like the first two, and more wind than the vehicle can fly against like the third; the climb
+  then costs height, not lift. The raises add up to at most `GUID_GND_RAISE` (2 m) until the next
+  landing or arming; past that a touch sinks on and idles as under a land, and stays down until a
+  land disarms it, a climb stick lifts it, or a waypoint is more than a quarter of the leash above
+  both where it landed and where it now reads, so a height drifting low lifts nothing. On the sim,
+  on ground 0.3 to 1 m higher than known in 4 and 6 m/s of wind, none of 100 flights of five
+  multirotors on the true state ended more than 10 m off, nor of 180 of the Quail X4 on its box
+  corners; on `FusionNav`'s estimate 144 of 800 on flat contact did, 308 m at most: the contact levels a
+  vehicle the estimate reads as tilted, and it loses its velocity
+  ([#1114](https://github.com/wboayue/lapwing/issues/1114)). A land that touches down tilted waits
+  for the same reason, until the estimated sink fades: of 1,200 lands from a raised or low hover, 24
+  took more than 15 s to disarm, 99 s at most, against 6 of 1,200 lands from 3 m, 47 s at most. Of 10,800 low hovers through rising
+  air none idled in the air, and the hover ended up to 2.75 m high. On ground 0.3 to 0.5 m higher,
+  about the height it hovers at, a vehicle can brush the ground for up to 57 s in too little wind to
+  carry it off, its moments at their limit
+  ([#1094](https://github.com/wboayue/lapwing/issues/1094)). Rejected: idling where it touched,
+  since the wind drags a vehicle at low thrust along the ground before the touch is read: 20 of
+  those 100 flights slid past 10 m, one 104 m, and without reading the drag, climbing off slid as
+  many. Rejected: restarting the lateral and altitude loops at the climb, which changed nothing.
+  Landing on such a waypoint, as
+  guidance once did, needed a guess between landing and hovering low, and each rule that made it
+  land better made a low hover worse: the designs tried are in
+  [#1106](https://github.com/wboayue/lapwing/issues/1106).
   Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
   do (`Copter::update_land_detector`, `MulticopterLandDetector::_get_ground_contact_state`),
-  since a target at or just under the ground holds 78–92% of hover thrust; aiming below
-  from the start of the leg, which met the ground 28 m short of a 50 m leg at 11 m/s; and
-  aiming deeper, which touched down at 1.3–1.9 m/s with the leash as the depth
+  since a target at or just under the ground holds 78–92% of hover thrust
   ([#717](https://github.com/wboayue/lapwing/issues/717)). Spooling up for a liftoff
   flies, not idle: the yaw I term builds the trim against the ground still holding the
   heading. Rejected: clearing the integrals at idle restarts QuadCopterX's yaw trim at every
