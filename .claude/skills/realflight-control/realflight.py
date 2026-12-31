@@ -8,9 +8,10 @@ running it in a Parallels VM. See SKILL.md beside this file.
   realflight.py console COMMAND... [--picture FILE]
   realflight.py minimize | restore
 
-Prints one JSON object. Exits 0 done and confirmed, 1 RealFlight didn't take a setting, 2 usage,
-3 RealFlight, its VM, or its window can't be reached, 4 refused (a flight is running, or the
-command quits RealFlight or wipes its settings).
+Prints one JSON object. Exits 0 done (`check` names what only the picture confirms), 1 RealFlight
+didn't take a setting or the window didn't follow, 2 usage, 3 RealFlight, its VM, or its window
+can't be reached, 4 refused (a flight is running, the command quits RealFlight or wipes its
+settings, or the text can't be typed).
 """
 import argparse
 import base64
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import time
 
+BRIDGE_PORT, LINK_PORT = 8080, 18083
 LOAD_FIELD_S = 12
 LOAD_VEHICLE_S = 7
 REFUSED = {"quit", "exit", "resettodefaults", "purgetemporaryfiles", "technicalsupport", "exec"}
@@ -49,9 +51,11 @@ STATUS = WINDOW + r"""
 $ini="$([Environment]::GetFolderPath('MyDocuments'))\RealFlight Evolution\RealFlight64.ini"
 $t=Get-Content $ini
 function V($k){ $m=$t | Select-String -Pattern "^$k=\w+:(.*)$" | Select-Object -First 1; if($m){ $m.Matches[0].Groups[1].Value } }
+# Read from Windows' table: connecting to the bridge, even to probe it, drops the client flying.
+function Port($state,$port){ [bool](Get-NetTCPConnection -LocalPort $port -State $state -ErrorAction SilentlyContinue) }
 $age=[int]((Get-Date)-(Get-Item $ini).LastWriteTime).TotalSeconds
-'RESULT ' + (@{vehicle=(V 'CurrentVehicle'); field=(V 'CurrentAirportBaseName'); turbulence=(V 'MicroTurbulenceStrengthFactor'); saved_s_ago=$age; minimized=[U]::IsIconic($h)} | ConvertTo-Json -Compress)
-"""
+'RESULT ' + (@{vehicle=(V 'CurrentVehicle'); field=(V 'CurrentAirportBaseName'); turbulence=(V 'MicroTurbulenceStrengthFactor'); bridge_up=(Port 'Listen' BRIDGE); bridge_client=(Port 'Established' BRIDGE); link_up=(Port 'Listen' LINK); saved_s_ago=$age; minimized=[U]::IsIconic($h)} | ConvertTo-Json -Compress)
+""".replace("BRIDGE", str(BRIDGE_PORT)).replace("LINK", str(LINK_PORT))
 
 SHOW = WINDOW + r"""
 if(ARG){ if([U]::IsIconic($h)){ [void][U]::ShowWindow($h,9) }; [void][U]::SetForegroundWindow($h) } else { [void][U]::ShowWindow($h,6) }
@@ -59,14 +63,16 @@ Start-Sleep -Milliseconds 900
 'RESULT ' + (@{minimized=[U]::IsIconic($h); front=([U]::GetForegroundWindow() -eq $h)} | ConvertTo-Json -Compress)
 """
 
-# Types steps, each [text, wait in ms]; a null text is the console key alone. Stops, typing no
-# more, the moment RealFlight isn't in front.
+# Types steps, each {text, wait in ms}; a null text is the console key alone. Before the first
+# text it clears what an interrupted call left on the line. Stops, typing no more, the moment
+# RealFlight isn't in front.
 TYPE = WINDOW + r"""
 $steps=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('ARG')) | ConvertFrom-Json
 [void][U]::SetForegroundWindow($h); Start-Sleep -Milliseconds 400
 function Key($v,$f){ [U]::keybd_event($v,[U]::MapVirtualKey($v,0),$f,[UIntPtr]::Zero) }
-function Tap($v){ if([U]::GetForegroundWindow() -ne $h){ 'RESULT {"error":"RealFlight lost focus while typing"}'; exit }
-  Key $v 0; Start-Sleep -Milliseconds 40; Key $v 2; Start-Sleep -Milliseconds 50 }
+function Tap($v,$ms=45){ if([U]::GetForegroundWindow() -ne $h){ Key 16 2; 'RESULT {"error":"RealFlight lost focus while typing"}'; exit }
+  Key $v 0; Start-Sleep -Milliseconds $ms; Key $v 2; Start-Sleep -Milliseconds $ms }
+if($steps[0].text -ne $null){ foreach($i in 1..80){ Tap 8 15 } }
 foreach($s in $steps){
   if($s.text -eq $null){ Tap 192 } else {
     foreach($c in $s.text.ToCharArray()){ $k=[U]::VkKeyScan($c); $shift=($k -shr 8) -band 1
@@ -156,15 +162,37 @@ def console_open(png):
     return False
 
 
-def refuse_in_flight():
-    run = subprocess.run(["pgrep", "-fl", r"examples/[a-z-]*realflight"], capture_output=True, text=True)
-    if run.stdout.strip():
-        raise Failed(4, f"a RealFlight run is going: {run.stdout.strip()[:200]}")
+def running_flights(processes):
+    """The RealFlight examples in `ps` output: the program itself, or the `cargo run` building it.
+
+    Matched on the program, not the whole line: another agent's shell can name an example.
+    """
+    flight = re.compile(r"\s*\d+ (\S*/)?([a-z-]+-realflight(\s|$)|cargo (\+\S+ )?run\b.*-realflight\b)")
+    return [line.strip() for line in processes.splitlines() if flight.match(line)]
 
 
-def type_commands(vm, steps, picture):
-    """Types the commands into the console, opening it if closed, and closes it after a picture."""
-    refuse_in_flight()
+def refuse_in_flight(vm):
+    here = running_flights(subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True).stdout)
+    if here:
+        raise Failed(4, f"a RealFlight run is going: {here[0][:200]}")
+    if guest(vm, STATUS)["bridge_client"]:
+        raise Failed(4, "a client is connected to RealFlight's bridge: a run started elsewhere?")
+
+
+def refuse_untypable(commands):
+    for c in commands:
+        # A newline would type as Enter and run what follows it as another command.
+        if not c.strip() or not c.isascii() or not c.isprintable() or c.split()[0].lower() in REFUSED:
+            raise Failed(4, f"refused: {c!r}")
+
+
+def type_commands(vm, steps, picture, tries):
+    """Types the commands into the console, opening it if closed, and closes it after a picture.
+
+    `tries` over 1 can type them again after a lost answer: only for commands that can run twice.
+    """
+    refuse_untypable([text for text, _ in steps])
+    refuse_in_flight(vm)
     if not guest(vm, SHOW, "$true")["front"]:
         raise Failed(3, "RealFlight didn't come to the front")
 
@@ -186,14 +214,15 @@ def type_commands(vm, steps, picture):
     with tempfile.TemporaryDirectory() as folder:
         state = os.path.join(folder, "state.png")
         console(True)
-        guest(vm, TYPE, encoded(steps))
+        guest(vm, TYPE, encoded(steps), tries)
         capture(vm, picture)
         console(False)
 
 
 def status(vm):
     s = guest(vm, STATUS)
-    s["turbulence_pct"] = round(100 * float(s.pop("turbulence") or 0), 1)
+    turbulence = s.pop("turbulence")
+    s["turbulence_pct"] = None if turbulence is None else round(100 * float(turbulence), 1)
     return s
 
 
@@ -219,13 +248,12 @@ def main():
 
     out, ok = {}, True
     if a.command in ("minimize", "restore"):
+        refuse_in_flight(a.vm)
         out = guest(a.vm, SHOW, "$true" if a.command == "restore" else "$false")
+        ok = out["front"] if a.command == "restore" else out["minimized"]
     elif a.command == "console":
-        for c in a.commands:
-            if not c.strip() or c.split()[0].lower() in REFUSED:
-                raise Failed(4, f"refused: {c!r}")
-        type_commands(a.vm, [(c, 500) for c in a.commands], a.picture)
-        out = {"picture": a.picture}
+        type_commands(a.vm, [(c, 500) for c in a.commands], a.picture, tries=1)
+        out = {"picture": a.picture, "check": "the console's answers: read them in the picture"}
     elif a.command == "set":
         steps = [("loadMap " + a.field, 1000 * LOAD_FIELD_S)] if a.field else []
         steps += [("loadVehicle " + a.vehicle, 1000 * LOAD_VEHICLE_S)] if a.vehicle else []
@@ -234,7 +262,7 @@ def main():
         if not steps:
             parser.error("set needs something to set")
         asked = {"field": a.field, "vehicle": a.vehicle, "turbulence_pct": a.turbulence_pct}
-        type_commands(a.vm, steps + [("windSpeed", 200), ("windDirection", 200), ("saveSettings", 1500)], a.picture)
+        type_commands(a.vm, steps + [("windSpeed", 200), ("windDirection", 200), ("saveSettings", 1500)], a.picture, tries=4)
         out = status(a.vm)
         wrong = {k: v for k, v in asked.items() if v is not None and out[k] != v}
         if out["saved_s_ago"] > 60:
@@ -245,6 +273,7 @@ def main():
             out["check"] = "wind speed and direction: read them in the picture"
         if a.minimize:
             out["minimized"] = guest(a.vm, SHOW, "$false")["minimized"]
+            ok = ok and out["minimized"]
     else:
         out = status(a.vm)
     print(json.dumps(out))
@@ -257,3 +286,6 @@ if __name__ == "__main__":
     except Failed as e:
         print(json.dumps({"error": str(e)}))
         sys.exit(e.code)
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, struct.error) as e:
+        print(json.dumps({"error": f"{type(e).__name__}: {e}"}))
+        sys.exit(3)

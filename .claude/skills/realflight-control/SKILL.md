@@ -27,9 +27,9 @@ $RF restore
 $RF console "help windTurbulence" --picture <scratch>/rf.png  # any other console command; the answer is in the picture
 ```
 
-Each prints one JSON object. Exit status: 0 done and confirmed, 1 RealFlight didn't take a
-setting (`wrong` names it), 2 usage, 3 RealFlight, its VM, or its window can't be reached, 4
-refused. `--vm` names the VM when it isn't `Windows 11`.
+Each prints one JSON object. Exit status: 0 done (`check` names what only the picture confirms), 1
+RealFlight didn't take a setting (`wrong` names it) or the window didn't follow, 2 usage, 3
+RealFlight, its VM, or its window can't be reached, 4 refused. `--vm` names the VM when it isn't `Windows 11`.
 
 | Model | `--vehicle` |
 |---|---|
@@ -38,20 +38,24 @@ refused. `--vm` names the VM when it isn't `Windows 11`.
 | eXplora | `eXplora VTOL` |
 | Titan Cobra | `Titan Cobra VTOL` |
 
-Names are exact. **Given a name it doesn't know, RealFlight loads some other aircraft without an
-error** (a Carbon Cub, once), so fly only after exit 0.
+Names are exact. **Given a name it doesn't know, RealFlight prints an error in the console and
+loads some other aircraft** (a Carbon Cub, once), so fly only after exit 0.
 
 ## Rules
 
-- **No need to ask while RealFlight and its bridge proxy are up:** `status` exits 0, and
-  `nc -z -G 2 10.211.55.3 8080` does too. That covers switching models, fields, and wind, and
+- **No need to ask while RealFlight and its bridge proxy are up:** `status` exits 0 with
+  `bridge_up` and `link_up` true. Both only say a port is listening: a RealFlight stuck on a
+  dialog shows at the run's start ("Not connected" in
+  [realflight.md](../flight-check/realflight.md)). That covers switching models, fields, and wind, and
   scripted flights ([flight-check](../flight-check/SKILL.md#rules)). With either down, ask the
   maintainer to start it.
 - **One agent at a time:** tell the other agents before taking RealFlight, and when done.
+- **Never probe the bridge's port** (`nc`, `curl`): it serves one client, and any new connection,
+  even one that sends nothing, drops the one flying. `status` reads Windows' own table instead.
 - **Nobody uses the VM while it types.** It stops when RealFlight loses focus, but what was typed
   by then stays.
-- **Never during a run.** It refuses while a `*-realflight` example runs on this Mac. It can't
-  see one started elsewhere: check with the other agents first.
+- **Never during a run.** All but `status` refuse while a `*-realflight` example runs on this Mac
+  or anything is connected to the bridge.
 - **Read the picture after setting the wind.** `set` confirms the model, field, and turbulence
   from RealFlight's settings file. Wind speed and direction aren't in it: the console's answers in
   the picture are the check, or the run's `true_wind_*` columns.
@@ -72,6 +76,7 @@ error** (a Carbon Cub, once), so fly only after exit 0.
 - Gust and variation percentages have no console command: they're in RealFlight's settings dialog.
 - The tool refuses `quit`, `exit`, `resetToDefaults`, `purgeTemporaryFiles`, `technicalSupport`,
   and `exec` (which could run any of them).
-- About 1 in 10 `prlctl exec` calls fails before it starts, so the tool tries again, and it
+- Some `prlctl exec` calls fail before they start, so the tool tries again, except to type a
+  `console` command, which could then run twice: on exit 3 look at the window first. It
   checks the console is open in a picture before typing: with it closed, letters are shortcuts
   (K kills the engine).
