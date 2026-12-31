@@ -207,6 +207,7 @@
 //! |---|---|
 //! | `GNDCHK_PUSH` | `push_share` |
 //! | `GNDCHK_PUSH_S` | `push_s` |
+//! | `GNDCHK_LOST_S` | `lost_push_s` |
 //! | `GNDCHK_STILL_S` | `still_s` |
 //! | `GNDCHK_RESP` | `max_response` |
 //!

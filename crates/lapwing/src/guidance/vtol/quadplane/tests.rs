@@ -1378,10 +1378,20 @@ fn nothing_else_is_pushed() {
         airspeed_mps: None,
         ..far_north()
     };
+    let nowhere = Vec2::repeat(f32::NAN);
+    let lost = VehicleState {
+        position_m: Vec3::new(f32::NAN, f32::NAN, HIGH_M),
+        velocity_mps: Vec3::new(f32::NAN, f32::NAN, 0.0),
+        ..unknown_airspeed()
+    };
+    let land_nowhere = ControlInput::Land(LandCommand {
+        position_m: nowhere,
+    });
     let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
     // (case, input, state, pushed)
     let rows = [
         ("a land", land_at_the_origin(), unknown_airspeed(), true),
+        ("a land with no position", land_nowhere, lost, true),
         ("with an airspeed", land_at_the_origin(), known, false),
         ("on its way back", land_at_the_origin(), far, false),
         ("altitude hold", hold, unknown_airspeed(), false),

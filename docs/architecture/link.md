@@ -668,6 +668,43 @@ rules:
   - **Cutting thrust instead**, as the estimator failsafe's descent does: the rotors are already
     stopped where the wing holds the vehicle.
 
+  <a id="ground-check-position-lost"></a>**With the position lost too**
+  ([#1123](https://github.com/wboayue/lapwing/issues/1123)), the check doesn't know the speed across.
+  It counts only a speed it knows as moving: an unknown one says neither, and the pushes alone
+  answer. Read as moving, as it was, it kept every push from starting, and the vehicle stood armed
+  on the ground for good. ArduPilot's quadplane land detector (`QuadPlane::land_detector`) reads no
+  horizontal speed at all, only rotors at their lower limit and a steady height. PX4's multicopter
+  one, which its VTOLs use in hover, sets horizontal movement aside while the horizontal velocity is
+  invalid (`MulticopterLandDetector::_get_ground_contact_state`).
+
+  Each such push lasts 0.45 s (`GNDCHK_LOST_S`), not 0.3: a vehicle with no position flies level
+  instead of leaning into the wind, so its wing takes back more of a push, and on slow lift rotors
+  pushes of 0.3 s read a flying vehicle as on the ground. A push starts long, or becomes long, with
+  the first unknown speed in it. One whose speed is known throughout is as before.
+
+  Lands of the sim's `quadplane` in 6–12 m/s of headwind and 1–1.5 m/s of updraft, 480 a cell, the
+  position and velocity across lost from 1 s before the land to 5 s into it, disarmed over 0.1 m up:
+
+  | Lift rotors' lag | Speed known | Lost, pushes of 0.3 s | Lost, 0.45 s |
+  |---|---|---|---|
+  | 0.05 s, as modeled, to 0.2 s | 0 | 0 | 0 |
+  | 0.25 s | 0 | 64 | 0 |
+  | 0.3 s | 9 | 186 | 0 |
+  | 0.4 s | 54 | 223 | 4 |
+  | 0.5 s | 52 | 221 | 97 |
+
+  As modeled, over 9,600 lands and lost links in 4–12 m/s of headwind and 0.5–1.5 m/s of updraft, with
+  the estimate withheld or `FusionNav`'s GNSS cut, 6 of 25,701 pushes in the air read as ground, and none disarmed.
+  Rejected, at 0.3 s of lag, 96 lands each with pushes of 0.3 s: three in a row instead of two (37
+  disarm in the air), watching for 0.3 s after a push (15), and starting over at any jolt (14).
+  Pushes of 0.6 s disarm none up to 0.5 s of lag, but leave more vehicles armed on the ground in
+  turbulence (77 of 540, against 67) and disarm 0.3 s later.
+
+  From a 30 m hover in calm air and 6 m/s, `quadplane` and `alia250` disarm in all 240 flights,
+  2.9 s after touchdown by the median and 6.7 s at most; none did before. Without GNSS the
+  estimate's climb rate can drift past what counts as still, and the disarm waits for it: up to
+  39 s in level wind of 8–12 m/s.
+
   A missed reading isn't a failed sensor, so the last airspeed stands in for `TRAN_ASPD_HOLD`
   (0.25 s, ArduPilot's age limit for a CAN airspeed sample). Read as unknown, one missed tick each
   0.5 s restarts the stopped second for good: all 2,016 rows stay armed after touchdown, against

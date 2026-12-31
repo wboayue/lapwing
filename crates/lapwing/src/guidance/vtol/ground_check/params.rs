@@ -7,6 +7,7 @@ impl ParamTable for GroundCheckConfig {
     const PARAMS: &'static [Param<Self>] = &[
         param!("GNDCHK_PUSH", push_share),
         param!("GNDCHK_PUSH_S", push_s),
+        param!("GNDCHK_LOST_S", lost_push_s),
         param!("GNDCHK_STILL_S", still_s),
         param!("GNDCHK_RESP", max_response),
     ];
@@ -30,6 +31,13 @@ mod metadata {
                 .below(1.0),
             GROUND_CHECK
                 .param("GNDCHK_PUSH_S", "How long each push lasts")
+                .with_units("s")
+                .above(0.0),
+            GROUND_CHECK
+                .param(
+                    "GNDCHK_LOST_S",
+                    "How long each push lasts with the speed across unknown",
+                )
                 .with_units("s")
                 .above(0.0),
             GROUND_CHECK

@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flies back to it, with params `LANDRET_SPD` (5 m/s) and `LANDRET_TIME` (30 s).
 - `guidance::vtol::GroundCheckConfig` (#1098): the pushes a quadplane landing without an airspeed
   tells the ground by, with params `GNDCHK_PUSH` (0.3 of hover thrust), `GNDCHK_PUSH_S` (0.3 s),
+  `GNDCHK_LOST_S` (0.45 s, for `GNDCHK_PUSH_S` with the speed across unknown, #1123),
   `GNDCHK_STILL_S` (0.5 s), and `GNDCHK_RESP` (0.1).
 - `guidance::vtol::Transition::fall_back` (#1121): gives up plane flight, or the forward
   transition to it, straight to copter flight, for a `ModeRefusal` the caller names.
@@ -121,6 +122,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failsafes disarms at their 1 s hold without waiting for the pushes' answer (none of 560 in the air
   on the sim, 35 before). Read the limits (`docs/tuning/quadplane.md`, The ground check) before
   flying it on soft landing gear, slow lift rotors, or a `hover_thrust` far off.
+- **Breaking (behavior):** a quadplane that loses its position and has no airspeed disarms by itself
+  once it has landed (#1123), about 2.9 s after touchdown and up to 39 s in wind; it stayed
+  armed for good. While its speed across is unknown its pushes last `GNDCHK_LOST_S`. With lift
+  rotors that lag more than 0.3 s it can disarm in the air in rising air.
 - **Breaking (behavior):** the copter design search tunes an axis too weak for its motor lag, where
   it ended slow or failed `NotSettled` (#1084). From a design whose rate P is above
   `SearchPlan::max` (3), D falls with P instead of staying at the design's. The sim Quail X4 now

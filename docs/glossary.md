@@ -19,7 +19,8 @@ Code comments and docs link here instead of redefining a term.
   flight. A quadplane says so on a land return too, where its rotors hold it level under a land.
 - <a id="ground-check"></a>**Ground check:** how a quadplane landing without an airspeed tells the
   ground from rising air that holds it on its wing: its lift rotors push up briefly (a **push**),
-  twice, and it stands on the ground if neither moves it (`GroundCheck`, `GNDCHK_*`).
+  twice, and it stands on the ground if neither moves it (`GroundCheck`, `GNDCHK_*`). The pushes
+  are longer once its position is lost.
 - <a id="land-return"></a>**Land return:** a quadplane's flight back to its land point, at the
   height it is at, when a land starts far from it, as after a back transition from cruise
   (`LANDRET_*`). Not a return to launch.

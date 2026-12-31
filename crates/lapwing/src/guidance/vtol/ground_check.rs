@@ -20,6 +20,12 @@ pub const DEFAULT_GROUND_CHECK_PUSH_SHARE: f32 = 0.3;
 /// flight disarmed: that takes two in a row and a failsafe's 1 s hold after (#1098).
 pub const DEFAULT_GROUND_CHECK_PUSH_S: f32 = 0.3;
 
+/// Default [`GroundCheckConfig::lost_push_s`], in s. A vehicle that lost its position no longer
+/// leans into the wind, and in rising air its wing takes back more of a push. On the sim's lift
+/// rotors with 0.3 s of lag, pushes of 0.3 s disarmed 186 of 480 lands in the air, and these none
+/// (#1123).
+pub const DEFAULT_GROUND_CHECK_LOST_PUSH_S: f32 = 0.45;
+
 /// Default [`GroundCheckConfig::still_s`], in s.
 pub const DEFAULT_GROUND_CHECK_STILL_S: f32 = 0.5;
 
@@ -44,11 +50,18 @@ pub struct GroundCheckConfig {
     /// How long each push lasts, in s. Longer: slow rotors have time to answer, but a push in the
     /// air throws the vehicle higher. Positive and finite.
     pub push_s: f32,
+    /// How long each push lasts instead of [`push_s`](Self::push_s) once the speed across has been
+    /// unknown (NaN) in it, in s, as after the position is lost. Longer: slower rotors have time to
+    /// answer, but the vehicle hops higher in gusts and is left armed more often on the ground in
+    /// rising air. Positive and finite.
+    pub lost_push_s: f32,
     /// How long the vehicle is still before each push, in s. Longer: a later disarm. Positive and
     /// finite.
     pub still_s: f32,
     /// The most a push may change the climb rate for the vehicle to stand on the ground, as a
-    /// share of what the push gives a free vehicle with instant rotors, in `(0, 1)`. Higher:
+    /// share of what a push of [`push_s`](Self::push_s) gives a free vehicle with instant rotors, in
+    /// `(0, 1)`. The same limit holds for the longer pushes of [`lost_push_s`](Self::lost_push_s),
+    /// which move a free vehicle further. Higher:
     /// softer landing gear still reads as ground, and so do rotors too slow to lift the vehicle
     /// in [`push_s`](Self::push_s).
     pub max_response: f32,
@@ -59,6 +72,7 @@ impl Default for GroundCheckConfig {
         GroundCheckConfig {
             push_share: DEFAULT_GROUND_CHECK_PUSH_SHARE,
             push_s: DEFAULT_GROUND_CHECK_PUSH_S,
+            lost_push_s: DEFAULT_GROUND_CHECK_LOST_PUSH_S,
             still_s: DEFAULT_GROUND_CHECK_STILL_S,
             max_response: DEFAULT_GROUND_CHECK_MAX_RESPONSE,
         }
@@ -84,12 +98,13 @@ impl GroundCheckConfig {
     pub fn validate(&self) -> Result<(), InvalidConfig> {
         check_share("push_share", self.push_share)?;
         check_positive("push_s", self.push_s)?;
+        check_positive("lost_push_s", self.lost_push_s)?;
         check_positive("still_s", self.still_s)?;
         check_share("max_response", self.max_response)
     }
 
-    /// The climb rate a push may add to a vehicle on the ground, in m/s: `max_response` of what it
-    /// adds to a free one.
+    /// The climb rate a push may add to a vehicle on the ground, in m/s: `max_response` of what one
+    /// of `push_s` adds to a free one.
     fn most_rise_mps(&self) -> f32 {
         let free_rise_mps = self.push_share * GRAVITY * self.push_s;
         self.max_response * free_rise_mps
@@ -106,11 +121,13 @@ fn check_share(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
 enum Phase {
     /// Waiting for the vehicle to be still, as it has been for `still_s`.
     Waiting { still_s: f32 },
-    /// Pushing for `pushed_s` now, at `thrust`, from a climb rate of `from_mps`.
+    /// Pushing for `pushed_s` now, at `thrust`, from a climb rate of `from_mps`; `lost` once the
+    /// speed across has been unknown in this push.
     Pushing {
         pushed_s: f32,
         thrust: f32,
         from_mps: f32,
+        lost: bool,
     },
 }
 
@@ -130,8 +147,13 @@ impl Default for Phase {
 /// still held down by the rest of its weight. It stands on the ground once [`PUSHES`] in a row
 /// haven't moved it, until it clearly moves.
 ///
-/// It answers "not on the ground" whenever it can't tell: an unknown (NaN) speed, no thrust left
-/// to push with.
+/// A vehicle known to move across isn't standing. A speed across it doesn't know (NaN, as once the
+/// position is lost) says neither, so the pushes alone answer, each lasting
+/// [`lost_push_s`](GroundCheckConfig::lost_push_s): one held up by the air still rises, and one on
+/// the ground can still disarm (#1123).
+///
+/// It answers "not on the ground" whenever it can't tell: an unknown climb rate, no thrust left to
+/// push with.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GroundCheck {
     config: GroundCheckConfig,
@@ -171,10 +193,12 @@ impl GroundCheck {
         state: &VehicleState,
     ) -> Setpoint {
         let climb_mps = state.velocity_mps.z;
-        // `<` is false for a NaN speed: nothing is known to stand still at one.
-        let slow_across = state.velocity_mps.xy().norm() < hover.ground.max_horizontal_mps;
-        let still = slow_across && climb_mps.abs() < hover.ground.touchdown.stopped_mps;
-        let stands = slow_across && climb_mps.abs() < DESCENDING_MPS;
+        let across_mps = state.velocity_mps.xy().norm();
+        // `>=` is false for a NaN speed: an unknown speed across doesn't show it moving.
+        let moving_across = across_mps >= hover.ground.max_horizontal_mps;
+        // `<` is false for a NaN climb rate: nothing is known to stand still at one.
+        let still = !moving_across && climb_mps.abs() < hover.ground.touchdown.stopped_mps;
+        let stands = !moving_across && climb_mps.abs() < DESCENDING_MPS;
         match self.phase {
             Phase::Waiting { .. } if !stands => self.reset(),
             Phase::Waiting { .. } if self.on_ground() => {}
@@ -194,6 +218,7 @@ impl GroundCheck {
                         pushed_s: 0.0,
                         thrust,
                         from_mps: climb_mps,
+                        lost: across_mps.is_nan(),
                     };
                     return setpoint.with_thrust(thrust);
                 }
@@ -202,15 +227,23 @@ impl GroundCheck {
                 pushed_s,
                 thrust,
                 from_mps,
+                lost,
             } => {
                 let pushed_s = pushed_s + dt;
+                let lost = lost || across_mps.is_nan();
+                let push_s = if lost {
+                    self.config.lost_push_s
+                } else {
+                    self.config.push_s
+                };
                 let rise_mps = climb_mps - from_mps;
-                let unmoved = slow_across && rise_mps.abs() <= self.config.most_rise_mps();
-                if pushed_s < self.config.push_s {
+                let unmoved = !moving_across && rise_mps.abs() <= self.config.most_rise_mps();
+                if pushed_s < push_s {
                     self.phase = Phase::Pushing {
                         pushed_s,
                         thrust,
                         from_mps,
+                        lost,
                     };
                     return setpoint.with_thrust(thrust);
                 }

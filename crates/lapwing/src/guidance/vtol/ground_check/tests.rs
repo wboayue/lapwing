@@ -136,7 +136,7 @@ fn the_pushes_must_be_in_a_row() {
 }
 
 /// What a push may do to a vehicle on the ground: change its climb rate by under 0.088 m/s (0.1 of
-/// what 0.3 g gives in 0.3 s), up or down, while it doesn't slide.
+/// what 0.3 g gives in 0.3 s), up or down, while it isn't known to slide.
 #[test]
 fn a_push_that_moves_it_says_it_is_in_the_air() {
     // (case, velocity at the push's end in m/s, on the ground)
@@ -152,7 +152,14 @@ fn a_push_that_moves_it_says_it_is_in_the_air() {
         ("NaN climb", Vec3::new(0.0, 0.0, NAN), false),
         ("infinite climb", Vec3::new(0.0, 0.0, INF), false),
         ("infinite sink", Vec3::new(0.0, 0.0, -INF), false),
-        ("NaN across", Vec3::new(NAN, 0.0, 0.0), false),
+        ("unknown across", Vec3::new(NAN, NAN, 0.0), true),
+        ("half unknown across", Vec3::new(NAN, 0.0, 0.0), true),
+        (
+            "unknown across, just under",
+            Vec3::new(NAN, NAN, 0.08),
+            true,
+        ),
+        ("unknown across, just over", Vec3::new(NAN, NAN, 0.1), false),
         ("infinite across", Vec3::new(0.0, INF, 0.0), false),
     ];
     for (case, velocity_mps, expected) in rows {
@@ -183,7 +190,7 @@ fn a_push_is_judged_from_the_climb_rate_it_began_at() {
     }
 }
 
-/// It pushes only a vehicle that is still, and known to be.
+/// It pushes only a vehicle that is known to hold its height and not known to move across.
 #[test]
 fn a_moving_vehicle_is_not_pushed() {
     // (case, velocity in m/s, pushed)
@@ -194,7 +201,9 @@ fn a_moving_vehicle_is_not_pushed() {
         ("climbing", Vec3::new(0.0, 0.0, 0.11), false),
         ("across", Vec3::new(1.2, 1.2, 0.0), false),
         ("NaN climb", Vec3::new(0.0, 0.0, NAN), false),
-        ("NaN across", Vec3::new(0.0, NAN, 0.0), false),
+        ("unknown across", Vec3::new(NAN, NAN, 0.0), true),
+        ("half unknown across", Vec3::new(0.0, NAN, 0.0), true),
+        ("unknown across, sinking", Vec3::new(NAN, NAN, -0.11), false),
         ("infinite climb", Vec3::new(0.0, 0.0, INF), false),
         ("infinite sink", Vec3::new(0.0, 0.0, -INF), false),
         ("infinite across", Vec3::new(-INF, 0.0, 0.0), false),
@@ -273,8 +282,57 @@ fn the_wait_and_the_push_end_on_time() {
     check!(pushed == [false, false, false, true, true, false, false, false]);
 }
 
-/// On the ground a jolt changes nothing; sinking, climbing, or sliding does, and so does a speed it
-/// doesn't know.
+/// Once the speed across has been unknown in a push, that push lasts 0.45 s, though the speed comes
+/// back; one with it known throughout lasts 0.3 s (#1123).
+#[test]
+fn a_push_that_loses_the_speed_across_lasts_longer() {
+    let known = climbing(0.0);
+    let lost = moving(Vec3::new(NAN, NAN, 0.0));
+    // (case, state until the push starts, for its first 10 ticks, and after, ticks it lasts)
+    let rows = [
+        ("known throughout", &known, &known, &known, 30),
+        ("known in it, lost before", &lost, &known, &known, 45),
+        ("lost throughout", &lost, &lost, &lost, 45),
+        ("lost partway", &known, &known, &lost, 45),
+        ("regained partway", &known, &lost, &known, 45),
+    ];
+    for (case, before, first, then, expected) in rows {
+        let mut ground = fresh();
+        for push in 1..=2 {
+            wait_out(&mut ground, before);
+            let mut ticks = 0;
+            while pushes(&ground) {
+                assert!(ticks < MOST_TICKS);
+                ticks += 1;
+                tick(&mut ground, if ticks <= 10 { first } else { then });
+            }
+            check!((ticks - expected).abs() <= 1, "{case}, push {push}");
+        }
+        check!(ground.on_ground(), "{case}");
+    }
+}
+
+/// A push that lost the speed across partway is judged as any other, and one that then reads as
+/// moving across says it isn't on the ground.
+#[test]
+fn a_regained_speed_across_counts_again() {
+    // (velocity as the speed comes back in m/s, on the ground)
+    for (regained_mps, expected) in [
+        (Vec3::new(1.4, 0.0, 0.0), true),
+        (Vec3::new(1.6, 0.0, 0.0), false),
+        (Vec3::new(0.0, -INF, 0.0), false),
+    ] {
+        let mut ground = fresh();
+        for _ in 0..2 {
+            wait_out(&mut ground, &moving(Vec3::new(NAN, NAN, 0.0)));
+            push_out(&mut ground, &moving(regained_mps));
+        }
+        check!(ground.on_ground() == expected, "{regained_mps:?}");
+    }
+}
+
+/// On the ground a jolt changes nothing, nor does losing the speed across (#1123); sinking,
+/// climbing, or sliding does, and so does a climb rate it doesn't know.
 #[test]
 fn it_stays_on_the_ground_until_it_clearly_moves() {
     // (case, velocity in m/s, still on the ground)
@@ -286,7 +344,8 @@ fn it_stays_on_the_ground_until_it_clearly_moves() {
         ("nudged across", Vec3::new(1.4, 0.0, 0.0), true),
         ("slides", Vec3::new(1.6, 0.0, 0.0), false),
         ("NaN climb", Vec3::new(0.0, 0.0, NAN), false),
-        ("NaN across", Vec3::new(NAN, 0.0, 0.0), false),
+        ("unknown across", Vec3::new(NAN, NAN, 0.0), true),
+        ("unknown across, sinks", Vec3::new(NAN, NAN, -0.21), false),
         ("infinite", Vec3::new(0.0, 0.0, INF), false),
     ];
     for (case, velocity_mps, expected) in rows {
@@ -393,6 +452,17 @@ fn the_settings_set_the_push() {
             60,
             0.1766,
         ),
+        // With the speed across known, the push for an unknown one changes nothing.
+        (
+            GroundCheckConfig {
+                lost_push_s: 0.9,
+                ..default
+            },
+            0.25,
+            50,
+            30,
+            0.0883,
+        ),
         (
             GroundCheckConfig {
                 still_s: 1.0,
@@ -437,18 +507,57 @@ fn the_settings_set_the_push() {
     }
 }
 
+/// With the speed across unknown, a push lasts as set, to the tick, and the climb rate it may change
+/// stays that of a push with it known.
+#[test]
+fn a_push_with_the_speed_across_unknown_lasts_as_set() {
+    let config = GroundCheckConfig {
+        still_s: 0.5,
+        push_s: 0.25,
+        lost_push_s: 0.5,
+        ..Default::default()
+    };
+    let lost = moving(Vec3::new(NAN, NAN, 0.0));
+    let mut ground = GroundCheck::new(config);
+    let pushed: Vec<bool> = (0..10)
+        .map(|_| {
+            let flown = ground.update(0.125, thrust_of(THRUST), &hover(), &lost);
+            flown.thrust() > THRUST
+        })
+        .collect();
+    // 4 ticks of 0.125 s to wait, 4 to push, adding up exactly.
+    let expected = [
+        false, false, false, true, true, true, true, false, false, false,
+    ];
+    check!(pushed == expected);
+
+    // 0.1 of the 0.736 m/s a free vehicle gains in the 0.25 s.
+    for (climb_mps, expected) in [(0.07, true), (0.077, false)] {
+        let mut ground = GroundCheck::new(config);
+        for _ in 0..2 {
+            push_once(&mut ground, &moving(Vec3::new(NAN, NAN, climb_mps)));
+        }
+        check!(ground.on_ground() == expected, "{climb_mps}");
+    }
+}
+
 /// An invalid config is refused, by name, and changes nothing.
 #[test]
 fn refuses_an_invalid_config() {
     type Set = fn(&mut GroundCheckConfig, f32);
     // (field, set it, values refused)
-    let rows: [(&str, Set, &[f32]); 4] = [
+    let rows: [(&str, Set, &[f32]); 5] = [
         (
             "push_share",
             |c, v| c.push_share = v,
             &[0.0, 1.0, -0.1, NAN, INF],
         ),
         ("push_s", |c, v| c.push_s = v, &[0.0, -1.0, NAN, INF]),
+        (
+            "lost_push_s",
+            |c, v| c.lost_push_s = v,
+            &[0.0, -1.0, NAN, INF],
+        ),
         ("still_s", |c, v| c.still_s = v, &[0.0, -1.0, NAN, INF]),
         (
             "max_response",

@@ -406,7 +406,9 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   most over 1,728 lands through updrafts in 0–16 m/s of headwind, but 8.1 s, level, in 10 m/s of
   headwind and 1.5 m/s of updraft, which those lands leave out. On a land without an airspeed the
   [ground check](link.md#ground-check)'s pushes break the rest; the setpoint stays idle through
-  them, so the integrals stay held. Against the same land without the
+  them, so the integrals stay held. With no horizontal velocity, as after a lost position, a
+  vehicle never rests there, since nothing says it stands still, but the
+  [pushes](link.md#ground-check-position-lost) still tell the ground, and it disarms. Against the same land without the
   rest, it costs at most 1.13 m of height within 3 s and 4.6° more peak tilt, and none disarms in
   the air. On an airspeed sensor frozen at the cruise airspeed it costs at most 1.5 m and 8.8°, and
   lasts 2.0 s over the 1,728 lands (5.5 s with the CG 2 cm off in pitch) and 7.9 s in 10 m/s; with
