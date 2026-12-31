@@ -123,7 +123,8 @@ fn tables_cover_every_config_field() {
                         hold_s: _,
                     },
                 grounded_target_share: _,
-                landing_radius_m: _,
+                waypoint_clearance_m: _,
+                max_ground_raise_m: _,
                 max_horizontal_mps: _,
                 airborne_sink_mps: _,
                 airborne_sink_s: _,
@@ -168,7 +169,7 @@ fn tables_cover_every_config_field() {
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
     check!(names::<CopterStabilizerConfig>().len() == 38);
-    check!(names::<CopterGuidanceConfig>().len() == 71);
+    check!(names::<CopterGuidanceConfig>().len() == 72);
 }
 
 /// Fails to compile when the plane guidance config gains a field, so its param table gets

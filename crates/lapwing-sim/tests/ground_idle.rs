@@ -193,211 +193,38 @@ fn a_waypoint_just_above_the_ground_idles_there() {
     }
 }
 
-/// Most a waypoint descent to the ground's height may take from touching the ground to idling,
-/// in s: measured 1.41 s (quad_x), 1.42 s (heavy_quad), and 1.52 s (alia250_hover) straight
-/// down, 1.37–1.60 s at the end of a 20 m or 50 m leg, the target aimed half a leash below the
-/// ground and the 1 s touchdown hold; 1.8 s leaves 0.2 s.
-const WAYPOINT_TO_IDLE_S: f32 = 1.8;
+/// Most a land in a 12 m/s crosswind may take from touching the ground to idling, in s:
+/// measured 1.35 s on quad_x, with a third more as margin.
+const CROSSWIND_TO_IDLE_S: f32 = 1.8;
 
-/// Fastest a waypoint descent may touch the ground, in m/s: PX4's `MPC_LAND_SPEED` default
-/// (0.7 m/s), which the target is capped at, plus 0.1 m/s; measured 0.71–0.72 m/s straight
-/// down, 0.43–0.69 m/s at the end of a leg.
-const WAYPOINT_TOUCHDOWN_MPS: f32 = 0.8;
-
-/// Farthest across from the waypoint the vehicle may idle, in m: the 1 m landing radius plus
-/// what it slides; measured 0.3–0.9 m at the end of a 20 m or 50 m leg.
-const IDLE_FROM_WAYPOINT_M: f32 = 1.5;
-
-/// From 3 m, a waypoint at or within a quarter of the leash above the ground it was armed on
-/// idles within [`WAYPOINT_TO_IDLE_S`] of touching it, no faster than
-/// [`WAYPOINT_TOUCHDOWN_MPS`], within [`IDLE_FROM_WAYPOINT_M`] of the waypoint, reading
-/// landed, and the next waypoint lifts it off; one past the margin never idles. The target
-/// stopped at the waypoint would read no touchdown, so it aims below the ground, once over the
-/// waypoint (#717).
+/// A land from 3 m in a 12 m/s crosswind idles once down, though the wind slides the vehicle past
+/// `max_horizontal_mps` along the ground within the touchdown hold: the speed gates only the
+/// hold's start. Gated throughout, quad_x never idled and skated 48 m downwind at hover thrust
+/// (#720).
 #[test]
-fn a_waypoint_descent_to_the_grounds_height_idles_there() {
-    const DESCEND_AT_S: f32 = 10.0;
-    const CLIMB_AT_S: f32 = 45.0;
-    // (waypoint altitude m, m north, idles)
-    let straight_down = [(0.0, 0.0, true), (0.25, 0.0, true), (0.26, 0.0, false)];
-    let legs = [(0.0, 20.0, true), (0.25, 20.0, true), (0.0, 50.0, true)];
-    // alia250_hover's sim sinks past a low leg's altitude to the ground on the way, as it does
-    // without this aim, so it flies straight down only.
-    let flights = [
-        ("quad_x", airframes::quad_x(), &[straight_down, legs][..]),
-        (
-            "heavy_quad",
-            airframes::heavy_quad(),
-            &[straight_down, legs][..],
-        ),
-        (
-            "alia250_hover",
-            airframes::alia250_hover(),
-            &[straight_down][..],
-        ),
-    ];
-    for (name, airframe, row_sets) in flights {
-        for &(altitude_m, north_m, idles) in row_sets.iter().flatten() {
-            let script = Script::new(move |t| {
-                let (north_m, altitude_m) = match t {
-                    t if t < DESCEND_AT_S => (0.0, 3.0),
-                    t if t < CLIMB_AT_S => (north_m, altitude_m),
-                    _ => (north_m, 2.0),
-                };
-                ControlInput::Waypoint(WaypointCommand {
-                    position_m: Vec2::new(north_m, 0.0),
-                    altitude_m,
-                    ..Default::default()
-                })
-            });
-            let watch = Watch::default();
-            let mut flight_loop = pipeline(&Plant::clean(airframe), script, watch.clone());
-            let (mut contact, mut idle, mut landed) = (None, None, None);
-            let mut lifted_off = false;
-            fly(&mut flight_loop, CLIMB_AT_S + 5.0, |flight_loop, t| {
-                let state = flight_loop.state();
-                if t > CLIMB_AT_S {
-                    lifted_off |= state.position_m.z > 1.0;
-                    return;
-                }
-                if t > DESCEND_AT_S && state.position_m.z < OFF_THE_GROUND_M && contact.is_none() {
-                    contact = Some((t, -state.velocity_mps.z));
-                }
-                if flight_loop.setpoint().idle() && watch.thrust.get() == 0.0 && idle.is_none() {
-                    idle = Some((t, (state.position_m.x - north_m).abs()));
-                }
-                landed = watch.landed.get();
-            });
-            let case = format!("{name}, {altitude_m} m, {north_m} m north");
-            check!(lifted_off, "{case}");
-            if !idles {
-                check!(idle.is_none(), "{case}");
-                continue;
-            }
-            let (Some((contact_s, sink_mps)), Some((idle_s, off_m))) = (contact, idle) else {
-                check!(false, "{case}: contact {contact:?}, idle {idle:?}");
-                continue;
-            };
-            check!(
-                idle_s - contact_s < WAYPOINT_TO_IDLE_S,
-                "{case}: {} s",
-                idle_s - contact_s
-            );
-            check!(sink_mps < WAYPOINT_TOUCHDOWN_MPS, "{case}: {sink_mps} m/s");
-            check!(off_m < IDLE_FROM_WAYPOINT_M, "{case}: {off_m} m");
-            check!(landed == Some(true), "{case}");
-        }
-    }
-}
-
-/// Furthest across, in m, from a waypoint at the ground's height a fast leg to it may first
-/// touch the ground: the 1 m [`landing_radius_m`] default, where the landing descent starts.
-/// Measured 0.72–0.90 m, the furthest alia250_hover's 100 m leg from 3 m; 0.10 m to spare.
-///
-/// [`landing_radius_m`]: lapwing::guidance::copter::GroundConfig::landing_radius_m
-const CONTACT_FROM_WAYPOINT_M: f32 = 1.0;
-
-/// A fast leg to a waypoint at the ground's height, with no cruise speed cap, crosses clear of
-/// the ground and lands on the waypoint, never idling in the air. From a 3 m hover 100 m away,
-/// aimed at the crossing height from the leg's start, alia250_hover met the ground 91 m short at
-/// 8.8 m/s across and never idled (#726); descending along the leg instead, it first touches
-/// within [`CONTACT_FROM_WAYPOINT_M`]. At full tilt the vehicle can't follow its descending
-/// target, sinking slower than `stopped_mps` with the target well below it, as on the ground,
-/// but it crosses far faster than `max_horizontal_mps`: without that condition quad_x and
-/// heavy_quad idled at 0.66 m crossing at 12.5–15 m/s (#720). From 20 m, 50 m away, the
-/// vehicle arrives high and descends over the waypoint: the leg's line holds the target only
-/// until the landing radius. Each lands within [`IDLE_FROM_WAYPOINT_M`], reading landed.
-/// alia250_hover flies only the 100 m leg: at the end of shorter legs it settles 1.9–2.2 m
-/// off the waypoint on `main` too.
-#[test]
-fn a_fast_leg_to_a_ground_level_waypoint_lands_on_it() {
-    const LEG_AT_S: f32 = 10.0;
-    // (airframe, start altitude m, leg m north)
-    let cases = [
-        ("quad_x", airframes::quad_x(), 3.0, 100.0),
-        ("quad_x", airframes::quad_x(), 20.0, 50.0),
-        ("heavy_quad", airframes::heavy_quad(), 3.0, 100.0),
-        ("heavy_quad", airframes::heavy_quad(), 20.0, 50.0),
-        ("alia250_hover", airframes::alia250_hover(), 3.0, 100.0),
-    ];
-    for (name, airframe, start_m, north_m) in cases {
-        let script = Script::new(move |t| {
-            let (to_north_m, altitude_m) = if t < LEG_AT_S {
-                (0.0, start_m)
-            } else {
-                (north_m, 0.0)
-            };
-            ControlInput::Waypoint(WaypointCommand {
-                position_m: Vec2::new(to_north_m, 0.0),
-                altitude_m,
-                ..Default::default()
-            })
-        });
-        let watch = Watch::default();
-        let mut flight_loop = pipeline(&Plant::clean(airframe), script, watch.clone());
-        let (mut contact, mut idle_in_air, mut idle) = (None, None, None);
-        fly(&mut flight_loop, LEG_AT_S + 40.0, |flight_loop, t| {
-            let state = flight_loop.state();
-            let off_m = (state.position_m.xy() - Vec2::new(north_m, 0.0)).norm();
-            if t > LEG_AT_S && state.position_m.z < OFF_THE_GROUND_M && contact.is_none() {
-                contact = Some((off_m, state.velocity_mps.xy().norm()));
-            }
-            if !flight_loop.setpoint().idle() {
-                return;
-            }
-            if state.position_m.z > OFF_THE_GROUND_M && idle_in_air.is_none() {
-                idle_in_air = Some((t, state.position_m.z, state.velocity_mps.xy().norm()));
-            }
-            if idle.is_none() {
-                idle = Some(off_m);
-            }
-        });
-        let case = format!("{name}, {north_m} m from {start_m} m");
-        check!(
-            contact.is_some_and(|(off_m, _)| off_m < CONTACT_FROM_WAYPOINT_M),
-            "{case}: (m from the waypoint, across m/s) {contact:?}"
-        );
-        check!(
-            idle_in_air.is_none(),
-            "{case}: (t, z m, across m/s) {idle_in_air:?}"
-        );
-        check!(
-            idle.is_some_and(|off_m| off_m < IDLE_FROM_WAYPOINT_M),
-            "{case}: {idle:?}"
-        );
-        check!(watch.landed.get() == Some(true), "{case}");
-    }
-}
-
-/// Most a descent in a 12 m/s crosswind may take from touching the ground to idling, in s:
-/// measured 1.34 s on quad_x, sliding 1.52 m/s downwind at idle; the 1.8 s of
-/// [`WAYPOINT_TO_IDLE_S`] leaves 0.46 s.
-const CROSSWIND_TO_IDLE_S: f32 = WAYPOINT_TO_IDLE_S;
-
-/// A descent from 3 m to a waypoint at the ground's height in a 12 m/s crosswind idles once
-/// down, though the wind slides the vehicle past `max_horizontal_mps` along the ground within
-/// the touchdown hold: the speed gates only the hold's start. Gated throughout, quad_x never
-/// idled and skated 48 m downwind at hover thrust (#720).
-#[test]
-fn a_descent_in_a_strong_crosswind_idles_while_sliding() {
-    const DESCEND_AT_S: f32 = 10.0;
+fn a_land_in_a_strong_crosswind_idles_while_sliding() {
+    const LAND_AT_S: f32 = 10.0;
     let wind = Wind {
         steady_mps: Vec3::new(0.0, 12.0, 0.0),
         ..Default::default()
     };
     let script = Script::new(|t| {
-        ControlInput::Waypoint(WaypointCommand {
-            altitude_m: if t < DESCEND_AT_S { 3.0 } else { 0.0 },
-            ..Default::default()
-        })
+        if t < LAND_AT_S {
+            ControlInput::Waypoint(WaypointCommand {
+                altitude_m: 3.0,
+                ..Default::default()
+            })
+        } else {
+            ControlInput::Land(LandCommand::default())
+        }
     });
     let watch = Watch::default();
     let plant = Plant::in_wind(airframes::quad_x(), wind);
     let mut flight_loop = pipeline(&plant, script, watch.clone());
     let (mut contact_s, mut idle_s) = (None, None);
-    fly(&mut flight_loop, DESCEND_AT_S + 20.0, |flight_loop, t| {
+    fly(&mut flight_loop, LAND_AT_S + 20.0, |flight_loop, t| {
         let state = flight_loop.state();
-        if t > DESCEND_AT_S && state.position_m.z < OFF_THE_GROUND_M && contact_s.is_none() {
+        if t > LAND_AT_S && state.position_m.z < OFF_THE_GROUND_M && contact_s.is_none() {
             contact_s = Some(t);
         }
         if flight_loop.setpoint().idle() && idle_s.is_none() {

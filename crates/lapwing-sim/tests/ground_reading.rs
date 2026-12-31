@@ -145,6 +145,8 @@ where
 #[test]
 fn a_copter_below_its_arming_height_flies_when_the_hold_takes_over() {
     const LOST_S: f32 = 50.0;
+    /// Well over the valley by then, with time to come down 20 m before the loss.
+    const LIFTED_OFF_S: f32 = 15.0;
     for (name, airframe) in copters() {
         for reported_m in [0.0, -20.0] {
             for chop_s in [0.5, 3.0] {
@@ -158,7 +160,8 @@ fn a_copter_below_its_arming_height_flies_when_the_hold_takes_over() {
                     // Half a meter over the height it falls through, a lifted-off hover.
                     let hover = waypoint(reported_m + 0.5);
                     let held = lose_the_link(
-                        ChopsThrottle::new(hover, LOST_S - chop_s),
+                        ChopsThrottle::new(hover, LOST_S - chop_s)
+                            .after(waypoint(0.5), LIFTED_OFF_S),
                         LOST_S,
                         9.0,
                         OverValley::new(plant.vehicle(), 150.0 - reported_m, 5.0, 35.0),

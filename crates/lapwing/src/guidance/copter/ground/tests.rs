@@ -7,9 +7,9 @@ use crate::{
     LandCommand, Setpoint, Vec2, Vec3, WaypointCommand,
 };
 
-/// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, and a
-/// landing radius, most horizontal speed, or time to read a sink that isn't positive and finite,
-/// and a sink that isn't finite and above the touchdown detector's descent.
+/// `validate` rejects an invalid touchdown, a grounded target share outside `(0, 1]`, a
+/// clearance, most horizontal speed, or time to read a sink that isn't positive and finite, a most
+/// raise that isn't finite and 0 or more, and a sink that isn't finite and above the touchdown detector's descent.
 #[test]
 fn config_validation() {
     let good = GroundConfig::default();
@@ -40,16 +40,37 @@ fn config_validation() {
             },
         ),
         (
-            "landing_radius_m",
+            "waypoint_clearance_m",
             GroundConfig {
-                landing_radius_m: 0.0,
+                waypoint_clearance_m: 0.0,
                 ..good
             },
         ),
         (
-            "landing_radius_m",
+            "waypoint_clearance_m",
             GroundConfig {
-                landing_radius_m: f32::NAN,
+                waypoint_clearance_m: f32::NAN,
+                ..good
+            },
+        ),
+        (
+            "max_ground_raise_m",
+            GroundConfig {
+                max_ground_raise_m: -0.1,
+                ..good
+            },
+        ),
+        (
+            "max_ground_raise_m",
+            GroundConfig {
+                max_ground_raise_m: f32::INFINITY,
+                ..good
+            },
+        ),
+        (
+            "max_ground_raise_m",
+            GroundConfig {
+                max_ground_raise_m: f32::NAN,
                 ..good
             },
         ),
@@ -131,6 +152,25 @@ fn armed_on_ground() -> CopterGuidance {
     let mut guidance = CopterGuidance::new(CopterGuidanceConfig::default());
     guidance.prime(&at(0.0, 0.0));
     guidance
+}
+
+/// As [`armed_on_ground`], a touch allowed to raise the known ground by `max_m` in all.
+fn armed_raising(max_m: f32) -> CopterGuidance {
+    let mut config = CopterGuidanceConfig::default();
+    config.ground.max_ground_raise_m = max_m;
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
+    guidance
+}
+
+/// The altitude of the ground `guidance` knows, in m.
+fn known_ground_m(guidance: &CopterGuidance) -> Option<f32> {
+    guidance.ground.known_ground.map(KnownGround::altitude_m)
+}
+
+/// Whether `actual` is `expected`, to a tenth of a millimeter.
+fn is(actual: Option<f32>, expected: f32) -> bool {
+    actual.is_some_and(|actual| (actual - expected).abs() < 1e-4)
 }
 
 fn guide(guidance: &mut CopterGuidance, input: &ControlInput, state: &VehicleState) -> Setpoint {
@@ -505,7 +545,7 @@ fn a_waypoint_from_the_ground_idles_or_lifts_off() {
         ("below", -1.0, true),
         ("just above", 0.005, true),
         ("within the margin", 0.24, true),
-        ("on the margin: aimed at the ground", 0.25, true),
+        ("on the margin", 0.25, true),
         ("past the margin", 0.26, false),
         ("above", 3.0, false),
     ];
@@ -571,311 +611,571 @@ fn known_ground(known: Known) -> CopterGuidance {
     guidance
 }
 
-/// A waypoint descent from the air to within a quarter of the leash of the known ground (where
-/// guidance was primed on the ground, or last read landed) lands on it once within the landing
-/// radius across: the target aims half a leash below the ground, so the ground stops a
-/// still-descending target and it idles. Further out it holds the margin over the ground. A
-/// waypoint past the margin, or over ground lower than the known one, hovers and never idles,
-/// its target no deeper than the aim; one further below the ground flies as given (#717).
+/// In the air, a waypoint at the known ground (where guidance was primed on it, or last read
+/// landed), or up to the leash under it, is held the clearance over it; one above the clearance or
+/// further down is flown as given. Coming from higher, the target follows a 1:10 slope down to it,
+/// and an unknown distance holds the height (#1104).
 #[test]
-fn a_waypoint_at_the_known_grounds_height_lands_from_the_air() {
-    // (case, known ground, waypoint altitude, m across, vehicle held at, idles, lowest target)
+fn a_waypoint_at_the_known_ground_is_held_over_it() {
+    // (case, known ground, waypoint m, m across, vehicle m, expected aim)
     let cases = [
+        ("at the ground", Known::Primed, 0.0, 0.0, 3.0, 0.5),
+        ("from below", Known::Primed, 0.0, 0.0, -2.0, 0.5),
+        ("just under the leash", Known::Primed, -0.99, 0.0, 3.0, 0.5),
+        ("the leash under", Known::Primed, -1.0, 0.0, 3.0, 0.5),
+        ("further under", Known::Primed, -1.1, 0.0, 3.0, -1.1),
+        ("under the clearance", Known::Primed, 0.4, 0.0, 3.0, 0.5),
+        ("over the clearance", Known::Primed, 0.6, 0.0, 3.0, 0.6),
+        ("on the slope", Known::Primed, 0.0, 10.0, 3.0, 1.5),
+        ("under the slope", Known::Primed, 0.0, 100.0, 3.0, 3.0),
+        ("low and far", Known::Primed, 0.0, 100.0, 0.1, 0.5),
+        ("unknown distance", Known::Primed, 0.0, f32::NAN, 3.0, 3.0),
         (
-            "at the primed ground",
+            "infinitely far",
             Known::Primed,
             0.0,
-            0.0,
-            0.0,
-            true,
-            None,
+            f32::INFINITY,
+            3.0,
+            3.0,
         ),
-        (
-            "within the margin",
-            Known::Primed,
-            0.25,
-            0.0,
-            0.0,
-            true,
-            None,
-        ),
-        (
-            "within the radius",
-            Known::Primed,
-            0.0,
-            0.9,
-            0.0,
-            true,
-            None,
-        ),
-        (
-            "past the margin",
-            Known::Primed,
-            0.26,
-            0.0,
-            0.26,
-            false,
-            Some(0.26),
-        ),
-        (
-            "past the radius",
-            Known::Primed,
-            0.0,
-            1.1,
-            0.25,
-            false,
-            Some(0.25),
-        ),
-        (
-            "unknown distance",
-            Known::Primed,
-            0.0,
-            f32::NAN,
-            0.25,
-            false,
-            Some(0.25),
-        ),
-        (
-            "over lower ground",
-            Known::Primed,
-            0.0,
-            0.0,
-            -0.5,
-            false,
-            Some(-0.5),
-        ),
-        (
-            "further below the ground",
-            Known::Primed,
-            -3.0,
-            0.0,
-            -3.0,
-            false,
-            Some(-3.0),
-        ),
-        (
-            "on a roof it landed on",
-            Known::LandedRoof(20.0),
-            20.0,
-            0.0,
-            20.0,
-            true,
-            None,
-        ),
-        (
-            "on a platform it entered landed on",
-            Known::EnteredLanded(0.8),
-            0.8,
-            0.0,
-            0.8,
-            true,
-            None,
-        ),
+        ("on a roof", Known::LandedRoof(20.0), 20.0, 0.0, 23.0, 20.5),
+        ("on a pad", Known::EnteredLanded(0.8), 0.8, 0.0, 4.0, 1.3),
     ];
-    for (case, known, waypoint_m, across_m, held_m, idles, lowest_m) in cases {
-        let mut guidance = known_ground(known);
-        // Lifted off and flown 3 m over the waypoint.
-        guide(&mut guidance, &flying(), &at(held_m + 3.0, 0.0));
-        let input = ControlInput::Waypoint(WaypointCommand {
-            position_m: Vec2::new(across_m, 0.0),
-            altitude_m: waypoint_m,
-            ..Default::default()
-        });
-        for _ in 0..(3.0 / DT) as usize {
-            guide(&mut guidance, &input, &at(held_m + 3.0, -1.0));
-        }
-        let idle_s = seconds_to_idle(&mut guidance, &input, &at(held_m, 0.0), 10.0);
-        check!(idle_s.is_some() == idles, "{case}: {idle_s:?}");
-        if let Some(lowest_m) = lowest_m {
-            let target_m = guidance.altitude_target_m.unwrap_or(f32::NAN);
-            check!(target_m >= lowest_m - 1e-4, "{case}: {target_m}");
-        }
-    }
-    // A NaN waypoint passes through unaimed.
-    let aim = armed_on_ground().aim_waypoint(f32::NAN, Vec2::zeros(), Vec3::zeros());
-    check!(aim.altitude_m.is_nan());
-}
-
-/// A landing on a waypoint at the ground's height, once begun, keeps landing past the landing
-/// radius: a descent that drifts out of it still idles, and a vehicle idling outside it stays
-/// idle with its altitude reading under the ground, rather than reading the crossing height as
-/// a climb, as it does for any waypoint at the ground's height once landed. A landing holds
-/// only for its waypoint: switched to a distant one before touchdown, or with the target left
-/// low by a waypoint below the ground, the vehicle crosses to the next one (#717).
-#[test]
-fn a_begun_landing_holds_past_the_landing_radius() {
-    let waypoint = waypoint_at(0.0);
-    // Descended over the waypoint until the target is below the crossing height, then drifted
-    // 1.2 m across.
-    let mut guidance = armed_on_ground();
-    guide(&mut guidance, &flying(), &at(3.0, 0.0));
-    for _ in 0..(5.0 / DT) as usize {
-        guide(&mut guidance, &waypoint, &at(0.3, -0.5));
-    }
-    let drifted = VehicleState {
-        position_m: Vec3::new(1.2, 0.0, 0.0),
-        ..at(0.0, 0.0)
-    };
-    let idle_s = seconds_to_idle(&mut guidance, &waypoint, &drifted, 5.0);
-    check!(idle_s.is_some(), "drifted descent: {idle_s:?}");
-
-    // Idling 1.2 m across, the altitude reading noisy under and over the ground.
-    let readings_m = [0.0, -0.005, -0.02, 0.02];
-    for (tick, reading_m) in readings_m.iter().cycle().take(400).enumerate() {
-        let state = VehicleState {
-            position_m: Vec3::new(1.2, 0.0, *reading_m),
-            ..at(0.0, 0.0)
-        };
-        let setpoint = guide(&mut guidance, &waypoint, &state);
-        check!(setpoint.idle(), "tick {tick} at {reading_m} m");
-    }
-    // Landed, a waypoint at the ground's height 20 m away idles it too, its altitude low.
-    let distant = ControlInput::Waypoint(WaypointCommand {
-        position_m: Vec2::new(20.0, 0.0),
-        ..Default::default()
-    });
-    let low = VehicleState {
-        position_m: Vec3::new(1.2, 0.0, -0.005),
-        ..at(0.0, 0.0)
-    };
-    for tick in 0..100 {
-        check!(
-            guide(&mut guidance, &distant, &low).idle(),
-            "distant, tick {tick}"
-        );
-    }
-
-    // Sinking toward a waypoint 3 m below the ground until the target is under the crossing
-    // height, then on to one at the ground's height 20 m away.
-    let mut guidance = armed_on_ground();
-    guide(&mut guidance, &flying(), &at(3.0, 0.0));
-    for _ in 0..(5.0 / DT) as usize {
-        guide(&mut guidance, &waypoint_at(-3.0), &at(0.6, -0.5));
-    }
-    check!(guidance.altitude_target_m.is_some_and(|t| t < 0.25));
-    let far = Vec2::new(20.0, 0.0);
-    let aim = guidance.aim_waypoint(0.0, far, Vec3::zeros());
-    check!(aim.altitude_m == 0.25 && aim.max_descent_mps == guidance.config.max_descent_mps);
-
-    // A landing begun on one waypoint, still in the air, then another at the ground's height
-    // 20 m away: it crosses to the new one.
-    let mut guidance = armed_on_ground();
-    guide(&mut guidance, &flying(), &at(3.0, 0.0));
-    let here = guidance.aim_waypoint(0.0, Vec2::zeros(), Vec3::zeros());
-    check!(here.max_descent_mps == guidance.config.land_speed_mps);
-    let aim = guidance.aim_waypoint(0.0, far, Vec3::zeros());
-    check!(aim.altitude_m == 0.25, "moved waypoint: {aim:?}");
-}
-
-/// Landing on a waypoint at the ground's height, the target descends no faster than the land
-/// speed; crossing to it, or flying to any other waypoint (above or below the ground's
-/// height), at the descent limit (#717).
-#[test]
-fn a_waypoint_landing_descends_at_the_land_speed() {
-    let config = CopterGuidanceConfig::default();
-    // (case, waypoint altitude, m across, fastest descent)
-    let cases = [
-        ("landing", 0.0, 0.0, config.land_speed_mps),
-        ("crossing", 0.0, 5.0, config.max_descent_mps),
-        ("past the margin", 0.26, 0.0, config.max_descent_mps),
-        (
-            "below the ground's height",
-            -0.26,
-            0.0,
-            config.max_descent_mps,
-        ),
-    ];
-    for (case, waypoint_m, across_m, max_mps) in cases {
-        let aim =
-            armed_on_ground().aim_waypoint(waypoint_m, Vec2::new(across_m, 0.0), Vec3::zeros());
-        check!(aim.max_descent_mps == max_mps, "{case}");
+    for (case, known, waypoint_m, across_m, up_m, expected_m) in cases {
+        let mut guidance = flying_over(known_ground(known), up_m);
+        guidance.altitude_target_m = None;
+        let there = Vec2::new(across_m, 0.0);
+        let aim_m = guidance.aim_waypoint(waypoint_m, there, Vec3::new(0.0, 0.0, up_m));
+        check!((aim_m - expected_m).abs() < 1e-4, "{case}: {aim_m}");
     }
 }
 
-/// A crossing to a waypoint at the ground's height descends along the straight line from where
-/// its leg began to the crossing height over the waypoint, by how far along the leg the vehicle
-/// has come; never below the crossing height, and not with no position (#726).
+/// The slope down to a low waypoint is a floor for a target coming down: it never raises one
+/// already under it, wherever the vehicle is (#1104).
 #[test]
-fn a_crossing_descends_along_its_leg() {
-    let crossing_m = 0.25;
-    // (case, leg start (north, up), vehicle north, expected aim)
-    let cases = [
-        ("at the start", (0.0, 3.0), 0.0, 3.0),
-        (
-            "halfway",
-            (0.0, 3.0),
-            10.0,
-            crossing_m + (3.0 - crossing_m) * 0.5,
-        ),
-        ("behind the start", (0.0, 3.0), -5.0, 3.0),
-        (
-            "past the radius",
-            (0.0, 3.0),
-            18.9,
-            crossing_m + (3.0 - crossing_m) * 0.055,
-        ),
-        ("started low", (0.0, 0.1), 10.0, crossing_m),
-        ("no position", (0.0, 3.0), f32::NAN, crossing_m),
-    ];
-    let far = Vec2::new(20.0, 0.0);
-    for (case, (from_north_m, from_up_m), north_m, aim_m) in cases {
-        let mut guidance = armed_on_ground();
-        guidance.aim_waypoint(0.0, far, Vec3::new(from_north_m, 0.0, from_up_m));
-        let aim = guidance.aim_waypoint(0.0, far, Vec3::new(north_m, 0.0, 1.0));
+fn the_slope_never_raises_the_target() {
+    // (target m, m across, expected aim)
+    for (target_m, across_m, expected_m) in [(1.0, 20.0, 1.0), (4.0, 20.0, 2.5), (1.0, 2.0, 0.7)] {
+        let mut guidance = flying_over(armed_on_ground(), 3.0);
+        guidance.altitude_target_m = Some(target_m);
+        let there = Vec2::new(across_m, 0.0);
+        let aim_m = guidance.aim_waypoint(0.0, there, Vec3::new(0.0, 0.0, 3.0));
+        check!((aim_m - expected_m).abs() < 1e-4, "{target_m} m: {aim_m}");
+    }
+}
+
+/// A waypoint flies as given where nothing says it is the ground: with no known ground, on the
+/// ground, before the ground is read, and for a waypoint that isn't finite.
+#[test]
+fn a_waypoint_flies_as_given_off_the_known_ground() {
+    let up = Vec3::new(0.0, 0.0, 3.0);
+    let mut unknown = CopterGuidance::new(CopterGuidanceConfig::default());
+    unknown.prime(&at(f32::NAN, 0.0));
+    let unknown = flying_over(unknown, 3.0);
+    let unread = armed_on_ground();
+    let mut landed = armed_on_ground();
+    guide(&mut landed, &waypoint_at(0.0), &at(0.0, 0.0));
+    check!(landed.landed() == Some(true));
+    for (case, guidance) in [("unknown", unknown), ("unread", unread), ("landed", landed)] {
         check!(
-            (aim.altitude_m - aim_m).abs() < 1e-4,
-            "{case}: {} m, expected {aim_m} m",
-            aim.altitude_m
-        );
-        check!(
-            aim.max_descent_mps == guidance.config.max_descent_mps,
+            guidance.aim_waypoint(0.0, Vec2::zeros(), up) == 0.0,
             "{case}"
         );
     }
-
-    // A non-finite position starts no leg; the first finite one does.
-    let mut guidance = armed_on_ground();
-    guidance.aim_waypoint(0.0, far, Vec3::new(f32::NAN, 0.0, 3.0));
-    guidance.aim_waypoint(0.0, far, Vec3::new(0.0, 0.0, 2.0));
-    let aim = guidance.aim_waypoint(0.0, far, Vec3::new(10.0, 0.0, 1.0));
-    check!((aim.altitude_m - (crossing_m + (2.0 - crossing_m) * 0.5)).abs() < 1e-4);
-
-    // A new waypoint starts a new leg from the vehicle, as does flying another flight between:
-    // attitude flight, which reads no ground, or a land or altitude hold, which carry the ground
-    // reading over.
-    let state = |north_m: f32, up_m: f32| VehicleState {
-        position_m: Vec3::new(north_m, 0.0, up_m),
-        ..at(0.0, 0.0)
-    };
-    let to = |north_m: f32| {
-        ControlInput::Waypoint(WaypointCommand {
-            position_m: Vec2::new(north_m, 0.0),
-            ..Default::default()
-        })
-    };
-    let mut guidance = armed_on_ground();
-    guide(&mut guidance, &flying(), &state(0.0, 3.0));
-    guide(&mut guidance, &to(20.0), &state(0.0, 3.0));
-    guide(&mut guidance, &to(40.0), &state(10.0, 2.0));
-    let aim = guidance.aim_waypoint(0.0, Vec2::new(40.0, 0.0), Vec3::new(25.0, 0.0, 1.0));
-    check!((aim.altitude_m - (crossing_m + (2.0 - crossing_m) * 0.5)).abs() < 1e-4);
-    let land_there = ControlInput::Land(LandCommand {
-        position_m: Vec2::new(40.0, 0.0),
-    });
-    let hold = ControlInput::AltitudeHold(AltitudeHoldCommand::default());
-    for (case, between) in [
-        ("attitude", flying()),
-        ("land", land_there),
-        ("altitude hold", hold),
-    ] {
-        let mut guidance = armed_on_ground();
-        guide(&mut guidance, &flying(), &state(0.0, 3.0));
-        guide(&mut guidance, &to(40.0), &state(10.0, 2.0));
-        guide(&mut guidance, &between, &state(25.0, 1.0));
-        guide(&mut guidance, &to(40.0), &state(30.0, 1.5));
-        let aim = guidance.aim_waypoint(0.0, Vec2::new(40.0, 0.0), Vec3::new(30.0, 0.0, 1.0));
-        check!((aim.altitude_m - 1.5).abs() < 1e-4, "{case}: {aim:?}");
+    let flying = flying_over(armed_on_ground(), 3.0);
+    check!(flying.aim_waypoint(f32::NAN, Vec2::zeros(), up).is_nan());
+    for infinite_m in [f32::INFINITY, f32::NEG_INFINITY] {
+        check!(flying.aim_waypoint(infinite_m, Vec2::zeros(), up) == infinite_m);
     }
+}
+
+/// A vehicle rests over its target once it has stood still well above it for the touchdown hold
+/// near the known ground, its target down at the waypoint, and not a tick before. Moving, close to
+/// its target, high up, or with anything unknown, it doesn't (#1104).
+#[test]
+fn rests_over_a_target_only_still_near_the_ground_and_well_above_it() {
+    const NAN: f32 = f32::NAN;
+    // (case, target m, height m, climb m/s, known ground m, rests), the waypoint held at 0.5 m
+    let cases = [
+        ("held up", Some(0.5), 0.7, 0.0, Some(0.0), true),
+        (
+            "climbing back to it",
+            Some(0.44),
+            0.7,
+            0.0,
+            Some(0.0),
+            false,
+        ),
+        ("on the slope's end", Some(0.54), 0.7, 0.0, Some(0.0), true),
+        ("still coming down", Some(0.6), 0.8, 0.0, Some(0.0), false),
+        ("near its target", Some(0.5), 0.58, 0.0, Some(0.0), false),
+        ("under its target", Some(0.5), 0.3, 0.0, Some(0.0), false),
+        ("under two leashes up", Some(0.5), 1.9, 0.0, Some(0.0), true),
+        ("two leashes up", Some(0.5), 2.0, 0.0, Some(0.0), true),
+        ("over two leashes up", Some(0.5), 2.1, 0.0, Some(0.0), false),
+        ("over a roof", Some(0.5), 0.7, 0.0, Some(-5.0), false),
+        (
+            "just below the ground",
+            Some(0.5),
+            0.7,
+            0.0,
+            Some(2.6),
+            true,
+        ),
+        (
+            "far below the ground",
+            Some(0.5),
+            0.7,
+            0.0,
+            Some(2.8),
+            false,
+        ),
+        ("slow", Some(0.5), 0.7, -0.09, Some(0.0), true),
+        ("sinking", Some(0.5), 0.7, -0.11, Some(0.0), false),
+        ("rising", Some(0.5), 0.7, 0.11, Some(0.0), false),
+        ("at the speed limit", Some(0.5), 0.7, 0.1, Some(0.0), false),
+        ("no target", None, 0.7, 0.0, Some(0.0), false),
+        ("no known ground", Some(0.5), 0.7, 0.0, None, false),
+        ("NaN target", Some(NAN), 0.7, 0.0, Some(0.0), false),
+        ("NaN height", Some(0.5), NAN, 0.0, Some(0.0), false),
+        ("NaN climb", Some(0.5), 0.7, NAN, Some(0.0), false),
+        (
+            "infinite height",
+            Some(0.5),
+            f32::INFINITY,
+            0.0,
+            Some(0.0),
+            false,
+        ),
+        (
+            "infinite sink",
+            Some(0.5),
+            0.7,
+            f32::NEG_INFINITY,
+            Some(0.0),
+            false,
+        ),
+    ];
+    for (case, target_m, up_m, climb_mps, known_m, expected) in cases {
+        let mut guidance = armed_on_ground();
+        guidance.altitude_target_m = target_m;
+        guidance.ground.known_ground = known_m.and_then(KnownGround::at);
+        let state = at(up_m, climb_mps);
+        // The hold is 1 s, 100 ticks; clear of rounding either side.
+        for _ in 0..98 {
+            let rests = rests_tick(&mut guidance, 0.5, &state);
+            check!(!rests, "{case}, early");
+        }
+        let rests = (0..4)
+            .map(|_| rests_tick(&mut guidance, 0.5, &state))
+            .last();
+        check!(rests == Some(expected), "{case}");
+    }
+    let mut guidance = armed_on_ground();
+    guidance.altitude_target_m = Some(0.5);
+    for _ in 0..110 {
+        check!(!rests_tick(&mut guidance, NAN, &at(0.7, 0.0)));
+    }
+}
+
+/// A tick of the rest over a target that has come down to `aim_m`.
+fn rests_tick(guidance: &mut CopterGuidance, aim_m: f32, state: &VehicleState) -> bool {
+    let over_m = guidance.still_over_target_m(aim_m, state);
+    guidance.rests_over_its_target(DT, over_m)
+}
+
+/// Anything that moves the vehicle, or another flight, makes the next rest over a target wait out
+/// the hold again (#1104).
+#[test]
+fn a_rest_over_a_target_starts_over_once_interrupted() {
+    let rest = |guidance: &mut CopterGuidance, ticks: usize| {
+        guidance.altitude_target_m = Some(0.5);
+        guidance.ground.known_ground = KnownGround::at(0.0);
+        (0..ticks)
+            .map(|_| rests_tick(guidance, 0.5, &at(0.7, 0.0)))
+            .last()
+            == Some(true)
+    };
+    type Interrupts = fn(&mut CopterGuidance);
+    let ends: [(&str, Interrupts); 5] = [
+        ("moved", |guidance| {
+            rests_tick(guidance, 0.5, &at(0.7, -0.5));
+        }),
+        ("sticks", |guidance| {
+            guide(guidance, &flying(), &at(0.7, 0.0));
+        }),
+        ("altitude hold", |guidance| {
+            guide(guidance, &hold(), &at(0.7, 0.0));
+        }),
+        ("land", |guidance| {
+            guide(guidance, &land(), &at(0.7, 0.0));
+        }),
+        ("takeover", |guidance| {
+            guidance.take_over_in_flight(&at(0.7, 0.0));
+        }),
+    ];
+    for (case, end) in ends {
+        let mut guidance = armed_on_ground();
+        check!(rest(&mut guidance, 110), "{case}");
+        end(&mut guidance);
+        check!(!rest(&mut guidance, 90), "{case}: waits again");
+        check!(rest(&mut guidance, 20), "{case}: rests again");
+    }
+}
+
+/// Holding a waypoint at the ground's height, a vehicle the ground stops 0.2 m over the clearance
+/// climbs off to hover the clearance over where it touched, without idling; one hovering at the
+/// clearance stays there (#1104).
+#[test]
+fn an_accidental_touch_climbs_off_to_hover_over_it() {
+    for (case, held_m, hover_m) in [("touched", 0.7, 1.2), ("hovering", 0.5, 0.5)] {
+        let mut guidance = flying_over(armed_on_ground(), held_m);
+        let idle_s = seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(held_m, 0.0), 10.0);
+        check!(idle_s == None, "{case}");
+        check!(guidance.landed() == Some(false), "{case}");
+        let target_m = guidance.altitude_target_m;
+        check!(is(target_m, hover_m), "{case}: {target_m:?}");
+    }
+}
+
+/// Ground that stops the target's descent early, well over the clearance, reads as a touchdown: a
+/// waypoint held off the ground climbs off it, while a land, an altitude-hold push right after such
+/// a waypoint, and a waypoint far under the ground idle there (#1104).
+#[test]
+fn a_touchdown_read_over_a_low_waypoint_climbs_off() {
+    let push = ControlInput::AltitudeHold(AltitudeHoldCommand {
+        climb: -1.0,
+        ..Default::default()
+    });
+    let cases = [
+        ("low waypoint", waypoint_at(0.0), false),
+        ("land", land(), true),
+        ("push", push, true),
+        ("into a valley", waypoint_at(-3.0), true),
+    ];
+    for (case, input, idles) in cases {
+        let mut guidance = flying_over(armed_on_ground(), 1.5);
+        guide(&mut guidance, &waypoint_at(0.0), &at(1.5, 0.0));
+        let idled = seconds_to_idle(&mut guidance, &input, &at(1.5, 0.0), 10.0).is_some();
+        check!(idled == idles, "{case}");
+        check!(is(known_ground_m(&guidance), 1.5), "{case}");
+        check!(guidance.altitude_target_m.is_none() == idles, "{case}");
+    }
+}
+
+/// Dragged off a low waypoint along the ground, at the height it hovers at, for the touchdown hold
+/// and not a tick before, a vehicle reads as touching. Near its waypoint, holding against the wind,
+/// coming back, moving vertically, high up, under its target, over another waypoint, or with
+/// anything unknown, it doesn't (#1104).
+#[test]
+fn a_vehicle_dragged_off_a_low_waypoint_touches_the_ground() {
+    const NAN: f32 = f32::NAN;
+    const INF: f32 = f32::INFINITY;
+    // (case, north m, north m/s, height m, climb m/s, waypoint m, dragged)
+    let cases = [
+        ("dragged", 2.0, 0.6, 0.5, 0.0, 0.0, true),
+        ("dragged the other way", -2.0, -0.6, 0.5, 0.0, 0.0, true),
+        ("just off it", 1.1, 0.6, 0.5, 0.0, 0.0, true),
+        ("near it", 0.9, 0.6, 0.5, 0.0, 0.0, false),
+        ("over it", 0.0, 0.6, 0.5, 0.0, 0.0, false),
+        ("slowly", 2.0, 0.4, 0.5, 0.0, 0.0, false),
+        ("coming back", 2.0, -0.6, 0.5, 0.0, 0.0, false),
+        ("held up", 2.0, 0.6, 0.7, 0.0, 0.0, true),
+        ("just under its target", 2.0, 0.6, 0.42, 0.0, 0.0, true),
+        ("well under its target", 2.0, 0.6, 0.38, 0.0, 0.0, false),
+        ("high up", 2.0, 0.6, 2.1, 0.0, 0.0, false),
+        ("sinking", 2.0, 0.6, 0.5, -0.11, 0.0, false),
+        ("rising", 2.0, 0.6, 0.5, 0.11, 0.0, false),
+        (
+            "a waypoint over the clearance",
+            2.0,
+            0.6,
+            0.6,
+            0.0,
+            0.6,
+            false,
+        ),
+        ("NaN position", NAN, 0.6, 0.5, 0.0, 0.0, false),
+        ("NaN speed", 2.0, NAN, 0.5, 0.0, 0.0, false),
+        ("NaN height", 2.0, 0.6, NAN, 0.0, 0.0, false),
+        ("NaN climb", 2.0, 0.6, 0.5, NAN, 0.0, false),
+        ("NaN waypoint", 2.0, 0.6, 0.5, 0.0, NAN, false),
+        ("infinitely far", INF, 0.6, 0.5, 0.0, 0.0, false),
+        ("infinitely fast", 2.0, INF, 0.5, 0.0, 0.0, false),
+        ("infinitely high", 2.0, 0.6, INF, 0.0, 0.0, false),
+    ];
+    for (case, north_m, north_mps, up_m, climb_mps, waypoint_m, expected) in cases {
+        let mut guidance = flying_over(armed_on_ground(), 0.5);
+        let aim_m = if waypoint_m > 0.5 { waypoint_m } else { 0.5 };
+        guidance.altitude_target_m = Some(aim_m);
+        guidance.ground.over_low_waypoint = guidance.lowest_hover_m(waypoint_m).is_some();
+        let waypoint = WaypointCommand {
+            altitude_m: waypoint_m,
+            ..Default::default()
+        };
+        let mut state = at(up_m, climb_mps);
+        state.position_m.x = north_m;
+        state.velocity_mps.x = north_mps;
+        let mut dragged = |ticks: usize| {
+            (0..ticks)
+                .map(|_| {
+                    let over_m = guidance.still_over_target_m(aim_m, &state);
+                    guidance.is_dragged_off(DT, over_m, &waypoint, &state)
+                })
+                .last()
+        };
+        // The hold is 1 s, 100 ticks; clear of rounding either side.
+        check!(dragged(98) == Some(false), "{case}, early");
+        check!(dragged(4) == Some(expected), "{case}");
+    }
+}
+
+/// The drag has to last without a break, and answering it climbs off: the hover rises to the
+/// clearance over where the vehicle brushes the ground (#1104).
+#[test]
+fn a_drag_climbs_off_once_it_has_lasted() {
+    let dragged = VehicleState {
+        position_m: Vec3::new(2.0, 0.0, 0.5),
+        velocity_mps: Vec3::new(0.6, 0.0, 0.0),
+        ..at(0.5, 0.0)
+    };
+    let fly = |guidance: &mut CopterGuidance, state: &VehicleState, ticks: usize| {
+        guidance.altitude_target_m = Some(0.5);
+        for _ in 0..ticks {
+            guide(guidance, &waypoint_at(0.0), state);
+        }
+    };
+    let mut guidance = flying_over(armed_on_ground(), 0.5);
+    for _ in 0..3 {
+        fly(&mut guidance, &dragged, 60);
+        fly(&mut guidance, &at(0.5, 0.0), 1);
+    }
+    check!(is(known_ground_m(&guidance), 0.0), "broken off");
+    // Nor does flight between two low waypoints, or a land, count toward it.
+    for between in [hold(), land()] {
+        fly(&mut guidance, &dragged, 60);
+        guide(&mut guidance, &between, &dragged);
+        fly(&mut guidance, &dragged, 60);
+        check!(is(known_ground_m(&guidance), 0.0), "{between:?}");
+        fly(&mut guidance, &at(0.5, 0.0), 1);
+    }
+    fly(&mut guidance, &dragged, 110);
+    check!(is(known_ground_m(&guidance), 0.5));
+    check!(guidance.altitude_target_m > Some(0.5));
+}
+
+/// Touches raise the known ground by `max_ground_raise_m` in all: past that the vehicle idles where
+/// it touched, so nothing that keeps looking like a touch takes a low hover up without end. At 0 the
+/// first one idles (#1104).
+#[test]
+fn the_raises_end_at_their_most() {
+    // (most raise m, where it touches in turn, m, how many climb off)
+    let cases: [(f32, [f32; 3], usize); 4] = [
+        (2.0, [0.7, 1.4, 2.1], 2),
+        (2.0, [0.6, 1.25, 1.95], 3),
+        (1.0, [0.7, 1.4, 2.1], 1),
+        (0.0, [0.7, 1.4, 2.1], 0),
+    ];
+    for (max_m, touches_m, climbs) in cases {
+        let mut guidance = flying_over(armed_raising(max_m), 0.7);
+        let climbed_off = touches_m
+            .iter()
+            .take_while(|&&up_m| {
+                // Held up over the hover it has settled at.
+                guidance.altitude_target_m = known_ground_m(&guidance).map(|m| m + 0.5);
+                seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(up_m, 0.0), 10.0).is_none()
+            })
+            .count();
+        check!(climbed_off == climbs, "{max_m} m, {touches_m:?}");
+        check!(
+            guidance.landed() == Some(climbs < 3),
+            "{max_m} m, {touches_m:?}"
+        );
+        let last_m = touches_m[climbs.min(2)];
+        check!(
+            is(known_ground_m(&guidance), last_m),
+            "{max_m} m, {touches_m:?}"
+        );
+    }
+}
+
+/// The raises count up through any flight, and through a landing read in the air, until the vehicle
+/// lands or is primed (#1104).
+#[test]
+fn the_raises_last_until_a_landing() {
+    type Then = fn(&mut CopterGuidance);
+    let cases: [(&str, Then, f32, f32); 5] = [
+        (
+            "sticks",
+            |guidance| {
+                guide(guidance, &flying(), &at(5.0, 0.0));
+            },
+            1.5,
+            1.5,
+        ),
+        (
+            "taken over",
+            |guidance| guidance.take_over_in_flight(&at(5.0, 0.0)),
+            1.5,
+            1.5,
+        ),
+        (
+            "read landed in the air",
+            |guidance| {
+                guide(guidance, &flying(), &at(5.0, 0.0));
+                seconds_to_idle(guidance, &land(), &at(5.0, 0.0), 5.0);
+                check!(guidance.landed() == Some(true));
+                check!((0..20).any(|_| !guide(guidance, &land(), &at(5.0, -1.0)).idle()));
+            },
+            1.5,
+            1.5,
+        ),
+        (
+            "landed",
+            |guidance| {
+                check!(seconds_to_idle(guidance, &land(), &at(1.5, 0.0), 5.0).is_some());
+            },
+            1.5,
+            0.0,
+        ),
+        ("primed", |guidance| guidance.prime(&at(3.0, 0.0)), 3.0, 0.0),
+    ];
+    for (case, then, ground_m, raised_m) in cases {
+        let mut guidance = flying_over(armed_on_ground(), 1.5);
+        seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(1.5, 0.0), 10.0);
+        then(&mut guidance);
+        check!(is(known_ground_m(&guidance), ground_m), "{case}");
+        let ground = guidance.ground.known_ground;
+        check!(is(ground.map(|g| g.raised_m), raised_m), "{case}");
+    }
+}
+
+/// The ground rises only to a known height above it: not without a known ground, at or under it, or
+/// to a height that isn't finite.
+#[test]
+fn the_ground_rises_only_to_a_known_height_above_it() {
+    // (case, known ground m, touched at m, raised)
+    let cases = [
+        ("over it", Some(-5.0), -4.0, true),
+        ("the most over it", Some(-5.0), -3.0, true),
+        ("past the most", Some(-5.0), -2.9, false),
+        ("on it", Some(-5.0), -5.0, false),
+        ("under it", Some(-5.0), -5.5, false),
+        ("no known ground", None, 1.0, false),
+        ("NaN", Some(-5.0), f32::NAN, false),
+        ("infinitely high", Some(-5.0), f32::INFINITY, false),
+        ("infinitely low", Some(-5.0), f32::NEG_INFINITY, false),
+    ];
+    for (case, known_m, up_m, raised) in cases {
+        let mut ground = GroundState {
+            known_ground: known_m.and_then(KnownGround::at),
+            ..Default::default()
+        };
+        check!(ground.raise_ground(up_m, 2.0) == raised, "{case}");
+        let now_m = ground.known_ground.map(KnownGround::altitude_m);
+        check!(now_m == if raised { Some(up_m) } else { known_m }, "{case}");
+    }
+}
+
+/// Over raised ground, waypoints from the leash under where the ground was noted hold the clearance
+/// over where the vehicle touched.
+#[test]
+fn a_low_waypoint_is_held_over_raised_ground() {
+    let mut guidance = flying_over(armed_on_ground(), 1.5);
+    seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(1.5, 0.0), 10.0);
+    guidance.altitude_target_m = None;
+    let rows = [(-1.1, -1.1), (-0.9, 2.0), (1.9, 2.0), (2.1, 2.1)];
+    for (waypoint_m, expected_m) in rows {
+        let aim_m = guidance.aim_waypoint(waypoint_m, Vec2::zeros(), Vec3::new(0.0, 0.0, 2.0));
+        check!((aim_m - expected_m).abs() < 1e-4, "{waypoint_m} m: {aim_m}");
+    }
+}
+
+/// With no raise left, a touch sinks on to idle though the vehicle shifts a little on the ground;
+/// one that moves the ground margin up or down from there wasn't on it, and goes back to its
+/// waypoint, as with an unknown height or after another flight (#1104).
+#[test]
+fn a_touch_with_no_raise_left_sinks_until_the_vehicle_leaves() {
+    // (case, height m, climb m/s, sinks on)
+    let cases = [
+        ("still", 0.7, 0.0, true),
+        ("shifting up", 0.9, 0.2, true),
+        ("shifting down", 0.5, -0.2, true),
+        ("climbing off", 1.0, 0.2, false),
+        ("sinking away", 0.4, -0.2, false),
+        ("unknown height", f32::NAN, 0.0, false),
+        ("infinitely high", f32::INFINITY, 0.0, false),
+    ];
+    let touched = || {
+        let mut guidance = flying_over(armed_raising(0.0), 0.7);
+        guidance.altitude_target_m = Some(0.5);
+        let low = WaypointCommand::default();
+        for _ in 0..110 {
+            guidance.waypoint_target_m(DT, &low, &at(0.7, 0.0));
+        }
+        check!(guidance.ground.sinks_from_m == Some(0.7));
+        guidance
+    };
+    let low = WaypointCommand::default();
+    for (case, up_m, climb_mps, sinks) in cases {
+        let mut guidance = touched();
+        let toward_m = guidance.waypoint_target_m(DT, &low, &at(up_m, climb_mps));
+        check!(
+            (toward_m == f32::NEG_INFINITY) == sinks,
+            "{case}: {toward_m}"
+        );
+        check!(guidance.ground.sinks_from_m.is_some() == sinks, "{case}");
+    }
+    for input in [land(), hold(), flying()] {
+        let mut guidance = touched();
+        guide(&mut guidance, &input, &at(0.7, 0.0));
+        check!(guidance.ground.sinks_from_m == None, "{input:?}");
+    }
+}
+
+/// A land from a hover raised by a touch goes down and idles, and the ground it finds is the known
+/// ground from then on (#1104).
+#[test]
+fn a_land_from_a_raised_hover_idles() {
+    let mut guidance = flying_over(armed_on_ground(), 0.7);
+    seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 10.0);
+    check!(is(known_ground_m(&guidance), 0.7));
+    guide(&mut guidance, &land(), &at(1.2, -0.5));
+    let idle_s = seconds_to_idle(&mut guidance, &land(), &at(0.68, 0.0), 5.0);
+    check!(idle_s.is_some());
+    check!(guidance.landed() == Some(true));
+    check!(is(known_ground_m(&guidance), 0.68));
+}
+
+/// Down after an accidental touch at 0.7 m with no raise left, only a waypoint past the ground margin over both where
+/// it landed and where it now reads lifts it off: a height drifting low doesn't (#1104).
+#[test]
+fn only_a_waypoint_well_over_where_it_landed_lifts_it_off() {
+    // (case, waypoint m, height read m, stays down)
+    let cases = [
+        ("the held waypoint", 0.0, 0.7, true),
+        ("reading low", 0.0, -5.0, true),
+        ("reading low under a waypoint near it", 0.9, 0.0, true),
+        ("a waypoint near it", 0.94, 0.7, true),
+        ("reading high", 1.2, 1.0, true),
+        ("a higher waypoint", 1.0, 0.7, false),
+        ("a higher waypoint, reading low", 1.0, 0.0, false),
+    ];
+    for (case, waypoint_m, reads_m, stays) in cases {
+        let mut guidance = flying_over(armed_raising(0.0), 0.7);
+        seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), 10.0);
+        check!(guidance.landed() == Some(true), "{case}");
+        let setpoint = guide(&mut guidance, &waypoint_at(waypoint_m), &at(reads_m, 0.0));
+        check!(setpoint.idle() == stays, "{case}");
+    }
+}
+
+/// `guidance` flying a waypoint, `up_m` high and reading airborne.
+fn flying_over(mut guidance: CopterGuidance, up_m: f32) -> CopterGuidance {
+    guide(&mut guidance, &flying(), &at(up_m, 0.0));
+    guide(&mut guidance, &waypoint_at(up_m + 5.0), &at(up_m, 0.0));
+    check!(guidance.landed() == Some(false));
+    guidance
 }
 
 /// The ground reading carries among altitude-hold, waypoint, and land flight, as the altitude
@@ -1055,12 +1355,12 @@ fn a_landed_reading_that_falls_restores_the_known_ground() {
     guide(&mut guidance, &idle_throttle, &at(-20.0, -1.0));
     guide(&mut guidance, &hold(), &at(-20.0, -1.0));
     check!(guidance.landed() == Some(true));
-    check!(guidance.ground.known_ground_m == Some(-20.0));
+    check!(known_ground_m(&guidance) == Some(-20.0));
     for _ in 0..12 {
         guide(&mut guidance, &hold(), &at(-20.0, -1.0));
     }
     check!(guidance.landed() == Some(false));
-    check!(guidance.ground.known_ground_m == Some(0.0));
+    check!(known_ground_m(&guidance) == Some(0.0));
 }
 
 /// Armed again in the air, even more than once, and through a flight that doesn't read the
@@ -1077,7 +1377,7 @@ fn arming_in_the_air_keeps_the_ground_from_before() {
         }
         let flies = (0..20).any(|_| !guide(&mut guidance, &hold(), &at(20.0, -1.0)).idle());
         check!(flies, "{armings}");
-        check!(guidance.ground.known_ground_m == Some(0.0), "{armings}");
+        check!(known_ground_m(&guidance) == Some(0.0), "{armings}");
     }
 }
 
@@ -1131,6 +1431,6 @@ fn a_take_over_in_flight_reads_airborne() {
         let setpoint = guide(&mut guidance, &hold(), &at(height_m, 0.0));
         check!(!setpoint.idle(), "{height_m} m");
         check!(guidance.landed() == Some(false), "{height_m} m");
-        check!(guidance.ground.known_ground_m == Some(0.0), "{height_m} m");
+        check!(known_ground_m(&guidance) == Some(0.0), "{height_m} m");
     }
 }

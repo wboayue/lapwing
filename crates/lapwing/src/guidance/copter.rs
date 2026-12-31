@@ -68,10 +68,11 @@ pub use descend::{
     DEFAULT_DESCEND_MAX_ACCEL_MPS2, DEFAULT_DESCEND_MAX_TILT_BOOST, DEFAULT_DESCEND_SPEED_MPS,
     DescendConfig,
 };
-use ground::{Climb, Ground, GroundState, WaypointAim};
+use ground::{Climb, Ground, GroundState};
 pub use ground::{
     DEFAULT_AIRBORNE_SINK_MPS, DEFAULT_AIRBORNE_SINK_S, DEFAULT_GROUNDED_TARGET_SHARE,
-    DEFAULT_LANDING_RADIUS_M, DEFAULT_MAX_HORIZONTAL_MPS, GroundConfig,
+    DEFAULT_MAX_GROUND_RAISE_M, DEFAULT_MAX_HORIZONTAL_MPS, DEFAULT_WAYPOINT_CLEARANCE_M,
+    GroundConfig,
 };
 use hover_wind::HoverWind;
 use leg_heading::LegHeading;
@@ -843,10 +844,6 @@ impl Guidance for CopterGuidance {
             // Only waypoint and land flight rest: the next one counts its own.
             self.ground.forget_rest();
         }
-        if !matches!(input, ControlInput::Waypoint(_)) {
-            // The next waypoint's leg starts from where the vehicle is then.
-            self.ground.forget_leg();
-        }
         if !navigating && !holding_altitude {
             // The altitude loop is idle too: the next waypoint, land, or altitude hold starts
             // its altitude target from the vehicle. Between those three it carries over, so
@@ -1082,14 +1079,10 @@ impl CopterGuidance {
         waypoint_command: &WaypointCommand,
         estimated_state: &VehicleState,
     ) -> AttitudeSetpoint {
-        let aim = self.aim_waypoint(
-            waypoint_command.altitude_m,
-            waypoint_command.position_m,
-            estimated_state.position_m,
-        );
+        let toward_m = self.waypoint_target_m(dt, waypoint_command, estimated_state);
         let target = self.descend_toward(
             dt,
-            aim,
+            toward_m,
             estimated_state.position_m.z,
             estimated_state.velocity_mps.z,
         );
@@ -1105,7 +1098,7 @@ impl CopterGuidance {
         self.set_heading_target(heading_rad, estimated_state);
         // `max` drops a NaN: a NaN waypoint leaves a NaN target too, which neither climbs nor
         // descends.
-        let goal_m = target.altitude_m.max(aim.altitude_m);
+        let goal_m = target.altitude_m.max(toward_m);
         self.fly_to(dt, waypoint_command, target, goal_m, estimated_state)
     }
 
@@ -1123,6 +1116,7 @@ impl CopterGuidance {
         land_command: &LandCommand,
         estimated_state: &VehicleState,
     ) -> AttitudeSetpoint {
+        self.ground.forget_touch();
         let altitude_m = estimated_state.position_m.z;
         let start_m = self.descent_start_m(altitude_m, estimated_state.velocity_mps.z);
         let speed_mps = self.ramped_descent_mps(dt, self.config.land_speed_mps);
@@ -1162,11 +1156,10 @@ impl CopterGuidance {
         self.fly_to(dt, &waypoint, target, target.altitude_m, estimated_state)
     }
 
-    /// The altitude loop's target on the way to the `aim`'s altitude (the waypoint): the
-    /// latched target moved toward the waypoint, with the new target's rate fed forward, or the
-    /// waypoint itself once the target reaches it. Below the target it moves down by
+    /// The altitude loop's target on the way to `waypoint_m`: the latched target moved toward the
+    /// waypoint, with the new target's rate fed forward, or the waypoint itself once the target reaches it. Below the target it moves down by
     /// [`descent_rate_mps`](Self::descent_rate_mps) of its height above the waypoint, at most
-    /// the aim's `max_descent_mps` (and leashed below the vehicle); above it, up by
+    /// `max_descent_mps` (and leashed below the vehicle); above it, up by
     /// [`climb_toward`](Self::climb_toward)'s rate. The descent rate starts at the vehicle's
     /// climb ([`descent_start_m`](Self::descent_start_m)) and rises from the last tick's by at most
     /// [`ramped_descent_mps`](Self::ramped_descent_mps)'s step, so a descent starts without a
@@ -1177,12 +1170,11 @@ impl CopterGuidance {
     fn descend_toward(
         &mut self,
         dt: f32,
-        aim: WaypointAim,
+        waypoint_m: f32,
         altitude_m: f32,
         climb_mps: f32,
     ) -> AltitudeTarget {
-        let waypoint_m = aim.altitude_m;
-        let max_mps = aim.max_descent_mps;
+        let max_mps = self.config.max_descent_mps;
         let level = AltitudeTarget {
             altitude_m: waypoint_m,
             velocity_mps: 0.0,
@@ -1348,11 +1340,11 @@ impl CopterGuidance {
     /// Flies toward the waypoint's position and the altitude `target`, holding the heading-hold
     /// target; `goal_m` is the highest altitude the flight is headed for (a climb's waypoint, above
     /// its slewed target), which reads whether a landed vehicle lifts off. A descending target that
-    /// the vehicle doesn't follow reads a touchdown; a target stopped at a waypoint doesn't, so
-    /// waypoint flight aims a waypoint at the known ground's height below it
-    /// ([`aim_waypoint`](Self::aim_waypoint)). On the ground
-    /// ([`update_ground`](Self::update_ground)), a target within the ground margin above the
-    /// vehicle idles the motors, and one past it lifts the vehicle off. One that may be on the
+    /// the vehicle doesn't follow reads a touchdown; a target stopped at a waypoint doesn't
+    /// ([`waypoint_target_m`](Self::waypoint_target_m) answers a touch there). On the ground
+    /// ([`update_ground`](Self::update_ground)), a goal within the ground margin above where the
+    /// vehicle is or landed ([`liftoff_from_m`](Self::liftoff_from_m)) idles the motors, and one
+    /// past it lifts the vehicle off. One that may be on the
     /// ground under a wing ([`rests_under_a_wing`](Self::rests_under_a_wing)) is asked to stay
     /// level, idle, while its altitude loop keeps flying the target.
     fn fly_to(
@@ -1382,7 +1374,7 @@ impl CopterGuidance {
         } else {
             self.ground_margin_m()
         };
-        let climb = if goal_m > estimated_state.position_m.z + margin_m {
+        let climb = if goal_m > self.liftoff_from_m(estimated_state.position_m.z) + margin_m {
             Climb::Up
         } else if target.velocity_mps < 0.0 {
             Climb::Down
