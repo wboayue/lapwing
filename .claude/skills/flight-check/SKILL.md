@@ -25,8 +25,9 @@ Read the file for the simulator before a run:
 - **Launch only on the go** of whoever is at the simulator: a run takes over their sim. A
   batch go covers back-to-back runs. When asking, say whether the run needs them at the
   sticks: a joystick example launched as if scripted sits unarmed until someone flies it.
-- **Confirm the loaded model before every run.** Name it when asking for the go ("Titan Cobra
-  loaded?") and wait for the answer, every run and always when the next run's airframe
+- **Confirm the loaded model before every run.** On RealFlight, set it with
+  [realflight-control](../realflight-control/SKILL.md), whose exit 0 confirms it. Otherwise
+  name it when asking for the go ("Titan Cobra loaded?") and wait for the answer, every run and always when the next run's airframe
   differs from the last one's. A go, or the last run's model, doesn't say what's loaded:
   a QuadCopterX run on a loaded Titan Cobra sits on the ground with its yaw moment winding up
   until the watchdog stops it. Keep a watchdog on the run starting as a backstop.
