@@ -390,12 +390,12 @@ file takes the level of its row; a new file takes its module's.
 - Tuning an airframe's loops with autotune (baseline, design runs, median gains, laps against
   `main`, docs): [`.claude/skills/airframe-autotune`](.claude/skills/airframe-autotune/SKILL.md).
 - **RealFlight runs unattended.** While RealFlight and its bridge proxy are up
-  ([how to check](.claude/skills/realflight-control/SKILL.md#rules)), an agent sets the model,
+  ([how to check](.claude/skills/flight-check/realflight.md#setting-up-realflight)), an agent sets the model,
   field, and wind and flies scripted runs without asking. One agent uses it at a time. With
   either down, ask the maintainer to start it. X-Plane runs, and flights that need someone at the
   sticks, wait for the maintainer's go.
 - Confirm which model is loaded before every run, with whoever is at the simulator or, for
-  RealFlight, by setting it ([realflight-control](.claude/skills/realflight-control/SKILL.md));
+  RealFlight, by setting it (the realflight-skills plugin's `realflight-control`);
   never assume it from the last run or a go.
 - A setting that depends on a model gap listed in the `lapwing-sim` README's **Limits**
   needs a RealFlight flight; the sim passing it isn't enough.

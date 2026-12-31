@@ -23,13 +23,14 @@ Read the file for the simulator before a run:
   reproduced on `lapwing-sim` before it's fixed
   ([verification](../../../docs/architecture/verification.md)).
 - **Scripted RealFlight runs need no go** while RealFlight and its bridge proxy are up
-  ([realflight-control](../realflight-control/SKILL.md#rules)); one agent flies at a time.
+  ([Setting up RealFlight](realflight.md#setting-up-realflight)); one agent flies at a time.
 - **Launch anything else only on the go** of whoever is at the simulator: X-Plane runs, and
   joystick flights on either. A batch go covers back-to-back runs. When asking, say whether the
   run needs them at the sticks: a joystick example launched as if scripted sits unarmed until
   someone flies it.
 - **Confirm the loaded model before every run.** On RealFlight, set it with
-  [realflight-control](../realflight-control/SKILL.md), whose exit 0 confirms it. Otherwise
+  the `realflight-control` skill
+  ([Setting up RealFlight](realflight.md#setting-up-realflight)), whose exit 0 confirms it. Otherwise
   name it when asking for the go ("Titan Cobra loaded?") and wait for the answer, every run and
   always when the next run's airframe differs from the last one's. A go, or the last run's
   model, doesn't say what's loaded: a QuadCopterX run on a loaded Titan Cobra sits on the ground
