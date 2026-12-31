@@ -4,15 +4,28 @@
 
 The `realflight-control` skill sets the model, field, wind, and turbulence. It comes from the
 [realflight-skills](https://github.com/wboayue/realflight-skills) plugin, enabled in
-`.claude/settings.json`; if it isn't listed, run
-`claude plugin install realflight-skills@realflight-skills --scope project`. In lapwing:
+`.claude/settings.json`. The setting doesn't install it: if the skill isn't listed, run this once
+per clone (it covers the clone's worktrees), then start a new session:
+
+```bash
+claude plugin marketplace add wboayue/realflight-skills
+claude plugin install realflight-skills@realflight-skills --scope project
+```
+
+In lapwing:
 
 - **No need to ask while RealFlight and its bridge proxy are up:** its `status` exits 0 with
   `bridge_up` and `link_up` true. That covers switching models, fields, and wind, and scripted
   flights. With either down, ask the maintainer to start it.
-- **Check no example is running or building before anything but `status`:**
-  `pgrep -fl -- '-realflight( |$)'` prints nothing. The skill refuses only once a client is
-  connected, so it misses an example still building, starting, or reconnecting.
+- **Check no example is running or building before anything but `status`:** the command below
+  prints nothing. The skill refuses only once a client is connected, so it misses an example still
+  building, starting, or reconnecting. The pattern starts at the program: another agent's shell can
+  name an example.
+
+  ```bash
+  pgrep -fl -- '^([^ ]*/)?([a-z0-9-]+-realflight( |$)|cargo (\+[^ ]+ )?(run|build) .*-realflight( |$))'
+  ```
+
 - **One agent at a time:** tell the other agents before taking RealFlight, and when done.
 - **Wind:** the run's `true_wind_*` columns confirm what the skill's picture shows.
 - **`--vehicle` names**, exact:
