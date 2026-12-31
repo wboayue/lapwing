@@ -346,7 +346,8 @@ impl CrashDetector {
 ///   [`crashed`](Commander::crashed) reads `true` until it next arms, and it stays
 ///   disarmed until the inner commander's arm request has stayed dropped for
 ///   [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s) and comes back: a script or a switch
-///   held at arm, or a companion repeating its request, never re-arms the wreck. ArduCopter disarms the same way (`AP_Arming::Method::CRASH`) and needs a new arm.
+///   held at arm, or a companion repeating its request, never re-arms the wreck. ArduCopter
+///   disarms the same way (`AP_Arming::Method::CRASH`) and needs a new arm.
 /// - **An arm request while it leans** past
 ///   [`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), or with an unreadable attitude, is
 ///   refused, as ArduCopter's "Leaning" check refuses one: a crashed copter stays disarmed where

@@ -236,12 +236,16 @@ supplies pacing.
   arms again at any lean. A fall takes a moment to show: the motors spin down, and the filter
   still holds what the copter flew. On the sim a disarmed copter read as still for up to 0.08 s
   from a steady lean into the wind, 0.21 s after a full-throttle pull-up, and 0.29 s with 0.17 s
-  motors. So a disarm starts the filter over from an assumed fall of 20 times `FS_CRASH_ACC`, which
-  a real fall keeps up and a copter at rest loses in three of the filter's time constants (0.48 s
-  at the default `FS_CRASH_FILT`); the lean is judged from then on. With it the sim's copters never
-  read as still in the air, with filters from 0.05 to 0.5 s; at 0.03 s one with 0.17 s motors did
-  for up to 0.15 s. An acceleration that reads NaN from the disarm on leaves the lean unjudged.
-  Armed again within that time, a crash is counted from its end. A copter disarmed leaning on the
+  motors. So a disarm starts the filter over from an assumed fall of 20 times `FS_CRASH_ACCEL`,
+  which a real fall keeps up and a copter at rest loses in three of the filter's time constants
+  (0.48 s at the default `FS_CRASH_FILT`); the lean is judged from then on. With it the sim's
+  copters never read as still in the air at the default limit, with filters from 0.05 to 2 s; at
+  0.03 s ones with 0.17 s motors did for up to 0.16 s. A higher `FS_CRASH_ACCEL` reads some falls
+  as still whatever the filter: 4 of 96 at 6 m/s², a third at 9 m/s². An acceleration that reads
+  NaN from the disarm on leaves the lean unjudged. Armed again within that time, a crash is counted
+  from its end, so the crash disarm comes up to 0.48 s later, or three time constants of a longer
+  filter: at 100 s, minutes. An `FS_CRASH_ACCEL` past 1e37 overflows the assumed fall and leaves the
+  crash check off until a disarm at a lower one. A copter disarmed leaning on the
   ground can be armed there for that long, the crash check and the liftoff guard watching it; after
   a crash or a tip nothing waits. Still refused in the air: a fall that has settled at a steady
   speed under `FS_CRASH_SPD`, or at an unknown one. The sim's frames fall faster, and telling such
