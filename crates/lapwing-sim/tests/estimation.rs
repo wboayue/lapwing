@@ -1972,6 +1972,149 @@ fn a_short_glitch_mid_leg_is_flown_through() {
     }
 }
 
+/// A copter whose height reads too high, coming on between 12 and 27 s: the ground is really that
+/// much higher than it knows, and it touches it at a height it takes for the air.
+struct OnHigherGround {
+    copter: SimCopter,
+    ground_m: f32,
+    elapsed_s: f32,
+    /// The copter's true height over the sim's ground, in m.
+    height_m: Rc<Cell<f32>>,
+}
+
+impl StateSource for OnHigherGround {
+    fn state(&mut self, dt: Duration) -> VehicleState {
+        let mut state = self.copter.state(dt);
+        self.height_m.set(state.position_m.z);
+        self.elapsed_s += dt.as_secs_f32();
+        state.position_m.z += self.ground_m * ((self.elapsed_s - 12.0) / 15.0).clamp(0.0, 1.0);
+        state
+    }
+}
+
+impl Actuator for OnHigherGround {
+    fn actuate(&mut self, actuator_command: &ActuatorCommand) {
+        self.copter.actuate(actuator_command);
+    }
+}
+
+/// Armed from 5 s, once [`FusionNav`] has aligned, a waypoint at 3 m, then one at the known
+/// ground from 30 s.
+struct ComesDownLow {
+    elapsed_s: f32,
+}
+
+impl Commander for ComesDownLow {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.elapsed_s += dt;
+        let altitude_m = if self.elapsed_s < 30.0 { 3.0 } else { 0.0 };
+        let waypoint = common::waypoint(0.0, 0.0, altitude_m);
+        Command::new(self.elapsed_s >= 5.0, ControlInput::Waypoint(waypoint))
+    }
+}
+
+/// A touch in wind levels the copter while the estimate keeps its lean, so the estimate
+/// accelerates away from a receiver that is right, and the innovation gate rejects the receiver.
+/// The position then reads NaN, as [`FusionNav`] withholds one it doesn't trust: it is reported on
+/// the same tick, fusion-nav's own state stays finite, and the estimator failsafe lands level and
+/// disarms (#1114).
+#[test]
+fn a_position_lost_to_a_touch_is_reported_and_the_failsafe_lands() {
+    /// Latest disarm after the loss, in s: 1 s to the land, and the land's own time. 23.2 s was
+    /// the most over the 56 losses in 1,200 such flights (#1114), with half again.
+    const DISARM_WITHIN_S: f32 = 35.0;
+
+    let rows = [
+        ("quail_x4", airframes::quail_x4(), 1.0, 4),
+        ("quail_x4", airframes::quail_x4(), 1.0, 5),
+        ("quadcopter_x", airframes::quadcopter_x(), 0.7, 2),
+        ("quadcopter_x", airframes::quadcopter_x(), 1.0, 1),
+    ];
+    for (name, airframe, ground_m, seed) in rows {
+        let crosswind = Wind {
+            steady_mps: Vec3::new(0.0, 6.0, 0.0),
+            gust: None,
+        };
+        let height_m = Rc::new(Cell::new(0.0));
+        let copter = OnHigherGround {
+            copter: Plant::in_wind(airframe, crosswind).vehicle(),
+            ground_m,
+            elapsed_s: 0.0,
+            height_m: Rc::clone(&height_m),
+        };
+        let commander = EstimatorFailsafe::new(
+            ComesDownLow { elapsed_s: 0.0 },
+            EstimatorFailsafeConfig::default(),
+        )
+        .expect("valid config");
+        let mut flight_loop = FlightLoop::new(
+            commander,
+            Sensed::new(
+                copter,
+                SensorModel::new(noisy(seed)),
+                FusionNav::default(),
+                FlyOn::Estimate,
+            ),
+            CopterGuidance::new(airframe.guidance),
+            CopterStabilizer::new(airframe.stabilizer),
+            airframe.mixer,
+            (),
+        );
+        flight_loop.prime();
+
+        let row = format!("{name}, ground {ground_m} m higher, seed {seed}");
+        let mut lost_s = None;
+        let mut landing_s = None;
+        let mut disarmed = None;
+        for tick in 1..=ticks(90.0) {
+            let health = flight_loop.vehicle().estimator().health();
+            let landed = flight_loop.guidance().landed();
+            flight_loop.commander_mut().set_health(health);
+            flight_loop.commander_mut().set_landed(landed);
+            flight_loop.step(TICK);
+            let t = seconds(tick);
+            if t < 10.0 {
+                continue; // aligning, then taking off
+            }
+
+            let estimator = flight_loop.vehicle().estimator();
+            let healthy = estimator.health().horizontal;
+            let state = flight_loop.state();
+            let horizontal = [state.position_m.xy(), state.velocity_mps.xy()];
+            let reads_nan = horizontal.iter().flatten().any(|c| !c.is_finite());
+            assert!(!(reads_nan && healthy), "{row}, {t} s: NaN while healthy");
+            let own = estimator.filter().state();
+            let own = [own.position.to_array(), own.velocity.to_array()];
+            assert!(
+                own.as_flattened().iter().all(|c| c.is_finite()),
+                "{row}, {t} s"
+            );
+
+            if !healthy {
+                lost_s.get_or_insert(t);
+            }
+            if flight_loop.commander().is_landing() {
+                landing_s.get_or_insert(t);
+                if let Setpoint::Attitude(setpoint) = flight_loop.setpoint() {
+                    let level = setpoint.roll_rad == 0.0 && setpoint.pitch_rad == 0.0;
+                    assert!(level, "{row}, {t} s: asked for a tilt");
+                }
+            }
+            if disarmed.is_none() && !flight_loop.armed() {
+                disarmed = Some((t, height_m.get()));
+            }
+        }
+        let (Some(lost_s), Some(landing_s), Some((disarmed_s, disarmed_at_m))) =
+            (lost_s, landing_s, disarmed)
+        else {
+            panic!("{row}: lost {lost_s:?}, landing {landing_s:?}, disarmed {disarmed:?}");
+        };
+        check!(landing_s - lost_s <= LANDS_WITHIN_S, "{row}");
+        check!(disarmed_s - lost_s < DISARM_WITHIN_S, "{row}");
+        check!(disarmed_at_m < ON_GROUND_M, "{row}");
+    }
+}
+
 /// An estimator whose gyro reads `extra_radps` more than the sensors do: a tilt error injected
 /// into the estimate while the vehicle flies on.
 struct Knocked<E> {

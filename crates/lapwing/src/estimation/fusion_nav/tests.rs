@@ -17,7 +17,7 @@ use crate::testing::conformance::{
     PITCH_UP_15, ROLL_RIGHT_30, SCENARIOS, YAW_RIGHT_RATE,
 };
 use crate::testing::ideal_sensors;
-use crate::wrap_angle;
+use crate::{Vec2, wrap_angle};
 
 /// Long enough at rest for the default window (2 s), with a second to spare.
 const ALIGN_S: f32 = 3.0;
@@ -390,6 +390,194 @@ fn an_unusable_reading_counts_as_a_missing_one() {
             check!(state.attitude.coords.iter().all(|c| c.is_finite()), "{row}");
         }
     }
+}
+
+/// Readings that contradict the estimate, at the ends of what counts as usable and past them,
+/// leave fusion-nav's own state finite: a horizontal position or velocity that reads NaN is one
+/// [`FusionNav`] withholds, reported unhealthy on the same tick (#1114).
+#[test]
+fn a_nan_position_is_a_withheld_one_reported_on_the_same_tick() {
+    const CONTRADICTED_S: f32 = 10.0;
+    /// The largest reading that is usable (`ImuSample::is_usable`), and one past it.
+    const MOST_IMU: f32 = 1e4;
+    const PAST_IMU: f32 = 1.001 * MOST_IMU;
+
+    /// A row: what is wrong, the readings each tick, and whether the position must be lost.
+    type Row = (&'static str, fn(usize, &mut SensorFrame), bool);
+
+    /// Swings between `value` and its negative every 50 ticks: a push that never averages out
+    /// one way.
+    fn swing(tick: usize, value: f32) -> f32 {
+        if (tick / 50).is_multiple_of(2) {
+            value
+        } else {
+            -value
+        }
+    }
+    fn gyro(frame: &mut SensorFrame, radps: f32) {
+        if let Some(imu) = &mut frame.imu {
+            imu.gyro_radps = Vec3::repeat(radps);
+        }
+    }
+    fn force(frame: &mut SensorFrame, mps2: f32) {
+        if let Some(imu) = &mut frame.imu {
+            imu.specific_force_mps2 = Vec3::repeat(mps2);
+        }
+    }
+    fn gnss(frame: &mut SensorFrame, change: impl FnOnce(&mut GnssSample)) {
+        if let Some(gnss) = &mut frame.gnss {
+            change(gnss);
+        }
+    }
+    let rows: [Row; 20] = [
+        // The estimate pitched 0.3 rad where the vehicle is level and still, as ground that
+        // levels it in a tick leaves it. At rest the receiver sheds it, and the position holds.
+        (
+            "tilt the estimate alone has",
+            |t, f| {
+                if t < ticks(5.0) + 25
+                    && let Some(imu) = &mut f.imu
+                {
+                    imu.gyro_radps.y = -3.0;
+                }
+            },
+            false,
+        ),
+        ("most gyro", |_, f| gyro(f, MOST_IMU), true),
+        ("least gyro", |_, f| gyro(f, -MOST_IMU), true),
+        ("swinging gyro", |t, f| gyro(f, swing(t, MOST_IMU)), true),
+        ("most force", |_, f| force(f, MOST_IMU), true),
+        ("least force", |_, f| force(f, -MOST_IMU), true),
+        ("swinging force", |t, f| force(f, swing(t, MOST_IMU)), true),
+        ("no force", |_, f| force(f, 0.0), true),
+        ("force past usable", |_, f| force(f, PAST_IMU), true),
+        ("infinite force", |_, f| force(f, f32::INFINITY), true),
+        ("NaN gyro", |_, f| gyro(f, f32::NAN), true),
+        (
+            "fastest receiver",
+            |t, f| gnss(f, |g| g.velocity_ned_mps = Vec3::repeat(swing(t, 500.0))),
+            true,
+        ),
+        (
+            "receiver at the pole",
+            |_, f| gnss(f, |g| g.latitude_deg = 90.0),
+            true,
+        ),
+        (
+            "receiver at the antimeridian, highest",
+            |_, f| {
+                gnss(f, |g| {
+                    g.longitude_deg = -180.0;
+                    g.height_m = 1e5;
+                });
+            },
+            true,
+        ),
+        (
+            "accuracies of zero",
+            |_, f| {
+                gnss(f, |g| {
+                    g.horizontal_accuracy_m = 0.0;
+                    g.vertical_accuracy_m = 0.0;
+                    g.speed_accuracy_mps = 0.0;
+                });
+            },
+            false,
+        ),
+        (
+            "NaN receiver velocity",
+            |_, f| gnss(f, |g| g.velocity_ned_mps.x = f32::NAN),
+            true,
+        ),
+        (
+            "swinging barometer",
+            |t, f| {
+                f.baro = Some(BaroSample {
+                    altitude_m: swing(t, 1e5),
+                });
+            },
+            false,
+        ),
+        (
+            "strongest field",
+            |t, f| {
+                f.mag = Some(MagSample {
+                    field_ut: Vec3::repeat(swing(t, 1e4)),
+                });
+            },
+            false,
+        ),
+        (
+            "no field",
+            |_, f| {
+                f.mag = Some(MagSample {
+                    field_ut: Vec3::zeros(),
+                });
+            },
+            false,
+        ),
+        (
+            "everything at once",
+            |t, f| {
+                gyro(f, swing(t, MOST_IMU));
+                force(f, swing(t, -MOST_IMU));
+                gnss(f, |g| g.velocity_ned_mps = Vec3::repeat(swing(t, 500.0)));
+                f.baro = Some(BaroSample {
+                    altitude_m: swing(t, -1e5),
+                });
+            },
+            true,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (row, contradict, loses_position) in rows {
+        let mut filter = FusionNav::default();
+        hold(&mut filter, &still_with(None), ALIGN_S);
+        let mut lost = false;
+        // 5 s of good fixes, then the contradiction, then good readings again.
+        let (from, until) = (ticks(5.0), ticks(5.0 + CONTRADICTED_S));
+        for tick in 0..until + ticks(5.0) {
+            // 5 Hz, each fix a new one.
+            let fix = (tick % 50 == 0).then(|| GnssSample {
+                latitude_deg: gnss_fix().latitude_deg + (tick / 50) as f64 * NOT_A_REPEAT_DEG,
+                ..gnss_fix()
+            });
+            let mut frame = still_with(fix);
+            if (from..until).contains(&tick) {
+                contradict(tick, &mut frame);
+            }
+            let state = filter.estimate(TICK, &frame);
+            let health = filter.health();
+            if tick + 1 == from {
+                check!(health.horizontal, "{row}: positioned before it");
+            }
+            lost |= !health.horizontal;
+
+            // fusion-nav's own estimate, before anything is withheld.
+            let inside = filter.filter().state();
+            let q = inside.attitude.body_to_ned();
+            let own = [q.w, q.x, q.y, q.z].into_iter();
+            let own = own.chain(inside.position.to_array());
+            let mut own = own.chain(inside.velocity.to_array());
+            assert!(own.all(f32::is_finite), "{row}, tick {tick}: {inside:?}");
+
+            let finite = |v: Vec2| v.iter().all(|c| c.is_finite());
+            let horizontal = finite(state.position_m.xy()) && finite(state.velocity_mps.xy());
+            assert!(
+                horizontal || !health.horizontal,
+                "{row}, tick {tick}: NaN while healthy: {state:?}"
+            );
+            let vertical = state.position_m.z.is_finite() && state.velocity_mps.z.is_finite();
+            assert!(
+                vertical || !health.vertical,
+                "{row}, tick {tick}: NaN while healthy: {state:?}"
+            );
+        }
+        if lost != loses_position {
+            wrong.push(format!("{row}: lost {lost}"));
+        }
+    }
+    check!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

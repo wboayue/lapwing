@@ -483,7 +483,10 @@ pub enum EstimatePart {
 ///   magnetometer reading waits up to 16 ms, a GNSS solution 8 ms (#942).
 /// - **Horizontal position and velocity** come from GNSS, and read NaN while the filter doesn't
 ///   hold them as valid: the controllers fly level on them. Without GNSS the filter holds its
-///   own position to keep the tilt bounded; that position stays invalid.
+///   own position to keep the tilt bounded; that position stays invalid. A NaN here is always a
+///   position or velocity withheld, with [`health`](Estimator::health)'s `horizontal` false on
+///   the same tick, and never the filter's arithmetic: fusion-nav refuses a step or a fuse whose
+///   result isn't finite, and its own state ([`filter`](Self::filter)) stays finite (#1114).
 /// - **GNSS.** A solution is fused if it is [usable](GnssSample::is_usable) (a 3D fix, PX4's
 ///   `GNSS_REQ_FIX`) and passes the fix-quality gate: its reported accuracies within
 ///   [`gnss_max_horizontal_accuracy_m`](FusionNavConfig::gnss_max_horizontal_accuracy_m),
