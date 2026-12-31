@@ -629,11 +629,11 @@ rules:
   |---|---|---|---|
   | A land | From the start | 52 | 0 |
   | A lost link | From the start | 68 | 0 |
-  | A land | Partway down | 19 | 0 |
+  | A land | Partway down | 75 | 0 |
   | A lost link | Partway down | 82 | 0 |
 
-  In the third row the air starts to rise 0.5 s later at each seed, so only in about 420 of its flights
-  does it start before the land is over.
+  In the third row the air starts to rise 0.5 to 5.2 s into the land, before it is over. Of those still
+  armed on the ground in it, some are carried off again, up to 19 m (3.7 m without the check).
 
   Nor does any flown on the true state (65 of 4,480 without), nor any `alia250` flight, which has
   none without the check either. In level wind of 0–12 m/s every one disarms on the ground by
