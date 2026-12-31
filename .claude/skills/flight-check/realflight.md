@@ -1,5 +1,7 @@
 # RealFlight runs
 
+- **Model, field, wind, turbulence:** set and confirm them from the command line, and minimize the
+  window, with [realflight-control](../realflight-control/SKILL.md).
 - **Field:** Eli Field for checks: near sea level, and its tick rate holds (an eXplora lap held
   245 Hz for 101 of 137 s there, 48 of 153 s at Flight School). Flight School switches camera
   views, for watching a flight.

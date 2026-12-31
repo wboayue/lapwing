@@ -389,8 +389,9 @@ file takes the level of its row; a new file takes its module's.
   behind it are in [`docs/findings/`](docs/findings/README.md).
 - Tuning an airframe's loops with autotune (baseline, design runs, median gains, laps against
   `main`, docs): [`.claude/skills/airframe-autotune`](.claude/skills/airframe-autotune/SKILL.md).
-- Confirm with whoever is at the simulator which model is loaded before every run; never
-  assume it from the last run or a go.
+- Confirm which model is loaded before every run, with whoever is at the simulator or, for
+  RealFlight, by setting it ([realflight-control](.claude/skills/realflight-control/SKILL.md));
+  never assume it from the last run or a go.
 - A setting that depends on a model gap listed in the `lapwing-sim` README's **Limits**
   needs a RealFlight flight; the sim passing it isn't enough.
 
@@ -448,8 +449,9 @@ file takes the level of its row; a new file takes its module's.
   - `docs/hardware/`: one spec sheet per board or peripheral (pinouts, buses, addresses,
     clocks, settings, bench quirks), each fact citing its source. Whoever learns how to
     configure a part writes it there in the same PR;
-  - `.claude/skills/`: procedures run on demand (flight checks, airframe autotune, building an
-    issue, verifying, merging, releasing, reflecting on a session for lessons to record);
+  - `.claude/skills/`: procedures run on demand (flight checks, RealFlight control, airframe
+    autotune, building an issue, verifying, merging, releasing, reflecting on a session for lessons
+    to record);
   - core rustdoc: the frame contract (`VehicleState`) and timing contract (`Vehicle`).
 - **Status claims match what has flown.** When that changes (a new airframe, simulator, board,
   or published crate), update in the same PR: the root README **Status** and its tables, the
