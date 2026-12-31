@@ -116,7 +116,10 @@ mod metadata {
                 .with_units("s")
                 .at_least(0.0),
             LIMITS
-                .param("TRAN_ROLL_MAX", "Roll error that cuts a transition short")
+                .param(
+                    "TRAN_ROLL_MAX",
+                    "Roll error that cuts a transition short, with the wing over 5 deg from level",
+                )
                 .with_units("deg")
                 .above(0.0)
                 .at_most(180.0),

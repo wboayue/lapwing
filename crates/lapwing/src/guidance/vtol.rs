@@ -166,7 +166,9 @@ pub struct TransitionConfig {
     /// ([`ThrustHandoff`]); 0 switches at once.
     pub handoff_s: f32,
     /// Roll error past which a transition is cut short, in radians, in `(0, π]`: forward
-    /// aborts to copter, back completes ([`Transition::cut_short`]).
+    /// aborts to copter, back completes ([`Transition::cut_short`]). Not with the wing within 5°
+    /// of horizontal and the vehicle right side up: near the end of its transition each roll
+    /// reads a tiny lean as a large one. A limit under 5° counts from its own angle.
     pub roll_limit_rad: f32,
 }
 
