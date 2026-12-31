@@ -837,7 +837,7 @@ pub struct RateCommand {
 ///
 /// - `position_m`: X, Y coordinates in 2D space (units and coordinate system depend on the flight system, typically meters in world coordinates)
 /// - `velocity_mps`: Optional velocity vector in meters per second (north, east), fed forward while flying to the waypoint
-/// - `altitude_m`: Target altitude in meters (typically non-negative; negative values may be interpreted as ground level or cause undefined behavior)
+/// - `altitude_m`: Target altitude in meters, over the same datum as [`VehicleState::position_m`]'s `z`, and negative below it. Copter guidance holds one at the ground over it, and flies one further down as given ([`altitude_m`](Self::altitude_m))
 /// - `cruise_speed_mps`: Speed cap in meters per second while flying to the waypoint; zero, negative, or NaN means no cap
 /// - `heading_rad`: Optional heading in radians from north; any angle, wrapped by guidance
 /// - `next_position_m`: Optional position of the target after this one (north, east), in meters; none on a plane leg ending in a back transition or a maneuver, so the plane isn't turning toward the next one as either starts

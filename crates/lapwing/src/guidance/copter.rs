@@ -1157,7 +1157,8 @@ impl CopterGuidance {
     }
 
     /// The altitude loop's target on the way to `waypoint_m`: the latched target moved toward the
-    /// waypoint, with the new target's rate fed forward, or the waypoint itself once the target reaches it. Below the target it moves down by
+    /// waypoint, with the new target's rate fed forward, or the waypoint itself once the target
+    /// reaches it. Below the target it moves down by
     /// [`descent_rate_mps`](Self::descent_rate_mps) of its height above the waypoint, at most
     /// `max_descent_mps` (and leashed below the vehicle); above it, up by
     /// [`climb_toward`](Self::climb_toward)'s rate. The descent rate starts at the vehicle's
