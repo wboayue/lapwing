@@ -1,7 +1,33 @@
 # RealFlight runs
 
+## Setting up RealFlight
+
+The `realflight-control` skill sets the model, field, wind, and turbulence. It comes from the
+[realflight-skills](https://github.com/wboayue/realflight-skills) plugin, enabled in
+`.claude/settings.json`; if it isn't listed, run
+`claude plugin install realflight-skills@realflight-skills --scope project`. In lapwing:
+
+- **No need to ask while RealFlight and its bridge proxy are up:** its `status` exits 0 with
+  `bridge_up` and `link_up` true. That covers switching models, fields, and wind, and scripted
+  flights. With either down, ask the maintainer to start it.
+- **Check no example is running or building before anything but `status`:**
+  `pgrep -fl -- '-realflight( |$)'` prints nothing. The skill refuses only once a client is
+  connected, so it misses an example still building, starting, or reconnecting.
+- **One agent at a time:** tell the other agents before taking RealFlight, and when done.
+- **Wind:** the run's `true_wind_*` columns confirm what the skill's picture shows.
+- **`--vehicle` names**, exact:
+
+| Model | `--vehicle` |
+|---|---|
+| QuadCopterX | `Quadcopter X - flightaxis` |
+| Quail X4 | `Quail X4` |
+| eXplora | `eXplora VTOL` |
+| Titan Cobra | `Titan Cobra VTOL` |
+
+## Runs
+
 - **Model, field, wind, turbulence:** set and confirm them from the command line, and minimize the
-  window, with [realflight-control](../realflight-control/SKILL.md).
+  window, with `realflight-control` ([above](#setting-up-realflight)).
 - **Field:** Eli Field for checks: near sea level, and its tick rate holds (an eXplora lap held
   245 Hz for 101 of 137 s there, 48 of 153 s at Flight School). Flight School switches camera
   views, for watching a flight.

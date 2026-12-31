@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "realflight-skills": {
+      "source": {
+        "source": "github",
+        "repo": "wboayue/realflight-skills"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "realflight-skills@realflight-skills": true
+  }
+}
