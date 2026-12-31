@@ -43,9 +43,11 @@ error** (a Carbon Cub, once), so fly only after exit 0.
 
 ## Rules
 
-- **Ask before the first use in a session.** It takes over the maintainer's RealFlight and the
-  VM's keyboard focus while it types (about 30 s, more with a load). A go to switch models isn't
-  a go to fly ([flight-check](../flight-check/SKILL.md#rules)).
+- **No need to ask while RealFlight and its bridge proxy are up:** `status` exits 0, and
+  `nc -z -G 2 10.211.55.3 8080` does too. That covers switching models, fields, and wind, and
+  scripted flights ([flight-check](../flight-check/SKILL.md#rules)). With either down, ask the
+  maintainer to start it.
+- **One agent at a time:** tell the other agents before taking RealFlight, and when done.
 - **Nobody uses the VM while it types.** It stops when RealFlight loses focus, but what was typed
   by then stays.
 - **Never during a run.** It refuses while a `*-realflight` example runs on this Mac. It can't

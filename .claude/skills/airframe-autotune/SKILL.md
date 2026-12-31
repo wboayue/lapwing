@@ -7,7 +7,7 @@ description: Tune an airframe's loops with autotune in RealFlight or X-Plane and
 
 Getting from an airframe's hand tune to committed autotuned gains. How each flight is flown
 and screened is [flight-check](../flight-check/SKILL.md); confirm the loaded model before every
-run, and fly only on the go. The plane design and copter searches are in
+run, and fly X-Plane only on the go. The plane design and copter searches are in
 [`docs/architecture/autotune.md`](../../../docs/architecture/autotune.md#autotune); past runs: #535 (eXplora), #536 (Titan
 Cobra), #537 (X-Plane Alia), #540 (Alia hover).
 
@@ -81,7 +81,7 @@ Cobra), #537 (X-Plane Alia), #540 (Alia hover).
    into plane, tracking error, and touchdown distance. A lap limit an earlier issue set (#547's descent)
    must still hold.
 
-A batch go covers the batch: baseline, three design runs, or the confirm run plus laps.
+On X-Plane, a batch go covers the batch: baseline, three design runs, or the confirm run plus laps.
 
 ## Judging
 
