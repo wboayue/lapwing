@@ -605,7 +605,8 @@ impl CopterGuidance {
 
     /// Whether something near the ground holds the vehicle up over a waypoint: for the touchdown
     /// hold it has stood still [`RESTS_OVER_TARGET_M`] or more above a target that has come down to
-    /// its aim, `over_m` as [`still_over_target_m`](Self::still_over_target_m) reads it. A target stopped just under the vehicle never reads a touchdown
+    /// its aim, `over_m` as [`still_over_target_m`](Self::still_over_target_m) reads it. A target
+    /// stopped just under the vehicle never reads a touchdown
     /// ([`update_ground`](Self::update_ground)).
     ///
     /// One resting closer over its target, on ground about the clearance higher than known, isn't
