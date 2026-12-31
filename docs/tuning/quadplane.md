@@ -314,7 +314,7 @@ pitch for its balance. Its knobs are ArduPilot's `TECS_*`, under `PGUID_`:
 | `PGUID_SPDWEIGHT` | `plane.tecs.speed_weight` | 1; toward 0 to hold height before speed, 2 the reverse; the Alia 0.8, against pitch hunting on airspeed |
 | `PGUID_RLL2THR` | `plane.tecs.roll_compensation` | 10; more if turns lose airspeed |
 | `PGUID_HDEM_TC` | `plane.tecs.height_demand_time_constant_s` | ArduPilot's `TECS_HDEM_TCONST`, 3 s; higher for gentler pitch where climbs start and end |
-| `PGUID_ASPD_RT_TC` | `plane.tecs.airspeed_rate_time_constant_s` | 0.5 s; higher on a noisy airspeed, whose swings in thrust and pitch can stall the wing entering cruise ([finding](../findings/airspeed-noise-entering-cruise.md)). At 1 s the sim Alia loses 3.9 m at 12 Pa RMS of noise, where at 0.5 s it falls, and its descending turn peaks at 5.251 m/s of sink, just past the sim suite's 5.25 |
+| `PGUID_ASPD_RT_TC` | `plane.tecs.airspeed_rate_time_constant_s` | 0.5 s; higher on a noisy airspeed, whose swings in thrust and pitch can stall the wing entering cruise ([finding](../findings/airspeed-noise-entering-cruise.md)). In still air at 1 s the sim Alia loses 3.9 m at 12 Pa RMS of noise, where at 0.5 s it falls, and its descending turn peaks at 5.251 m/s of sink, just past the sim suite's 5.25 |
 | `PGUID_KE_HPF_TC` | `plane.tecs.kinetic_rate_high_pass_s` | 1 s; 0.5–2 s passes the sim suite, 3 s or more misses regained altitude in rolls ([#505](https://github.com/wboayue/lapwing/issues/505)) |
 
 The climb and sink set where full and least thrust sit, so measure them: fly a leg at full

@@ -1,8 +1,9 @@
-# Airspeed noise sinks the sim Alia entering cruise from about 10 Pa RMS, ten times a sensor's own
+# Airspeed noise at cited levels costs the sim Alia at most 3 m entering cruise in still air, but 0.5% of reading can stall it in turbulence
 
 **Measured:** 2026-12-30, `lapwing-sim`, `alia250()` on `FusionNav`, the forward transition begun
-at 85 m on the climb to 100 m, then cruise at 45 or 50 m/s for 120 s in all. **Data:** #1103 (the
-sweep patch and its outputs). No simulator flight or real pitot backs it.
+at 85 m on the climb to 100 m, then cruise at 45 or 50 m/s for 120 s in all, in still air unless
+said. **Data:** #1103 (the sweep patch and its outputs). No flight on another simulator and no real
+pitot backs the noise levels or what they cost.
 
 ## The cause
 
@@ -37,20 +38,30 @@ Lowest height in m, 50 m/s, seeds 0 and 3, by which use of the airspeed sees the
 
 It isn't the estimator: flown on the true state with the error it falls to 3.7 m.
 
-## A sensor's own noise
+## What sensors and simulators cite
 
 | Source | Noise |
 |---|---|
 | PX4's simulated pitot, `SensorAirspeedSim` | 1 Pa RMS |
 | ArduPilot's simulated pitot, `SIM_ARSPD_RND` | uniform within ±2 Pa: 1.15 Pa RMS |
 | MS4525DO datasheet, 1 psi differential part | 14 bits, 1.05 Pa a count; no noise figure |
-| MS5525DSO datasheet; Sensirion SDP33 | no noise figure found |
+| MS5525DSO datasheet | no noise figure |
+| Sensirion SDP3x-Digital datasheet, version 1.1 (SDP31, SDP32) | repeatability 0.03 Pa (SDP32 0.025) and 0.5% of the reading |
 
-**1 Pa RMS is two simulators' choice and a count's size, not a pitot's measured noise.** It is
-0.016 m/s at 50 m/s, 0.033 at 25, and 0.054 at 15.
+None is a pitot's noise measured in an airframe. 1 Pa is 0.016 m/s at 50 m/s, 0.033 at 25, and
+0.054 at 15. 0.5% of the reading is 7.7 Pa at 50 m/s (of 1,531) and 6.2 at 45 (of 1,240). It is the
+harshest level here, with two caveats:
 
-White noise on the pressure, read at 100 Hz with no filter, 5 seeds. Most height lost against the
-same seed without noise, in m (at 10 Pa 3 of the 10 Alia flights fall below 10 m and the rest lose
+- **Repeatability isn't noise per sample.** Taking it as one standard deviation of white noise is a
+  reading of the datasheet, and likely a harsh one.
+- **Neither part reads those speeds.** The SDP31 stops at 500 Pa (28.6 m/s at sea level) and the
+  SDP32 at 125 (14.3 m/s). The family's 1,500 Pa part, the SDP33, has its own sheet, which wasn't
+  read, and also stops just short of 50 m/s.
+
+## Still air
+
+White noise on the pressure, read at 100 Hz with no filter. Most height lost against the same seed
+without noise, in m, 5 seeds (at 10 Pa 3 of the 10 Alia flights fall below 10 m and the rest lose
 6–17):
 
 | Pa RMS | 0.5 | 1 | 2 | 4 | 6 | 7 | 8 | 9 | 10 |
@@ -59,24 +70,69 @@ same seed without noise, in m (at 10 Pa 3 of the 10 Alia flights fall below 10 m
 | `alia250()`, 45 m/s | 0.1 | 0.1 | 0.2 | 1.4 | 3.8 | 5.1 | 6.5 | 8.5 | 77 |
 | `quadplane()`, 15 m/s | 0.1 | 0.1 | 0.2 | 0.4 | | | 1.0 | | |
 
-Other rates, the worse of 45 and 50 m/s:
+As a share of the reading, 20 seeds:
 
-- **50 Hz:** 4.3 m at 8 Pa, and falls at 16. Behind ArduPilot's low-pass on the pressure
-  (`AP_Airspeed`, 0.7 of the last and 0.3 of the new) 4.8 m at 24 Pa, and some seeds fall at 32.
+| Share of reading | 0.25% | 0.5% | 0.75% | 1% |
+|---|---|---|---|---|
+| `alia250()`, 50 m/s | 0.2 | 1.5 | 3.4 | 18.0 |
+| `alia250()`, 45 m/s | 0.4 | 3.0 | 6.0 (8 of 20 past 5 m) | 12.1 |
+
+So #1103's 5 m bound holds at 0.5% with a margin of about 1.5. Other rates, the worse of 45 and
+50 m/s, 5 seeds:
+
+- **50 Hz:** 4.3 m at 8 Pa, and falls at 16.
+- **50 Hz behind a 0.7/0.3 low-pass on the pressure:** 4.8 m at 24 Pa, and some seeds fall at 32;
+  0.2 m at 0.5% of the reading (20 seeds). The coefficients are ArduPilot's `AP_Airspeed`'s, but it
+  runs them at 10 Hz (`AP_Vehicle`'s scheduler) on averaged samples, which wasn't flown.
 - **200 Hz:** 2.3 m at 4 Pa, 7.4 at 8, and falls at 16.
 - **An MS4525DO's counts**, at 100 Hz with 0.5 to 2 counts RMS of noise before rounding: 0.2 m.
 
-ArduPilot and PX4 filter the airspeed again in total energy control: ArduPilot in
-`AP_TECS::_update_speed` (`TECS_SPD_OMEGA`), PX4 in `TECSAirspeedFilter`.
+## Moving air
+
+Here the 5 m bound fails at 0.5% of the reading. The Alia also sinks in this air with an exact
+airspeed, and both are [#1105](https://github.com/wboayue/lapwing/issues/1105)'s. The turbulence and
+the gust are the probe's. X-Plane's Alia stalls entering cruise in turbulence too, but in gusts 3 to
+4 times as strong as the light case here (#1105), so that doesn't confirm these numbers.
+
+Light turbulence (MIL-F-8785C at 100 m: σ 1.06 m/s along, 0.77 vertical), 60 seeds, at 100 Hz:
+
+| Noise | Under 30 m, 45 m/s | Under 30 m, 50 m/s | Most lost to noise |
+|---|---|---|---|
+| None | 4 | 4 | |
+| 1 Pa | 3 | 3 | 2.3 m |
+| 0.5% of reading | 13 | 7 | 68 m |
+
+At 0.5% two flights that hold 62–63 m without noise reach the ground. At 4 Pa, over 5 seeds, one
+flight at 50 m/s loses 59 m.
+
+An 8 m/s gust with 2.4 m/s of downdraft, on a 4 m/s headwind, at 50 m/s, 5 seeds, where it sinks to
+31–63 m without noise. Most height lost to the noise, in m:
+
+| Pa RMS | 0.5 | 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|
+| 100 Hz | 0.2 | 2.3 | 8.8 | 34.9 | 53.1 |
+| 200 Hz | 0.9 | 3.1 | 14.8 | 48.9 | 55.6 |
+
+At 0.5% of the reading and 100 Hz, 19 of 20 seeds lose more than 5 m in it, 46 at most. At 45 m/s
+the gust alone sinks it to 11–13 m, so noise has little left to cost. In a gust half as strong 0.5%
+costs 2.9 m at most (45 and 50 m/s, 5 seeds).
+
+## Other autopilots
+
+ArduPilot doesn't have this path: `AP_TECS::_update_speed` takes the airspeed's rate from the
+accelerometer along the body. PX4 takes it from `TECSAirspeedFilter`, a two-state filter on the
+airspeed, whose own rate input the fixed-wing controller holds at 0.
 
 ## What it leaves out
 
 Propwash over the pitot, resonance in its tubes, and electrical noise in the airframe are
-unmeasured, and any of them could pass 1 Pa. Turbulence isn't sensor noise and does stall the sim
-Alia here with an exact airspeed ([#1105](https://github.com/wboayue/lapwing/issues/1105)).
+unmeasured, and any of them could pass these levels.
 
-**So:** a sensor's own noise isn't why an Alia would sink here, and total energy control keeps its
-filter (`crates/lapwing-sim/tests/noisy_airspeed.rs`). A noisier pitot raises `PGUID_ASPD_RT_TC`
-([quadplane tuning](../tuning/quadplane.md#plane-altitude-and-airspeed-total-energy-control)).
-An airspeed driver low-passes the pressure, and a bench log of a real pitot, at rest and with the
-prop running, replaces the 1 Pa.
+**So:** in still air, noise at the cited levels isn't why the Alia would sink here, and total energy
+control's filter keeps it so (`crates/lapwing-sim/tests/noisy_airspeed.rs`). In moving air
+0.5% of the reading does add stalls, which
+[#1105](https://github.com/wboayue/lapwing/issues/1105) covers. A noisier pitot raises
+`PGUID_ASPD_RT_TC`
+([quadplane tuning](../tuning/quadplane.md#plane-altitude-and-airspeed-total-energy-control)). An
+airspeed driver low-passes the pressure, and a bench log of a real pitot, at rest and with the prop
+running, replaces these levels.
