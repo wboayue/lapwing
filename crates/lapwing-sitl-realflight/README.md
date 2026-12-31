@@ -137,6 +137,9 @@ cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- --en
 # before takeoff (here forward thrust off, to compare)
 cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- flights/cobra_transition_lap.csv --end land
 cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- flights/cobra_legs.csv --end land --param FWD_THR_GAIN=0
+# On fusion-nav's estimate, which has no airspeed, the GNSS fix lost for good at 40 s: the estimator
+# failsafe lands it with no position, and it disarms once its pushes find the ground (#1123)
+cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- --estimator fusion-nav --gnss-loss-at-s 40 --record lost.csv
 
 # Which way each surface pushes, in flight: a fast copter leg (pusher on) with a cruise-moment
 # pulse per axis and sign; logs the lift rotors' push-back and a verdict per pulse, lands ahead

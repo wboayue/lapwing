@@ -28,6 +28,8 @@ switch mid-maneuver reads like a loop's fault there. Judge the change on the iso
 
 **Hover holds** (a single waypoint the follower holds; for probes and manual steps):
 `hover.csv` (QuadCopterX, 5 m), `cobra_hover.csv`, `explora_hover.csv`, `alia_hover.csv` (20 m).
+`cobra_hover.csv` with `--estimator fusion-nav --gnss-loss-at-s 40` checks a quadplane's land
+without a position.
 
 **Copter guidance:** `copter_legs.csv` (one behavior per leg), `heading_steps.csv`,
 `ground_idle_hops.csv`, `ground_idle_turn_land.csv`, `ground_idle_fast_leg.csv`.

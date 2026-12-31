@@ -47,7 +47,8 @@ mission demos ([#352](https://github.com/wboayue/lapwing/issues/352)).
   estimator can be measured on a flight that doesn't depend on it; sitl's `estimation` records
   both states. On fusion-nav's estimate a RealFlight script flies its route on the synthesized
   GNSS (`copter-auto-realflight --fly-on estimate`), and the companion example loses the fix on
-  a schedule (`--gnss-loss-at-s`) for the estimator failsafe and `fc_diag`. The estimate's
+  a schedule (`--gnss-loss-at-s`) for the estimator failsafe and `fc_diag`, as the scripted
+  quadplane does (`quadplane-auto-realflight`) for its land without a position. The estimate's
   position starts where fusion-nav placed its origin, under itself at the first fix, so
   `estimator_stats` compares each position's change from that row rather than the positions.
   `Sensed` is a combinator rather than `ComposedVehicle<Fused<..>, _>` because the sensors need

@@ -507,6 +507,8 @@ doesn't know its speed across, and each push lasts `GNDCHK_LOST_S`: it disarms a
   thrust that goes as command^⅔) needs about 35 m/s of headwind before rising air can hold it up. In
   20–35 m/s and 1–4 m/s of updraft none of 480 lost lands disarms in the air, on that curve or a
   linear one, and 0.6 only leaves more armed on the ground (29 on the linear curve, against none).
+  That barely tests the pushes in the air: without the check none does either, and at most 3 pushes
+  in those 480 came in the air.
 - **It can take long to disarm**: with 0.2 s of rotor lag, 22.6 s after touchdown at most on level
   ground (0.3 s: 35 s). With the position lost, 39 s in level wind of 8–12 m/s, since the
   climb rate drifts without GNSS, and 72 s for an `alia250` that loses its position in cruise (26 s
