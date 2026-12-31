@@ -1320,6 +1320,34 @@ fn a_land_without_an_airspeed_is_down_once_its_pushes_move_nothing() {
     }
 }
 
+/// Back at its point, but not sinking yet, a land isn't pushed: it is level because of the return,
+/// so the wing is still said to carry it. Once it has sunk the pushes ask the ground (#1087, #1098).
+#[test]
+fn a_land_back_at_its_point_is_pushed_only_once_it_sinks() {
+    let mut guidance = flying_back();
+    let untouched = guidance.ground_check;
+    let land = land_at_the_origin();
+    let copter = FlightRegime::Copter;
+    let arrived = unknown_airspeed();
+    // Past the 0.5 s still a push waits for, and short of the time the hover guidance takes to read
+    // the ground, which ends the level flight too.
+    for _ in 0..70 {
+        guidance.guide(DT, copter, &land, &arrived);
+        check!(guidance.landed() == Some(false));
+        check!(guidance.land_return.holds_level());
+        check!(guidance.wing_may_carry());
+        check!(guidance.ground_check == untouched);
+    }
+
+    let sinking = VehicleState {
+        velocity_mps: Vec3::new(0.0, 0.0, -0.7),
+        ..arrived
+    };
+    guidance.guide(DT, copter, &land, &sinking);
+    check!(!guidance.land_return.holds_level());
+    check!(land_until_pushed(&mut guidance, &arrived, 100));
+}
+
 /// The pusher holding a vehicle toward its point keeps guidance from reading it landed, whatever the
 /// pushes say, as on any other land.
 #[test]
