@@ -892,8 +892,11 @@ fn pitched(pitch_deg: f32) -> UnitQuaternion<f32> {
     UnitQuaternion::from_euler_angles(0.0, pitch_deg.to_radians(), 0.0)
 }
 
-fn unreadable(value: f32) -> UnitQuaternion<f32> {
-    UnitQuaternion::new_unchecked(crate::nalgebra::Quaternion::new(value, value, 0.0, 0.0))
+/// The level attitude with its quaternion's `part` (x, y, z, w) at `value`.
+fn unreadable(part: usize, value: f32) -> UnitQuaternion<f32> {
+    let mut quaternion = UnitQuaternion::identity().into_inner();
+    quaternion.coords[part] = value;
+    UnitQuaternion::new_unchecked(quaternion)
 }
 
 /// A copter refusing to arm past `limit_rad`.
@@ -982,21 +985,22 @@ fn refuses_to_arm_past_the_lean_limit() {
             rolled(180.0),
             true,
         ),
-        ("NaN attitude", default, unreadable(f32::NAN), false),
-        (
-            "NaN attitude, any lean allowed",
-            any_lean,
-            unreadable(f32::NAN),
-            false,
-        ),
-        (
-            "infinite attitude",
-            default,
-            unreadable(f32::INFINITY),
-            false,
-        ),
     ];
+    let mut rows = rows.to_vec();
+    // An unreadable part alone, whatever the limit.
+    for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for part in 0..4 {
+            rows.push(("unreadable", default, unreadable(part, value), false));
+            rows.push((
+                "unreadable, any lean",
+                any_lean,
+                unreadable(part, value),
+                false,
+            ));
+        }
+    }
     for (case, config, attitude, arms) in rows {
+        let case = format!("{case}, {:?}", attitude.coords);
         let state = at_attitude(attitude);
         let (mut commander, script) = scripted_on(config);
         check!(!fly(&mut commander, 1, &state), "{case}: not asked");

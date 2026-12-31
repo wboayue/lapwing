@@ -321,10 +321,12 @@ impl CrashDetector {
     }
 
     /// Whether a disarmed vehicle in `state` leans too far to arm: past
-    /// [`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), or by an unreadable (NaN) lean,
-    /// and still. One falling through the air isn't, so it may arm again there.
+    /// [`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), or with any part of its
+    /// attitude not finite, and still. One falling through the air isn't, so it may arm again there.
     fn leans_too_far_to_arm(&self, state: &VehicleState) -> bool {
-        let may_arm = lean_rad(state) <= self.config.max_arm_lean_rad;
+        // The lean reads only the quaternion's x and y: a bad w or z would pass for level.
+        let readable = state.attitude.coords.norm_squared().is_finite();
+        let may_arm = readable && lean_rad(state) <= self.config.max_arm_lean_rad;
         !may_arm && self.is_still(state)
     }
 }
