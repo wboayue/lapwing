@@ -978,6 +978,53 @@ fn only_a_late_moment_limited_design_is_searched_again() {
     }
 }
 
+/// A late, moment-limited result is searched again only below the design's P, the one place where D
+/// falls. At the design's P or above, the second search would repeat the first on the same D
+/// (#1100).
+#[test]
+fn only_a_result_below_the_design_is_searched_again() {
+    let plan = SearchPlan::copter_rate();
+    // The result is the bracket's largest pass itself: here the design, the start's gain.
+    let no_margin = SearchPlan {
+        margin: 1.0,
+        ..plan
+    };
+    // (case, plan, the P above which steps clip, whether it's searched again)
+    let rows = [
+        ("above the design", plan, 1.2 * START.p, false),
+        ("at the design", no_margin, START.p, false),
+        ("below the design", plan, 1.08 * START.p, true),
+    ];
+    for (case, plan, clips_above_p, again) in rows {
+        let fly = |plan| {
+            drive_from(plan, DESIGNED_FROM, |gains| {
+                Some(StepMetrics {
+                    saturated_s: if gains.p > clips_above_p { 0.1 } else { 0.0 },
+                    rise_time_s: Some(0.2),
+                    ..metrics(0.0, 0.0)
+                })
+            })
+        };
+        let run = fly(plan);
+        // Every step rises, so without `must_rise` the same search runs, but never twice.
+        let once = fly(SearchPlan {
+            must_rise: false,
+            ..plan
+        });
+
+        let (gains, outcome) = finished(&run);
+        check!(outcome == Outcome::Tuned, "{case}");
+        // The second search's steps rise no faster, so the first result stays.
+        check!(gains == finished(&once).0, "{case}");
+        check!((gains.p < START.p) == again, "{case}: {gains:?}");
+        check!((run.flown.len() > once.flown.len()) == again, "{case}");
+        check!(
+            run.flown.iter().any(|flown| flown.d < START.d) == again,
+            "{case}"
+        );
+    }
+}
+
 /// Without a D to lower, a late result is kept as it is, not searched again.
 #[test]
 fn a_design_without_d_is_not_searched_again() {

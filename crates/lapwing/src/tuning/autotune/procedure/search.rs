@@ -366,12 +366,15 @@ impl Search {
     /// then searches once more, with less D.
     ///
     /// A weak axis shows as steps that rise late on a P the moment limit held down (steps on some
-    /// gain kept clipping). The design's D is sized for the design's P, so on the lower P it
-    /// brakes too hard. The second bracket starts at the first one's result, D falling with P
-    /// ([`with`](Self::with)), and that result stays unless the second one's steps rise faster
-    /// ([`finish`](Self::finish)). D falls only then, not from the first clipped step: under a
-    /// trim, steps overshoot one way at any P with less D, and a bracket chasing that ends at a
-    /// tenth of the design's P (#1100).
+    /// gain kept clipping), below the design's. The design's D is sized for the design's P, so on
+    /// the lower P it brakes too hard. The second bracket starts at the first one's result, D
+    /// falling with P below the design's ([`with`](Self::with)), and that result stays unless the
+    /// second one's steps rise faster ([`finish`](Self::finish)). D falls only then, not from the
+    /// first clipped step: under a trim, steps overshoot one way at any P with less D, and a
+    /// bracket chasing that ends at a tenth of the design's P (#1100).
+    ///
+    /// A result at the design's P or above is late for another reason. D stays the design's there,
+    /// so a second search would repeat the first, and could swap its result on noise alone.
     ///
     /// Only a design's D falls, not the run's own start's, and only where steps must rise
     /// ([`must_rise`](SearchPlan::must_rise)). Without a D there is nothing to lower.
@@ -382,6 +385,7 @@ impl Search {
             && self.plan.must_rise
             && self.weak_design.is_none()
             && self.clipped
+            && result.p < self.start.p
             && self.rises_late(&steps);
         if !retries {
             return self.finish(result, Outcome::Tuned, Some(steps), baseline);

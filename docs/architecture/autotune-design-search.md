@@ -408,15 +408,21 @@ each loop from its design, so the search starts near its answer.
   times its inertia the design is mostly P 2.4–2.95. The moment limit, not overshoot, stops P there:
   steps on the design, or on the next P up, keep clipping, so the search ends below the design on
   the design's D, rising in 0.15–0.19 s. That is how the search tells such an axis: steps on some P
-  kept clipping, and the verified result still rises late, in over half its step's window (0.125 s
-  of 0.25 s). It then brackets and verifies again from that result, D falling with P from the design
-  as above, and keeps the second result only if every step rises, faster than the first's. Every
-  run from 1.35 to 2.2 times the inertia meets the step spec, rising in 0.104–0.140 s, for up to 124 s more
-  (4 runs each: no noise, 0.001 rad/s of gyro noise at 2 seeds, 0.003 rad/s at one).
+  kept clipping, and the verified result, its P below the design's, still rises late, in over half
+  its step's window (0.125 s of 0.25 s). It then brackets and verifies again from that result, D
+  falling with P below the design's as above, and keeps the second result only if every step rises,
+  faster than the first's. Every run from 1.35 to 2.2 times the inertia meets the step spec, rising
+  in 0.103–0.140 s, for up to 133 s more (4 or 5 runs a scale, with no gyro noise to 0.005 rad/s).
+
+  A late result at the design's P or above isn't searched again: D stays the design's there, so the
+  second search would repeat the first for a minute, and keep the faster of the two on noise. On
+  RealFlight's eXplora (design P 0.677) such a repeat moves P from 0.904 to 0.927, for a rise 2 ms
+  faster.
 
   Measured on `quail_x4`, `quad_x`, `quadcopter_x`, `heavy_quad`, and `racer` at 1 to 3 times their
-  roll and pitch inertia, on those 4 noises, with no delay and 10 ms (640 runs), and with a 1 cm CG
-  offset either way (160 runs: 1 to 2 times, no noise and 0.001 rad/s at one seed):
+  roll and pitch inertia, with no gyro noise, 0.001 rad/s at 2 seeds, and 0.003 rad/s at one, with
+  no delay and 10 ms (640 runs), and with a 1 cm CG offset either way (160 runs: 1 to 2 times, no
+  noise and 0.001 rad/s at one seed):
 
   | Rule for a design under `max` | Runs missing the step spec, of 640 | Worse with the CG offset, of 160 | Robustness table |
   |---|---|---|---|
@@ -424,18 +430,19 @@ each loop from its design, so the search starts near its answer.
   | D falls once any step clips | 56 | not run | `quad_x`'s two CG-offset rows clip 1 tick too long |
   | the same, if the start's steps also rose late | 56 | not run | the same two |
   | the same, once any gain's steps rose late | 56 | 12 | the same two |
-  | **searched twice** | 58 | 1, by one step's clipping | passes |
+  | **searched twice**, below the design's P | 59 | 1, by one step's clipping | passes |
 
   D falling during the first bracket is what fails under a trim: with less D the steps one way
   overshoot at any P, so the bracket takes P, and D with it, down to a tenth of the design's.
   `quail_x4` at 1.6 times its inertia then ends at P 0.37, or fails.
 
-  With 10 ms of delay two of the 640 runs, at 2 and 2.5 times the inertia, end worse than with D
-  held: roll ends faster, and pitch's first search, on other noise, keeps nothing.
+  With delay a run can end worse than with D held: roll ends faster, and pitch's first search, on
+  other noise, keeps nothing. That is two of the 640 runs, at 2 and 2.5 times the inertia with
+  10 ms, and one of 400 on other seeds and scales, `quail_x4` at 1.85 times with 5 ms.
 
-  Limits: 2.3 times the inertia or more, 1.6 times or more with 10 ms of delay, and a CG offset on a
-  weak axis can still end slow; at four times it fails. A slow tune reads `tuned` over the link:
-  only the flight controller's log has its rise.
+  Limits: 2.3 times the inertia or more, 1.85 times or more with 5 ms of delay, 1.55 times or more
+  with 10 ms, and a CG offset on a weak axis can still end slow; at four times it fails. A slow tune
+  reads `tuned` over the link: only the flight controller's log has its rise.
 * At least half of a roll or pitch rate search's steps must rise (`SearchPlan::must_rise`): a
   step that stops short of 90% never overshoots, so the criterion alone passes it. Steps within
   the limits that mostly don't rise still send P up, since a higher P speeds them up, but such a
