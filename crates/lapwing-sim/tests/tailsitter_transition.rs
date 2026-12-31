@@ -6,12 +6,17 @@
 mod common;
 
 use core::f32::consts::FRAC_PI_2;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use assert2::check;
-use lapwing::guidance::vtol::TransitionConfig;
+use lapwing::guidance::vtol::{TailsitterGuidance, TransitionConfig};
+use lapwing::mixers::TableMixer;
+use lapwing::stabilizers::vtol::TailsitterStabilizer;
 use lapwing::{
-    Command, ControlInput, FlightMode, ModeRefusal, TelemetryPublisher, TelemetryRecord, Vec3,
-    WaypointCommand,
+    ActuatorCommand, Command, ControlInput, ControlOutput, FlightLoop, FlightMode,
+    FlightModeReport, Guidance, Mixer, ModeRefusal, Saturation, TelemetryPublisher,
+    TelemetryRecord, Vec3, VehicleState, WaypointCommand,
 };
 use lapwing_sim::airframes::TailsitterAirframe;
 use lapwing_sim::{Gust, Wind, airframes};
@@ -784,6 +789,140 @@ fn ends_a_forward_transition_early() {
             worst.observe(&sample.state, point_m);
         }
         check_calm_hover(&worst, case);
+    }
+}
+
+/// A failure that rolls the vehicle over: onto a wingtip nose up, about its nose in flight.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Failure {
+    /// The second motor stops, and the other's thrust swings the vehicle over its wingtip.
+    MotorOut,
+    /// The elevons go hard over, apart.
+    ElevonsOver,
+}
+
+/// The airframe's mixer, its outputs overridden by a failure once one is set.
+struct Failing {
+    inner: TableMixer<4>,
+    failure: Rc<Cell<Option<Failure>>>,
+}
+
+impl Mixer for Failing {
+    fn mix(&mut self, controls: &ControlOutput) -> ActuatorCommand {
+        let mut command = self.inner.mix(controls);
+        match self.failure.get() {
+            Some(Failure::MotorOut) => command.motors[1] = 0.0,
+            Some(Failure::ElevonsOver) => (command.servos[0], command.servos[1]) = (1.0, -1.0),
+            None => {}
+        }
+        command
+    }
+
+    fn saturation(&self) -> Saturation {
+        self.inner.saturation()
+    }
+}
+
+/// How far the wing is out of the horizontal, in deg: 0 with the wings level at any pitch.
+fn wing_tilt_deg(state: &VehicleState) -> f32 {
+    let wing = state.attitude * Vec3::y();
+    wing.z.abs().min(1.0).asin().to_degrees()
+}
+
+/// How a transition a failure rolls over ended.
+#[derive(Debug)]
+struct RolledOver {
+    /// The most its wing tilted on the ramp, in deg.
+    ramp_tilt_deg: f32,
+    /// What the guidance reported then.
+    report: FlightModeReport,
+}
+
+/// Flies `airframes::tailsitter()` into the transition `ramp`, `failure` starting `after_s` into
+/// it; `None` if the ramp never ended.
+fn roll_over(ramp: FlightMode, failure: Failure, after_s: f32) -> Option<RolledOver> {
+    let airframe = airframes::tailsitter();
+    let failing = Rc::new(Cell::new(None));
+    let mixer = Failing {
+        inner: airframe.mixer,
+        failure: failing.clone(),
+    };
+    let mut flight_loop = FlightLoop::new(
+        forward_and_back(&airframe, BACK_AT_S, BACK_HOVER_NORTH_M),
+        TailsitterPlant::clean(airframe).vehicle(),
+        TailsitterGuidance::new(airframe.guidance),
+        TailsitterStabilizer::new(airframe.stabilizer),
+        mixer,
+        (),
+    );
+    flight_loop.prime();
+    let mut ramp_at_s = None;
+    let mut ramp_tilt_deg = 0f32;
+    let mut ended = None;
+    fly(
+        &mut flight_loop,
+        BACK_AT_S + BACK_DURATION_S,
+        |flight_loop, time_s| {
+            let report = flight_loop.guidance().flight_mode().expect("a mode");
+            let state = flight_loop.state();
+            if ended.is_some() {
+                return;
+            }
+            if report.mode == ramp {
+                let began_s = *ramp_at_s.get_or_insert(time_s);
+                if failing.get().is_none() && time_s - began_s >= after_s {
+                    failing.set(Some(failure));
+                }
+                ramp_tilt_deg = ramp_tilt_deg.max(wing_tilt_deg(state));
+            } else if ramp_at_s.is_some() {
+                ended = Some(RolledOver {
+                    ramp_tilt_deg,
+                    report,
+                });
+            }
+        },
+    );
+    ended
+}
+
+/// The least roll error ArduPilot ends a tailsitter's transition at, in deg
+/// (`Tailsitter::transition_fw_complete`, `transition_vtol_complete`).
+const ROLLED_OVER_DEG: f32 = 45.0;
+
+/// A tailsitter rolling over in earnest is cut short, in either transition and from a hover to
+/// level flight, before its wing tilts past 45°. Late in the forward ramp, with the airspeed
+/// nearly there, that has to be well before: 2 s in, elevons hard over have the wing at 9° as the
+/// cut comes, and flown on into plane flight it's 23° and diving (#1111).
+#[test]
+fn a_transition_rolling_over_is_cut_short() {
+    use Failure::{ElevonsOver, MotorOut};
+    use FlightMode::{ToCopter, ToPlane};
+    // (ramp, failure, seconds into the ramp it begins); the nose above level then, in deg
+    let cases = [
+        (ToPlane, MotorOut, 0.1),     // 90
+        (ToPlane, MotorOut, 0.8),     // 62
+        (ToPlane, MotorOut, 1.6),     // 23
+        (ToPlane, ElevonsOver, 1.2),  // 42
+        (ToPlane, ElevonsOver, 1.6),  // 23
+        (ToPlane, ElevonsOver, 2.0),  // 10
+        (ToCopter, MotorOut, 0.1),    // -2
+        (ToCopter, MotorOut, 1.2),    // 18
+        (ToCopter, MotorOut, 2.0),    // 37
+        (ToCopter, ElevonsOver, 0.1), // -2
+        (ToCopter, ElevonsOver, 1.2), // 18
+        (ToCopter, ElevonsOver, 2.0), // 37
+    ];
+    for (ramp, failure, after_s) in cases {
+        let case = format!("{ramp:?}, {failure:?} after {after_s} s");
+        let Some(ended) = roll_over(ramp, failure, after_s) else {
+            panic!("{case}: never ended");
+        };
+        let cut_short = FlightModeReport {
+            mode: FlightMode::Copter,
+            refusal: (ramp == ToPlane).then_some(ModeRefusal::RollError),
+        };
+        check!(ended.report == cut_short, "{case}: {ended:?}");
+        check!(ended.ramp_tilt_deg <= ROLLED_OVER_DEG, "{case}: {ended:?}");
     }
 }
 

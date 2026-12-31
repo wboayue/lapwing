@@ -59,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Breaking (behavior):** a tailsitter's forward transition no longer gives up on a tiny lean when
+  a gust drops the nose to level (#1111). With the wing within 5° of horizontal and the vehicle
+  right side up, neither transition is cut short for `TransitionConfig::roll_limit_rad`
+  (`TRAN_ROLL_MAX`); a limit under 5° applies from its own angle. A wings-level dive goes on until
+  the airspeed gate or the timeout ends it.
 - **Breaking (behavior):** the large-copter design search no longer ends `Saturated` in its roll
   angle stage under a little gyro noise, from 0.0003 rad/s (#1078). `DesignPlan::large_copter`
   excites each axis at 0.2 rad/s, 0.4 extended, in place of 0.7 and 1.4, and

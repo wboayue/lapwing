@@ -709,7 +709,7 @@ plane, transitions back, hovers over the start, and lands there. It prints the g
 | Param | Field | Default |
 |---|---|---|
 | `TRAN_HANDOFF` | `transition.handoff_s` | 0.5 s thrust blend at a handoff (PX4) |
-| `TRAN_ROLL_MAX` (deg) | `transition.roll_limit_rad` | 45°: a ramp rolled past it is cut short (ArduPilot) |
+| `TRAN_ROLL_MAX` (deg) | `transition.roll_limit_rad` | 45° (ArduPilot): a ramp rolled past it is cut short, in the hover's view going forward and as the airplane's bank coming back; not with the wing within 5° of horizontal, right side up |
 | `TRAN_TIMEOUT` | `transition.timeout_s` | 15 s: forward reverts to hover, back completes (PX4) |
 
 ## Symptoms

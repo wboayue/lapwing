@@ -2,11 +2,13 @@
 
 use core::f32::consts::FRAC_PI_2;
 
+use nalgebra::UnitQuaternion;
+
 use super::{FallbackHold, ThrustHandoff, Transition, TransitionConfig, TransitionStep};
 use crate::controllers::{InvalidConfig, Section};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
-use crate::math::{bank_rad, guard_sink};
+use crate::math::{DEG, bank_rad, guard_sink};
 use crate::params::{ParamError, Params, locate, requires_disarmed_in};
 use crate::{
     AbsoluteAttitudeCommand, AttitudeSetpoint, Configurable, ControlInput, FlightMode,
@@ -16,6 +18,12 @@ use crate::{
 
 #[cfg(test)]
 mod tests;
+
+/// How far from horizontal the wing may tilt and still be level, whatever roll a transition
+/// reads, in rad. That roll is measured about an axis near vertical late in a transition, where
+/// a lean of 0.1–3.2° read past 45° in turbulence on the sim (#1111). Higher: rides out more of a
+/// gust with the nose near level, but at 8° it also flew on into dives the roll catches at 5°.
+const WINGS_LEVEL_RAD: f32 = 5.0 * DEG;
 
 /// [`TailsitterGuidance`] settings: its two guidances' and the transition's.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -59,7 +67,9 @@ impl TailsitterGuidanceConfig {
 ///    ([`Transition::cut_short`]), checked first because a sideways lean also tilts the nose
 ///    from vertical, which would count as progress. The roll is the hover view's going
 ///    forward and the airplane's bank coming back (ArduPilot `tailsitter.cpp`,
-///    `transition_fw_complete` and `transition_vtol_complete`).
+///    `transition_fw_complete` and `transition_vtol_complete`). Each reads a tiny lean as a
+///    large roll as its transition nears its end, so with the wing within 5° of horizontal and
+///    the airplane right side up, nothing is cut short.
 /// 3. The mode picks the setpoint:
 ///
 ///    | Mode | Setpoint |
@@ -157,17 +167,18 @@ impl TailsitterGuidance {
     /// stepped. The check comes first: a sideways lean also tilts the nose from vertical,
     /// which the transition would otherwise count as progress.
     fn step(&mut self, dt: f32, requested: FlightRegime, state: &VehicleState) -> TransitionStep {
-        let attitude = match self.mode {
+        let attitude = &state.attitude;
+        let roll_rad = match self.mode {
             // The hover view's roll: the thrust axis leaning out of the ramp's plane.
-            FlightMode::ToPlane => Some(state.attitude * self.hover.rotation()),
+            FlightMode::ToPlane => Some(bank_rad(&(attitude * self.hover.rotation()))),
             // The airplane's bank.
-            FlightMode::ToCopter => Some(state.attitude),
+            FlightMode::ToCopter => Some(bank_rad(attitude)),
             _ => None,
         };
+        let limit_rad = self.config.transition.roll_limit_rad;
         // `>` is false for NaN: an unknown attitude leaves it to the timeout.
-        let rolled_over = attitude.is_some_and(|attitude| {
-            bank_rad(&attitude).abs() > self.config.transition.roll_limit_rad
-        });
+        let rolled_over = roll_rad.is_some_and(|roll_rad| roll_rad.abs() > limit_rad)
+            && !wings_level(attitude, WINGS_LEVEL_RAD.min(limit_rad));
         if rolled_over {
             self.transition.cut_short(ModeRefusal::RollError)
         } else {
@@ -228,6 +239,18 @@ impl TailsitterGuidance {
             transition: *self.transition.config(),
         };
     }
+}
+
+/// Whether the wing is within `within_rad` of horizontal, right side up, whatever the nose's
+/// pitch: so from a hover to level flight and on into a dive, where a roll about the nose or
+/// about the hover's belly each has a pitch it's undefined at.
+fn wings_level(attitude: &UnitQuaternion<f32>, within_rad: f32) -> bool {
+    let body_to_ned = attitude.to_rotation_matrix();
+    // The down shares of the body `y` and `z` axes: the sine of the wing's tilt, positive right
+    // wing down, and positive with the belly below the top.
+    let (right_wing_down, belly_down) = (body_to_ned[(2, 1)], body_to_ned[(2, 2)]);
+    let wing_tilt_rad = libm::asinf(right_wing_down.abs().min(1.0));
+    belly_down > 0.0 && wing_tilt_rad < within_rad
 }
 
 /// `setpoint` marked as a transition ramp, so the stabilizer flies its pitch past the side's

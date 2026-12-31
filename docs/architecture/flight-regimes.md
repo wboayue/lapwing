@@ -79,6 +79,20 @@ deliberately. The pieces:
   completes on tilt and, when a valid airspeed is present, a minimum airspeed (as PX4 does).
   A forward timeout falls back to hover, as PX4's does, since without an airspeed gate the
   vehicle may not be flying; a back timeout completes, as in both stacks.
+- **Lost transition:** the roll limit reads the hover view's roll going forward and the
+  airplane's bank coming back, as ArduPilot does (`Tailsitter::transition_fw_complete`,
+  `transition_vtol_complete`). Each is measured about an axis that is vertical where its
+  transition ends, and there a tiny lean reads as a large roll: 0.1° read 70° with the nose level,
+  in turbulence on the sim (#1111). ArduPilot's forward transition is done at `Q_TAILSIT_ANGLE`
+  of tilt, whatever the airspeed, so it seldom gets that far; one waiting on airspeed does. So a
+  wing within 5° of horizontal, right side up, cuts nothing short. PX4's tailsitter has no such
+  check in a transition: `VT_FW_QC_R` and `VT_FW_QC_P` act in plane flight only
+  (`Tailsitter::isRollExceeded`, `isPitchExceeded`), leaving a transition to its timeout and
+  altitude loss (`VT_QC_T_ALT_LOSS`). Rejected, on the sim (#1111): no check, which fell
+  up to 79 m where the vehicle rolled over; and the wing's tilt itself against the limit, which
+  is defined at any pitch but reads so much less late in the ramp that elevons briefly hard over
+  flew on into plane flight, and lost up to 30 m where the hover view's roll had cut them short
+  within 5 m.
 
 `Transition` moves through the modes as below (`TransitionConfig` names the limits). A forward
 transition that times out or hits the roll limit, or plane flight below `plane_min_height_m`,
