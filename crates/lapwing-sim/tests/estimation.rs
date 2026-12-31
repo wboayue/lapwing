@@ -2023,6 +2023,10 @@ fn a_position_lost_to_a_touch_is_reported_and_the_failsafe_lands() {
     /// Latest disarm after the loss, in s: 1 s to the land, and the land's own time. 23.2 s was
     /// the most over the 56 losses in 1,200 such flights (#1114), with half again.
     const DISARM_WITHIN_S: f32 = 35.0;
+    /// Most time the position may be withheld before the land, in s, every loss counted: one that
+    /// flickers restarts the failsafe's delay each time it comes back. 2.09 s was the most over
+    /// the 340 lands in 600 such flights (#1104), with half again.
+    const WITHHELD_WITHIN_S: f32 = 3.2;
 
     let rows = [
         ("quail_x4", airframes::quail_x4(), 1.0, 4),
@@ -2064,6 +2068,7 @@ fn a_position_lost_to_a_touch_is_reported_and_the_failsafe_lands() {
 
         let row = format!("{name}, ground {ground_m} m higher, seed {seed}");
         let mut lost_s = None;
+        let mut withheld_ticks = 0;
         let mut landing_s = None;
         let mut disarmed = None;
         for tick in 1..=ticks(90.0) {
@@ -2092,6 +2097,12 @@ fn a_position_lost_to_a_touch_is_reported_and_the_failsafe_lands() {
 
             if !healthy {
                 lost_s.get_or_insert(t);
+                withheld_ticks += usize::from(landing_s.is_none());
+            } else if landing_s.is_none()
+                && let Some(lost_s) = lost_s.take()
+            {
+                // Back before the failsafe acts: the land is timed from the loss that lasts.
+                check!(t - lost_s <= LANDS_WITHIN_S, "{row}, {t} s: lost, no land");
             }
             if flight_loop.commander().is_landing() {
                 landing_s.get_or_insert(t);
@@ -2104,6 +2115,7 @@ fn a_position_lost_to_a_touch_is_reported_and_the_failsafe_lands() {
                 disarmed = Some((t, height_m.get()));
             }
         }
+        check!(seconds(withheld_ticks) <= WITHHELD_WITHIN_S, "{row}");
         let (Some(lost_s), Some(landing_s), Some((disarmed_s, disarmed_at_m))) =
             (lost_s, landing_s, disarmed)
         else {
