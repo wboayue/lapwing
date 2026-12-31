@@ -2,8 +2,8 @@
 //! (`CRASH_CHECK_TRIGGER_SEC`), and nothing that flies does: hard maneuvers in the air (righting
 //! rolls from upside down, full stick reversals, a dash reversed) and normal landings, calm and
 //! in a gusty crosswind, with the liftoff guard on too. A copter that leans on the ground is
-//! refused an arm, crashed or not; one falling through the air arms again. `CrashDisarm` wraps each commander, handed the setpoint before each
-//! tick, as the examples and the board wire it.
+//! refused an arm, crashed or not; one falling through the air arms again. `CrashDisarm` wraps
+//! each commander, handed the setpoint before each tick, as the examples and the board wire it.
 
 mod common;
 
@@ -295,7 +295,8 @@ fn lean_deg(state: &VehicleState) -> f32 {
 /// and arms on the next (#993).
 #[test]
 fn a_crashed_copter_is_refused_an_arm_until_righted() {
-    // Arm requests: to 20 s, 22–31 s on its back and through being righted at 30 s, then from 33 s.
+    // Arm requests: to 20 s, 22–31 s on its back and through being righted at 30 s, then from
+    // 33 s.
     const ASKED_AGAIN_S: f32 = 22.0;
     const RIGHTED_S: f32 = 30.0;
     const DROPPED_S: f32 = 31.0;
@@ -360,8 +361,8 @@ fn a_crashed_copter_is_refused_an_arm_until_righted() {
     }
 }
 
-/// A copter disarmed in the air may arm again there however it leans: free fall passes the crash
-/// check's 3 m/s² through its 1 Hz filter within 0.06 s of the motors stopping.
+/// A copter disarmed in the air may arm again there however it leans, its lean first judged once
+/// free fall is past the crash check's limits.
 #[test]
 fn a_copter_disarmed_in_the_air_arms_again_at_any_lean() {
     const DISARMED_S: f32 = 20.0;
@@ -394,6 +395,74 @@ fn a_copter_disarmed_in_the_air_arms_again_at_any_lean() {
             check!(flight_loop.commander().arm_blockers().is_empty(), "{case}");
             fly_checked(&mut flight_loop, 0.04, |_, _| {});
             check!(flight_loop.armed(), "{case}: armed again");
+        }
+    }
+}
+
+/// A copter disarmed for a moment in the air arms again on the first request, though the crash
+/// check still reads it as at rest: one held leaning at the 45° limit into a headwind, where it
+/// neither accelerates nor (at some winds) moves fast, and one pulled out of a drop at full thrust,
+/// whose upward acceleration the filter must forget before a fall shows. It read as at rest for up
+/// to 0.08 s after the first and 0.21 s after the second (#993).
+#[test]
+fn a_copter_disarmed_for_a_moment_in_the_air_arms_again_at_once() {
+    const DISARMED_S: f32 = 26.4;
+    for (name, airframe) in frames() {
+        let hover_thrust = airframe.guidance.altitude.hover_thrust;
+        for off_ms in [4.0f32, 40.0, 60.0, 72.0, 100.0, 150.0, 200.0, 300.0] {
+            for (headwind_mps, pulls_up) in
+                [(10.0f32, false), (20.0, false), (40.0, false), (10.0, true)]
+            {
+                let on_again_s = DISARMED_S + off_ms / 1000.0;
+                let commander = script(move |t, _, _| {
+                    let asks = !(DISARMED_S..on_again_s).contains(&t);
+                    let input = if t < 20.0 || (pulls_up && t < 25.7) {
+                        ControlInput::Waypoint(waypoint(0.0, 0.0, 60.0))
+                    } else if pulls_up {
+                        // Drops for 0.3 s, then pulls up; its lean into the wind stays.
+                        ControlInput::AbsoluteRate(AbsoluteRateCommand {
+                            thrust: if t < 26.0 { 0.0 } else { 1.0 },
+                            ..Default::default()
+                        })
+                    } else {
+                        ControlInput::AbsoluteAttitude(AbsoluteAttitudeCommand {
+                            roll_rad: 80f32.to_radians(),
+                            pitch_rad: 0.0,
+                            heading_rad: 0.0,
+                            thrust: (hover_thrust * core::f32::consts::SQRT_2).min(1.0),
+                        })
+                    };
+                    Command::new(asks, input)
+                });
+                let headwind = Wind {
+                    steady_mps: Vec3::new(0.0, -headwind_mps, 0.0),
+                    gust: None,
+                };
+                let mut commander = guarded(commander);
+                if pulls_up {
+                    // Every lean is too far, so only the wait lets it arm.
+                    let no_lean = CrashCheckConfig {
+                        max_arm_lean_rad: 0.0,
+                        ..CrashCheckConfig::default()
+                    };
+                    commander.set_config(no_lean).expect("valid config");
+                }
+                let plant = Plant::in_wind(airframe, headwind);
+                let mut flight_loop = common::sim_loop_with(&plant, commander);
+                let case = format!(
+                    "{name}, off for {off_ms} ms, {headwind_mps} m/s, pulling up {pulls_up}"
+                );
+                let (mut disarmed, mut refused) = (false, false);
+                fly_checked(&mut flight_loop, on_again_s + 0.02, |flight_loop, t_s| {
+                    if t_s >= DISARMED_S {
+                        disarmed |= !flight_loop.armed();
+                        refused |= !flight_loop.commander().arm_blockers().is_empty();
+                    }
+                });
+                check!(disarmed, "{case}");
+                check!(!refused, "{case}: no blocker named");
+                check!(flight_loop.armed(), "{case}: armed again");
+            }
         }
     }
 }

@@ -207,9 +207,10 @@ supplies pacing.
   4.7 m/s² while it does; at rest the 1 Hz filter carries the count through the ground's
   one-tick jolts (25 m/s² in RealFlight). It latches `crashed` (the recorder's column, the
   heartbeat's flag, one "Crash: disarmed" status text) and holds disarmed until the arm
-  request has stayed dropped for `rearm_quiet_s` (1 s, `FS_CRASH_QUIET`), as the estimator failsafe's land does; a
-  fresh request arms again, once the copter is [righted](#arming-lean), and clears `crashed`. A NaN acceleration counts no tick, so an
-  estimate without one never disarms. Off for a copter flown in `View::tailsitter`: its
+  request has stayed dropped for `rearm_quiet_s` (1 s, `FS_CRASH_QUIET`), as the estimator
+  failsafe's land does; a fresh request arms again, once the copter is [righted](#arming-lean),
+  and clears `crashed`. A NaN acceleration counts no tick, so an estimate without one never
+  disarms. Off for a copter flown in `View::tailsitter`: its
   setpoint is in the viewed frame and the state isn't. Rejected
   ([#986](https://github.com/wboayue/lapwing/issues/986)): the angles alone, 30° for 2 s (on
   RealFlight's Quail X4 crash it met them 2.56 s after arming, still in the air, and a sim
@@ -229,18 +230,29 @@ supplies pacing.
   `FS_CRASH_QUIET` as a crash does, longer than the estimator failsafe's refusal: a companion
   repeating its request would otherwise arm the copter in the hands of whoever rights it. The
   lean is judged only while disarmed, so it never disarms, and only on a vehicle that is still by
-  the crash check's own limits (under 3 m/s² filtered, under 10 m/s): one disarmed in the air
-  falls past them within 0.06 s, and arms again at any lean. An unreadable attitude refuses too, as
-  ArduCopter's unhealthy AHRS does. `CrashDisarm::arm_blockers` adds `Leaning` to the estimator
-  failsafe's for the [health report](link.md#diagnostics-over-the-link). The check reads the body frame, where a
+  the crash check's own limits (under 3 m/s² filtered, under 10 m/s), so one disarmed in the air
+  arms again at any lean. A fall takes a moment to show: the motors spin down, and the filter
+  still holds what the copter flew. On the sim a disarmed copter read as still for up to 0.08 s
+  from a steady lean into the wind, 0.21 s after a full-throttle pull-up, and 0.29 s with 0.17 s
+  motors. So the lean isn't judged for the first 0.5 s after a disarm, or three of the filter's
+  time constants (`FS_CRASH_FILT`) if longer; at 0.5 s of filter the sim's worst was 0.50 s. A
+  copter disarmed leaning on the ground can be armed there for that long, the crash check and the
+  liftoff guard watching it; after a crash or a tip nothing waits. Still refused in the air: a fall
+  that has settled at a steady speed under `FS_CRASH_SPD`, or at an unknown one. The sim's frames
+  fall faster, and telling such a fall from rest takes more than speed and acceleration. An
+  unreadable attitude refuses too, as ArduCopter's unhealthy AHRS does.
+  `CrashDisarm::arm_blockers` adds `Leaning` to the estimator failsafe's for the
+  [health report](link.md#diagnostics-over-the-link). The check reads the body frame, where a
   tailsitter rests at 90°: an airframe that rests nose up, or flies in `View::tailsitter`, sets
   180° beside switching the crash check off, and is then refused only on an unreadable attitude.
   Rejected: the rule in `EstimatorFailsafe`, beside the other refusals (it would need the crash
   check's stillness, serves no params, and script-only stacks fly without it); guidance's ground
   reading for "in the air" (it can read a falling copter as landed for a moment,
   [#1067](https://github.com/wboayue/lapwing/issues/1067), and a winged vehicle hands none over);
-  PX4's 60° (the crash check reads a still copter 30° off level as crashed); and tying it to `FS_CRASH_CHECK` (switching off a check that disarms in the air
-  shouldn't let a copter arm on its back).
+  PX4's 60° (the crash check reads a still copter 30° off level as crashed); judging it from the
+  first tick disarmed (it refused a copter disarmed for 0.07 s in the air); and tying it to
+  `FS_CRASH_CHECK` (switching off a check that disarms in the air shouldn't let a copter arm on its
+  back).
 * <a id="liftoff-guard"></a>**Liftoff guard**: `CrashDisarm`'s second rule
   (`commanders::LiftoffGuard`, `FS_TKO_CHECK`), for a liftoff that tips. On RealFlight the Quail X4
   tips at about 1 liftoff in 10, the ground holding a corner of its box down

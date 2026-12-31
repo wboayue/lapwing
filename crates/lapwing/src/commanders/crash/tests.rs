@@ -1058,6 +1058,87 @@ fn arms_at_any_lean_while_it_isnt_still() {
     }
 }
 
+/// Just disarmed, a copter may be falling and not show it yet: its lean is judged from 0.5 s
+/// after, or three of a slower filter's time constants. A tick without a valid `dt` counts no
+/// time.
+#[test]
+fn judges_the_lean_once_a_fall_would_show() {
+    // (case, accel_filter_s, seconds disarmed and leaning, dt of ten more ticks, judged)
+    let rows = [
+        ("0.1 s", DEFAULT_CRASH_ACCEL_FILTER_S, 0.1, DT, false),
+        ("0.4 s", DEFAULT_CRASH_ACCEL_FILTER_S, 0.4, DT, false),
+        ("0.6 s", DEFAULT_CRASH_ACCEL_FILTER_S, 0.6, DT, true),
+        ("a 0.01 s filter, 0.4 s", 0.01, 0.4, DT, false),
+        ("a 0.01 s filter, 0.6 s", 0.01, 0.6, DT, true),
+        ("a 0.5 s filter, 1.4 s", 0.5, 1.4, DT, false),
+        ("a 0.5 s filter, 1.6 s", 0.5, 1.6, DT, true),
+        ("NaN dt", DEFAULT_CRASH_ACCEL_FILTER_S, 0.4, f32::NAN, false),
+        (
+            "infinite dt",
+            DEFAULT_CRASH_ACCEL_FILTER_S,
+            0.4,
+            f32::INFINITY,
+            false,
+        ),
+        ("no dt", DEFAULT_CRASH_ACCEL_FILTER_S, 0.4, 0.0, false),
+        (
+            "negative dt",
+            DEFAULT_CRASH_ACCEL_FILTER_S,
+            0.6,
+            -0.03,
+            true,
+        ),
+    ];
+    for (case, accel_filter_s, leaning_s, dt, judged) in rows {
+        let (mut commander, script) = scripted_on(CrashCheckConfig {
+            accel_filter_s,
+            ..CrashCheckConfig::default()
+        });
+        // Twice: the time starts over on each disarm.
+        for flight in 1..=2 {
+            script.arm.set(false);
+            fly(&mut commander, 3 * QUIET_TICKS, &VehicleState::default());
+            arm_level(&mut commander, &script);
+            script.arm.set(false);
+            fly(&mut commander, (leaning_s / DT) as usize, &upside_down());
+            for _ in 0..10 {
+                commander.next_command(dt, &upside_down());
+            }
+            let case = format!("{case}, flight {flight}");
+            check!(commander.leans_too_far_to_arm() == judged, "{case}");
+            script.arm.set(true);
+            check!(fly(&mut commander, 1, &upside_down()) != judged, "{case}");
+        }
+    }
+}
+
+/// A copter the crash check disarmed on its back is refused there from the next tick, however
+/// soon a fresh request comes: by the quiet while it holds, by the lean once it's over.
+#[test]
+fn a_crash_disarm_is_refused_without_waiting_for_a_fall() {
+    for rearm_quiet_s in [0.0, 0.1, 1.0] {
+        let (mut commander, script) = scripted_on(CrashCheckConfig {
+            rearm_quiet_s,
+            ..CrashCheckConfig::default()
+        });
+        arm_level(&mut commander, &script);
+        fly(&mut commander, PAST_TICKS, &upside_down());
+        check!(commander.crashed());
+        script.arm.set(false);
+        let mut ticks = 0;
+        while commander.holds_disarmed() && ticks < 2 * QUIET_TICKS {
+            fly(&mut commander, 1, &upside_down());
+            check!(commander.leans_too_far_to_arm(), "quiet {rearm_quiet_s} s");
+            ticks += 1;
+        }
+        script.arm.set(true);
+        check!(
+            !fly(&mut commander, 1, &upside_down()),
+            "quiet {rearm_quiet_s} s"
+        );
+    }
+}
+
 /// The lean never disarms: an armed copter past it, still, flies on until the crash check's own
 /// 2 s, and reports no lean meanwhile.
 #[test]

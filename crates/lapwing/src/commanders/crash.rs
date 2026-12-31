@@ -48,6 +48,19 @@ pub const DEFAULT_CRASH_TRIGGER_S: f32 = 2.0;
 /// refuses past 60° of roll or pitch (`FD_FAIL_R`, `FD_FAIL_P`).
 pub const DEFAULT_MAX_ARM_LEAN_RAD: f32 = 30.0 * DEG;
 
+/// How long after a disarm the lean is judged, in s: by then a vehicle falling through the air is
+/// past the crash check's stillness limits. Its motors spin down first, and the acceleration
+/// filter still holds what the vehicle flew. On `lapwing-sim` a disarmed copter read as still for
+/// up to 0.21 s after a full-throttle pull-up (0.08 s from a steady lean into the wind), 0.29 s
+/// with 0.17 s motors (#993). Longer: a copter disarmed leaning on the ground can be armed there
+/// for longer.
+const MIN_FALL_SHOWS_S: f32 = 0.5;
+
+/// The same, in time constants of the acceleration filter
+/// ([`CrashCheckConfig::accel_filter_s`]), for a filter slower than the default: at 0.5 s the sim's
+/// copters read as still for up to 0.50 s (#993).
+const FALL_SHOWS_FILTERS: f32 = 3.0;
+
 /// When a [`CrashDetector`] reads a copter as crashed, how long a [`CrashDisarm`] holds it
 /// disarmed after, and how far it may lean to arm.
 ///
@@ -98,8 +111,10 @@ pub struct CrashCheckConfig {
     /// The most a copter at rest may lean from level, in rad, to arm: past it, on its side or
     /// back, an arm request is refused ([`ArmBlocker::Leaning`]). Lower: refuses on a gentler
     /// slope; higher: lets a copter arm that would tip rather than lift. π refuses no readable
-    /// lean, for a vehicle that rests nose up. Apart from [`enabled`](Self::enabled). Must be in
-    /// [0, π]. Defaults to [`DEFAULT_MAX_ARM_LEAN_RAD`].
+    /// lean, for a vehicle that rests nose up. Not judged for the first 0.5 s after a disarm (or
+    /// three [`accel_filter_s`](Self::accel_filter_s), if longer), when a falling copter may still
+    /// read as at rest, unless a crash or a tip disarmed it. Apart from
+    /// [`enabled`](Self::enabled). Must be in [0, π]. Defaults to [`DEFAULT_MAX_ARM_LEAN_RAD`].
     pub max_arm_lean_rad: f32,
 }
 
@@ -299,6 +314,12 @@ impl CrashDetector {
             && (speed_mps.is_nan() || speed_mps < self.config.max_speed_mps)
     }
 
+    /// How long after a disarm a vehicle that is falling surely reads so by
+    /// [`is_still`](Self::is_still), in s.
+    fn fall_shows_s(&self) -> f32 {
+        MIN_FALL_SHOWS_S.max(FALL_SHOWS_FILTERS * self.config.accel_filter_s)
+    }
+
     /// Whether a disarmed vehicle in `state` leans too far to arm: past
     /// [`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), or by an unreadable (NaN) lean,
     /// and still. One falling through the air isn't, so it may arm again there.
@@ -319,21 +340,23 @@ impl CrashDetector {
 /// Without one, it never reads a crash or a tip. Wrap the whole commander stack, outermost, so it acts
 /// whoever flies.
 ///
-/// - **On a crash, or a liftoff that tips,** the vehicle disarms, [`crashed`](Commander::crashed) reads `true` until it
-///   next arms, and it stays disarmed until the inner commander's arm request has stayed
-///   dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s) and comes back: a script or
+/// - **On a crash, or a liftoff that tips,** the vehicle disarms,
+///   [`crashed`](Commander::crashed) reads `true` until it next arms, and it stays
+///   disarmed until the inner commander's arm request has stayed dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s) and comes back: a script or
 ///   a switch held at arm, or a companion repeating its request, never re-arms the wreck.
 ///   ArduCopter disarms the same way (`AP_Arming::Method::CRASH`) and needs a new arm.
 /// - **An arm request while it leans** past
 ///   [`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), or with an unreadable attitude, is
 ///   refused, as ArduCopter's "Leaning" check refuses one: a crashed copter stays disarmed where
 ///   it lies. The refusal holds as a crash does, so a companion repeating its request doesn't arm
-///   the copter in the hands of whoever rights it. A copter in the air, accelerating or moving
-///   fast by the crash check's own limits
-///   ([`max_accel_mps2`](CrashCheckConfig::max_accel_mps2),
-///   [`max_speed_mps`](CrashCheckConfig::max_speed_mps)), arms again at any lean, and an armed one
-///   is never judged. [`leans_too_far_to_arm`](Self::leans_too_far_to_arm) says a request would be
-///   refused, and [`arm_blockers`](CrashDisarm::arm_blockers) names it.
+///   the copter in the hands of whoever rights it. An armed copter is never judged. One disarmed
+///   in the air arms again at any lean: the check waits 0.5 s from the disarm, and by then a
+///   falling copter accelerates or moves too fast to read as at rest, by the crash check's own
+///   limits ([`max_accel_mps2`](CrashCheckConfig::max_accel_mps2),
+///   [`max_speed_mps`](CrashCheckConfig::max_speed_mps)). A long fall at a steady speed under
+///   `max_speed_mps`, or an unknown one, does read as at rest, and is refused. A crash or a tip
+///   puts the copter on the ground, so nothing waits after one.
+///   [`leans_too_far_to_arm`](Self::leans_too_far_to_arm) says a request would be refused, and [`arm_blockers`](CrashDisarm::arm_blockers) names it.
 /// - **Otherwise** the inner commander's command passes through, and so do its
 ///   [`failsafe`](Commander::failsafe) state and params, followed by its own `FS_CRASH_` and
 ///   `FS_TKO_` params ([`params`](Commander::params)).
@@ -383,6 +406,9 @@ pub struct CrashDisarm<C> {
     armed: bool,
     /// Disarmed by a crash or a tip, and not armed since.
     crashed: bool,
+    /// How long, in s, until the lean is judged: whole while armed, run down while disarmed. None
+    /// before the first arm: the vehicle hasn't flown, so it isn't falling.
+    lean_wait_s: f32,
     /// Disarmed, and leaning too far to arm on the last tick.
     leaning: bool,
 }
@@ -404,6 +430,7 @@ impl<C: Commander> CrashDisarm<C> {
             hold: ArmHold::default(),
             armed: false,
             crashed: false,
+            lean_wait_s: 0.0,
             leaning: false,
         })
     }
@@ -482,13 +509,15 @@ impl<C: Commander> CrashDisarm<C> {
     }
 
     /// Whether the vehicle is disarmed and leaned too far on the last tick to arm
-    /// ([`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad)): an arm request now is refused.
+    /// ([`max_arm_lean_rad`](CrashCheckConfig::max_arm_lean_rad), judged once a fall would show):
+    /// an arm request now is refused.
     pub fn leans_too_far_to_arm(&self) -> bool {
         self.leaning
     }
 
-    /// Whether the vehicle is held disarmed after a crash, a tip, or an arm refused, until the inner commander's arm
-    /// request has stayed dropped for [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s).
+    /// Whether the vehicle is held disarmed after a crash, a tip, or an arm refused, until the
+    /// inner commander's arm request has stayed dropped for
+    /// [`rearm_quiet_s`](CrashCheckConfig::rearm_quiet_s).
     pub fn holds_disarmed(&self) -> bool {
         self.hold.is_held()
     }
@@ -512,7 +541,12 @@ impl<C: Commander> CrashDisarm<EstimatorFailsafe<C>> {
     ///
     /// let arm = ConstantCommander::new(Command::new(true, ControlInput::default()));
     /// let mut guarded = EstimatorFailsafe::new(arm, EstimatorFailsafeConfig::default())?;
-    /// guarded.set_health(EstimatorHealth { tilt: true, heading: true, vertical: true, horizontal: true });
+    /// guarded.set_health(EstimatorHealth {
+    ///     tilt: true,
+    ///     heading: true,
+    ///     vertical: true,
+    ///     horizontal: true,
+    /// });
     /// let mut commander = CrashDisarm::new(guarded, CrashCheckConfig::default())?;
     /// let upside_down = VehicleState {
     ///     attitude: UnitQuaternion::from_euler_angles(178f32.to_radians(), 0.0, 0.0),
@@ -580,10 +614,18 @@ impl<C: Commander> Commander for CrashDisarm<C> {
             .detector
             .update(dt, flew_armed, setpoint, current_state);
         let tipped = self.liftoff.update(dt, flew_armed, setpoint, current_state);
-        // Judged on the ground only: a vehicle that is armed stays armed.
-        self.leaning = !self.armed && self.detector.leans_too_far_to_arm(current_state);
+        if self.armed {
+            self.lean_wait_s = self.detector.fall_shows_s();
+        } else if dt.is_finite() && dt > 0.0 {
+            self.lean_wait_s -= dt;
+        }
+        // Never judged armed, when the wait is whole, so the lean disarms nothing; nor just after
+        // a disarm, when a vehicle falling through the air may still read as at rest.
+        self.leaning = self.lean_wait_s <= 0.0 && self.detector.leans_too_far_to_arm(current_state);
         if crashed || tipped {
             self.crashed = true;
+            // On the ground: no fall to wait for.
+            self.lean_wait_s = 0.0;
         }
         if crashed || tipped || (arm && self.leaning) {
             arm = false;
