@@ -72,7 +72,9 @@ enum Flown {
 
 const FLOWN: [Flown; 3] = [Flown::Truth, Flown::Estimate(0), Flown::Estimate(10)];
 
-/// The airspeed sensor's errors, in turn, in m/s.
+/// The airspeed sensor's errors, in turn, in m/s: a stress level, not a sensor's own noise. Their
+/// 0.40 m/s RMS is about 24 Pa at 50 m/s, where PX4's simulated pitot has 1 Pa
+/// (`SensorAirspeedSim`, #1103).
 const PITOT_NOISE_MPS: [f32; 4] = [0.5, -0.5, 0.2, -0.3];
 
 /// What the horizontal position reads for a while, in place of what is flown.
