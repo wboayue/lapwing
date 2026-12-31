@@ -28,9 +28,9 @@ use lapwing::{
 use lapwing_sim::airframes::{self, QuadPlaneAirframe};
 use lapwing_sim::{Gust, SimQuadPlane, Wind};
 
-use common::TICK;
 use common::transition::{Forward, descending_leg};
 use common::valley::OverValley;
+use common::{ARM_AFTER_POSITION_S, PositionedClock, TICK};
 
 /// How long after arming the land is told, or the link lost, in s: in cruise at the asked speed.
 /// The sim's Alia enters plane flight about 72 s after arming.
@@ -150,7 +150,7 @@ type Says = fn(told_s: f32, state: &VehicleState, point_m: Vec2) -> Option<Comma
 struct Link {
     leg: Forward,
     says: Says,
-    positioned_s: f32,
+    positioned: PositionedClock,
     /// Seconds since [`TOLD_S`].
     told_s: Rc<Cell<f32>>,
     since_s: f32,
@@ -162,10 +162,7 @@ struct Link {
 
 impl Commander for Link {
     fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
-        if state.position_m.iter().all(|m| m.is_finite()) || self.positioned_s > 0.0 {
-            self.positioned_s += dt;
-        }
-        if self.positioned_s < 1.0 {
+        if self.positioned.tick(dt, state) < ARM_AFTER_POSITION_S {
             return self.last;
         }
         let told_s = self.told_s.get() + dt;
@@ -317,7 +314,7 @@ fn fly(
     let link = Link {
         leg: descending_leg(row.height_m, row.height_m, row.mps),
         says,
-        positioned_s: 0.0,
+        positioned: PositionedClock::default(),
         told_s: Rc::clone(&told_s),
         since_s: 0.0,
         point_off_m: row.point_off_m,
