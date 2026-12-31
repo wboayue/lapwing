@@ -841,6 +841,165 @@ fn nothing_rests_while_the_target_settles() {
     check!(rests(&mut guidance, 0.7, 10));
 }
 
+/// Sinks at `sink_mps` for a tick, then stands still, all at `up_m`.
+fn hits(guidance: &mut CopterGuidance, sink_mps: f32, up_m: f32) {
+    guidance.read_jolt(DT, &at(up_m, -sink_mps));
+    guidance.read_jolt(DT, &at(up_m, 0.0));
+}
+
+/// A sink that ends still within the jolt's time reads as a hit where it ends; a gentler sink, a
+/// slower stop, a climb, or an unknown speed doesn't, however long the ticks are (#1104).
+#[test]
+fn a_fast_sink_that_stops_at_once_is_a_hit() {
+    const INF: f32 = f32::INFINITY;
+    const NAN: f32 = f32::NAN;
+    // (case, tick s, climb m/s, then climb m/s, for ticks, then climb m/s for a tick, hit)
+    let cases = [
+        ("a touch", DT, -0.7, -0.2, 5, 0.0, true),
+        ("just over the sink", DT, -0.41, -0.2, 0, 0.0, true),
+        ("just under the sink", DT, -0.39, -0.2, 0, 0.0, false),
+        ("just inside the time", DT, -0.7, -0.2, 28, 0.0, true),
+        ("just past the time", DT, -0.7, -0.2, 30, 0.0, false),
+        ("ends slow", DT, -0.7, -0.2, 0, -0.09, true),
+        ("ends sinking", DT, -0.7, -0.2, 0, -0.11, false),
+        ("bounces", DT, -0.7, -0.2, 0, 0.11, false),
+        ("still throughout", DT, 0.0, 0.0, 5, 0.0, false),
+        ("a climb that stops", DT, 0.7, 0.2, 5, 0.0, false),
+        ("infinite sink", DT, -INF, -0.2, 5, 0.0, true),
+        ("infinite climb", DT, INF, 0.2, 5, 0.0, false),
+        ("NaN sink", DT, NAN, NAN, 5, 0.0, false),
+        ("NaN on the way", DT, -0.7, NAN, 5, 0.0, true),
+        ("ends NaN", DT, -0.7, -0.2, 5, NAN, false),
+        ("ends in an infinite sink", DT, -0.7, -0.2, 5, -INF, false),
+        ("ends in an infinite climb", DT, -0.7, -0.2, 5, INF, false),
+        ("tiny ticks", 1e-6, -0.7, -0.2, 5, 0.0, true),
+        ("a tick inside the time", 0.29, -0.7, -0.2, 0, 0.0, true),
+        ("a tick past the time", 0.31, -0.7, -0.2, 0, 0.0, false),
+        ("a huge tick", f32::MAX, -0.7, -0.2, 0, 0.0, false),
+    ];
+    for (case, dt, sinks, slows, ticks, ends, hit) in cases {
+        let mut guidance = armed_on_ground();
+        guidance.read_jolt(dt, &at(0.7, sinks));
+        for _ in 0..ticks {
+            guidance.read_jolt(dt, &at(0.7, slows));
+        }
+        guidance.read_jolt(dt, &at(0.7, ends));
+        check!(guidance.ground.hit_at_m == hit.then_some(0.7), "{case}");
+    }
+}
+
+/// A hit counts while the vehicle stays where it was, over ground below or above 0 m; once it moves
+/// off, or its height is unknown, its target settles anew (#1104).
+#[test]
+fn a_hit_ends_where_the_vehicle_moves_off() {
+    // (case, height after the hit less that at it m, stays)
+    let cases = [
+        ("there", 0.0, true),
+        ("just inside, up", 0.09, true),
+        ("just inside, down", -0.09, true),
+        ("just off, up", 0.11, false),
+        ("just off, down", -0.11, false),
+        ("NaN", f32::NAN, false),
+        ("infinitely high", f32::INFINITY, false),
+        ("infinitely low", f32::NEG_INFINITY, false),
+    ];
+    for hit_m in [0.7, -3.0] {
+        for (case, moves_m, stays) in cases {
+            let mut guidance = armed_on_ground();
+            hits(&mut guidance, 0.7, hit_m);
+            // Past the jolt's time, so it can't read a new one.
+            for _ in 0..40 {
+                guidance.read_jolt(DT, &at(hit_m, 0.0));
+            }
+            guidance.ground.held_s = 0.5;
+            guidance.read_jolt(DT, &at(hit_m + moves_m, 0.0));
+            let state = &guidance.ground;
+            check!(state.hit_at_m == stays.then_some(hit_m), "{case}, {hit_m}");
+            let held_s = if stays { 0.5 } else { -TARGET_SETTLES_S };
+            check!(state.held_s == held_s, "{case}, {hit_m}");
+        }
+    }
+}
+
+/// A vehicle that hit what it stands on rests there after the touchdown hold, with no settling:
+/// from the hit, or from when its target is down at the waypoint if that is later (#1104).
+#[test]
+fn a_hit_rests_without_settling() {
+    let ticks_to_rest = |guidance: &mut CopterGuidance| {
+        (1..2000).find(|_| rests_tick(guidance, 0.5, &at(0.7, 0.0)))
+    };
+    let mut guidance = armed_on_ground();
+    guidance.altitude_target_m = Some(0.5);
+    hits(&mut guidance, 0.7, 0.7);
+    let ticks = ticks_to_rest(&mut guidance);
+    check!(
+        ticks.is_some_and(|ticks| (98..=102).contains(&ticks)),
+        "{ticks:?}"
+    );
+
+    let mut guidance = armed_on_ground();
+    guidance.altitude_target_m = Some(0.6);
+    hits(&mut guidance, 0.7, 0.7);
+    for _ in 0..200 {
+        check!(!rests_tick(&mut guidance, 0.5, &at(0.7, 0.0)));
+    }
+    guidance.altitude_target_m = Some(0.5);
+    let ticks = ticks_to_rest(&mut guidance);
+    check!(
+        ticks.is_some_and(|ticks| (98..=102).contains(&ticks)),
+        "{ticks:?}"
+    );
+
+    // Without a hit, the target settles first.
+    let mut guidance = armed_on_ground();
+    guidance.altitude_target_m = Some(0.5);
+    hits(&mut guidance, 0.3, 0.7);
+    let ticks = ticks_to_rest(&mut guidance);
+    check!(ticks.is_some_and(|ticks| ticks > 1000), "{ticks:?}");
+}
+
+/// Over a low waypoint, a vehicle that hits the ground 0.7 m up climbs off it within 2 s of its
+/// target arriving, where one that eases down there waits for the target to settle (#1104).
+#[test]
+fn a_hit_climbs_off_without_settling() {
+    for (sink_mps, by_s, raised) in [(0.7, 6.0, true), (0.3, 6.0, false), (0.3, 16.0, true)] {
+        let mut guidance = flying_over(armed_on_ground(), 0.7);
+        guide(&mut guidance, &waypoint_at(0.0), &at(0.7, -sink_mps));
+        seconds_to_idle(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0), by_s);
+        let known_m = known_ground_m(&guidance);
+        let expected_m = if raised { 0.7 } else { 0.0 };
+        check!(is(known_m, expected_m), "{sink_mps} m/s, {by_s} s");
+    }
+}
+
+/// Another flight forgets a hit, and a sink that hasn't ended: a land after one goes down and idles
+/// as it would without, and a sink that altitude hold stops in the air isn't a hit (#1104).
+#[test]
+fn another_flight_forgets_a_hit() {
+    let land_idles_after_s = |sink_mps: f32| {
+        let mut guidance = flying_over(armed_on_ground(), 0.7);
+        guide(&mut guidance, &waypoint_at(0.0), &at(0.7, -sink_mps));
+        guide(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0));
+        check!(guidance.ground.hit_at_m.is_some() == (sink_mps > JOLT_MPS));
+        guide(&mut guidance, &land(), &at(0.7, 0.0));
+        check!(guidance.ground.hit_at_m == None);
+        seconds_to_idle(&mut guidance, &land(), &at(0.7, 0.0), 10.0).expect("idles")
+    };
+    check!(land_idles_after_s(0.7) == land_idles_after_s(0.0));
+
+    for (case, input) in [
+        ("altitude hold", hold()),
+        ("sticks", flying()),
+        ("land", land()),
+    ] {
+        let mut guidance = flying_over(armed_on_ground(), 0.7);
+        guide(&mut guidance, &waypoint_at(0.0), &at(0.7, -0.7));
+        guide(&mut guidance, &input, &at(0.7, -0.2));
+        guide(&mut guidance, &waypoint_at(0.0), &at(0.7, 0.0));
+        check!(guidance.ground.hit_at_m == None, "{case}");
+    }
+}
+
 /// Anything that moves the vehicle makes the next rest over a target wait out the hold again, and
 /// another flight the settling time too (#1104).
 #[test]

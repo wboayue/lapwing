@@ -42,6 +42,17 @@ const RESTS_OVER_TARGET_M: f32 = 0.1;
 /// takeoffs to 0.3 to 0.6 m on the sim still read as a touch, and at 8 s none (#1104).
 const TARGET_SETTLES_S: f32 = 10.0;
 
+/// A vehicle that stops a sink faster than this, in m/s, within [`JOLT_S`] hit something. On
+/// RealFlight 23 touches came in at 0.71 to 1.62 m/s, and hovers and arrivals at one sank no faster
+/// than 0.16 m/s in the 0.3 s before they stood still. Higher: a soft touch waits out
+/// [`TARGET_SETTLES_S`]; lower: a quick stop in the air reads as a hit (#1104).
+const JOLT_MPS: f32 = 0.4;
+
+/// How long, in s, a vehicle that hits something takes to stop at most: 22 of those 23 touches took
+/// 0.20 s or less, the other 0.32 s. Longer: at 0.4 s an arrival at the hover reads as a hit
+/// (#1104).
+const JOLT_S: f32 = 0.3;
+
 /// How far off its waypoint, in m, a vehicle the wind drags along the ground is
 /// ([`is_dragged_off`](CopterGuidance::is_dragged_off)): clear of a hover's wander.
 const DRAGGED_OFF_M: f32 = 1.0;
@@ -290,6 +301,10 @@ pub(super) struct GroundState {
     /// ([`rests_over_its_target`](CopterGuidance::rests_over_its_target)); below 0, how long until
     /// that counts.
     held_s: f32,
+    /// How long ago, in s, the vehicle last sank faster than [`JOLT_MPS`].
+    since_sink_s: f32,
+    /// The height, in m, the vehicle last stopped at with a jolt, while it stays there.
+    hit_at_m: Option<f32>,
     /// How long, in s, the vehicle has been dragged off a low waypoint
     /// ([`is_dragged_off`](CopterGuidance::is_dragged_off)).
     dragged_s: f32,
@@ -317,6 +332,8 @@ impl Default for GroundState {
             known_before: None,
             just_primed: true,
             held_s: -TARGET_SETTLES_S,
+            since_sink_s: f32::INFINITY,
+            hit_at_m: None,
             dragged_s: 0.0,
             sinks_from_m: None,
             over_low_waypoint: false,
@@ -370,6 +387,8 @@ impl GroundState {
     /// goes on down. The raises it made stay.
     pub(super) fn forget_touch(&mut self) {
         self.held_s = -TARGET_SETTLES_S;
+        self.since_sink_s = f32::INFINITY;
+        self.hit_at_m = None;
         self.dragged_s = 0.0;
         self.sinks_from_m = None;
     }
@@ -550,6 +569,7 @@ impl CopterGuidance {
         let aim_m = self.aim_waypoint(waypoint.altitude_m, waypoint.position_m, state.position_m);
         self.ground.over_low_waypoint = self.lowest_hover_m(waypoint.altitude_m).is_some();
         let arrived = self.target_is_at(aim_m);
+        self.read_jolt(dt, state);
         let over_m = self.still_over_target_m(state).filter(|_| arrived);
         let rests = self.rests_over_its_target(dt, arrived, over_m);
         let dragged = self.is_dragged_off(dt, over_m, waypoint, state);
@@ -616,8 +636,9 @@ impl CopterGuidance {
     /// Whether something near the ground holds the vehicle up over a waypoint: for the touchdown
     /// hold it has stood still [`RESTS_OVER_TARGET_M`] or more above a target that has stood at its
     /// aim (`arrived`) for [`TARGET_SETTLES_S`], `over_m` as
-    /// [`still_over_target_m`](Self::still_over_target_m) reads it. A target stopped just under the
-    /// vehicle never reads a touchdown ([`update_ground`](Self::update_ground)).
+    /// [`still_over_target_m`](Self::still_over_target_m) reads it. One that came down on it with a
+    /// jolt ([`read_jolt`](Self::read_jolt)) waits only for the target to arrive. A target stopped
+    /// just under the vehicle never reads a touchdown ([`update_ground`](Self::update_ground)).
     ///
     /// One resting closer over its target, on ground about the clearance higher than known, isn't
     /// told from a hover, and flies on, until the wind drags it off
@@ -626,15 +647,46 @@ impl CopterGuidance {
     fn rests_over_its_target(&mut self, dt: f32, arrived: bool, over_m: Option<f32>) -> bool {
         // `>=` is false for NaN.
         let rests = over_m.is_some_and(|over_m| over_m >= RESTS_OVER_TARGET_M);
-        let settling = self.ground.held_s < 0.0;
-        self.ground.held_s = if !arrived {
+        // One that hit what it stands on isn't settling.
+        let from_s = if self.ground.hit_at_m.is_some() {
+            0.0
+        } else {
             -TARGET_SETTLES_S
-        } else if rests || settling {
-            self.ground.held_s + dt
+        };
+        let held_s = self.ground.held_s.max(from_s);
+        self.ground.held_s = if !arrived {
+            from_s
+        } else if rests || held_s < 0.0 {
+            held_s + dt
         } else {
             0.0
         };
         self.ground.held_s >= self.config.ground.touchdown.hold_s
+    }
+
+    /// Notes where a sink ends in a jolt, faster than [`JOLT_MPS`] to still within [`JOLT_S`], until
+    /// the vehicle moves [`RESTS_OVER_TARGET_M`] from there: then its target settles anew. A hover
+    /// brakes more gently. An unknown speed is neither a sink nor still.
+    fn read_jolt(&mut self, dt: f32, state: &VehicleState) {
+        let climb_mps = state.velocity_mps.z;
+        self.ground.since_sink_s = if climb_mps < -JOLT_MPS {
+            0.0
+        } else {
+            self.ground.since_sink_s + dt
+        };
+        let altitude_m = state.position_m.z;
+        if self.ground.since_sink_s <= JOLT_S
+            && climb_mps.abs() < self.config.ground.touchdown.stopped_mps
+        {
+            self.ground.hit_at_m = Some(altitude_m);
+        } else if self.ground.hit_at_m.is_some_and(|hit_m| {
+            // `<` is false for NaN: an unknown height is somewhere else.
+            let stays = (altitude_m - hit_m).abs() < RESTS_OVER_TARGET_M;
+            !stays
+        }) {
+            self.ground.hit_at_m = None;
+            self.ground.held_s = -TARGET_SETTLES_S;
+        }
     }
 
     /// Whether the wind drags the vehicle along the ground, off a waypoint held over it: for the
