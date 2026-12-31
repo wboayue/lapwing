@@ -926,6 +926,58 @@ fn a_transition_rolling_over_is_cut_short() {
     }
 }
 
+/// An updraft late in the eXplora's forward ramp drops its nose through level, with a little wind
+/// along the span to lean it. The wing tilts under 4°, and the transition goes on into plane
+/// flight: with the nose there, the hover view's roll reads such a lean as up to 173° (#1111).
+#[test]
+fn a_gust_through_level_doesnt_cut_a_transition_short() {
+    let airframe = airframes::explora();
+    // (seconds into the ramp it begins, peak in m/s north, east, up); the wing's tilt and the
+    // nose's lowest pitch measured, in deg
+    let gusts = [
+        (1.4, Vec3::new(0.0, 1.0, 5.0)),  // 2.2, -3.5
+        (1.6, Vec3::new(0.0, 1.0, 8.0)),  // 1.5, -5.2
+        (1.6, Vec3::new(0.0, -1.0, 8.0)), // 1.5, -5.2
+        (1.8, Vec3::new(4.0, 1.0, 8.0)),  // 1.6, -4.4
+    ];
+    for (after_s, peak_mps) in gusts {
+        let wind = Wind {
+            steady_mps: Vec3::zeros(),
+            gust: Some(Gust {
+                start_s: FORWARD_AT_S + after_s,
+                duration_s: 1.0,
+                peak_mps,
+            }),
+        };
+        let plant = TailsitterPlant::in_wind(airframe, wind);
+        let mut flight_loop = tailsitter_loop(&plant, forward(&airframe));
+        let (mut tilt_deg, mut nose_deg) = (0f32, 90f32);
+        let mut last = FlightModeReport::default();
+        fly(
+            &mut flight_loop,
+            FORWARD_AT_S + FORWARD_TIMEOUT_S,
+            |flight_loop, _| {
+                last = flight_loop.guidance().flight_mode().expect("a mode");
+                if last.mode == FlightMode::ToPlane {
+                    let state = flight_loop.state();
+                    tilt_deg = tilt_deg.max(wing_tilt_deg(state));
+                    nose_deg = nose_deg.min(state.pitch_rad.to_degrees());
+                }
+            },
+        );
+        let case = format!("{peak_mps:?} from {after_s} s: wing {tilt_deg}°, nose {nose_deg}°");
+        check!(
+            last == FlightModeReport {
+                mode: FlightMode::Plane,
+                refusal: None,
+            },
+            "{case}"
+        );
+        // The gust did what the row is for.
+        check!(tilt_deg < 4.0 && nose_deg < -1.0, "{case}");
+    }
+}
+
 /// A plane leg sinking through the plane minimum height falls back to copter flight no
 /// further than `FALLBACK_LOSS_M` below it, then hovers where the hover took over within the
 /// copter's calm-air bands, `Plane` still refused (#450).
