@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `quadplane-auto-realflight --estimator fusion-nav` (#1123): flies the Titan Cobra on the board
+  estimator's estimate, arming once it is trusted, with an `EstimatorFailsafe` that lands it on a
+  lost position; `--gnss-loss-at-s <s>` loses the GNSS fix from then on. Its recordings gain
+  the estimation columns (`true_*`, `est_*`), also on the truth, still the default.
+
 ### Changed
 
 - **Breaking (behavior):** `copter-auto-realflight`, `copter-manual-realflight`,

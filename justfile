@@ -174,7 +174,7 @@ fly-tailsitter *ARGS:
 fly-tailsitter-auto *ARGS:
     cargo run -p lapwing-sitl-realflight --example tailsitter-auto-realflight -- {{ARGS}}
 
-# Scripted Titan Cobra VTOL quadplane flight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land] [--record csv]
+# Scripted Titan Cobra VTOL quadplane flight in RealFlight; args: [script.csv] [--host host:port] [--end hold|loop|land] [--record csv] [--estimator fusion-nav [--gnss-loss-at-s s]]
 fly-quadplane-auto *ARGS:
     cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- {{ARGS}}
 

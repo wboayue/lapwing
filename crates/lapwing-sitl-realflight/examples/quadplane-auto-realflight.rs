@@ -21,6 +21,16 @@
 //! `copter-manual-realflight` does, so QGC shows the path and params can be tuned while it
 //! flies.
 //!
+//! It flies on RealFlight's true state. `--estimator fusion-nav` flies the board estimator's
+//! estimate instead, on sensor readings synthesized from the truth, GNSS included: the script arms
+//! once every part of the estimate is trusted, and its start is where the estimate starts. That
+//! estimate has no airspeed, so a land by the estimator failsafe tells the ground by the ground
+//! check's pushes. `--gnss-loss-at-s <s>` loses the GNSS fix that long after the start, for
+//! good: within 2 s the position goes untrusted, 1 s later the estimator failsafe lands the
+//! waypoint being flown, and the vehicle disarms on the ground (#1123). A script's own land
+//! (`--end land`) disarms after 1 s at rest, without the ground check. The record has both states
+//! (`EstimationColumns`); flown on the truth, the reference filter runs beside it.
+//!
 //! The script path is the first argument; the RealFlight host defaults to `10.211.55.3:8080`
 //! via `--host`; the link addresses are `--link-bind` and `--link-peer`. `--param NAME=VALUE`
 //! (repeatable) sets a param before takeoff, as the link would (e.g. `FWD_THR_GAIN=1.2`); an
@@ -32,6 +42,7 @@
 //! cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- --record hover.csv
 //! cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- flights/cobra_legs.csv --param FWD_THR_GAIN=1.2
 //! cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- --host 192.168.1.20:8080
+//! cargo run -p lapwing-sitl-realflight --example quadplane-auto-realflight -- --estimator fusion-nav --gnss-loss-at-s 40 --record lost.csv
 //! ```
 
 use std::time::Duration;
@@ -40,15 +51,24 @@ use clap::{Parser, ValueEnum};
 use env_logger::Builder;
 use log::{debug, info, warn};
 
-use lapwing::commanders::RouteEnd;
+use lapwing::commanders::{EstimatorFailsafe, EstimatorFailsafeConfig, RouteEnd};
+use lapwing::estimation::EstimatorHealth;
+use lapwing::estimation::complementary::ComplementaryFilter;
+use lapwing::estimation::synthetic::{
+    GnssFault, GnssFaultKind, GnssFaults, SensorModel, SensorModelConfig,
+};
 use lapwing::guidance::vtol::QuadPlaneGuidance;
 use lapwing::params::Params;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizer;
-use lapwing::{FlightLoop, FlightModeReport, TelemetryPublisher, TelemetryRecord};
+use lapwing::{
+    Command, Commander, FlightLoop, FlightModeReport, FlyOn, Guidance, Sensed, TelemetryPublisher,
+    TelemetryRecord, VehicleState,
+};
 use lapwing_link::fc::FcLink;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
 use lapwing_sitl::cli::parse_param;
 use lapwing_sitl::commanders::ScriptCommander;
+use lapwing_sitl::estimation::{EstimatorChoice, RecordedSensed};
 use lapwing_sitl::recorder::{
     CsvRecorder, ParamSnapshot, QuadPlaneColumns, RunMeta, SimTimeColumns,
 };
@@ -89,6 +109,76 @@ struct Args {
     /// Set a param before takeoff, as `NAME=VALUE` (repeatable).
     #[arg(long = "param", value_parser = parse_param)]
     params: Vec<(String, f32)>,
+    /// State to fly on.
+    #[arg(long, value_enum, default_value_t = EstimatorKind::Truth)]
+    estimator: EstimatorKind,
+    /// Lose the GNSS fix this many seconds after the start, for the rest of the run (needs
+    /// `--estimator fusion-nav`).
+    #[arg(long)]
+    gnss_loss_at_s: Option<f32>,
+}
+
+/// `--estimator`: the state the flight loop gets.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum EstimatorKind {
+    /// RealFlight's true state; the reference filter only runs beside it.
+    Truth,
+    /// The board estimator's (`FusionNav`), which aligns from 2 s at rest first.
+    FusionNav,
+}
+
+impl EstimatorKind {
+    /// The estimator that runs beside the flight, or flies it.
+    fn estimator(self, sensors: &SensorModelConfig) -> EstimatorChoice {
+        match self {
+            EstimatorKind::Truth => EstimatorChoice::Complementary(ComplementaryFilter::default()),
+            EstimatorKind::FusionNav => EstimatorChoice::fusion_nav_for(sensors),
+        }
+    }
+}
+
+impl From<EstimatorKind> for FlyOn {
+    fn from(estimator: EstimatorKind) -> Self {
+        match estimator {
+            EstimatorKind::Truth => FlyOn::Truth,
+            EstimatorKind::FusionNav => FlyOn::Estimate,
+        }
+    }
+}
+
+/// The default synthesized sensors, the GNSS fix lost from `gnss_loss_at` on.
+fn sensors(gnss_loss_at: Option<Duration>) -> SensorModelConfig {
+    let mut sensors = SensorModelConfig::default();
+    if let (Some(start), Some(gnss)) = (gnss_loss_at, sensors.gnss.as_mut()) {
+        gnss.faults = GnssFaults::NONE.with(GnssFault {
+            start,
+            end: Duration::MAX,
+            kind: GnssFaultKind::NoFix,
+        });
+    }
+    sensors.validate().expect("valid sensor config");
+    sensors
+}
+
+/// The script, held disarmed until every part of the state it flies on is trusted: a refused arm
+/// request holds until it drops, and a script's never does.
+struct ArmWhenReady {
+    script: ScriptCommander,
+    ready: bool,
+}
+
+impl Commander for ArmWhenReady {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        if !self.ready {
+            return Command::default();
+        }
+        self.script.next_command(dt, state)
+    }
+}
+
+/// Whether every part a scripted flight needs is trusted.
+fn ready(health: EstimatorHealth) -> bool {
+    health.tilt && health.heading && health.vertical && health.horizontal
 }
 
 /// `--end`: the core [`RouteEnd`], as a CLI value.
@@ -118,8 +208,23 @@ fn main() {
 
     let args = Args::parse();
 
+    // A time from 0 s that a `Duration` holds, short of its end.
+    let gnss_loss_at = args.gnss_loss_at_s.map(|at_s| {
+        Duration::try_from_secs_f32(at_s)
+            .ok()
+            .filter(|at| *at < Duration::MAX)
+            .unwrap_or_else(|| {
+                eprintln!("--gnss-loss-at-s takes a time from 0 s, at most about 1.8e19 s");
+                std::process::exit(2);
+            })
+    });
+    if gnss_loss_at.is_some() && args.estimator == EstimatorKind::Truth {
+        eprintln!("--gnss-loss-at-s needs --estimator fusion-nav");
+        std::process::exit(2);
+    }
+
     // Replays the waypoints from the CSV script, then holds the last, loops, or lands.
-    let commander = ScriptCommander::new(&args.script)
+    let script = ScriptCommander::new(&args.script)
         .expect("failed to load flight script")
         .with_route_end(args.end.into())
         .anchored();
@@ -138,6 +243,27 @@ fn main() {
     ))
     .with_reconnect(connect);
 
+    // Sensor readings synthesized from the true state feed an estimator; the loop flies on the
+    // state `--estimator` picks.
+    let sensors = sensors(gnss_loss_at);
+    let vehicle = RecordedSensed::new(Sensed::new(
+        vehicle,
+        SensorModel::new(sensors),
+        args.estimator.estimator(&sensors),
+        args.estimator.into(),
+    ));
+
+    // Lands a waypoint that loses its position. The truth is trusted from the first tick, so it
+    // arms on it as the script alone does.
+    let health = vehicle.sensed().health();
+    let commander = ArmWhenReady {
+        script,
+        ready: ready(health),
+    };
+    let mut commander = EstimatorFailsafe::new(commander, EstimatorFailsafeConfig::default())
+        .expect("valid estimator failsafe config");
+    commander.set_health(health);
+
     // Hover and plane controllers under one transition; in the copter regime the position
     // loops turn each waypoint into an attitude setpoint for the lift rotors.
     let guidance = QuadPlaneGuidance::new(airframe.guidance);
@@ -154,8 +280,10 @@ fn main() {
     let (mut poller, telemetry) = fc_link.wire(link_rx, link_tx);
 
     // Each row ends in RealFlight's physics time (`sim_time_s`), which the loop's `dt`s follow.
-    let sim_time = vehicle.sim_time();
-    let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
+    let sim_time = vehicle.sensed().vehicle().sim_time();
+    let columns = SimTimeColumns::new(vehicle.columns(QuadPlaneColumns), move || {
+        sim_time.seconds()
+    });
     let recorder = CsvRecorder::create(args.record.as_deref(), columns)
         .expect("failed to create the record CSV");
 
@@ -191,17 +319,38 @@ fn main() {
 
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
     let mut complete = false;
+    let mut landing = false;
+    let mut armed = false;
     let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
-        |flight_loop| flight_loop.vehicle().sim_time_s(),
+        |flight_loop| flight_loop.vehicle().sensed().vehicle().sim_time_s(),
         |flight_loop, _| {
-            if !complete && flight_loop.commander().follower().is_complete() {
+            // What the estimate can be trusted for, and whether the wing may hold the vehicle up,
+            // for the coming tick.
+            let health = flight_loop.vehicle().sensed().health();
+            let wing_may_carry = flight_loop.guidance().wing_may_carry();
+            let failsafe = flight_loop.commander_mut();
+            failsafe.set_health(health);
+            failsafe.set_wing_may_carry(wing_may_carry);
+            if !failsafe.inner().ready && ready(health) {
+                failsafe.inner_mut().ready = true;
+                info!("estimator ready: arming");
+            }
+            if failsafe.is_landing() && !landing {
+                landing = true;
+                warn!("position lost on a waypoint: landing");
+            }
+            if armed && !flight_loop.armed() && landing {
+                info!("landed without a position: disarmed");
+            }
+            armed = flight_loop.armed();
+            let script = &flight_loop.commander().inner().script;
+            if !complete && script.follower().is_complete() {
                 complete = true;
                 match args.end {
                     End::Land => {
-                        let position_m =
-                            flight_loop.state().position_m - flight_loop.commander().origin_m();
+                        let position_m = flight_loop.state().position_m - script.origin_m();
                         info!(
                             "touched down {:.2} m north, {:.2} m east of the start: disarmed",
                             position_m.x, position_m.y
