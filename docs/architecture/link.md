@@ -262,7 +262,8 @@ reports go.
   sensor's `SensorStatus` (present, enabled, healthy, as MAVLink's `SYS_STATUS` bitmaps; rate,
   age, unusable readings) from `SensorStats`, which `Fused` and `Sensed` feed from every
   `SensorFrame` so a board and SITL both get it; `EstimatorHealth`; and the `ArmBlockers`,
-  the parts of the estimate `EstimatorFailsafe` won't arm without. The link's `HealthReport`
+  the parts of the estimate `EstimatorFailsafe` won't arm without and `CrashDisarm`'s
+  [lean](flight-loop.md#arming-lean). The link's `HealthReport`
   carries those beside what core doesn't own: task timing (runs, target and measured rate,
   longest run, overruns, slips, as ArduPilot's `AP_Scheduler` keeps per task), bus and link
   counters, versions, and uptime, which the host fills. As `TelemetryRecord` in core and

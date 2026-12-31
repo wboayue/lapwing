@@ -14,6 +14,7 @@ impl ParamTable for CrashCheckConfig {
         param!("FS_CRASH_SPD", max_speed_mps),
         param!("FS_CRASH_TIME", trigger_s),
         param!("FS_CRASH_QUIET", rearm_quiet_s),
+        param!(deg "FS_ARM_LEAN", max_arm_lean_rad),
     ];
 }
 
@@ -80,6 +81,14 @@ mod metadata {
                 )
                 .with_units("s")
                 .at_least(0.0),
+            CRASH
+                .param(
+                    "FS_ARM_LEAN",
+                    "Lean from level past which an arm is refused",
+                )
+                .with_units("deg")
+                .at_least(0.0)
+                .at_most(180.0),
         ];
     }
 }

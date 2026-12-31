@@ -447,9 +447,10 @@ fn the_filter_runs_while_disarmed() {
 fn validate_names_the_first_bad_field() {
     let pi = core::f32::consts::PI;
     type Set = fn(&mut CrashCheckConfig, f32);
-    let angles: [(&str, Set); 2] = [
+    let angles: [(&str, Set); 3] = [
         ("max_tilt_error_rad", |c, v| c.max_tilt_error_rad = v),
         ("min_lean_rad", |c, v| c.min_lean_rad = v),
+        ("max_arm_lean_rad", |c, v| c.max_arm_lean_rad = v),
     ];
     let positives: [(&str, Set); 4] = [
         ("max_accel_mps2", |c, v| c.max_accel_mps2 = v),
@@ -561,10 +562,16 @@ fn fly<C: Commander>(commander: &mut CrashDisarm<C>, ticks: usize, state: &Vehic
     armed
 }
 
+/// Asks to arm, level: a leaning copter is refused. The arming tick counts toward no crash.
+fn arm_level(commander: &mut CrashDisarm<Scripted>, script: &Script) {
+    script.arm.set(true);
+    assert!(fly(commander, 1, &VehicleState::default()));
+}
+
 #[test]
 fn disarms_on_a_crash_and_holds_through_a_held_arm_request() {
     let (mut commander, script) = scripted();
-    script.arm.set(true);
+    arm_level(&mut commander, &script);
     check!(fly(&mut commander, SHORT_TICKS, &upside_down()));
     check!(!commander.crashed());
     check!(!fly(
@@ -586,7 +593,7 @@ fn disarms_on_a_crash_and_holds_through_a_held_arm_request() {
 #[test]
 fn a_fresh_arm_request_after_the_quiet_arms_and_clears_crashed() {
     let (mut commander, script) = scripted();
-    script.arm.set(true);
+    arm_level(&mut commander, &script);
     fly(&mut commander, PAST_TICKS, &upside_down());
     check!(commander.crashed());
 
@@ -609,12 +616,12 @@ fn a_fresh_arm_request_after_the_quiet_arms_and_clears_crashed() {
 #[test]
 fn a_disarm_from_the_inner_commander_passes_and_counts_nothing() {
     let (mut commander, script) = scripted();
-    script.arm.set(true);
+    arm_level(&mut commander, &script);
     fly(&mut commander, SHORT_TICKS, &upside_down());
     script.arm.set(false);
     check!(!fly(&mut commander, 1, &upside_down()));
-    script.arm.set(true);
-    // The count started over: the first tick back is the arming one, which counts nothing.
+    arm_level(&mut commander, &script);
+    // The count started over.
     check!(fly(&mut commander, SHORT_TICKS, &upside_down()));
     check!(!commander.crashed() && !commander.holds_disarmed());
 }
@@ -622,7 +629,8 @@ fn a_disarm_from_the_inner_commander_passes_and_counts_nothing() {
 #[test]
 fn never_reads_a_crash_without_a_setpoint() {
     let (mut commander, script) = scripted();
-    script.arm.set(true);
+    arm_level(&mut commander, &script);
+    commander.setpoint = None;
     for _ in 0..2 * PAST_TICKS {
         check!(commander.next_command(DT, &upside_down()).arm);
     }
@@ -695,6 +703,7 @@ fn serves_its_params_after_none_from_an_inner_without_any() {
                 "FS_CRASH_SPD",
                 "FS_CRASH_TIME",
                 "FS_CRASH_QUIET",
+                "FS_ARM_LEAN",
                 "FS_TKO_CHECK",
                 "FS_TKO_ANGLE",
                 "FS_TKO_LEAN",
@@ -712,7 +721,7 @@ fn serves_its_params_after_none_from_an_inner_without_any() {
 fn each_param_reads_and_writes_its_field() {
     // (name, value written, field read back from the config)
     type Read = fn(&CrashCheckConfig) -> f32;
-    let cases: [(&str, f32, Read); 10] = [
+    let cases: [(&str, f32, Read); 11] = [
         ("FS_CRASH_CHECK", 0.0, |c| f32::from(u8::from(c.enabled))),
         ("FS_CRASH_CHECK", 1.0, |c| f32::from(u8::from(c.enabled))),
         ("FS_CRASH_ANGLE", 45.0, |c| {
@@ -725,6 +734,7 @@ fn each_param_reads_and_writes_its_field() {
         ("FS_CRASH_TIME", 3.0, |c| c.trigger_s),
         ("FS_CRASH_QUIET", 2.5, |c| c.rearm_quiet_s),
         ("FS_CRASH_QUIET", 0.0, |c| c.rearm_quiet_s),
+        ("FS_ARM_LEAN", 40.0, |c| c.max_arm_lean_rad.to_degrees()),
     ];
     for (name, value, read) in cases {
         let (mut commander, _) = scripted();
@@ -764,6 +774,11 @@ fn rejects_bad_writes_and_keeps_the_config() {
                 "rearm_quiet_s",
                 "non-negative and finite",
             )),
+        ),
+        (
+            "FS_ARM_LEAN",
+            181.0,
+            ParamError::Invalid(InvalidConfig::new("max_arm_lean_rad", "in [0, π] rad")),
         ),
         ("FS_NO_SUCH", 1.0, ParamError::Unknown),
     ];
@@ -872,6 +887,275 @@ const TRUSTED: EstimatorHealth = EstimatorHealth {
     horizontal: true,
 };
 
+/// The attitude pitched `pitch_deg` nose up.
+fn pitched(pitch_deg: f32) -> UnitQuaternion<f32> {
+    UnitQuaternion::from_euler_angles(0.0, pitch_deg.to_radians(), 0.0)
+}
+
+fn unreadable(value: f32) -> UnitQuaternion<f32> {
+    UnitQuaternion::new_unchecked(crate::nalgebra::Quaternion::new(value, value, 0.0, 0.0))
+}
+
+/// A copter refusing to arm past `limit_rad`.
+fn arming_within(limit_rad: f32) -> CrashCheckConfig {
+    CrashCheckConfig {
+        max_arm_lean_rad: limit_rad,
+        ..CrashCheckConfig::default()
+    }
+}
+
+/// `scripted`, on `config`.
+fn scripted_on(config: CrashCheckConfig) -> (CrashDisarm<Scripted>, Rc<Script>) {
+    let (mut commander, script) = scripted();
+    commander.set_config(config).expect("valid");
+    (commander, script)
+}
+
+/// One row per attitude and limit, at rest: past the limit the arm is refused.
+#[test]
+fn refuses_to_arm_past_the_lean_limit() {
+    let default = CrashCheckConfig::default();
+    let any_lean = arming_within(PI);
+    let off = CrashCheckConfig {
+        enabled: false,
+        ..default
+    };
+    let at_40 = at_attitude(rolled(40.0));
+    // Each airframe's rest: a copter and a quadplane level, a tailsitter on its tail.
+    let (level, on_its_tail) = (rolled(0.0), pitched(90.0));
+    // (case, config, attitude, arms)
+    let rows = [
+        ("level", default, level, true),
+        ("rolled 29°", default, rolled(29.0), true),
+        ("rolled 31°", default, rolled(31.0), false),
+        ("rolled -31°", default, rolled(-31.0), false),
+        ("pitched 29°", default, pitched(29.0), true),
+        ("pitched -31°", default, pitched(-31.0), false),
+        (
+            "rolled and pitched 25°: leaning 34.8°, as ArduCopter combines them",
+            default,
+            UnitQuaternion::from_euler_angles(25f32.to_radians(), 25f32.to_radians(), 0.0),
+            false,
+        ),
+        (
+            "level, heading south",
+            default,
+            UnitQuaternion::from_euler_angles(0.0, 0.0, 3.0),
+            true,
+        ),
+        ("upside down", default, rolled(180.0), false),
+        (
+            "upside down, the crash check off",
+            off,
+            rolled(180.0),
+            false,
+        ),
+        (
+            "past a limit raised to 35°",
+            arming_within(35f32.to_radians()),
+            rolled(40.0),
+            false,
+        ),
+        (
+            "within a limit raised to 45°",
+            arming_within(45f32.to_radians()),
+            rolled(40.0),
+            true,
+        ),
+        (
+            "exactly at the limit",
+            arming_within(lean_rad(&at_40)),
+            rolled(40.0),
+            true,
+        ),
+        ("level, at a limit of 0", arming_within(0.0), level, true),
+        ("nose up on its tail", default, on_its_tail, false),
+        (
+            "nose up on its tail, any lean allowed",
+            any_lean,
+            on_its_tail,
+            true,
+        ),
+        (
+            "upside down, any lean allowed",
+            any_lean,
+            rolled(180.0),
+            true,
+        ),
+        ("NaN attitude", default, unreadable(f32::NAN), false),
+        (
+            "NaN attitude, any lean allowed",
+            any_lean,
+            unreadable(f32::NAN),
+            false,
+        ),
+        (
+            "infinite attitude",
+            default,
+            unreadable(f32::INFINITY),
+            false,
+        ),
+    ];
+    for (case, config, attitude, arms) in rows {
+        let state = at_attitude(attitude);
+        let (mut commander, script) = scripted_on(config);
+        check!(!fly(&mut commander, 1, &state), "{case}: not asked");
+        check!(commander.leans_too_far_to_arm() == !arms, "{case}");
+        script.arm.set(true);
+        check!(fly(&mut commander, 1, &state) == arms, "{case}");
+        check!(commander.holds_disarmed() == !arms, "{case}");
+        check!(!commander.crashed(), "{case}: refused, not crashed");
+    }
+}
+
+/// A copter disarmed in the air may arm again there at any lean, as before the lean check: it
+/// falls, so it accelerates, then moves fast.
+#[test]
+fn arms_at_any_lean_while_it_isnt_still() {
+    let nan = f32::NAN;
+    let inf = f32::INFINITY;
+    // (case, state, arms)
+    let rows = [
+        ("at rest", upside_down(), false),
+        ("free fall", accelerating(Vec3::new(0.0, 0.0, -9.8)), true),
+        (
+            "acceleration 2.5 m/s²",
+            accelerating(Vec3::new(0.0, 0.0, 2.5)),
+            false,
+        ),
+        (
+            "acceleration 3.5 m/s²",
+            accelerating(Vec3::new(0.0, 0.0, 3.5)),
+            true,
+        ),
+        (
+            "falling at 11 m/s",
+            moving(Vec3::new(0.0, 0.0, -11.0)),
+            true,
+        ),
+        ("9 m/s", moving(Vec3::new(0.0, 0.0, -9.0)), false),
+        ("unknown speed", moving(Vec3::new(nan, nan, nan)), false),
+        ("infinite speed", moving(Vec3::new(0.0, 0.0, -inf)), true),
+        // The filter keeps what it last read: at rest here.
+        (
+            "NaN acceleration",
+            accelerating(Vec3::new(nan, 0.0, 0.0)),
+            false,
+        ),
+        (
+            "infinite acceleration",
+            accelerating(Vec3::new(0.0, inf, 0.0)),
+            false,
+        ),
+    ];
+    for (case, state, arms) in rows {
+        let (mut commander, script) = scripted();
+        // 1.1 s, for the acceleration filter to settle.
+        fly(&mut commander, QUIET_TICKS, &state);
+        check!(commander.leans_too_far_to_arm() == !arms, "{case}");
+        script.arm.set(true);
+        check!(fly(&mut commander, 1, &state) == arms, "{case}");
+    }
+}
+
+/// The lean never disarms: an armed copter past it, still, flies on until the crash check's own
+/// 2 s, and reports no lean meanwhile.
+#[test]
+fn a_lean_past_the_arming_limit_leaves_an_armed_copter_armed() {
+    let (mut commander, script) = scripted();
+    arm_level(&mut commander, &script);
+    for _ in 0..SHORT_TICKS {
+        check!(fly(&mut commander, 1, &upside_down()));
+        check!(!commander.leans_too_far_to_arm());
+    }
+    let off = CrashCheckConfig {
+        enabled: false,
+        ..CrashCheckConfig::default()
+    };
+    commander.set_config(off).expect("valid");
+    check!(fly(&mut commander, 2 * PAST_TICKS, &upside_down()));
+}
+
+/// Righting the copter doesn't arm it on a request made while it leaned, held or repeated every
+/// 0.2 s; a fresh one after the quiet does.
+#[test]
+fn an_arm_refused_for_lean_needs_a_fresh_request_once_righted() {
+    let level = VehicleState::default();
+    let repeat_ticks = 50;
+    for repeated in [false, true] {
+        let (mut commander, script) = scripted();
+        for state in [upside_down(), level.clone()] {
+            for tick in 0..3 * QUIET_TICKS {
+                script.arm.set(!repeated || tick % repeat_ticks == 0);
+                check!(!fly(&mut commander, 1, &state), "repeated {repeated}");
+            }
+        }
+        check!(!commander.leans_too_far_to_arm(), "righted");
+        script.arm.set(false);
+        fly(&mut commander, QUIET_TICKS, &level);
+        script.arm.set(true);
+        check!(fly(&mut commander, 1, &level), "repeated {repeated}");
+    }
+}
+
+/// A crashed copter refused a fresh arm where it lies still reads crashed, and arms once righted.
+#[test]
+fn a_crashed_copter_is_refused_until_righted() {
+    let (mut commander, script) = scripted();
+    arm_level(&mut commander, &script);
+    fly(&mut commander, PAST_TICKS, &upside_down());
+    check!(commander.crashed());
+    for (state, arms) in [(upside_down(), false), (VehicleState::default(), true)] {
+        script.arm.set(false);
+        fly(&mut commander, QUIET_TICKS, &state);
+        check!(!commander.holds_disarmed());
+        script.arm.set(true);
+        check!(fly(&mut commander, 1, &state) == arms);
+        check!(commander.crashed() == !arms);
+    }
+}
+
+/// The lean joins the estimator failsafe's blockers, and leaves with it.
+#[test]
+fn names_the_lean_among_the_arm_blockers() {
+    let untilted = EstimatorHealth {
+        tilt: false,
+        ..TRUSTED
+    };
+    // (case, health, state, blockers)
+    let rows: [(&str, _, _, &[ArmBlocker]); 4] = [
+        ("level", TRUSTED, VehicleState::default(), &[]),
+        (
+            "upside down",
+            TRUSTED,
+            upside_down(),
+            &[ArmBlocker::Leaning],
+        ),
+        (
+            "level, no tilt",
+            untilted,
+            VehicleState::default(),
+            &[ArmBlocker::EstimatorTilt],
+        ),
+        (
+            "upside down, no tilt",
+            untilted,
+            upside_down(),
+            &[ArmBlocker::EstimatorTilt, ArmBlocker::Leaning],
+        ),
+    ];
+    let guarded =
+        EstimatorFailsafe::new(Scripted(Rc::default()), EstimatorFailsafeConfig::default());
+    let mut commander =
+        CrashDisarm::new(guarded.expect("valid"), CrashCheckConfig::default()).expect("valid");
+    for (case, health, state, expected) in rows {
+        commander.inner_mut().set_health(health);
+        commander.next_command(DT, &state);
+        let blockers: Vec<_> = commander.arm_blockers().iter().collect();
+        check!(blockers == expected, "{case}");
+    }
+}
+
 /// Over the board's stack, `update` drops the link's latched arm request while a crash holds
 /// the vehicle disarmed, so the companion's next request is a fresh one.
 #[test]
@@ -893,6 +1177,7 @@ fn update_drops_a_latched_arm_request_after_a_crash() {
         tick(&mut commander, &VehicleState::default());
     }
     commander.inner_mut().inner_mut().primary_mut().0 = true;
+    check!(tick(&mut commander, &VehicleState::default()).1);
     let mut ticks = 0;
     while !commander.crashed() && ticks < 2 * PAST_TICKS {
         tick(&mut commander, &upside_down());

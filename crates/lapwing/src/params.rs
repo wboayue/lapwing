@@ -241,6 +241,7 @@
 //! | `FS_CRASH_SPD` | `max_speed_mps` (m/s) |
 //! | `FS_CRASH_TIME` | `trigger_s` (s) |
 //! | `FS_CRASH_QUIET` | `rearm_quiet_s` (s) |
+//! | `FS_ARM_LEAN` | `max_arm_lean_rad` |
 //!
 //! # Liftoff guard ([`LiftoffGuardConfig`](crate::commanders::LiftoffGuardConfig))
 //!

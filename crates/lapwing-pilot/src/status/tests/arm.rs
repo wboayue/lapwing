@@ -1,7 +1,7 @@
 //! `POST /arm` and `POST /disarm` end to end: the pilot's routes, its hub (the ground station,
 //! the mission, and the arm service), and a flight controller on a loopback, whose stack is a
-//! board's: `FcLink::wire_linked` feeding an `EstimatorFailsafe` over a `FailsafeCommander`
-//! (`LinkCommander`, `HoldCommander`) in a `FlightLoop`, answering health requests with its arm
+//! board's: `FcLink::wire_linked` feeding a `CrashDisarm` over an `EstimatorFailsafe` over a
+//! `FailsafeCommander` (`LinkCommander`, `HoldCommander`) in a `FlightLoop`, answering health requests with its arm
 //! blockers and flying `lapwing-sim`'s copter. A mission started over HTTP flies on the same rig.
 //! Both sides step on one synthetic clock; each route runs on its own thread, as the
 //! HTTP server's does.
@@ -10,7 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use lapwing::commanders::{
-    EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander, FailsafeConfig, HoldCommander,
+    CrashCheckConfig, CrashDisarm, EstimatorFailsafe, EstimatorFailsafeConfig, FailsafeCommander,
+    FailsafeConfig, HoldCommander,
 };
 use lapwing::estimation::EstimatorHealth;
 use lapwing::guidance::copter::CopterGuidance;
@@ -27,7 +28,7 @@ use lapwing_link::{MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_mavlink::mavlink::MavHeader;
 use lapwing_mavlink::mavlink::common::{COMMAND_LONG_DATA, MavCmd, MavMessage};
 use lapwing_mavlink::testing::MockConnection;
-use lapwing_sim::{SimCopter, airframes};
+use lapwing_sim::{SimCopter, Start, airframes};
 
 use super::*;
 use serde_json::Value;
@@ -48,7 +49,8 @@ const GROUND_STATION: MavHeader = MavHeader {
     sequence: 0,
 };
 
-type Commander<'a> = EstimatorFailsafe<FailsafeCommander<LinkCommander<'a>, HoldCommander>>;
+type Commander<'a> =
+    CrashDisarm<EstimatorFailsafe<FailsafeCommander<LinkCommander<'a>, HoldCommander>>>;
 type Fc<'a> = FlightLoop<
     Commander<'a>,
     SimCopter,
@@ -136,11 +138,13 @@ impl<'a> Rig<'a> {
         }
     }
 
-    /// A board's stack on `link` trusting `health`, answering health requests when `answers`.
+    /// A board's stack on `link` trusting `health`, answering health requests when `answers`,
+    /// its copter starting at `start`.
     fn stack(
         fc_link: &'a mut FcLink<16, 8>,
         health: EstimatorHealth,
         answers: bool,
+        start: Start,
     ) -> impl FnOnce(LoopbackLink<'a, DEPTH>) -> FcEnd<'a> {
         move |link| {
             let (rx, tx) = link.into_halves();
@@ -152,12 +156,16 @@ impl<'a> Rig<'a> {
                 FailsafeConfig::default(),
             )
             .expect("valid config");
-            let commander = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
+            let guarded = EstimatorFailsafe::new(failsafe, EstimatorFailsafeConfig::default())
                 .expect("valid config");
+            let commander =
+                CrashDisarm::new(guarded, CrashCheckConfig::default()).expect("valid config");
             let airframe = airframes::quad_x();
             let mut flight_loop = FlightLoop::new(
                 commander,
-                SimCopter::new(airframe.model, &airframe.mixer).expect("valid airframe"),
+                SimCopter::new(airframe.model, &airframe.mixer)
+                    .expect("valid airframe")
+                    .with_start(start),
                 CopterGuidance::new(airframe.guidance),
                 CopterStabilizer::new(airframe.stabilizer),
                 airframe.mixer,
@@ -182,11 +190,11 @@ impl<'a> Rig<'a> {
                 health,
                 answers,
             } => {
+                let setpoint = flight_loop.limited_setpoint();
                 let landed = flight_loop.guidance().landed();
-                let commander = flight_loop.commander_mut();
-                commander.set_landed(landed);
-                commander.inner_mut().set_landed(landed);
-                commander.update_health(*health);
+                flight_loop
+                    .commander_mut()
+                    .update(setpoint, landed, false, *health);
                 poller
                     .poll(flight_loop.as_mut())
                     .expect("loopback receives");
@@ -296,9 +304,15 @@ macro_rules! rig {
         rig!($rig, $health, true)
     };
     ($rig:ident, $health:expr, $answers:expr) => {
+        rig!($rig, $health, $answers, Start::level(0.0, 0.0, 0.0))
+    };
+    ($rig:ident, $health:expr, $answers:expr, $start:expr) => {
         let loopback = Loopback::<DEPTH>::new();
         let mut fc_link = FcLink::<16, 8>::new();
-        let mut $rig = Rig::new(&loopback, Rig::stack(&mut fc_link, $health, $answers));
+        let mut $rig = Rig::new(
+            &loopback,
+            Rig::stack(&mut fc_link, $health, $answers, $start),
+        );
         $rig.connect();
     };
 }
@@ -360,6 +374,27 @@ fn refuses_an_arm_naming_the_blockers() {
     rig.passes(Duration::from_secs(2));
     check!(!rig.fc_armed());
     check!(rig.status()["active_source"] == GCS, "nothing claimed");
+}
+
+/// A copter lying on its back, its estimate trusted, is refused by name and never armed.
+#[test]
+fn refuses_to_arm_a_copter_upside_down() {
+    let upside_down = Start {
+        attitude: lapwing::nalgebra::UnitQuaternion::from_euler_angles(
+            178f32.to_radians(),
+            0.0,
+            0.0,
+        ),
+        ..Start::level(0.0, 0.0, 0.0)
+    };
+    rig!(rig, TRUSTED, true, upside_down);
+    let (status, json) = rig.post("/arm", "");
+    check!(status == "409 Conflict");
+    check!(json["result"] == "refused");
+    check!(json["armed"] == false);
+    check!(json["blockers"] == serde_json::json!(["Leaning"]));
+    rig.passes(Duration::from_secs(2));
+    check!(!rig.fc_armed());
 }
 
 #[test]

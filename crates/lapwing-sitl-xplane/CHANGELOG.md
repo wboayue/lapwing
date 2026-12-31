@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` refuse to arm a
+  copter leaning more than 30° (core's `FS_ARM_LEAN`, #993).
 - **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` disarm a
   copter that tips over while lifting off, `crash check: disarmed` in the log (core's
   `FS_TKO_CHECK`, #985).

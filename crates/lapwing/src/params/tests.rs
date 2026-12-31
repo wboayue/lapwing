@@ -295,8 +295,9 @@ fn crash_check_table_covers_every_config_field() {
         max_speed_mps: _,
         trigger_s: _,
         rearm_quiet_s: _,
+        max_arm_lean_rad: _,
     } = CrashCheckConfig::default();
-    check!(names::<CrashCheckConfig>().len() == 8);
+    check!(names::<CrashCheckConfig>().len() == 9);
 }
 
 /// As [`crash_check_table_covers_every_config_field`], for the liftoff guard's.

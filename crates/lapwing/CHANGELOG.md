@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `commanders::LiftoffGuard` and `LiftoffGuardConfig` (#985): read a copter liftoff that tips over,
   with params `FS_TKO_CHECK`, `FS_TKO_ANGLE`, `FS_TKO_LEAN`, `FS_TKO_TIME`, and `FS_TKO_ALT`;
   `CrashDisarm::with_liftoff_guard`, `liftoff_config`, and `set_liftoff_config`.
+- `CrashCheckConfig::max_arm_lean_rad` (#993, param `FS_ARM_LEAN`, 30°; a struct literal adds it),
+  `ArmBlocker::Leaning`, `CrashDisarm::arm_blockers` over an `EstimatorFailsafe` (its blockers and
+  the lean; report these instead of the failsafe's own), and `CrashDisarm::leans_too_far_to_arm`.
 - `EstimatorFailsafe::set_landed` (#1066): takes a copter's ground reading
   (`flight_loop.guidance().landed()`) before each tick, as `FailsafeCommander::set_landed` does.
   `CrashDisarm::update` hands it to both; an application without it calls both itself.
@@ -29,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `CrashDisarm` refuses to arm a copter leaning more than 30° from level,
+  or whose attitude is unreadable (#993), and holds it disarmed until the request has stayed
+  dropped for `FS_CRASH_QUIET`. One falling through the air still arms at any lean. Set
+  `FS_ARM_LEAN` to 180 for an airframe that rests nose up or a copter flown in `View::tailsitter`.
 - **Breaking (behavior):** `CrashDisarm` also disarms a copter that tips while lifting off (#985):
   within 0.5 m of where it stood, more than 30° off its attitude setpoint, leaning past 15°,
   and not coming back, for 0.1 s. It reads `crashed` and holds disarmed as after a crash.

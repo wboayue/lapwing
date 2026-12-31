@@ -27,7 +27,7 @@ pub use autotune_hold::{AutotuneHold, AutotuneHoldConfig, DEFAULT_OVERRIDE_STICK
 pub use crash::{
     CrashCheckConfig, CrashDetector, CrashDisarm, DEFAULT_CRASH_ACCEL_FILTER_S,
     DEFAULT_CRASH_MAX_ACCEL_MPS2, DEFAULT_CRASH_MAX_SPEED_MPS, DEFAULT_CRASH_MIN_LEAN_RAD,
-    DEFAULT_CRASH_TILT_ERROR_RAD, DEFAULT_CRASH_TRIGGER_S,
+    DEFAULT_CRASH_TILT_ERROR_RAD, DEFAULT_CRASH_TRIGGER_S, DEFAULT_MAX_ARM_LEAN_RAD,
 };
 #[doc(inline)]
 pub use estimator_failsafe::{DEFAULT_LOST_FOR_S, EstimatorFailsafe, EstimatorFailsafeConfig};
