@@ -5,6 +5,7 @@ use lapwing_mavlink::{DEFAULT_ORIGIN, GeodeticOrigin};
 use super::*;
 
 mod plane_flight;
+mod raised_hover;
 
 const SETTINGS: Settings = Settings {
     cruise_speed_mps: 5.0,
@@ -58,6 +59,7 @@ fn vehicle(position_m: [f32; 3]) -> Vehicle {
     Vehicle {
         armed: true,
         position_m: Vec3::from(position_m),
+        climb_mps: 0.0,
         flight_mode: FlightMode::Copter,
     }
 }
@@ -234,6 +236,83 @@ fn refuses_a_takeoff_that_does_not_climb() {
     }
 }
 
+/// A copter waypoint at the ground's height would hover there and never land, so it is refused;
+/// one over the clearance or down in a valley, and any in plane flight, is flown (#1104).
+#[test]
+fn refuses_a_copter_waypoint_at_the_ground() {
+    let sea_level = |up_m| Altitude {
+        up_m,
+        frame: AltitudeFrame::AboveMeanSeaLevel,
+    };
+    let vtol_takeoff = MissionItem::VtolTakeoff {
+        at: None,
+        altitude: above_home(20.0),
+        heading_deg: None,
+    };
+    let vtol_land = MissionItem::VtolLand {
+        at: None,
+        altitude: above_home(0.0),
+        heading_deg: None,
+    };
+    let to_plane = MissionItem::Transition(FlightRegime::Plane);
+    let to_copter = MissionItem::Transition(FlightRegime::Copter);
+    // (case, items before the waypoint, its altitude, the height refused); home is 3.3 m above the
+    // origin, which is 100 m above sea level.
+    let cases: [(&str, Vec<MissionItem>, Altitude, Option<&str>); 14] = [
+        ("at home", vec![], above_home(0.0), Some("0.0")),
+        ("under the clearance", vec![], above_home(0.4), Some("0.4")),
+        ("at the clearance", vec![], above_home(0.5), None),
+        ("under home", vec![], above_home(-0.6), Some("-0.6")),
+        ("the leash under", vec![], above_home(-1.0), Some("-1.0")),
+        ("in a valley", vec![], above_home(-1.1), None),
+        ("by sea level", vec![], sea_level(103.5), Some("0.2")),
+        ("high by sea level", vec![], sea_level(104.0), None),
+        ("NaN", vec![], above_home(f32::NAN), None),
+        ("plane", vec![to_plane], above_home(0.0), None),
+        (
+            "back",
+            vec![to_plane, to_copter],
+            above_home(0.0),
+            Some("0.0"),
+        ),
+        (
+            "VTOL takeoff",
+            vec![to_plane, vtol_takeoff],
+            above_home(0.0),
+            Some("0.0"),
+        ),
+        (
+            "VTOL land",
+            vec![to_plane, vtol_land],
+            above_home(0.0),
+            Some("0.0"),
+        ),
+        (
+            "plane after",
+            vec![vtol_takeoff, to_plane],
+            above_home(0.0),
+            None,
+        ),
+    ];
+    for (case, mut items, altitude, refused_m) in cases {
+        let seq = items.len();
+        items.push(MissionItem::Waypoint {
+            at: point(10.0, 0.0),
+            altitude,
+            hold_s: 0.0,
+            acceptance_radius_m: None,
+            heading_deg: None,
+        });
+        let placed = place(&items, &earth(), Vec3::new(0.0, 0.0, 3.3)).map(|_| ());
+        let expected = refused_m.map_or(Ok(()), |m| {
+            Err(format!(
+                "item {seq}: waypoint {m} m above home, at the ground: end with a land"
+            ))
+        });
+        check!(placed == expected, "{case}");
+    }
+}
+
 #[test]
 fn takes_off_over_where_it_starts_then_moves_on() {
     let takeoff = Placed::Takeoff {
@@ -300,6 +379,122 @@ fn reaches_a_waypoint_within_its_cylinder_or_past_it() {
             "{position:?} {flight_mode:?}"
         );
     }
+}
+
+/// The highest raised hover is what core's default guidance raises one to.
+#[test]
+fn the_highest_raised_hover_mirrors_guidances_defaults() {
+    use lapwing_link::lapwing::guidance::copter::CopterGuidanceConfig;
+    let ground = CopterGuidanceConfig::default().ground;
+    check!(MAX_RAISED_HOVER_M == ground.waypoint_clearance_m + ground.max_ground_raise_m);
+}
+
+/// A copter hovering still over a low waypoint, too high to reach it, reaches it after
+/// [`RAISED_HOVER_FOR`], noted once. Not short of that, off to the side, under it, on the way down,
+/// over a waypoint under home, higher than guidance raises a hover, or with anything unknown.
+#[test]
+fn a_raised_hover_reaches_a_low_waypoint_in_time() {
+    const HOME_UP_M: f32 = 40.0;
+    // (case, waypoint over home m, vehicle north m, over home m, climb m/s, reached high)
+    let cases = [
+        ("raised", 0.5, 0.0, 1.4, 0.0, true),
+        ("wandering up", 0.5, 0.0, 1.4, 0.29, true),
+        ("wandering down", 0.5, 0.0, 1.4, -0.29, true),
+        ("the highest hover", 2.4, 0.0, 3.25, 0.0, true),
+        ("a hover over that", 2.4, 0.0, 3.35, 0.0, false),
+        ("a waypoint over that", 2.6, 0.0, 3.41, 0.0, false),
+        ("under home", -0.1, 0.0, 1.4, 0.0, false),
+        ("under it", 2.0, 0.0, 1.1, 0.0, false),
+        ("off to the side", 0.5, -3.1, 1.4, 0.0, false),
+        ("coming down", 0.5, 0.0, 1.4, -0.31, false),
+        ("climbing", 0.5, 0.0, 1.4, 0.31, false),
+        ("NaN height", 0.5, 0.0, f32::NAN, 0.0, false),
+        ("NaN position", 0.5, f32::NAN, 1.4, 0.0, false),
+        ("NaN speed", 0.5, 0.0, 1.4, f32::NAN, false),
+        ("infinite speed", 0.5, 0.0, 1.4, f32::INFINITY, false),
+        ("infinite height", 0.5, 0.0, f32::INFINITY, 0.0, false),
+    ];
+    for (case, waypoint_m, north_m, over_home_m, climb_mps, expected) in cases {
+        let items = vec![
+            waypoint(0.0, 0.0, HOME_UP_M + waypoint_m),
+            waypoint(50.0, 0.0, HOME_UP_M + 10.0),
+        ];
+        let home_m = Vec3::new(0.0, 0.0, HOME_UP_M);
+        let mut run = Sequencer::new(items, 0, SETTINGS, home_m, Vec3::new(-20.0, 0.0, HOME_UP_M));
+        let at = Vehicle {
+            climb_mps,
+            ..vehicle([north_m, 0.0, HOME_UP_M + over_home_m])
+        };
+        let t0 = Instant::now();
+        run.step(&at, t0);
+        run.step(&at, t0 + RAISED_HOVER_FOR - Duration::from_millis(100));
+        check!(run.progress().current == 0, "{case}: early");
+        check!(run.take_reached_high() == None, "{case}: early");
+        run.step(&at, t0 + RAISED_HOVER_FOR);
+        check!((run.progress().current == 1) == expected, "{case}");
+        let high = run.take_reached_high();
+        check!(high.is_some() == expected, "{case}: {high:?}");
+        check!(high.is_none_or(|high| high.item == 0), "{case}");
+        check!(
+            high.is_none_or(|high| (high.over_m - (over_home_m - waypoint_m)).abs() < 1e-3),
+            "{case}: {high:?}"
+        );
+        check!(run.take_reached_high() == None, "{case}: once");
+    }
+}
+
+/// The time hovered over a low waypoint starts over with anything that ends the hover, a pause, and
+/// the next item, and the waypoint's own hold time runs after it.
+#[test]
+fn a_raised_hover_has_to_last_and_then_holds_its_time() {
+    let low = held(0.0, 0.0, 0.5, 2.0);
+    let raised = vehicle([0.0, 0.0, 1.5]);
+    let almost = RAISED_HOVER_FOR - Duration::from_millis(100);
+    let t0 = Instant::now();
+    type Breaks = fn(&mut Sequencer, Instant);
+    let breaks: [(&str, Breaks); 2] = [
+        ("moved", |run, now| {
+            let sinking = Vehicle {
+                climb_mps: -1.0,
+                ..vehicle([0.0, 0.0, 1.5])
+            };
+            run.step(&sinking, now);
+        }),
+        ("paused", |run, now| {
+            let at = vehicle([0.0, 0.0, 1.5]);
+            run.pause(true, at.position_m);
+            run.step(&at, now);
+            run.pause(false, at.position_m);
+        }),
+    ];
+    for (case, broken) in breaks {
+        let mut run = sequencer(vec![low, waypoint(50.0, 0.0, 10.0)], [0.0, 0.0, 3.0]);
+        run.step(&raised, t0);
+        broken(&mut run, t0 + almost);
+        let again = t0 + almost + Duration::from_millis(50);
+        run.step(&raised, again);
+        run.step(&raised, again + almost);
+        check!(run.take_reached_high() == None, "{case}: started over");
+        run.step(&raised, again + RAISED_HOVER_FOR);
+        check!(run.take_reached_high().is_some(), "{case}");
+        // Then its 2 s hold.
+        run.step(
+            &raised,
+            again + RAISED_HOVER_FOR + Duration::from_millis(1900),
+        );
+        check!(run.progress().current == 0, "{case}: holds");
+        run.step(&raised, again + RAISED_HOVER_FOR + Duration::from_secs(2));
+        check!(run.progress().current == 1, "{case}: moves on");
+    }
+
+    // Two low waypoints in the same place each wait their own time.
+    let twice = vec![waypoint(0.0, 0.0, 0.5), waypoint(0.0, 0.0, 0.6), low];
+    let mut run = sequencer(twice, [0.0, 0.0, 3.0]);
+    run.step(&raised, t0);
+    run.step(&raised, t0 + RAISED_HOVER_FOR);
+    check!(run.progress().current == 1);
+    run.step(&raised, t0 + RAISED_HOVER_FOR + almost);
+    check!(run.progress().current == 1, "the next waits its own time");
 }
 
 /// A plane vehicle at `position_m`.

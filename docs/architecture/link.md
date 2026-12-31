@@ -84,6 +84,13 @@ companion replaces it as the vehicle passes each one. The pair is PX4's
   leg, past that line, so the two can't deadlock; and the advanced target's line is the one
   already flown, so the bank doesn't step. `WaypointFollower` and the pilot's mission
   `Sequencer` advance the same way.
+* **A low waypoint may never be reached by its altitude.** The flight controller climbs off ground
+  it touches under a copter waypoint and hovers up to 2.5 m over the known ground
+  ([only a land goes down to the ground](flight-loop.md#flight-stabilization-loop)), more than the
+  0.8 m altitude acceptance over the waypoint. The mission `Sequencer` counts such a waypoint as
+  reached after 5 s of hovering over it; `WaypointFollower` and `ScriptCommander`, test and SITL
+  tools, wait there. A companion that streams its own waypoints must handle it itself: move on after
+  a time, or send the land.
 * **No next target across a back transition.** A plane leg into a rotor-borne leg carries
   none, so the plane flies level to the waypoint the back transition starts at instead of
   starting it mid-turn (24° of bank on the eXplora, #658); `ScriptCommander` leaves it out,

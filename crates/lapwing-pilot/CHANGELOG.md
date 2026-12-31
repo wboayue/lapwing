@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** a mission with a copter waypoint from 1 m under home to less than 0.5 m
+  over it is refused, saying to end with a land (#1104): the flight controller no longer lands on
+  one.
+- **Breaking (behavior):** a mission's copter waypoint at most 2.5 m over home counts as reached
+  after 5 s of hovering over it, too high to reach it otherwise, with a `reached_high` event (#1104):
+  after a touch of the ground there the flight controller hovers over where it touched.
 - **Breaking:** `POST /disarm` with any other query is `400`; it was ignored (#1068).
 
 ## [0.6.0] - 2026-12-29

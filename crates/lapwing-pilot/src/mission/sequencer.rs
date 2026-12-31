@@ -7,6 +7,9 @@ use lapwing_link::lapwing::commanders::waypoint::{
     DEFAULT_ACCEPTANCE_RADIUS_M, DEFAULT_ALTITUDE_ACCEPTANCE_M, DEFAULT_CORNER_RANGE_M,
     DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M,
 };
+use lapwing_link::lapwing::guidance::copter::{
+    DEFAULT_ALTITUDE_LEASH_M, DEFAULT_MAX_GROUND_RAISE_M, DEFAULT_WAYPOINT_CLEARANCE_M,
+};
 use lapwing_link::lapwing::guidance::horizon::passed_waypoint;
 use lapwing_link::lapwing::{
     ControlInput, FlightMode, FlightRegime, LandCommand, Vec2, Vec3, WaypointCommand,
@@ -17,6 +20,23 @@ use lapwing_mavlink::mission::{Altitude, AltitudeFrame, MissionItem, SpeedKind};
 #[cfg(test)]
 mod tests;
 
+/// Highest over home, in m, that guidance raises a low waypoint's hover by touches of the ground, at
+/// its default `GUID_GND_CLR` and `GUID_GND_RAISE`.
+const MAX_RAISED_HOVER_M: f32 = DEFAULT_WAYPOINT_CLEARANCE_M + DEFAULT_MAX_GROUND_RAISE_M;
+
+/// Fastest a raised hover moves vertically, in m/s. Higher: a slow descent looks like a hover; lower:
+/// the estimate's noise keeps starting the time over. On the sim, over ground 1.5 m higher than
+/// known, every multirotor's and quadplane's hover counts within 12.2 s at 0.3 m/s, and within
+/// 25.1 s at 0.2 (101 flights) (#1104). A flight controller set to descend slower than this
+/// (`GUID_DESC_MAX`) can count a low waypoint early, up to 2.8 m over it.
+const RAISED_HOVER_CLIMB_MPS: f32 = 0.3;
+
+/// How long the vehicle hovers over a low waypoint before it counts as reached from above. On its way
+/// down from 3 m, a vehicle is slower than [`RAISED_HOVER_CLIMB_MPS`] for at most 0.53 s before it
+/// reaches the waypoint, on every sim airframe, in winds to 6 m/s and updrafts to 4 m/s (882
+/// flights) (#1104).
+const RAISED_HOVER_FOR: Duration = Duration::from_secs(5);
+
 /// The vehicle as the flight controller last reported it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Vehicle {
@@ -24,6 +44,8 @@ pub(crate) struct Vehicle {
     pub(crate) armed: bool,
     /// Local north, east, up, in meters; NaN where it has none.
     pub(crate) position_m: Vec3,
+    /// Vertical speed, up positive, in m/s; NaN where it has none.
+    pub(crate) climb_mps: f32,
     /// What guidance flies.
     pub(crate) flight_mode: FlightMode,
 }
@@ -36,6 +58,15 @@ pub struct Settings {
     /// The least height above home a return flies home at, in meters; higher if the vehicle
     /// already is.
     pub return_altitude_m: f32,
+}
+
+/// A low copter waypoint counted as reached from over its altitude acceptance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ReachedHigh {
+    /// The waypoint's item, counted from 0.
+    pub(crate) item: u16,
+    /// How far over the waypoint the vehicle hovers, in m.
+    pub(crate) over_m: f32,
 }
 
 /// What a [`Sequencer::step`] asks the flight controller to fly.
@@ -84,7 +115,8 @@ pub(crate) enum Placed {
 ///
 /// # Errors
 ///
-/// Why the plan can't be flown: a takeoff at or below home.
+/// Why the plan can't be flown: a takeoff at or below home, or a waypoint in copter flight at
+/// home's height ([`held_off_the_ground`]). A plan flies copter until it transitions.
 pub(crate) fn place(
     items: &[MissionItem],
     earth: &FlatEarth,
@@ -94,10 +126,30 @@ pub(crate) fn place(
         AltitudeFrame::AboveHome => home_m.z + altitude.up_m,
         AltitudeFrame::AboveMeanSeaLevel => earth.local_up_m(altitude.up_m),
     };
+    let mut regime = FlightRegime::Copter;
     items
         .iter()
         .enumerate()
         .map(|(seq, item)| {
+            match *item {
+                MissionItem::Transition(to) => regime = to,
+                MissionItem::VtolTakeoff { .. } | MissionItem::VtolLand { .. } => {
+                    regime = FlightRegime::Copter;
+                }
+                MissionItem::Waypoint { altitude, .. } if regime == FlightRegime::Copter => {
+                    let over_home_m = match altitude.frame {
+                        AltitudeFrame::AboveHome => altitude.up_m,
+                        AltitudeFrame::AboveMeanSeaLevel => up_m(altitude) - home_m.z,
+                    };
+                    if held_off_the_ground(over_home_m) {
+                        return Err(format!(
+                            "item {seq}: waypoint {over_home_m:.1} m above home, at the ground: \
+                             end with a land"
+                        ));
+                    }
+                }
+                _ => {}
+            }
             let placed = match *item {
                 MissionItem::Takeoff { at, altitude, .. }
                 | MissionItem::VtolTakeoff { at, altitude, .. } => {
@@ -145,6 +197,15 @@ pub(crate) fn place(
         .collect()
 }
 
+/// Whether the flight controller holds a copter waypoint `over_home_m` above home, in meters, off
+/// the ground instead of flying to it, at its default `GUID_GND_CLR` and `GUID_ALT_LEASH`. Only a
+/// land goes down to the ground, and a waypoint more than 0.3 m under home would never count as
+/// reached: the mission would hover there until the battery ran out (#1104). One further down is
+/// flown to, into a valley.
+fn held_off_the_ground(over_home_m: f32) -> bool {
+    (-DEFAULT_ALTITUDE_LEASH_M..DEFAULT_WAYPOINT_CLEARANCE_M).contains(&over_home_m)
+}
+
 /// Flies placed items in order, from the vehicle's reports, as PX4's `Mission` and ArduPilot's
 /// `ModeAuto` step a plan:
 ///
@@ -188,6 +249,11 @@ pub(crate) struct Sequencer {
     /// Whether a plane arrived at the current waypoint outside its altitude acceptance and
     /// loiters over it until within.
     waiting_for_altitude: bool,
+    /// Since when the vehicle has hovered over the current waypoint, too high to reach it
+    /// ([`hovers_raised`](Self::hovers_raised)).
+    raised_since: Option<Instant>,
+    /// The latest waypoint reached that way, until [taken](Self::take_reached_high).
+    reached_high: Option<ReachedHigh>,
     /// What was flown last: held through a transition, a pause, or the plan's end.
     last: Option<WaypointCommand>,
     /// The horizontal target before the current one: the leg a waypoint is passed along.
@@ -219,6 +285,8 @@ impl Sequencer {
             entry_m: vehicle_m,
             held_since: None,
             waiting_for_altitude: false,
+            raised_since: None,
+            reached_high: None,
             last: None,
             leg_from_m: Some(vehicle_m.xy()),
             pause_m: None,
@@ -241,6 +309,11 @@ impl Sequencer {
             total: u16::try_from(self.items.len()).unwrap_or(u16::MAX),
             state: self.state,
         }
+    }
+
+    /// The waypoint reached from too high since the last call, if any.
+    pub(crate) fn take_reached_high(&mut self) -> Option<ReachedHigh> {
+        self.reached_high.take()
     }
 
     /// Pauses, holding at `vehicle_m`, or continues. Only a mission flying pauses or continues;
@@ -296,6 +369,7 @@ impl Sequencer {
         match self.state {
             MissionState::Active => {}
             MissionState::Paused => {
+                self.raised_since = None;
                 let hold_m = self.pause_m.unwrap_or(vehicle.position_m);
                 return Some(self.fly(self.stop_at(hold_m.xy(), hold_m.z)));
             }
@@ -351,10 +425,12 @@ impl Sequencer {
                 acceptance_radius_m,
                 heading_rad,
             } => {
-                if self.held_since.is_none()
-                    && self.reached(at, up_m, acceptance_radius_m, hold_s, vehicle)
-                {
-                    self.held_since = Some(now);
+                if self.held_since.is_none() {
+                    let arrived = self.arrived(at, acceptance_radius_m, hold_s, vehicle);
+                    let reached = self.at_waypoint_altitude(arrived, up_m, vehicle);
+                    if reached || self.hovers_raised(arrived, up_m, vehicle, now) {
+                        self.held_since = Some(now);
+                    }
                 }
                 let (velocity_mps, next_position_m) = self
                     .horizon(at, hold_s, vehicle)
@@ -447,48 +523,82 @@ impl Sequencer {
         self.phase = 0;
         self.held_since = None;
         self.waiting_for_altitude = false;
+        self.raised_since = None;
         self.entry_m = vehicle.position_m;
     }
 
-    /// Whether `vehicle` reached a waypoint at `at`, `up_m` held `hold_s`: within `radius_m`
-    /// or past it ([`passed_waypoint`]: on the corner's bisector when the order carries the
-    /// horizon, else square to the leg), and within the altitude acceptance (wider in plane
-    /// flight). A plane that arrives outside the altitude acceptance starts waiting for it,
-    /// until within it or out of plane flight.
-    fn reached(
-        &mut self,
-        at: Vec2,
-        up_m: f32,
-        radius_m: f32,
-        hold_s: f32,
-        vehicle: &Vehicle,
-    ) -> bool {
-        let position_m = vehicle.position_m;
-        let plane = vehicle.flight_mode == FlightMode::Plane;
+    /// Whether `vehicle` is at a waypoint at `at`, held `hold_s`, horizontally: within `radius_m` or
+    /// past it ([`passed_waypoint`]: on the corner's bisector when the order carries the horizon,
+    /// else square to the leg). A plane waiting for its altitude stays arrived until it leaves
+    /// plane flight.
+    fn arrived(&mut self, at: Vec2, radius_m: f32, hold_s: f32, vehicle: &Vehicle) -> bool {
         // The wait is a plane's: one that leaves plane flight (a fallback to hover) reaches
         // the waypoint as a copter does.
-        self.waiting_for_altitude &= plane;
+        self.waiting_for_altitude &= vehicle.flight_mode == FlightMode::Plane;
         // The next target the order carries, so the commander passes the waypoint where
         // guidance turns.
         let next_m = self.horizon(at, hold_s, vehicle).map(|(_, next_m)| next_m);
+        let position_m = vehicle.position_m.xy();
         let passed = passed_waypoint(
-            position_m.xy(),
+            position_m,
             at,
             self.leg_from_m.map(|from| at - from),
             next_m,
             DEFAULT_CORNER_RANGE_M,
         );
+        within(position_m, at, radius_m) || passed || self.waiting_for_altitude
+    }
+
+    /// Whether `vehicle`, [`arrived`](Self::arrived) at a waypoint `up_m` high, is within the
+    /// altitude acceptance of it (wider in plane flight): it is reached. A plane outside it starts
+    /// waiting for it, until within it or out of plane flight.
+    fn at_waypoint_altitude(&mut self, arrived: bool, up_m: f32, vehicle: &Vehicle) -> bool {
+        let plane = vehicle.flight_mode == FlightMode::Plane;
         let acceptance_m = if plane {
             DEFAULT_PLANE_ALTITUDE_ACCEPTANCE_M
         } else {
             DEFAULT_ALTITUDE_ACCEPTANCE_M
         };
-        let arrived = within(position_m.xy(), at, radius_m) || passed || self.waiting_for_altitude;
-        let level = at_altitude(position_m.z, up_m, acceptance_m);
+        let level = at_altitude(vehicle.position_m.z, up_m, acceptance_m);
         if plane && arrived && !level {
             self.waiting_for_altitude = true;
         }
         arrived && level
+    }
+
+    /// Whether a copter, [`arrived`](Self::arrived) at a waypoint `up_m` high, has hovered over it
+    /// for [`RAISED_HOVER_FOR`]: guidance holds a low waypoint over where the vehicle touched ground
+    /// higher than known (or rising air looked like it), which can be above the altitude acceptance
+    /// for good, and the mission would hover there instead of flying on to its land (#1104). So the
+    /// waypoint counts as reached, noted for [`take_reached_high`](Self::take_reached_high).
+    ///
+    /// Only for a hover as low as guidance raises one ([`MAX_RAISED_HOVER_M`] over home, and the
+    /// altitude acceptance), so a waypoint that low, and only from above. A plane that low is within
+    /// its altitude acceptance already. Moving vertically, as on the way down, or an unknown height
+    /// or speed starts the time over.
+    fn hovers_raised(&mut self, arrived: bool, up_m: f32, vehicle: &Vehicle, now: Instant) -> bool {
+        let over_home_m = up_m - self.home_m.z;
+        let over_waypoint_m = vehicle.position_m.z - up_m;
+        let hover_m = vehicle.position_m.z - self.home_m.z;
+        // Each is false for NaN.
+        let raised = arrived
+            && over_home_m >= 0.0
+            && over_waypoint_m > 0.0
+            && hover_m <= MAX_RAISED_HOVER_M + DEFAULT_ALTITUDE_ACCEPTANCE_M
+            && vehicle.climb_mps.abs() < RAISED_HOVER_CLIMB_MPS;
+        if !raised {
+            self.raised_since = None;
+            return false;
+        }
+        let since = *self.raised_since.get_or_insert(now);
+        if now.saturating_duration_since(since) < RAISED_HOVER_FOR {
+            return false;
+        }
+        self.reached_high = Some(ReachedHigh {
+            item: self.progress().current,
+            over_m: over_waypoint_m,
+        });
+        true
     }
 
     /// The target horizon for a waypoint at `at` held `hold_s`: the leg into it from the

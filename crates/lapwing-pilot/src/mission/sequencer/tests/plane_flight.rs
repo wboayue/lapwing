@@ -90,6 +90,7 @@ impl Companion {
         let vehicle = Vehicle {
             armed: true,
             position_m: state.position_m,
+            climb_mps: state.velocity_mps.z,
             flight_mode: FlightMode::Plane,
         };
         let order = self.sequencer.step(&vehicle, self.start + self.elapsed);
