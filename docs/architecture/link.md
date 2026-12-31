@@ -690,7 +690,7 @@ rules:
   | 0.05 s, as modeled, to 0.2 s | 0 | 0 | 0 |
   | 0.25 s | 0 | 64 | 0 |
   | 0.3 s | 9 | 186 | 0 |
-  | 0.4 s | 54 | 223 | 4 |
+  | 0.4 s | 54 | 223 | 4 (15 on other seeds) |
   | 0.5 s | 52 | 221 | 97 |
 
   As modeled, over 9,600 lands and lost links in 4–12 m/s of headwind and 0.5–1.5 m/s of updraft, with
@@ -701,9 +701,13 @@ rules:
   turbulence (77 of 540, against 67) and disarm 0.3 s later.
 
   From a 30 m hover in calm air and 6 m/s, `quadplane` and `alia250` disarm in all 240 flights,
-  2.9 s after touchdown by the median and 6.7 s at most; none did before. Without GNSS the
+  2.9 s after touchdown by the median and 6.7 s at most (7.0 s on other seeds); none did before. Without GNSS the
   estimate's climb rate can drift past what counts as still, and the disarm waits for it: up to
-  39 s in level wind of 8–12 m/s.
+  39 s in level wind of 8–12 m/s, and 72 s for an `alia250` that loses its position in cruise.
+
+  The table's thrust curve and hover thrust are right. With the curve left linear the lost lands
+  disarm in the air from 0.1 s of lag (18 of 480; 221 at 0.2 s), as known ones do (29 and 41)
+  ([tuning guide](../tuning/quadplane.md#the-ground-check)).
 
   A missed reading isn't a failed sensor, so the last airspeed stands in for `TRAN_ASPD_HOLD`
   (0.25 s, ArduPilot's age limit for a CAN airspeed sample). Read as unknown, one missed tick each

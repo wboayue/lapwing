@@ -300,8 +300,8 @@ fn it_disarms_by_itself_on_the_ground_in_level_wind() {
 }
 
 /// Longest from touchdown to disarm with the position lost, in s: as [`DISARM_WITHIN_S`], with longer
-/// pushes, and a climb rate that drifts without GNSS. Measured 6.68 s at most over 240 flights
-/// (#1123), and a fifth of margin.
+/// pushes, and a climb rate that drifts without GNSS. Measured 6.97 s at most over 660
+/// flights (#1123), and a seventh of margin.
 const LOST_DISARM_WITHIN_S: f32 = 8.0;
 
 /// A quadplane that loses its position for good from a 30 m hover lands and disarms by itself, in

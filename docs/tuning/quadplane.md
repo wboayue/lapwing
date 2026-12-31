@@ -472,7 +472,7 @@ doesn't know its speed across, and each push lasts `GNDCHK_LOST_S`: it disarms a
 | Param | What it does | Raise it when | Lower it when |
 |---|---|---|---|
 | `GNDCHK_PUSH` | Thrust of a push, as a share of hover thrust (0.3) | It disarms in the air, with the thrust curve and hover thrust right | It hops on the ground in gusts (up to 1.1 m in the sim's turbulence) |
-| `GNDCHK_PUSH_S` | How long a push lasts, s (0.3) | Pushes in the air barely move it, with lift rotors lagging up to 0.2 s; slower ones aren't covered at any setting tried | A push in rising air throws it too high |
+| `GNDCHK_PUSH_S` | How long a push lasts, s (0.3) | Pushes in the air barely move it, with lift rotors lagging up to 0.2 s; slower ones aren't covered at any setting tried. Raise `GNDCHK_LOST_S` at least to it too: the most a push may change the climb rate grows with this param alone, and at 0.6 with `GNDCHK_LOST_S` left at 0.45, 10 of 480 lands with the position lost disarm in the air at 0.3 s of lag (none with both at 0.6) | A push in rising air throws it too high |
 | `GNDCHK_LOST_S` | How long a push lasts once the position is lost, s (0.45) | Lift rotors lag more than 0.3 s: 0.6 held up to 0.5 s | It hops, or stays armed, on the ground in gusts |
 | `GNDCHK_STILL_S` | How long it is still before each push, s (0.5) | It still bounces on its gear as a push starts | It must disarm sooner |
 | `GNDCHK_RESP` | Most a push may change its climb rate on the ground, as a share of what it would in free air (0.1) | It stays armed on soft landing gear | The lift rotors answer slowly |
@@ -486,9 +486,27 @@ doesn't know its speed across, and each push lasts `GNDCHK_LOST_S`: it disarms a
   command (3 of 96). A `GUID_ALT_HOVER` at half the true hover thrust does too, rarely (2 of 2,021).
   **Lift rotors slower than 0.2 s aren't covered:** give such a quadplane an airspeed sensor. Up to
   0.2 s none did, though single pushes there do read as ground.
-- **With the position lost it can disarm in the air** on lift rotors lagging more than 0.3 s: 4 of
-  480 lands at 0.4 s and 97 of 480 at 0.5 s, in 6–12 m/s of headwind and 1–1.5 m/s of updraft (none
-  up to 0.3 s).
+- **With the position lost it can disarm in the air** on lift rotors lagging more than 0.3 s: 4 and
+  15 of 480 lands at 0.4 s, over two sets of seeds, and 97 of 480 at 0.5 s, in 6–12 m/s of headwind
+  and 1–1.5 m/s of updraft (none up to 0.3 s).
+- **Two errors together disarm it in the air well under that lag**, position known or lost, so get
+  the thrust curve and the hover thrust right first. Of 480 of the same lands:
+
+  | Wrong | Lift rotors' lag | Position known | Position lost |
+  |---|---|---|---|
+  | Thrust curve left linear | 0.05 s | 3 | 0 |
+  | Thrust curve left linear | 0.1 s | 29 | 18 |
+  | Thrust curve left linear | 0.15 s | 44 | 155 |
+  | Thrust curve left linear | 0.2 s | 41 | 221 |
+  | `GUID_ALT_HOVER` at half the true thrust | 0.17 s | – | 0 |
+  | `GUID_ALT_HOVER` at half the true thrust | 0.2 s | 32 | 16 |
+
+  Raising `GNDCHK_LOST_S` to 0.6 helps but doesn't cure it: with the curve left linear at 0.17 s of
+  lag, 16 of 480 disarm in the air against 201.
+  A heavy airframe has more room: the sim's `alia250` (0.17 s of lag, its thrust curve 1.5 undoing
+  thrust that goes as command^⅔) needs about 35 m/s of headwind before rising air can hold it up. In
+  20–35 m/s and 1–4 m/s of updraft none of 480 lost lands disarms in the air, on that curve or a
+  linear one, and 0.6 only leaves more armed on the ground (29 on the linear curve, against none).
 - **It can take long to disarm**: with 0.2 s of rotor lag, 22.6 s after touchdown at most on level
   ground (0.3 s: 35 s). With the position lost, 39 s in level wind of 8–12 m/s, since the
   climb rate drifts without GNSS, and 72 s for an `alia250` that loses its position in cruise (26 s
