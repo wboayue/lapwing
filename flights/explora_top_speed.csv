@@ -1,0 +1,15 @@
+# eXplora fast plane legs, level and calm (tailsitter-auto-realflight --end land): 80 m, a 24 m/s
+# request it can't reach, 1 km each way, then 14 m/s home before the hover. On its own airspeed
+# limit, 18 m/s, each leg holds its height. With --param PGUID_ASPD_MAX=25 the throttle holds
+# full instead, for its top speed; it sinks on that leg and circles the leg's waypoint, so stop
+# the run with watch_run (docs/findings/explora-top-speed.md).
+x,y,altitude,cruise_speed,regime
+0.00,0.00,60.0,3.0,copter
+400.00,0.00,80.0,14.0,plane
+1000.00,0.00,80.0,24.0,plane
+1000.00,150.00,80.0,18.0,plane
+-300.00,150.00,80.0,24.0,plane
+-300.00,0.00,80.0,14.0,plane
+-60.00,0.00,80.0,14.0,plane
+60.00,0.00,60.0,3.0,copter
+0.00,0.00,60.0,3.0,copter

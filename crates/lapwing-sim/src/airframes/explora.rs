@@ -280,7 +280,9 @@ pub fn explora() -> TailsitterAirframe {
         thrust_curve_exponent,
         trim_airspeed_mps: TRIM_AIRSPEED_MPS,
         min_airspeed_mps: 9.0,
-        max_airspeed_mps: 25.0,
+        // `explora_vtol()`'s, just under RealFlight's top speed, which the model shares: 18.96
+        // m/s level at full thrust, against 18.9 (`docs/findings/explora-top-speed.md`).
+        max_airspeed_mps: 18.0,
         ..PlaneStabilizerConfig::default()
     };
     let mut guidance = base.guidance;

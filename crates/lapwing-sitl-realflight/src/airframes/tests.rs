@@ -1,11 +1,16 @@
 use super::*;
 use assert2::check;
-use lapwing::Mixer;
 use lapwing::Vec3;
 use lapwing::commanders::TouchdownConfig;
 use lapwing::controllers::{LateralControllerConfig, NotchConfig, YawControllerConfig};
 use lapwing::estimation::wind::WindConfig;
 use lapwing::guidance::copter::{AltitudeHoldConfig, DescendConfig, GroundConfig};
+use lapwing::params::Params;
+use lapwing::stabilizers::plane::PlaneLoop;
+use lapwing::stabilizers::vtol::TailsitterStabilizer;
+use lapwing::tuning::autotune::{PlaneAutotune, PlaneEnvelope, StagePlan};
+use lapwing::{Configurable, Mixer};
+use lapwing_sitl::cli::parse_param;
 
 #[test]
 fn quadcopter_x_maps_its_four_motors_validly() {
@@ -294,6 +299,31 @@ fn explora_vtol_flies_the_sim_exploras_plane_side() {
 
     assert_eq!(realflight.stabilizer.plane, sim.stabilizer.plane);
     assert_eq!(realflight.guidance.plane, sim.guidance.plane);
+}
+
+/// The eXplora's 18 m/s plane autotune starts by the command its script's header gives: with the
+/// header's params set, the plan and its envelope are valid, trimmed at 18 m/s (#648). The
+/// airframe's own maximum airspeed leaves no room over that trim.
+#[test]
+fn explora_vtol_tunes_at_18_mps_by_its_scripts_command() {
+    let script = include_str!("../../../../flights/explora_plane_tune_18.csv");
+    // The header as one line: a param may start on the line after its `--param`.
+    let header = script
+        .lines()
+        .map_while(|line| line.strip_prefix('#'))
+        .collect::<String>();
+    let mut stabilizer = TailsitterStabilizer::new(explora_vtol().stabilizer);
+    for arg in header.split("--param ").skip(1) {
+        let arg = arg.split([' ', ')']).next().expect("a param");
+        let (name, value) = parse_param(arg).expect("NAME=VALUE");
+        assert_eq!(stabilizer.set_param(&name, value), Ok(()), "{arg}");
+    }
+
+    let plane = stabilizer.config().plane;
+    assert_eq!(plane.trim_airspeed_mps, 18.0);
+    let plan = [PlaneLoop::Roll, PlaneLoop::Pitch].map(|l| StagePlan::plane_design(l, &plane));
+    let started = PlaneAutotune::new(&plan, PlaneEnvelope::for_plane(&plane));
+    assert!(started.is_ok(), "{:?}", started.err());
 }
 
 /// The sim eXplora hovers on the gains RealFlight's autotunes gave the eXplora (#539, #1053),

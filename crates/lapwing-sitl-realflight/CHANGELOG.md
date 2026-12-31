@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `copter-autotune-realflight` (not its eXplora) disarm a
   copter that tips over while lifting off, `crash check: disarmed` in the log (core's
   `FS_TKO_CHECK`, #985).
+- **Breaking (behavior):** `airframes::explora_vtol()`'s maximum airspeed is 18 m/s, on the
+  guidance and stabilizer sides (`PGUID_ASPD_MAX`, `PSTAB_ASPD_MAX`; was 25), under its measured
+  18.9 m/s top speed: a faster leg flies 18 m/s and holds its height, where it sank 11 m and
+  circled its waypoint (#1110). Above 18 m/s (a dive, a loop) its plane stabilizer works with
+  18: the rate gains stop shrinking with airspeed, and the coordinated turn rates and the angle
+  of attack are figured at 18. Its plane autotune holds pitch steps 2.35 s, not 4 s. An autotune
+  trimmed at 18 m/s or more needs `PSTAB_ASPD_MAX` raised too.
 
 ### Fixed
 
