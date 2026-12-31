@@ -26,7 +26,7 @@ use lapwing_link::loopback::{Loopback, LoopbackLink};
 use lapwing_link::{Downlink, MAX_FRAME_LEN, RecvMessage, SendMessage, Uplink};
 use lapwing_sim::airframes;
 
-use common::{Plant, TICK, ticks};
+use common::{ARM_AFTER_POSITION_S, Plant, PositionedClock, TICK, ticks};
 
 /// Loopback queue depth, in frames: one tick's telemetry and answer fit many times over.
 const DEPTH: usize = 64;
@@ -35,25 +35,19 @@ const DEPTH: usize = 64;
 const FLIGHT_S: f32 = 40.0;
 
 /// Climbs on altitude hold once the estimate has a position, then pushes the sticks: half roll
-/// each way, then half pitch each way, hovering between. Arms a second after the position, as
-/// `FusionNav` trusts its tilt only after holding it 0.5 s (`DEFAULT_TILT_HOLD_S`).
+/// each way, then half pitch each way, hovering between. Arms [`ARM_AFTER_POSITION_S`] after the
+/// position.
 #[derive(Default)]
 struct ClimbAndPush {
-    /// Seconds since the estimate first had a position; `None` before.
-    positioned_s: Option<f32>,
+    positioned: PositionedClock,
 }
 
 impl Commander for ClimbAndPush {
     fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
-        if let Some(seconds) = self.positioned_s.as_mut() {
-            *seconds += dt;
-        } else if state.position_m.xy().iter().all(|m| m.is_finite()) {
-            self.positioned_s = Some(0.0);
-        }
-        let t = self.positioned_s.unwrap_or(0.0);
+        let t = self.positioned.tick(dt, state);
         let (roll, pitch, climb) = match t {
-            ..1.0 => (0.0, 0.0, 0.0),
-            1.0..5.0 => (0.0, 0.0, 1.0),
+            ..ARM_AFTER_POSITION_S => (0.0, 0.0, 0.0),
+            ARM_AFTER_POSITION_S..5.0 => (0.0, 0.0, 1.0),
             10.0..12.0 => (0.5, 0.0, 0.0),
             12.0..14.0 => (-0.5, 0.0, 0.0),
             18.0..20.0 => (0.0, -0.5, 0.0),
@@ -66,7 +60,7 @@ impl Commander for ClimbAndPush {
             yaw: 0.0,
             climb,
         });
-        Command::new(t >= 1.0, input)
+        Command::new(t >= ARM_AFTER_POSITION_S, input)
     }
 }
 

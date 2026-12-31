@@ -284,12 +284,59 @@ impl Commander for ThenFly {
     }
 }
 
-/// Disarmed until the estimate has had a horizontal position for a second (`FusionNav` trusts
-/// its tilt only after holding it 0.5 s, `DEFAULT_TILT_HOLD_S`), then the hover point: the
-/// board's wiring, flown on `FusionNav`'s estimate.
+/// How long after the estimate first has a horizontal position a flight arms, in s: `FusionNav`
+/// trusts its tilt only after holding it 0.5 s (`DEFAULT_TILT_HOLD_S`).
+pub const ARM_AFTER_POSITION_S: f32 = 1.0;
+
+/// Seconds since the estimate first had a horizontal position.
+#[derive(Default)]
+pub struct PositionedClock {
+    since_s: Option<f32>,
+}
+
+impl PositionedClock {
+    /// Counts `dt` on and returns the seconds since the first position in `state`: 0 on the
+    /// tick it comes, and before it.
+    pub fn tick(&mut self, dt: f32, state: &VehicleState) -> f32 {
+        if let Some(seconds) = self.since_s.as_mut() {
+            *seconds += dt;
+        } else if state.position_m.xy().iter().all(|m| m.is_finite()) {
+            self.since_s = Some(0.0);
+        }
+        self.since_s.unwrap_or(0.0)
+    }
+}
+
+/// Disarmed until the estimate has had a horizontal position for [`ARM_AFTER_POSITION_S`], then
+/// flies `flight`, whose clock starts there.
+pub struct OncePositioned<C> {
+    flight: C,
+    positioned: PositionedClock,
+}
+
+impl<C> OncePositioned<C> {
+    pub fn new(flight: C) -> Self {
+        OncePositioned {
+            flight,
+            positioned: PositionedClock::default(),
+        }
+    }
+}
+
+impl<C: Commander> Commander for OncePositioned<C> {
+    fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
+        if self.positioned.tick(dt, state) < ARM_AFTER_POSITION_S {
+            return Command::default();
+        }
+        self.flight.next_command(dt, state)
+    }
+}
+
+/// Disarmed until the estimate has had a horizontal position for [`ARM_AFTER_POSITION_S`], then
+/// the hover point: the board's wiring, flown on `FusionNav`'s estimate.
 pub struct ArmThenHover {
     hover: Hover,
-    positioned_s: Option<f32>,
+    positioned: PositionedClock,
 }
 
 impl Default for ArmThenHover {
@@ -297,20 +344,16 @@ impl Default for ArmThenHover {
     fn default() -> Self {
         Self {
             hover: hover_follower(),
-            positioned_s: None,
+            positioned: PositionedClock::default(),
         }
     }
 }
 
 impl Commander for ArmThenHover {
     fn next_command(&mut self, dt: f32, state: &VehicleState) -> Command {
-        if let Some(seconds) = self.positioned_s.as_mut() {
-            *seconds += dt;
-        } else if state.position_m.xy().iter().all(|m| m.is_finite()) {
-            self.positioned_s = Some(0.0);
-        }
+        let positioned_s = self.positioned.tick(dt, state);
         let mut command = self.hover.next_command(dt, state);
-        command.arm = self.positioned_s.is_some_and(|s| s >= 1.0);
+        command.arm = positioned_s >= ARM_AFTER_POSITION_S;
         command
     }
 }
