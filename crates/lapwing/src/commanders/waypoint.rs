@@ -52,7 +52,10 @@ pub enum RouteEnd {
     Hold,
     /// Land on the last waypoint: on reaching it, descend there
     /// ([`ControlInput::Land`]) until a [`TouchdownDetector`] reports touchdown, then disarm
-    /// for good. [`is_complete`](WaypointFollower::is_complete) turns true on touchdown.
+    /// for good. [`is_complete`](WaypointFollower::is_complete) turns true on touchdown. A vehicle
+    /// that already rests on the ground when the land starts never descends, so it stays armed,
+    /// idle: a [`FailsafeCommander`](super::FailsafeCommander)'s land disarms there, this one
+    /// doesn't.
     Land,
 }
 
