@@ -233,6 +233,46 @@ fn moving_starts_it_over() {
     }
 }
 
+/// Each limit counts as moving: at the still speeds it waits, and at the clear motion speed it
+/// starts over.
+#[test]
+fn a_limit_itself_is_moving() {
+    let ground = hover().ground;
+    let still_mps = ground.touchdown.stopped_mps;
+    for velocity_mps in [
+        Vec3::new(ground.max_horizontal_mps, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, still_mps),
+        Vec3::new(0.0, 0.0, -still_mps),
+    ] {
+        let mut ground = fresh();
+        for _ in 0..100 {
+            tick(&mut ground, &moving(velocity_mps));
+            check!(!pushes(&ground), "{velocity_mps:?}");
+        }
+    }
+    let mut ground = grounded();
+    tick(&mut ground, &climbing(DESCENDING_MPS));
+    check!(!ground.on_ground());
+}
+
+/// The wait and the push last as long as set, not a tick longer: 4 and 2 ticks of 0.125 s, which
+/// add up exactly.
+#[test]
+fn the_wait_and_the_push_end_on_time() {
+    let mut ground = GroundCheck::new(GroundCheckConfig {
+        still_s: 0.5,
+        push_s: 0.25,
+        ..Default::default()
+    });
+    let pushed: Vec<bool> = (0..8)
+        .map(|_| {
+            let flown = ground.update(0.125, thrust_of(THRUST), &hover(), &climbing(0.0));
+            flown.thrust() > THRUST
+        })
+        .collect();
+    check!(pushed == [false, false, false, true, true, false, false, false]);
+}
+
 /// On the ground a jolt changes nothing; sinking, climbing, or sliding does, and so does a speed it
 /// doesn't know.
 #[test]

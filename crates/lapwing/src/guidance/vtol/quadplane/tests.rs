@@ -656,6 +656,12 @@ fn params_and_config_chain_the_parts() {
         .map_err(|e| e.sections().collect::<Vec<_>>());
     check!(error == Err(vec!["forward"]));
     let mut bad = *guidance.config();
+    bad.off_nose.speed_mps = -1.0;
+    let error = guidance
+        .set_config(bad)
+        .map_err(|e| e.sections().collect::<Vec<_>>());
+    check!(error == Err(vec!["off_nose"]));
+    let mut bad = *guidance.config();
     bad.land_return.margin_s = -1.0;
     let error = guidance
         .set_config(bad)
@@ -1311,6 +1317,28 @@ fn a_land_without_an_airspeed_is_down_once_its_pushes_move_nothing() {
         fly(&mut guidance, 0.2, copter, &land, &sinking);
         check!(guidance.wing_may_carry(), "{back_from_the_wing}");
         check!(guidance.landed() == Some(false), "{back_from_the_wing}");
+    }
+}
+
+/// The pusher holding a vehicle toward its point keeps guidance from reading it landed, whatever the
+/// pushes say, as on any other land.
+#[test]
+fn a_land_with_the_pusher_on_does_not_read_landed() {
+    // (forward thrust gain, landed)
+    for (gain, landed) in [(1.2, false), (0.0, true)] {
+        let mut guidance = with_forward(gain);
+        // Held still 10 m short of its point, so the hover leans north toward it.
+        let short = VehicleState {
+            position_m: Vec3::new(-10.0, 0.0, HIGH_M),
+            attitude: UnitQuaternion::identity(),
+            heading_rad: 0.0,
+            ..unknown_airspeed()
+        };
+        let land = land_at_the_origin();
+        fly(&mut guidance, 5.0, FlightRegime::Copter, &land, &short);
+        check!((guidance.pusher_thrust > 0.0) != landed, "gain {gain}");
+        check!(guidance.ground_check.on_ground(), "gain {gain}");
+        check!((guidance.landed() == Some(true)) == landed, "gain {gain}");
     }
 }
 
