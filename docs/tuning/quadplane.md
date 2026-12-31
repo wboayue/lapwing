@@ -470,17 +470,21 @@ vehicle disarms about 2.6 s after touchdown. Keep clear until then.
 | Param | What it does | Raise it when | Lower it when |
 |---|---|---|---|
 | `GNDCHK_PUSH` | Thrust of a push, as a share of hover thrust (0.3) | It disarms in the air, with the thrust curve and hover thrust right | It hops on the ground in gusts (up to 1.1 m in the sim's turbulence) |
-| `GNDCHK_PUSH_S` | How long a push lasts, s (0.3) | The lift rotors lag more than 0.2 s: 0.4 for 0.3 s | A push in rising air throws it too high |
+| `GNDCHK_PUSH_S` | How long a push lasts, s (0.3) | Pushes in the air barely move it, with lift rotors lagging up to 0.2 s; slower ones aren't covered at any setting tried | A push in rising air throws it too high |
 | `GNDCHK_STILL_S` | How long it is still before each push, s (0.5) | It still bounces on its gear as a push starts | It must disarm sooner |
 | `GNDCHK_RESP` | Most a push may change its climb rate on the ground, as a share of what it would in free air (0.1) | It stays armed on soft landing gear | The lift rotors answer slowly |
 
 **Before you rely on it**, check what it assumes. Counts are of the sim `quadplane`'s 96 worst lands
 (8–12 m/s of headwind, 1–1.5 m/s of updraft):
 
-- **It can disarm in the air** when a push does too little in free air: lift rotors with 0.3 s of lag
-  (3 of 96; none up to 0.2 s, or with `GNDCHK_PUSH_S` at 0.4), or a thrust curve left linear
-  (`STAB_THR_EXPO` 1) on props whose thrust grows with the square of the command (3 of 96). A
-  `GUID_ALT_HOVER` at half the true hover thrust still passes, with little left.
+- **It can disarm in the air** when a push does too little in free air: lift rotors with 0.3 s of
+  lag (3 of 96; at `GNDCHK_PUSH_S` 0.4 still 7 of 2,021 in a wider sweep, up to 4.9 m up), or a
+  thrust curve left linear (`STAB_THR_EXPO` 1) on props whose thrust grows with the square of the
+  command (3 of 96). A `GUID_ALT_HOVER` at half the true hover thrust does too, rarely (2 of 2,021).
+  **Lift rotors slower than 0.2 s aren't covered:** give such a quadplane an airspeed sensor. Up to
+  0.2 s none did, though single pushes there do read as ground.
+- **It can take long to disarm**: with 0.2 s of rotor lag, 22.6 s after touchdown at most on level
+  ground (0.3 s: 35 s).
 - **It can stay armed on the ground**, its lift rotors pushing every 0.8 s until someone disarms it,
   when the vehicle bounces or carries too little of its weight: on landing gear that sinks more than
   about 6 cm under it standing still (2 Hz), or 4 cm (2.5 Hz) if it bounces for long; and with a

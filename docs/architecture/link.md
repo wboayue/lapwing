@@ -632,6 +632,9 @@ rules:
   | A land | Partway down | 19 | 0 |
   | A lost link | Partway down | 82 | 0 |
 
+  In the third row the air starts to rise 0.5 s later at each seed, so only in about 420 of its flights
+  does it start before the land is over.
+
   Nor does any flown on the true state (65 of 4,480 without), nor any `alia250` flight, which has
   none without the check either. In level wind of 0–12 m/s every one disarms on the ground by
   itself, 2.64 s after touchdown by the median and 4.21 s at most (1.03 and 2.60 without), and none
@@ -640,8 +643,10 @@ rules:
   that doesn't hand the flag over disarms at the 1 s hold, before the check's answer, and none of
   560 in the air (35 without the check): each push moves the vehicle before the hold is up. Pushes
   that never answer leave the vehicle armed: over 60 vehicle-minutes on the ground, a push each 0.8
-  s, the integrals stay held but for a second or two, 5 times, when the estimate's noise breaks the
-  rest and the land asks for up to 12° of tilt and full moment; it rests again after.
+  s, nothing winds up. The `quadplane` rests, its integrals held, but for a second or two, 5 times,
+  when the estimate's noise breaks the rest and the land asks for up to 12° of tilt and full moment.
+  The `alia250` rests for as little as 29% of its first minute, asking for little meanwhile (2.1° of
+  tilt, 0.15 of the moment), and for all of it after.
 
   The cost is about 1.6 s more on the ground with the rotors live, and in gusts a hop: in turbulence of
   1 m/s RMS over 10–12 m/s of level wind, 53 of 384 flights leave the ground by over 0.1 m, 1.10 m at
@@ -651,7 +656,7 @@ rules:
 
   - **A 0.2 s push, 0.2 of free as the limit.** Lift rotors with 0.15 s of lag, which X-Plane's Alia
     has (0.17 s), disarm in the air in 25, and a `GUID_ALT_HOVER` at half the true thrust in 18; now
-    none in either.
+    none in either (2 of 2,021 at half thrust in a wider sweep).
   - **Ending a push as soon as the vehicle rises.** In that turbulence it hops less often (33 of
     384) but as high (1.10 m), and on gear at 2 Hz (damping 0.3) all 16 stay armed, where now none does.
   - **Judging by the acceleration.** As good, and a state without one would need its own rule.
