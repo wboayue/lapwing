@@ -34,7 +34,8 @@
 //!   The maneuver flies at [`ManeuverConfig`]'s thrust
 //!   ([`ScriptCommander::with_maneuver_config`]); the route resumes once it has recovered. The
 //!   leg to its waypoint is flown straight in, with no early turn onto the next leg, so the
-//!   maneuver starts wings level.
+//!   maneuver starts wings level. A waypoint reached off its altitude is loitered at until the
+//!   altitude is met, and its maneuver then starts banked: leave the leg room to climb.
 //!
 //! Positions are meters north (`x`) and east (`y`) and altitude up, in the vehicle's frame, or
 //! of where the vehicle starts once [`ScriptCommander::anchored`].
@@ -481,8 +482,9 @@ impl ScriptCommander {
 
     /// Whether the active leg, flown in `regime`, flies straight to its waypoint instead of
     /// turning early onto the next leg: a plane leg ending in a back transition or a maneuver,
-    /// both of which start wings level. Centered rate sticks hold whatever bank a maneuver
-    /// starts with, and a banked plane on them spirals down (#1116).
+    /// so that either starts wings level, unless the plane loiters for its altitude first.
+    /// Centered rate sticks hold whatever bank a maneuver starts with, and a banked plane on
+    /// them spirals down (#1116).
     fn flies_straight_in(&self, regime: FlightRegime) -> bool {
         regime == FlightRegime::Plane
             && (self.ends_in_back_transition(regime)
