@@ -1,8 +1,10 @@
 #!/bin/bash
-# usage: film.sh aerobatics|qgc|qgc-http <out dir> [--captions srt|burn]   flies, records, and cuts the demo
-#        film.sh cut-aerobatics|cut-qgc <out dir> [--captions srt|burn]    cuts an earlier recording again
+# usage: film.sh aerobatics|qgc|qgc-http <out dir> [--captions srt|burn] [--sound]   flies, records, and cuts the demo
+#        film.sh cut-aerobatics|cut-qgc <out dir> [--captions srt|burn] [--sound]    cuts an earlier recording again
 # --captions srt writes <out dir>/demo.en.srt beside the cut, to upload with it; burn also draws it
 # into the picture. A demo.en.srt already there is kept, edits and all.
+# --sound (aerobatics only) records RealFlight's sound, Windows unmuted for the take, and puts it in
+# the cut; cutting again with it needs a take filmed with it.
 # qgc waits for someone to upload the plan in QGC (then `touch <out dir>/uploaded`), arm, and start
 # it. qgc-http posts and starts the plan over HTTP, QGC only watching.
 # <out dir> holds one take: a new take needs a new one.
@@ -10,11 +12,18 @@
 # 5 recording or cut failed.
 mode=$1
 case $mode in aerobatics|qgc|qgc-http|cut-aerobatics|cut-qgc) ;; *) mode='' ;; esac
-captions=''
-[ $# -eq 4 ] && [ "$3" = --captions ] && case $4 in srt|burn) captions=$4 ;; esac
-[ -n "$mode" ] && { [ $# -eq 2 ] || [ -n "$captions" ]; } || { sed -n '2,10p' "$0" >&2; exit 2; }
+usage() { sed -n '2,12p' "$0" >&2; exit 2; }
+[ -n "$mode" ] && [ $# -ge 2 ] || usage
+dir=$2; shift 2; captions='' sound=''
+while [ $# -gt 0 ]; do
+  case "$1 $2" in
+    '--captions srt'|'--captions burn') captions=$2; shift 2 ;;
+    '--sound '*) case $mode in *aerobatics) sound=1; shift ;; *) usage ;; esac ;;
+    *) usage ;;
+  esac
+done
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
-mkdir -p "$2"; OUT=$(cd "$2" && pwd); TARGET=${CARGO_TARGET_DIR:-$ROOT/target}; BIN=$TARGET/release; REC=$TARGET/recwin
+mkdir -p "$dir"; OUT=$(cd "$dir" && pwd); TARGET=${CARGO_TARGET_DIR:-$ROOT/target}; BIN=$TARGET/release; REC=$TARGET/recwin; RECSOUND=$TARGET/recsound
 API=http://127.0.0.1:14580; HOLD=$HOME/.cache/lapwing-queue/HOLD
 fail() { echo "film: $2" >&2; exit "$1"; }
 
@@ -47,12 +56,34 @@ caption() {
   [ "$captions" = burn ] && burn=",subtitles=demo.en.srt:force_style='FontName=Helvetica,BorderStyle=3,Outline=1,Shadow=0,OutlineColour=&H60000000,$4'"
 }
 
+# When a recording's first frame or sound came, s since 1970.
+began() { sed -n 's/.*recording from \([0-9.]*\).*/\1/p' "$OUT/$1.rec"; }
+
+# sound_for <cut start, s into rf.mp4>: sets ffmpeg's options for the sound beside that cut,
+# `sound_in` its input and `audio` its output, the level raised to -20 LUFS, as Windows' volume
+# sets how loud it is recorded, and the loops, far louder than the rest, held under -3 dBFS.
+sound_for() {
+  audio=(-an) sound_in=()
+  [ -n "$sound" ] || return
+  [ -s "$OUT/sound.wav" ] || fail 5 "no $OUT/sound.wav: the take was filmed without --sound"
+  local start level gain
+  start=$(awk -v rf="$(began rf)" -v s="$(began sound)" -v cut="$1" 'BEGIN {t = rf + cut - s; if (!rf || !s || t < 0) exit 1; printf "%.3f", t}') ||
+    fail 5 "can't line the sound up with the picture"
+  level=$(ffmpeg -hide_banner -nostats -ss "$start" -i "$OUT/sound.wav" -af ebur128 -f null - 2>&1 | awk '$1 == "I:" {i = $2} END {print i}')
+  # Silence reads -70.
+  gain=$(awk -v i="$level" 'BEGIN {if (i == "" || i < -65) exit 1; printf "%.1f", -20 - i}') || fail 5 "the sound is silent (${level:-no} LUFS)"
+  echo "sound at $level LUFS, raised $gain dB"
+  sound_in=(-ss "$start" -i "$OUT/sound.wav")
+  audio=(-map 0:v -map 1:a -af "volume=${gain}dB,alimiter=limit=0.7:level=false" -c:a aac -b:a 192k -ar 48000 -shortest)
+}
+
 cut_aerobatics() {
-  local crop burn; crop=$(rf_crop) || exit 5
+  local crop burn audio sound_in; crop=$(rf_crop) || exit 5
+  sound_for 3
   caption aerobatics flights/explora_aerobatics.csv 3 "FontSize=14,MarginV=24"
   cd "$OUT" || exit 5
-  ffmpeg -v error -y -ss 3 -i "$OUT/rf.mp4" -vf "crop=$crop,scale=2560:-2,pad=2560:1440:0:(oh-ih)/2:black,fps=60$burn" \
-    -c:v h264_videotoolbox -b:v 24M -pix_fmt yuv420p -movflags +faststart -an "$OUT/demo.mp4" || fail 5 "cut failed"
+  ffmpeg -v error -y -ss 3 -i "$OUT/rf.mp4" "${sound_in[@]}" -vf "crop=$crop,scale=2560:-2,pad=2560:1440:0:(oh-ih)/2:black,fps=60$burn" \
+    -c:v h264_videotoolbox -b:v 24M -pix_fmt yuv420p -movflags +faststart "${audio[@]}" "$OUT/demo.mp4" || fail 5 "cut failed"
   echo "cut $OUT/demo.mp4"; sheet "$OUT/demo.mp4"
 }
 
@@ -95,15 +126,21 @@ free
 "$ROOT/.claude/skills/build-issue/heavy.sh" cargo build --release --manifest-path "$ROOT/Cargo.toml" \
   -p lapwing-sitl-realflight -p lapwing-pilot -p lapwing-tools --example $example --bin lapwing-pilot --bin watch_run || fail 2 "build failed"
 [ "$REC" -nt "$HERE/recwin.swift" ] || swiftc -O -suppress-warnings "$HERE/recwin.swift" -o "$REC" || fail 2 "recorder build failed"
+[ -z "$sound" ] || [ "$RECSOUND" -nt "$HERE/recsound.swift" ] || swiftc -O "$HERE/recsound.swift" -o "$RECSOUND" || fail 2 "sound recorder build failed"
 
 # The build may have queued for long: look again, and take the hold only if nobody has.
 free
 mkdir -p "$(dirname "$HOLD")"
 (set -C; echo "film-demo $$ $OUT" > "$HOLD") 2>/dev/null || fail 2 "$HOLD was just taken"
 # From here, whatever happens, stop what this script started. QGC stays open.
-flight='' pilot='' watcher='' recorder='' rf='' qgc=''
+flight='' pilot='' watcher='' recorder='' rf='' qgc='' hearing='' muted=''
 stop() { [ -n "$1" ] && kill "-${2:-TERM}" "$1" 2>/dev/null && wait "$1"; }
-trap 'stop "$watcher"; stop "$flight"; stop "$pilot"; stop "$recorder" INT; stop "$qgc" INT; stop "$rf" INT; rm -f "$HOLD"' EXIT
+# Mutes Windows again if this script unmuted it.
+remute() {
+  [ "$muted" = 1 ] && { python3 -I "$HERE/winsound.py" "$RF" mute >/dev/null || echo "film: Windows is still unmuted" >&2; }
+  muted=''
+}
+trap 'stop "$watcher"; stop "$flight"; stop "$pilot"; stop "$recorder" INT; stop "$qgc" INT; stop "$rf" INT; stop "$hearing" INT; remute; rm -f "$HOLD"' EXIT
 trap 'exit 130' INT TERM
 rm -f "$OUT"/{rf,qgc}.rec "$OUT/uploaded"
 caffeinate -d -w $$ &
@@ -112,6 +149,13 @@ for _ in $(seq 120); do pgrep -x 'rustc|cargo|cargo-mutants' >/dev/null || break
 
 python3 -I "$RF" set --field "$field" --vehicle "eXplora VTOL" --wind-kph 0 --turbulence-pct 0 --picture "$OUT/setup.png" || fail 4 "RealFlight not set"
 sleep 2
+if [ -n "$sound" ]; then
+  was=$(python3 -I "$HERE/winsound.py" "$RF" read) || fail 4 "can't read Windows' sound"
+  read -r was_muted rf_sound airport <<< "$was"
+  [ "$rf_sound" = Yes ] || fail 4 "RealFlight's sound is off: turn it on in its settings"
+  [ "$airport" = No ] || echo "RealFlight's airport sounds are on: birds and insects cover the motors"
+  vm=$(pgrep -x prl_vm_app); [[ $vm =~ ^[0-9]+$ ]] || fail 4 "not one Parallels VM running"
+fi
 
 # record <app> <window title> <name>: sets `recorder`, once frames arrive.
 record() {
@@ -130,6 +174,13 @@ cd "$ROOT" || exit 2
 if [ $mode = aerobatics ]; then cp flights/explora_aerobatics.csv "$OUT/"; else cp flights/explora_circuit.plan "$OUT/"; fi || fail 2 "no flight to film"
 if [ $mode = aerobatics ]; then
   python3 -I "$HERE/keys.py" "$RF" 72 || fail 4 "chase camera not set"
+  if [ -n "$sound" ]; then
+    # Before the picture, so that the cut can't start ahead of it.
+    muted=$was_muted; python3 -I "$HERE/winsound.py" "$RF" unmute >/dev/null || fail 4 "can't unmute Windows"
+    "$RECSOUND" "$vm" "$OUT/sound.wav" 2> "$OUT/sound.rec" & hearing=$!
+    for _ in 1 2 3 4 5; do grep -q 'recording from' "$OUT/sound.rec" && break; sleep 1; done
+    grep -q 'recording from' "$OUT/sound.rec" || { cat "$OUT/sound.rec" >&2; fail 5 "no sound from the VM"; }
+  fi
   record Parallels "Windows 11" rf; rf=$recorder; recorder=''
   RUST_LOG=info "$BIN/examples/$example" "$OUT/explora_aerobatics.csv" --end land --record "$OUT/flight.csv" > "$OUT/flight.log" 2>&1 & flight=$!
   watch --floor-m 20 --radius-m 500 --timeout-s 330
@@ -159,6 +210,10 @@ else
 fi
 sleep 6
 stop "$qgc" INT; qgc=''; stop "$rf" INT; rf=''
+if [ -n "$hearing" ]; then
+  stop "$hearing" INT || echo "film: the sound has gaps, check it against the picture: $(tail -1 "$OUT/sound.rec")" >&2
+  hearing=''; remute
+fi
 python3 -I - "$OUT/watch.json" <<'P' || fail 3 "the flight didn't take off, land, and disarm: see $OUT/watch.json"
 import json, sys
 r = json.load(open(sys.argv[1]))
