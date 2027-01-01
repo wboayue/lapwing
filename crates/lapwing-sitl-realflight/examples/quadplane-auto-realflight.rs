@@ -27,7 +27,8 @@
 //! estimate has no airspeed, so a land by the estimator failsafe tells the ground by the ground
 //! check's pushes. `--gnss-loss-at-s <s>` loses the GNSS fix that long after the start, for
 //! good: within 2 s the position goes untrusted, 1 s later the estimator failsafe lands the
-//! waypoint being flown, and the vehicle disarms on the ground (#1123). A script's own land
+//! waypoint being flown, and the vehicle disarms on the ground (#1123). Lost at 0 or 1 s, before
+//! the estimate has a position to trust, the vehicle never arms. A script's own land
 //! (`--end land`) disarms after 1 s at rest, without the ground check. The record has both states
 //! (`EstimationColumns`); flown on the truth, the reference filter runs beside it.
 //!

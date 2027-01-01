@@ -508,7 +508,17 @@ doesn't know its speed across, and each push lasts `GNDCHK_LOST_S`: it disarms a
   20–35 m/s and 1–4 m/s of updraft none of 480 lost lands disarms in the air, on that curve or a
   linear one, and 0.6 only leaves more armed on the ground (29 on the linear curve, against none).
   That barely tests the pushes in the air: without the check none does either, and at most 3 pushes
-  in those 480 came in the air.
+  in those 480 came in the air. In 40–50 m/s and 2–6 m/s of updraft the air does hold it up, and of
+  the 160 lost lands that arm, on its own curve and on a linear one:
+
+  | | Disarm in the air | Stay armed on the ground |
+  |---|---|---|
+  | Without the check | 44, 47 | 0, 0 |
+  | `GNDCHK_LOST_S` 0.45 | 0, 0 | 38, 77 |
+  | `GNDCHK_LOST_S` 0.6 | 0, 0 | 57, 76 |
+
+  Many that stay armed hop past 0.1 m, up to 1.1 m at 0.45. Another 20, in 50 m/s with 6 m/s up,
+  are lifted by the wind before they arm.
 - **It can take long to disarm**: with 0.2 s of rotor lag, 22.6 s after touchdown at most on level
   ground (0.3 s: 35 s). With the position lost, 39 s in level wind of 8–12 m/s, since the
   climb rate drifts without GNSS, and 72 s for an `alia250` that loses its position in cruise (26 s
