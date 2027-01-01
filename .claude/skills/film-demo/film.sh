@@ -31,13 +31,16 @@ rf_crop() {
 }
 
 # caption aerobatics|qgc <script or plan> <cut start, s into rf.mp4> <style>: sets `burn`, a filter
-# to end the cut's chain with, empty unless the captions are burned in.
+# to end the cut's chain with, empty unless the captions are burned in. Reads the take's own copy of
+# the script or plan; a take without one, filmed before copies were kept, falls back to the repo's.
 caption() {
   burn=''
   [ -n "$captions" ] || return
+  local flown="$OUT/${2##*/}"
   if [ -e "$OUT/demo.en.srt" ]; then echo "kept $OUT/demo.en.srt: delete it for a new one"
   else
-    python3 -I "$HERE/captions.py" "$1" "$OUT" "$ROOT/$2" "$3" > "$OUT/demo.en.srt.new" || { rm -f "$OUT/demo.en.srt.new"; fail 5 "no captions"; }
+    [ -e "$flown" ] || { flown=$ROOT/$2; echo "no ${2##*/} in $OUT: captions read today's $2, which may have changed since"; }
+    python3 -I "$HERE/captions.py" "$1" "$OUT" "$flown" "$3" > "$OUT/demo.en.srt.new" || { rm -f "$OUT/demo.en.srt.new"; fail 5 "no captions"; }
     mv "$OUT/demo.en.srt.new" "$OUT/demo.en.srt"; echo "captions $OUT/demo.en.srt"
   fi
   # A bare file name, as the filter needs a path's special characters escaped: ffmpeg runs in $OUT.
@@ -68,6 +71,7 @@ cut_qgc() {
   echo "cut $OUT/demo.mp4"; sheet "$OUT/demo.mp4"
 }
 
+[ "$captions" = burn ] && ! ffmpeg -hide_banner -filters 2>/dev/null | grep ' subtitles ' >/dev/null && fail 2 "this ffmpeg can't burn captions in: it has no libass"
 case $mode in
   cut-aerobatics) cut_aerobatics; exit ;;
   cut-qgc) cut_qgc; exit ;;
@@ -79,7 +83,6 @@ esac
 RF=$(ls -t "$HOME"/.claude/plugins/cache/realflight-skills/realflight-skills/*/skills/realflight-control/scripts/realflight.py 2>/dev/null | head -1)
 [ -n "$RF" ] || fail 2 "the realflight-skills plugin isn't installed"
 command -v ffmpeg >/dev/null || fail 2 "no ffmpeg"
-[ "$captions" = burn ] && ! ffmpeg -hide_banner -filters 2>/dev/null | grep ' subtitles ' >/dev/null && fail 2 "this ffmpeg can't burn captions in: it has no libass"
 ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes' && fail 2 "the screen is locked"
 [ -e "$OUT/rf.mp4" ] || [ -e "$OUT/flight.csv" ] && fail 2 "$OUT holds a take already: name a new folder"
 free() {
@@ -123,10 +126,12 @@ watch() {
 }
 
 cd "$ROOT" || exit 2
+# What this take flies, for its captions however the repo's changes later.
+if [ $mode = aerobatics ]; then cp flights/explora_aerobatics.csv "$OUT/"; else cp flights/explora_circuit.plan "$OUT/"; fi || fail 2 "no flight to film"
 if [ $mode = aerobatics ]; then
   python3 -I "$HERE/keys.py" "$RF" 72 || fail 4 "chase camera not set"
   record Parallels "Windows 11" rf; rf=$recorder; recorder=''
-  RUST_LOG=info "$BIN/examples/$example" flights/explora_aerobatics.csv --end land --record "$OUT/flight.csv" > "$OUT/flight.log" 2>&1 & flight=$!
+  RUST_LOG=info "$BIN/examples/$example" "$OUT/explora_aerobatics.csv" --end land --record "$OUT/flight.csv" > "$OUT/flight.log" 2>&1 & flight=$!
   watch --floor-m 20 --radius-m 500 --timeout-s 330
 else
   RUST_LOG=info "$BIN/lapwing-pilot" --vehicle-type tailsitter --json > "$OUT/pilot.events" 2> "$OUT/pilot.log" & pilot=$!
@@ -134,11 +139,11 @@ else
   for _ in $(seq 30); do curl -s -m 1 $API/status | grep -q '"position":{' && break; sleep 1; done
   curl -s -m 1 $API/status | grep -q '"position":{' || fail 3 "the pilot has no position from the flight"
   if [ $mode = qgc-http ]; then
-    curl -sf --data-binary @flights/explora_circuit.plan $API/mission || fail 3 "the plan was refused"
+    curl -sf --data-binary "@$OUT/explora_circuit.plan" $API/mission || fail 3 "the plan was refused"
     echo; open -a QGroundControl; sleep 25
   else
     open -a QGroundControl
-    echo "In QGC, upload flights/explora_circuit.plan and check Fly view draws its route. Then: touch $OUT/uploaded"
+    echo "In QGC, upload $OUT/explora_circuit.plan and check Fly view draws its route. Then: touch $OUT/uploaded"
     for _ in $(seq 900); do [ -e "$OUT/uploaded" ] && break; sleep 1; done
     [ -e "$OUT/uploaded" ] || fail 3 "no upload in 15 min"
   fi

@@ -12,6 +12,8 @@ REPO = "github.com/wboayue/lapwing"
 # A maneuver's caption comes up this much before it, to be read first.
 LEAD_S = 0.7
 GAP_S = 0.1
+# A caption the next one leaves less time than this is dropped: too short to read.
+MIN_SHOWN_S = 0.5
 # csv `mode` values (core's FlightMode).
 COPTER, PLANE, TO_PLANE, TO_COPTER = "0", "1", "2", "3"
 
@@ -60,8 +62,9 @@ def aerobatics(take, script, video_start):
 
     cruise = first((r for r in rows if r["regime"] == "plane"), "plane row")
     captions = [
-        (0.5 - offset, 4, "eXplora tailsitter in the RealFlight simulator\nFlown by lapwing, no pilot input"),
-        (5 - offset, 4.5, f"Vertical takeoff to {float(rows[0]['altitude']):g} m"),
+        # The cut can start in the climb, a few seconds from the transition: both fit before it.
+        (0.3 - offset, 3, "eXplora tailsitter, RealFlight simulator\nNo pilot input"),
+        (3.4 - offset, 4.5, f"Vertical takeoff to {float(rows[0]['altitude']):g} m"),
         (to_plane, 4, "Transition to forward flight"),
         (to_plane + 8, 5, f"Cruise at {float(cruise['altitude']):g} m and {float(cruise['cruise_speed']):g} m/s"),
         *((t - LEAD_S, 4.5, maneuver_text(m)) for t, m in zip(starts, flown)),
@@ -102,16 +105,16 @@ def qgc(take, plan, video_start):
     height = first((i["params"][6] for i in items if i["command"] == 16), "waypoint")
 
     captions = [(0.3 - offset, 2.5, "eXplora tailsitter, RealFlight simulator")]
-    # Over HTTP the mission's start arms, so no one armed before it.
-    if start - armed > 1:
+    # Over HTTP the mission's start arms, so the arming follows it.
+    if armed < start:
         captions += [
             (armed, 3, "Armed from QGroundControl"),
             (start, 3, "Mission start: no input from here on"),
         ]
     else:
-        captions += [(min(armed, start), 4, "Mission started over HTTP\nQGroundControl only watches")]
+        captions += [(start, 3, "Mission started over HTTP\nQGroundControl only watches")]
     captions += [
-        (start + 4.2, 5, f"Vertical takeoff to {takeoff:g} m"),
+        (start + 3.1, 5, f"Vertical takeoff to {takeoff:g} m"),
         (to_plane, 4.5, "Transition to forward flight"),
         (to_plane + 7.5, 5, f"Plane circuit at {height:g} m and {cruise[1]:g} m/s"),
         *((t, 4, f"Waypoint {n} reached") for t, n in reached),
@@ -132,9 +135,10 @@ def srt(captions):
     """SRT text, each caption cut short where the next one starts."""
     captions = sorted(captions)
     nexts = [c[0] for c in captions[1:]] + [float("inf")]
+    kept = [(c, after) for c, after in zip(captions, nexts) if after - GAP_S - c[0] >= MIN_SHOWN_S]
     return "\n".join(
         f"{n}\n{stamp(t)} --> {stamp(min(t + shown, after - GAP_S))}\n{text}\n"
-        for n, ((t, shown, text), after) in enumerate(zip(captions, nexts), 1)
+        for n, ((t, shown, text), after) in enumerate(kept, 1)
     )
 
 
