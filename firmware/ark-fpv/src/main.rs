@@ -1064,10 +1064,13 @@ fn guard_estimate(flight: &mut Flight) {
     let landed = flight.guidance().landed();
     let touched_down = flight.guidance().touched_down();
     let wing_may_carry = flight.guidance().wing_may_carry();
-    flight
-        .commander_mut()
-        .inner_mut()
-        .update(setpoint, landed, touched_down, wing_may_carry, health);
+    flight.commander_mut().inner_mut().update(
+        setpoint,
+        landed,
+        touched_down,
+        wing_may_carry,
+        health,
+    );
 }
 
 #[cfg(not(feature = "link-native"))]
