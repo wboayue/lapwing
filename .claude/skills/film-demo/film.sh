@@ -107,7 +107,8 @@ cut_qgc() {
 
 xp_size() { grep -q 'at 2562x1506' "$OUT/xp.rec" || fail 5 "X-Plane's window isn't 1281x753 points, the size the crop is for"; }
 
-# X-Plane without its title bar and rounded corners, QGC inset over the sky, upper right.
+# X-Plane without its title bar, the menu bar it draws below that while the pointer is near its top,
+# and its rounded corners; QGC inset over the sky, upper right.
 cut_xplane() {
   local burn t q x len audio sound_in
   xp_size
@@ -118,7 +119,7 @@ cut_xplane() {
   caption xplane flights/alia_vegas_circuit.plan "$x" "FontSize=14,MarginV=24"
   cd "$OUT" || exit 5
   ffmpeg -v error -y -ss "$x" -t "$len" -i "$OUT/xp.mp4" -ss "$q" -t "$len" -i "$OUT/qgc.mp4" "${sound_in[@]}" -filter_complex \
-    "[0:v]crop=2516:1416:23:66,scale=2560:1440,fps=60[x];[1:v]crop=iw:ih-64:0:64,scale=760:-2,pad=iw+6:ih+6:3:3:white,fps=60[q];[x][q]overlay=W-w-28:28$burn,format=yuv420p[v]" \
+    "[0:v]crop=2414:1358:74:124,scale=2560:1440,fps=60[x];[1:v]crop=iw:ih-64:0:64,scale=760:-2,pad=iw+6:ih+6:3:3:white,fps=60[q];[x][q]overlay=W-w-28:28$burn,format=yuv420p[v]" \
     -map '[v]' "${audio[@]}" -c:v h264_videotoolbox -b:v 24M -movflags +faststart "$OUT/demo.mp4" || fail 5 "cut failed"
   echo "cut $OUT/demo.mp4"; sheet "$OUT/demo.mp4" 12
 }
@@ -162,8 +163,10 @@ free
 mkdir -p "$(dirname "$HOLD")"
 (set -C; echo "film-demo $$ $OUT" > "$HOLD") 2>/dev/null || fail 2 "$HOLD was just taken"
 # From here, whatever happens, stop what this script started. QGC stays open.
-flight='' pilot='' watcher='' recorder='' picturing='' qgc='' hearing='' muted='' overlay=''
+held=1 flight='' pilot='' watcher='' recorder='' picturing='' qgc='' hearing='' muted='' overlay=''
 stop() { [ -n "$1" ] && kill "-${2:-TERM}" "$1" 2>/dev/null && wait "$1"; }
+# Lets other sessions' builds start again.
+release() { [ -n "$held" ] && rm -f "$HOLD"; held=''; }
 # Mutes Windows again if this script unmuted it, and puts X-Plane's overlay back.
 restore() {
   [ "$muted" = 1 ] && { python3 -I "$HERE/winsound.py" "$RF" mute >/dev/null || echo "film: Windows is still unmuted" >&2; }
@@ -172,7 +175,7 @@ restore() {
   [ -n "$overlay" ] && { python3 -I "$HERE/xplane.py" overlay $overlay >/dev/null || echo "film: X-Plane's mouse yoke box is still hidden" >&2; }
   overlay=''
 }
-trap 'stop "$watcher"; stop "$flight"; stop "$pilot"; stop "$recorder" INT; stop "$qgc" INT; stop "$picturing" INT; stop "$hearing" INT; restore; rm -f "$HOLD"' EXIT
+trap 'stop "$watcher"; stop "$flight"; stop "$pilot"; stop "$recorder" INT; stop "$qgc" INT; stop "$picturing" INT; stop "$hearing" INT; restore; release' EXIT
 trap 'exit 130' INT TERM
 rm -f "$OUT"/{rf,xp,qgc}.rec "$OUT/uploaded"
 caffeinate -d -w $$ &
@@ -266,7 +269,7 @@ if [ -n "$hearing" ]; then
   stop "$hearing" INT || echo "film: the sound has gaps, check it against the picture: $(tail -1 "$OUT/sound.rec")" >&2
   hearing=''
 fi
-restore
+restore; release
 python3 -I - "$OUT/watch.json" <<'P' || fail 3 "the flight didn't take off, land, and disarm: see $OUT/watch.json"
 import json, sys
 r = json.load(open(sys.argv[1]))

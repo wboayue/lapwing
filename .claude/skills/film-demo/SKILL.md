@@ -53,8 +53,8 @@ terminal allowed under System Settings → Privacy & Security → Screen Recordi
 
 - **Window:** the screen unlocked, and RealFlight's window visible at 1329×806 points, the size the
   crop is for. Visible, it flies below 250 Hz: take measurements from a minimized run.
-- **X-Plane's window:** 1281×753 points, titled "X-Plane Personal Edition". Keep the pointer off it: at
-  its top edge, X-Plane draws its menu bar into the take. `xplane.py` loads the Alia, sets the chase
+- **X-Plane's window:** 1281×753 points, titled "X-Plane Personal Edition". The cut
+  leaves out the top strip, where X-Plane draws its menu bar. `xplane.py` loads the Alia, sets the chase
   view, and hides the mouse yoke's white box for the take. Killed with `kill -9`, the script leaves
   the box hidden until `xplane.py overlay 0.25 0.75` or X-Plane restarts.
 - **Moved windows:** the recorder follows a window that moves. Don't resize one during a take.
