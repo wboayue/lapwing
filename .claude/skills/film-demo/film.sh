@@ -1,6 +1,8 @@
 #!/bin/bash
-# usage: film.sh aerobatics|qgc|qgc-http <out dir>   flies, records, and cuts the demo
-#        film.sh cut-aerobatics|cut-qgc <out dir>    cuts an earlier recording again
+# usage: film.sh aerobatics|qgc|qgc-http <out dir> [--captions srt|burn]   flies, records, and cuts the demo
+#        film.sh cut-aerobatics|cut-qgc <out dir> [--captions srt|burn]    cuts an earlier recording again
+# --captions srt writes <out dir>/demo.en.srt beside the cut, to upload with it; burn also draws it
+# into the picture. A demo.en.srt already there is kept, edits and all.
 # qgc waits for someone to upload the plan in QGC (then `touch <out dir>/uploaded`), arm, and start
 # it. qgc-http posts and starts the plan over HTTP, QGC only watching.
 # <out dir> holds one take: a new take needs a new one.
@@ -8,7 +10,9 @@
 # 5 recording or cut failed.
 mode=$1
 case $mode in aerobatics|qgc|qgc-http|cut-aerobatics|cut-qgc) ;; *) mode='' ;; esac
-[ $# -eq 2 ] && [ -n "$mode" ] || { sed -n '2,8p' "$0" >&2; exit 2; }
+captions=''
+[ $# -eq 4 ] && [ "$3" = --captions ] && case $4 in srt|burn) captions=$4 ;; esac
+[ -n "$mode" ] && { [ $# -eq 2 ] || [ -n "$captions" ]; } || { sed -n '2,10p' "$0" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
 mkdir -p "$2"; OUT=$(cd "$2" && pwd); TARGET=${CARGO_TARGET_DIR:-$ROOT/target}; BIN=$TARGET/release; REC=$TARGET/recwin
 API=http://127.0.0.1:14580; HOLD=$HOME/.cache/lapwing-queue/HOLD
@@ -26,21 +30,40 @@ rf_crop() {
   echo "RealFlight's window isn't 1329x806 points: set RF_CROP, then run the cut again" >&2; return 1
 }
 
+# caption aerobatics|qgc <script or plan> <cut start, s into rf.mp4> <style>: sets `burn`, a filter
+# to end the cut's chain with, empty unless the captions are burned in.
+caption() {
+  burn=''
+  [ -n "$captions" ] || return
+  if [ -e "$OUT/demo.en.srt" ]; then echo "kept $OUT/demo.en.srt: delete it for a new one"
+  else
+    python3 -I "$HERE/captions.py" "$1" "$OUT" "$ROOT/$2" "$3" > "$OUT/demo.en.srt.new" || { rm -f "$OUT/demo.en.srt.new"; fail 5 "no captions"; }
+    mv "$OUT/demo.en.srt.new" "$OUT/demo.en.srt"; echo "captions $OUT/demo.en.srt"
+  fi
+  # A bare file name, as the filter needs a path's special characters escaped: ffmpeg runs in $OUT.
+  [ "$captions" = burn ] && burn=",subtitles=demo.en.srt:force_style='FontName=Helvetica,BorderStyle=3,Outline=1,Shadow=0,OutlineColour=&H60000000,$4'"
+}
+
 cut_aerobatics() {
-  local crop; crop=$(rf_crop) || exit 5
-  ffmpeg -v error -y -ss 3 -i "$OUT/rf.mp4" -vf "crop=$crop,scale=2560:-2,pad=2560:1440:0:(oh-ih)/2:black,fps=60" \
+  local crop burn; crop=$(rf_crop) || exit 5
+  caption aerobatics flights/explora_aerobatics.csv 3 "FontSize=14,MarginV=24"
+  cd "$OUT" || exit 5
+  ffmpeg -v error -y -ss 3 -i "$OUT/rf.mp4" -vf "crop=$crop,scale=2560:-2,pad=2560:1440:0:(oh-ih)/2:black,fps=60$burn" \
     -c:v h264_videotoolbox -b:v 24M -pix_fmt yuv420p -movflags +faststart -an "$OUT/demo.mp4" || fail 5 "cut failed"
   echo "cut $OUT/demo.mp4"; sheet "$OUT/demo.mp4"
 }
 
 # QGC without its title bar, RealFlight inset over the map's upper right.
 cut_qgc() {
-  local crop t q r len
+  local crop burn t q r len
   crop=$(rf_crop) || exit 5
   t=$(python3 -I "$HERE/times.py" "$OUT/pilot.log" "$OUT/qgc.rec" "$OUT/rf.rec") || exit 5
   read -r q r len <<< "$t"
+  # Lower left: QGC's readings and compass fill the lower right.
+  caption qgc flights/explora_circuit.plan "$r" "FontSize=13,Alignment=1,MarginL=12,MarginV=14"
+  cd "$OUT" || exit 5
   ffmpeg -v error -y -ss "$q" -t "$len" -i "$OUT/qgc.mp4" -ss "$r" -t "$len" -i "$OUT/rf.mp4" -filter_complex \
-    "[0:v]crop=iw:ih-64:0:64,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,fps=30[q];[1:v]crop=$crop,scale=620:320,pad=626:326:3:3:white,fps=30[r];[q][r]overlay=1284:122,format=yuv420p" \
+    "[0:v]crop=iw:ih-64:0:64,scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black,fps=30[q];[1:v]crop=$crop,scale=620:320,pad=626:326:3:3:white,fps=30[r];[q][r]overlay=1284:122$burn,format=yuv420p" \
     -an -c:v h264_videotoolbox -b:v 12M -movflags +faststart "$OUT/demo.mp4" || fail 5 "cut failed"
   echo "cut $OUT/demo.mp4"; sheet "$OUT/demo.mp4"
 }
@@ -56,6 +79,7 @@ esac
 RF=$(ls -t "$HOME"/.claude/plugins/cache/realflight-skills/realflight-skills/*/skills/realflight-control/scripts/realflight.py 2>/dev/null | head -1)
 [ -n "$RF" ] || fail 2 "the realflight-skills plugin isn't installed"
 command -v ffmpeg >/dev/null || fail 2 "no ffmpeg"
+[ "$captions" = burn ] && ! ffmpeg -hide_banner -filters 2>/dev/null | grep ' subtitles ' >/dev/null && fail 2 "this ffmpeg can't burn captions in: it has no libass"
 ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes' && fail 2 "the screen is locked"
 [ -e "$OUT/rf.mp4" ] || [ -e "$OUT/flight.csv" ] && fail 2 "$OUT holds a take already: name a new folder"
 free() {
