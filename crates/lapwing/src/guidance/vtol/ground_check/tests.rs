@@ -1,6 +1,7 @@
 use assert2::{assert, check};
 
 use super::*;
+use crate::guidance::ground_push::Phase;
 use crate::{AttitudeSetpoint, Vec3};
 
 const DT: f32 = 0.01;
@@ -48,7 +49,7 @@ fn tick(ground: &mut GroundCheck, state: &VehicleState) -> f32 {
 
 /// Whether it is pushing.
 fn pushes(ground: &GroundCheck) -> bool {
-    matches!(ground.phase, Phase::Pushing { .. })
+    matches!(ground.pushes.phase, Phase::Pushing { .. })
 }
 
 /// The most ticks a wait or a push may take in these tests.
