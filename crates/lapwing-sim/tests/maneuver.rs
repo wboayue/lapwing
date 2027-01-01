@@ -630,9 +630,9 @@ fn the_aerobatic_demonstration_flies_its_routine_above_its_floor_and_lands() {
     check!(flown.landed_off_m <= AEROBATICS_LANDING_M, "{flown:?}");
 }
 
-/// The floor in `flights/explora_aerobatics.csv`'s header, in m above the start: 5.5 m under the
-/// lowest RealFlight flew it, 40.5 m over four calm runs (#1135). Measured 41.2 m here.
-const AEROBATICS_FLOOR_M: f32 = 35.0;
+/// The floor in `flights/explora_aerobatics.csv`'s header, in m above the start: 5.9 m under the
+/// lowest RealFlight flew it, 41.9 m over four calm runs (#1135). Measured 42.3 m here.
+const AEROBATICS_FLOOR_M: f32 = 36.0;
 
 /// Farthest from the start the demonstration lands, in m: measured 0.03 m.
 const AEROBATICS_LANDING_M: f32 = 0.5;
