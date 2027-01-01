@@ -569,12 +569,56 @@ rules:
   the fallback flies, and each change, the fallback's hold turning into a land, and a disarm while
   it flies, is announced once as status text, which the bridge shows in QGC (`STATUSTEXT`).
 * **Landing:** while an armed `ControlInput::Land` flies, from the primary or the fallback, the
-  failsafe watches it with a `TouchdownDetector` and, on touchdown, disarms and syncs the
-  primary's arm. The detector lives here, not in the primary, because the primary runs every
-  tick even while the fallback flies: a hold that follows the land's descent would read as
-  touchdown and disarm the vehicle in the air once the link returned. A land that carries on
-  across a handover keeps its detector; any interruption (a hold, a disarm, another input)
-  starts it over.
+  failsafe disarms on touchdown and syncs the primary's arm. Guidance tells it the touchdown where
+  guidance has a check of its own, as copter guidance does (**A copter's land pushes**, below); a
+  `TouchdownDetector`, which goes by the climb rate alone, stands in where it has none. Both are
+  read here, not in the primary, because the primary runs every tick even while the fallback flies:
+  a hold that follows the land's descent would read as touchdown and disarm the vehicle in the air
+  once the link returned. A land that carries on across a handover keeps what it has read; any
+  interruption (a hold, a disarm, another input) starts it over.
+
+  <a id="land-push"></a>**A copter's land pushes to tell the ground**
+  ([#1125](https://github.com/wboayue/lapwing/issues/1125),
+  [#1079](https://github.com/wboayue/lapwing/issues/1079),
+  [#937](https://github.com/wboayue/lapwing/issues/937)). The climb rate alone tells it badly both ways. An
+  estimate that reads a sink on the ground, as after a touch leaning into the wind, keeps a landed
+  copter armed for tens of seconds; a descent that starts gently, or meets rising air, stops sinking
+  for 1 s in the air and is disarmed there. So once a land has flown under 0.6 of hover thrust,
+  climbing or sinking under 1 m/s and accelerating under 1 m/s² (low-passed), for 0.5 s, guidance adds
+  0.3 of hover thrust for 0.3 s (`LandPushConfig`, `GUID_PUSH*`). In free air that changes the climb
+  rate by 0.88 m/s; on the ground the rest of the weight holds the copter. Under 0.2 of that, twice in a
+  row, is the ground. It compares two climb rates 0.3 s apart, so a steady error cancels. A land
+  disarms about 1.9 s after touchdown.
+
+  It is the quadplane's [ground check](#ground-check) with its own idea of still, and shares its push
+  cycle (`GroundPush`). Guidance adds the thrust and reads the answer
+  (`Guidance::touched_down`); the application hands it to both failsafes before each tick
+  (`set_touched_down`, or `CrashDisarm::update`). Without the hand-off the detector decides, as it does
+  for a vehicle with a wing, for `WaypointFollower`, and for the simulators' autotune land, which so
+  keep its faults ([#1102](https://github.com/wboayue/lapwing/issues/1102)).
+
+  Measured on the sim's five multirotors, disarmed on the pushes and on the climb rate alone:
+
+  | Lands | | In the air | Over 2.1 s after touchdown | Over 15 s | Worst |
+  |---|---|---|---|---|---|
+  | 960 from 3 m, ground up to 1 m higher than known, 0 and 6 m/s of wind, on `FusionNav` | pushes | 0 | 0 | 0 | 1.9 s |
+  | | climb rate | 0 | 356 | 4 | 42 s |
+  | 960 from a low waypoint, the same | pushes | 0 | 17 | 2 | 17.8 s |
+  | | climb rate | 0 | 424 | 19 | 67 s, and 2 never |
+  | 100 with a 0.2 m/s GNSS velocity error | pushes | 0 | 0 | 0 | 1.9 s |
+  | | climb rate | 0 | 35 | 0 | 4.3 s |
+  | 9,600 gentle, after a throttle chop, or in updrafts to 20 m/s, touchdown hold 1 s and 0.2 s | pushes | 0 | 212 | 16 | 26.7 s |
+  | | climb rate | 2,790 | 39 | 8 | 21.9 s |
+
+  The slow ones wait for a climb rate that reads under 1 m/s, or for a thrust that comes down. In steady
+  rising air with a gust (4,200 lands, to 15 m/s) neither disarms in the air, and the pushes leave more
+  landed copters armed at the end, 348 against 244: the air goes on holding them light. The limits are
+  the motors' lag and the hover thrust ([`LandPushConfig`](../../crates/lapwing/src/guidance/copter/land_push.rs)).
+
+  Rejected: ArduCopter's conditions without a push (low thrust, under 1 m/s, a small acceleration, for
+  1 s, `Copter::update_land_detector`), which disarm in the air in 332 of 600 lands in updrafts of 8 to
+  20 m/s; one push, which a gust cancels in 72 of 4,200; and keeping the 1 s detector beside the pushes
+  for a sooner disarm, which keeps its disarms in the air.
 
   The detector needs a descent first, so a land that starts on the ground, asked for there or
   begun by either failsafe, never reads as touched down on it
@@ -588,9 +632,9 @@ rules:
   still settling, which delays the disarm but never prevents it: with the land 0.2 s after arming,
   `ComplementaryFilter` waits past 1.1 s on up to 18 seeds in 100 armed 3 to 6 s after boot (3.9 s
   at worst) and on none from 8 s; `FusionNav` on up to 18 in 100 armed 2 to 6 s after boot (5.8 s
-  at worst), 4 at 12 s, and none at 20 s. Neither reading replaces the other: the detector
-  disarms a vehicle that slides, or that guidance reads as landed later, and the rest one that never
-  sank. Rejected: the detector without its descent (a land whose descent speeds up at 0.05 m/s²,
+  at worst), 4 at 12 s, and none at 20 s. With the pushes such a land disarms on whichever comes
+  first. Neither reading replaces the other: the pushes and the detector disarm a vehicle that
+  slides, or that guidance reads as landed later, and the rest one that never sank. Rejected: the detector without its descent (a land whose descent speeds up at 0.05 m/s²,
   `GUID_DESC_ACC`, disarms 5 m up), and guidance's reading without the 1 s (a throttle chopped
   for one tick before the land disarms 0.6 m up). A vehicle with a wing hands over no reading and
   stays armed in such a land ([#1069](https://github.com/wboayue/lapwing/issues/1069)).

@@ -30,11 +30,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tells the ground by, with params `GNDCHK_PUSH` (0.3 of hover thrust), `GNDCHK_PUSH_S` (0.3 s),
   `GNDCHK_LOST_S` (0.45 s, for `GNDCHK_PUSH_S` with the speed across unknown, #1123),
   `GNDCHK_STILL_S` (0.5 s), and `GNDCHK_RESP` (0.1).
+- `Guidance::touched_down` (#1125): whether a land has come to stand on the ground by guidance's own
+  check; `None` unless implemented. `FailsafeCommander::set_touched_down` and
+  `EstimatorFailsafe::set_touched_down` take it before each tick; a copter's application without
+  `CrashDisarm::update` calls both, or its lands still end on the climb rate alone.
+- `guidance::copter::LandPushConfig` (#1125, `CopterGuidanceConfig::land_push`; a struct literal adds
+  it): the pushes a copter's land tells the ground by, with params `GUID_PUSH` (0.3 of hover thrust),
+  `GUID_PUSH_S` (0.3 s), `GUID_PUSH_STILL` (0.5 s), `GUID_PUSH_RESP` (0.2), `GUID_PUSH_THR` (0.6 of
+  hover thrust), `GUID_PUSH_SPD` (1 m/s), `GUID_PUSH_ACC` (1 m/s²), and `GUID_PUSH_FLT` (0.16 s).
 - `guidance::vtol::Transition::fall_back` (#1121): gives up plane flight, or the forward
   transition to it, straight to copter flight, for a `ModeRefusal` the caller names.
 
 ### Changed
 
+- **Breaking (behavior):** a copter's land pushes up twice, with 0.3 of hover thrust for 0.3 s, once it
+  flies little thrust without falling, and disarms when neither push moves it (#1125, #1079, #937).
+  It disarms about 1.9 s after touchdown, where a climb rate near zero for `FS_TD_HOLD` took 1.0 s, but
+  no longer waits for tens of seconds on a climb rate that reads wrong, nor disarms in the air on a
+  gentle descent or a short hold. `FS_TD_SPD` and `FS_TD_HOLD` now set only when a copter is at rest on
+  the ground. Motors that lag 0.15 s or more need a longer `GUID_PUSH_S`.
+- **Breaking:** `CrashDisarm::update` takes guidance's `touched_down` after `landed` (#1125): pass
+  `flight_loop.guidance().touched_down()`.
 - **Breaking (behavior):** `CrashDisarm` refuses to arm a copter leaning more than 30° from level,
   or whose attitude is unreadable (#993), and holds it disarmed until the request has stayed
   dropped for `FS_CRASH_QUIET`. One disarmed in the air still arms again at any

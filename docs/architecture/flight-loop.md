@@ -516,8 +516,9 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   a cold start all the same and carries one flight's windup into the next arming; seeding them
   from the last flight needs that flight's trim learned and saved, the same trim, set by hand
   ([#712](https://github.com/wboayue/lapwing/issues/712)). A land the
-  commander disarms (`TouchdownDetector`, 1 s after the descent stops) disarms before guidance
-  reads the ground; one held armed (a link's) idles at zero thrust. `arm` is a level the commander
+  commander disarms (a copter's about 1.9 s after touchdown, on its [pushes](link.md#land-push))
+  idles first, once guidance reads the ground (about 1.4 s), but for the pushes still to come; one
+  held armed (a link's) idles at zero thrust after them. `arm` is a level the commander
   returns every tick; arming checks are commander-side policy ([#136](https://github.com/wboayue/lapwing/issues/136),
   [link failsafe](link.md#link-failsafe)).
 * **The copter's rate path** (`CopterStabilizer`): the rate loop flies the body rates through

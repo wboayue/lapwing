@@ -11,27 +11,33 @@ mod tests;
 
 /// Default [`LandPushConfig::push_share`], as a quadplane's
 /// ([`DEFAULT_GROUND_CHECK_PUSH_SHARE`](crate::guidance::vtol::DEFAULT_GROUND_CHECK_PUSH_SHARE)).
-/// On the sim 0.2 and 0.4 disarm no sooner (#1125).
+/// On the sim 0.2 waits longer on a noisy climb rate, and 0.4 disarms no sooner (#1125).
 pub const DEFAULT_LAND_PUSH_SHARE: f32 = 0.3;
 
-/// Default [`LandPushConfig::push_s`], in s. On the sim 0.2 s and 0.45 s disarm no sooner (#1125).
+/// Default [`LandPushConfig::push_s`], in s. On the sim 0.2 s disarms 0.2 s sooner, but 109 of 4,200
+/// gusty lands in the air with motors of 0.1 s, where 0.3 s disarms none; 0.45 s covers motors of
+/// 0.15 s, and disarms 0.3 s later (#1125).
 pub const DEFAULT_LAND_PUSH_S: f32 = 0.3;
 
-/// Default [`LandPushConfig::still_s`], in s. On the sim 0.3 s gains nothing clear (#1125).
+/// Default [`LandPushConfig::still_s`], in s, as a quadplane's
+/// ([`DEFAULT_GROUND_CHECK_STILL_S`](crate::guidance::vtol::DEFAULT_GROUND_CHECK_STILL_S)). On the
+/// sim 0.3 s disarms 0.4 s sooner, but 73 of 4,200 gusty lands in the air with motors of 0.1 s,
+/// where 0.5 s disarms none (#1125).
 pub const DEFAULT_LAND_PUSH_STILL_S: f32 = 0.5;
 
-/// Default [`LandPushConfig::max_response`]: 0.18 m/s with the other defaults. On the sim, in winds
+/// Default [`LandPushConfig::max_response`]: 0.18 m/s with the other defaults. On the sim, in air
 /// rising at up to 15 m/s with gusts, 0.3 disarms 166 of 4,200 lands in the air with motors that
 /// lag 0.1 s, and 54 with the hover thrust set to 0.7 of the true one; 0.2 disarms none with
-/// either, and up to 107 with both. At 0.1, 51 of 300 lands with a 0.2 m/s velocity error wait
-/// past 2.5 s on the ground, at 0.2 none (#1125).
+/// either. At 0.1, 10 of 100 lands with a 0.2 m/s velocity error wait past 2.1 s on the ground, at
+/// 0.2 none (#1125).
 pub const DEFAULT_LAND_PUSH_MAX_RESPONSE: f32 = 0.2;
 
-/// Default [`LandPushConfig::low_thrust_share`]. On the sim 0.45 disarms no sooner (#1125).
+/// Default [`LandPushConfig::low_thrust_share`]. On the sim 0.45 pushes later after a touch (#1125).
 pub const DEFAULT_LAND_PUSH_LOW_THRUST_SHARE: f32 = 0.6;
 
-/// Default [`LandPushConfig::still_climb_mps`]: ArduCopter's `LAND_DETECTOR_VEL_Z_MAX`, 1 m/s. At
-/// 2 m/s the sim disarms 110 of 9,000 gentle or gusty lands in the air, at 1 m/s none (#1125).
+/// Default [`LandPushConfig::still_climb_mps`]: ArduCopter's `LAND_DETECTOR_VEL_Z_MAX`, 1 m/s. It
+/// backs up the acceleration limit: on the sim, without that one, 2 m/s disarms 103 of 4,800 gentle
+/// lands in the air, and 1 m/s none (#1125).
 pub const DEFAULT_LAND_PUSH_STILL_CLIMB_MPS: f32 = 1.0;
 
 /// Default [`LandPushConfig::still_accel_mps2`]: ArduCopter's `LAND_DETECTOR_ACCEL_MAX`, 1 m/s².
@@ -50,10 +56,11 @@ pub const DEFAULT_LAND_PUSH_ACCEL_FILTER_S: f32 = 0.16;
 /// push compares two climb rates a moment apart, so one that reads wrong by a steady amount
 /// doesn't hide the ground.
 ///
-/// It is made for motors that answer within 0.1 s and a
+/// It is made for motors that lag up to 0.1 s and a
 /// [`hover_thrust`](crate::controllers::AltitudeControllerConfig::hover_thrust) near the true one.
-/// On the sim, motors of 0.15 s, or ones of 0.1 s with the hover thrust set to 0.85 of the true one,
-/// can disarm in the air where it rises at 15 m/s ([`DEFAULT_LAND_PUSH_MAX_RESPONSE`]).
+/// Past that it can disarm in the air where the air rises at 15 m/s: on the sim, 172 of 4,200 lands
+/// with motors of 0.15 s (none with [`push_s`](Self::push_s) at 0.45 s), and 55 and 107 with motors
+/// of 0.1 s and the hover thrust set to 0.85 and 0.7 of the true one (#1125).
 ///
 /// [`CopterGuidance`]: super::CopterGuidance
 ///

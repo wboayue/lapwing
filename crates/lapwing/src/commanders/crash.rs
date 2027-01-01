@@ -571,7 +571,8 @@ impl<P: LinkedCommander, F: Fallback> CrashDisarm<EstimatorFailsafe<FailsafeComm
     /// ([`Guidance::landed`](crate::Guidance::landed); `None` for a vehicle with a wing, which can
     /// hold it level in the air on a wrong reading, [`FailsafeCommander::set_landed`]), its own check
     /// of a land's touchdown `touched_down`
-    /// ([`Guidance::touched_down`](crate::Guidance::touched_down)), and whether a wing may carry the vehicle `wing_may_carry`
+    /// ([`Guidance::touched_down`](crate::Guidance::touched_down)), and whether a wing may carry the
+    /// vehicle `wing_may_carry`
     /// ([`Guidance::wing_may_carry`](crate::Guidance::wing_may_carry); always `false` for a
     /// copter) for both failsafes, and the estimator's `health`
     /// ([`EstimatorFailsafe::update_health`]), and, while either holds the vehicle disarmed,

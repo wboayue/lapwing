@@ -34,8 +34,8 @@ const DOWN_M: f32 = 0.02;
 
 /// Longest from touchdown to disarm, in s. Two pushes, each after 0.5 s still and 0.3 s long, take
 /// 1.6 s, and a touch leaves the thrust and the filtered acceleration about 0.3 s from still: a land
-/// on a climb rate that reads right measures 1.9 s. The worst of 300 lands with velocity errors of
-/// 0.06 to 0.4 m/s on five quads measured 2.0 s (#937).
+/// measures 1.9 s, from the climb rate that reads right to the worst of 200 on five quads with
+/// velocity errors of 0.06 and 0.2 m/s (#937).
 const DISARM_WITHIN_S: f32 = 2.1;
 
 /// What the companion flies before its land.
@@ -189,7 +189,7 @@ fn fly(land: &Land, for_s: f32) -> Landed {
         vertical: true,
         horizontal: true,
     };
-    let airframe = land.airframe.clone();
+    let airframe = land.airframe;
     let truth_m = Rc::new(Cell::new(0.0));
     let vehicle = Misread {
         inner: SimCopter::new(airframe.model, &airframe.mixer)
@@ -370,7 +370,7 @@ fn a_land_on_a_noisy_climb_rate_disarms() {
         for seed in 0..10 {
             let land = Land {
                 estimate: Some((seed, Some(0.2))),
-                ..Land::of(airframe.clone())
+                ..Land::of(airframe)
             };
             let landed = fly(&land, 40.0);
             check!(
@@ -472,7 +472,7 @@ fn gusts_in_rising_air_do_not_disarm_in_the_air() {
                             peak_mps: Vec3::new(0.0, 0.0, peak_mps),
                         }),
                     },
-                    ..Land::of(airframe.clone())
+                    ..Land::of(airframe)
                 };
                 let landed = fly(&land, 40.0);
                 check!(
