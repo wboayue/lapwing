@@ -1,4 +1,5 @@
-# usage: xplane.py check                 exits 0 if X-Plane answers with its sound on, 1 if not (says why)
+# usage: xplane.py check [--sound]       exits 0 if X-Plane answers, with --sound only if its sound is on;
+#                                        1 if not (says why)
 #        xplane.py load <plan>           replaces X-Plane's open flight: the Alia at the plan's takeoff
 #                                        point, its payload aboard, in chase view
 #        xplane.py overlay <box> <cross> opacity of the mouse yoke's white box and crosshair, drawn over
@@ -40,8 +41,9 @@ def read(name):
     return request(dataref(name))["data"]
 
 
-def check():
-    if not read("sim/operation/sound/sound_on"):
+def check(sound):
+    sound_on = read("sim/operation/sound/sound_on")
+    if sound and not sound_on:
         sys.exit("X-Plane's sound is off: turn it on in its settings")
 
 
@@ -77,10 +79,11 @@ def overlay(opacities):
 
 
 match sys.argv[1:]:
-    case ["check"]: action = check
+    case ["check"]: action = lambda: check(sound=False)
+    case ["check", "--sound"]: action = lambda: check(sound=True)
     case ["load", plan]: action = lambda: load(plan)
     case ["overlay", box, cross]: action = lambda: overlay([box, cross])
-    case _: sys.exit("usage: xplane.py check | load <plan> | overlay <box> <cross>")
+    case _: sys.exit("usage: xplane.py check [--sound] | load <plan> | overlay <box> <cross>")
 try:
     action()
 except OSError as e:

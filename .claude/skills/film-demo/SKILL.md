@@ -57,7 +57,7 @@ terminal allowed under System Settings → Privacy & Security → Screen Recordi
   leaves out the top strip, where X-Plane draws its menu bar. `xplane.py` loads the Alia, sets the chase
   view, and hides the mouse yoke's white box for the take. Killed with `kill -9`, the script leaves
   the box hidden until `xplane.py overlay 0.25 0.75` or X-Plane restarts.
-- **Moved windows:** the recorder follows a window that moves. Don't resize one during a take.
+- **Moved windows:** the recorder follows a window that moves. Don't resize one during a take: X-Plane's then won't cut.
 - **Field:** Flight School for the chase camera. The camera keys (F1 fixed, F2 nose, F3 chase) do
   nothing at Eli Field, and are refused once a flight program is connected. The QGC plan's
   coordinates are Eli Field's.

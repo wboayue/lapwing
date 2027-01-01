@@ -105,7 +105,10 @@ cut_qgc() {
   echo "cut $OUT/demo.mp4"; sheet "$OUT/demo.mp4"
 }
 
-xp_size() { grep -q 'at 2562x1506' "$OUT/xp.rec" || fail 5 "X-Plane's window isn't 1281x753 points, the size the crop is for"; }
+xp_size() {
+  grep -q 'at 2562x1506' "$OUT/xp.rec" || fail 5 "X-Plane's window isn't 1281x753 points, the size the crop is for"
+  ! grep 'window resized' "$OUT/xp.rec" >&2 || fail 5 "X-Plane's window changed size during the take"
+}
 
 # X-Plane without its title bar, the menu bar it draws below that while the pointer is near its top,
 # and its rounded corners; QGC inset over the sky, upper right.
@@ -138,7 +141,7 @@ esac
 # Ready to film?
 if [ $mode = xplane ]; then
   sim=xplane picture=xp
-  python3 -I "$HERE/xplane.py" check || fail 2 "X-Plane isn't ready"
+  python3 -I "$HERE/xplane.py" check ${sound:+--sound} || fail 2 "X-Plane isn't ready"
 else
   sim=realflight picture=rf
   RF=$(ls -t "$HOME"/.claude/plugins/cache/realflight-skills/realflight-skills/*/skills/realflight-control/scripts/realflight.py 2>/dev/null | head -1)
@@ -185,7 +188,8 @@ for _ in $(seq 120); do pgrep -x 'rustc|cargo|cargo-mutants' >/dev/null || break
 if [ $mode = xplane ]; then
   python3 -I "$HERE/xplane.py" load "$ROOT/$flown" || fail 4 "X-Plane not set"
   overlay=$(python3 -I "$HERE/xplane.py" overlay 0 0) || fail 4 "the mouse yoke's box isn't hidden"
-  vm=$(pgrep -x X-Plane); app=X-Plane window="X-Plane Personal Edition"
+  vm=$(pgrep -x X-Plane); [[ $vm =~ ^[0-9]+$ ]] || fail 4 "not one X-Plane running"
+  app=X-Plane window="X-Plane Personal Edition"
 else
   app=Parallels window="Windows 11"
   python3 -I "$RF" set --field "$field" --vehicle "eXplora VTOL" --wind-kph 0 --turbulence-pct 0 --picture "$OUT/setup.png" || fail 4 "RealFlight not set"
@@ -269,6 +273,8 @@ if [ -n "$hearing" ]; then
   stop "$hearing" INT || echo "film: the sound has gaps, check it against the picture: $(tail -1 "$OUT/sound.rec")" >&2
   hearing=''
 fi
+# The pilot too, before the hold goes: another session's take won't start beside one.
+stop "$pilot"; pilot=''
 restore; release
 python3 -I - "$OUT/watch.json" <<'P' || fail 3 "the flight didn't take off, land, and disarm: see $OUT/watch.json"
 import json, sys
