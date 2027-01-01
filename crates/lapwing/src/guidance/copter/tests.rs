@@ -4334,3 +4334,24 @@ fn a_copters_land_tells_the_ground_by_pushing() {
     assert2::check!(steps(&rest_on(&mut vtol, &land, 6.0)) == 0);
     assert2::check!(vtol.touched_down() == None);
 }
+
+/// A thrust floor that keeps a land from ever flying little enough to push leaves the touchdown to
+/// the climb rate (`None`); one under that still pushes (#1125).
+#[test]
+fn a_thrust_floor_too_high_to_push_from_leaves_the_touchdown_to_the_climb_rate() {
+    let land = ControlInput::Land(LandCommand::default());
+    let mut config = CopterGuidanceConfig::default();
+    let low_thrust = config.land_push.low_thrust_share * config.altitude.hover_thrust;
+    // (floor, whether the pushes tell the ground)
+    for (min_thrust, told) in [
+        (0.9 * low_thrust, Some(true)),
+        (low_thrust, None),
+        (1.1 * low_thrust, None),
+    ] {
+        config.thrust.min_thrust = min_thrust;
+        let mut guidance = CopterGuidance::new(config);
+        guidance.prime(&VehicleState::default());
+        rest_on(&mut guidance, &land, 6.0);
+        assert2::check!(guidance.touched_down() == told, "{min_thrust}");
+    }
+}

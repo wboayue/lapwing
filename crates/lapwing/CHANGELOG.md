@@ -48,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It disarms about 1.9 s after touchdown, where a climb rate near zero for `FS_TD_HOLD` took 1.0 s, but
   no longer waits for tens of seconds on a climb rate that reads wrong, nor disarms in the air on a
   gentle descent or a short hold. `FS_TD_SPD` and `FS_TD_HOLD` now set only when a copter is at rest on
-  the ground. Motors that lag 0.15 s or more need a longer `GUID_PUSH_S`.
+  the ground. Motors that lag 0.15 s or more need a longer `GUID_PUSH_S`. A copter with
+  a thrust floor (`GUID_THR_MIN`) of 0.6 of hover thrust or more doesn't push, and lands as before.
 - **Breaking:** `CrashDisarm::update` takes guidance's `touched_down` after `landed` (#1125): pass
   `flight_loop.guidance().touched_down()`.
 - **Breaking (behavior):** `CrashDisarm` refuses to arm a copter leaning more than 30° from level,
