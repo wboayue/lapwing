@@ -6,6 +6,7 @@ use super::*;
 
 mod plane_flight;
 mod raised_hover;
+mod vegas_circuit;
 
 const SETTINGS: Settings = Settings {
     cruise_speed_mps: 5.0,
