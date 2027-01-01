@@ -119,7 +119,7 @@ def qgc(take, plan, video_start):
         (to_plane + 7.5, 5, f"Plane circuit at {height:g} m and {cruise[1]:g} m/s"),
         *((t, 4, f"Waypoint {n} reached") for t, n in reached),
         (to_copter, 4.5, "Transition back to hover"),
-        (to_copter + 7, 5.5, "Hover home, descending"),
+        (to_copter + 7, 5.5, "Descending over home"),
         (land, 5, "Vertical landing"),
         (done, 4.8, f"Disarmed by itself, mission complete\n{REPO}"),
     ]
