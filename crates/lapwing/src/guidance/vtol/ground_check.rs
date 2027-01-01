@@ -2,9 +2,10 @@
 //! of the lift rotors.
 
 use crate::commanders::touchdown::DESCENDING_MPS;
-use crate::controllers::{InvalidConfig, check, check_positive};
+use crate::controllers::{InvalidConfig, check_positive};
 use crate::guidance::copter::CopterGuidanceConfig;
-use crate::{Configurable, GRAVITY, Setpoint, VehicleState};
+use crate::guidance::ground_push::{Footing, GroundPush, Push, check_share, free_rise_mps};
+use crate::{Configurable, Setpoint, VehicleState};
 
 mod params;
 #[cfg(test)]
@@ -33,10 +34,6 @@ pub const DEFAULT_GROUND_CHECK_STILL_S: f32 = 0.5;
 /// ground a push reads at most 0.05 of free, by the estimate's noise; in rising air, on rotors with
 /// 0.05 s of lag, at least 0.24 (#1098).
 pub const DEFAULT_GROUND_CHECK_MAX_RESPONSE: f32 = 0.1;
-
-/// How many pushes in a row must leave the vehicle where it is. Not a setting: one push can meet a
-/// gust that cancels it, 13 of 107 in the sim's turbulence (#1098), so fewer isn't safe.
-const PUSHES: u8 = 2;
 
 /// Settings of the push a quadplane without an airspeed tells the ground by
 /// ([`QuadPlaneGuidance`](super::QuadPlaneGuidance)).
@@ -107,34 +104,7 @@ impl GroundCheckConfig {
     /// The climb rate a push may add to a vehicle on the ground, in m/s: `max_response` of what one
     /// of `push_s` adds to a free one.
     fn most_rise_mps(&self) -> f32 {
-        let free_rise_mps = self.push_share * GRAVITY * self.push_s;
-        self.max_response * free_rise_mps
-    }
-}
-
-/// `Ok` when `value` is in `(0, 1)`.
-fn check_share(field: &'static str, value: f32) -> Result<(), InvalidConfig> {
-    check(field, value > 0.0 && value < 1.0, "in (0, 1)")
-}
-
-/// What the check does this tick.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Phase {
-    /// Waiting for the vehicle to be still, as it has been for `still_s`.
-    Waiting { still_s: f32 },
-    /// Pushing for `pushed_s` now, at `thrust`, from a climb rate of `from_mps`; `lost` once the
-    /// speed across has been unknown in this push.
-    Pushing {
-        pushed_s: f32,
-        thrust: f32,
-        from_mps: f32,
-        lost: bool,
-    },
-}
-
-impl Default for Phase {
-    fn default() -> Self {
-        Phase::Waiting { still_s: 0.0 }
+        self.max_response * free_rise_mps(self.push_share, self.push_s)
     }
 }
 
@@ -145,8 +115,8 @@ impl Default for Phase {
 /// [`still_s`](GroundCheckConfig::still_s), the rotors add
 /// [`push_share`](GroundCheckConfig::push_share) of hover thrust for
 /// [`push_s`](GroundCheckConfig::push_s). A vehicle held up by the air rises; one on the ground is
-/// still held down by the rest of its weight. It stands on the ground once [`PUSHES`] in a row
-/// haven't moved it, until it clearly moves.
+/// still held down by the rest of its weight. It stands on the ground once two in a row haven't
+/// moved it, until it clearly moves ([`GroundPush`]).
 ///
 /// A vehicle known to move across isn't standing. A speed across it doesn't know (NaN, as once the
 /// position is lost) says neither, so the pushes alone answer, each lasting
@@ -158,9 +128,7 @@ impl Default for Phase {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct GroundCheck {
     config: GroundCheckConfig,
-    phase: Phase,
-    /// How many pushes in a row haven't moved the vehicle.
-    unmoved: u8,
+    pushes: GroundPush,
 }
 
 impl GroundCheck {
@@ -168,8 +136,7 @@ impl GroundCheck {
     pub(crate) fn new(config: GroundCheckConfig) -> Self {
         GroundCheck {
             config,
-            phase: Phase::default(),
-            unmoved: 0,
+            pushes: GroundPush::default(),
         }
     }
 
@@ -181,7 +148,7 @@ impl GroundCheck {
 
     /// Whether the pushes so far say the vehicle stands on the ground.
     pub(super) fn on_ground(&self) -> bool {
-        self.unmoved >= PUSHES
+        self.pushes.on_ground()
     }
 
     /// One tick of a land: `setpoint` with the push added, if there is one. `hover` is the config
@@ -201,59 +168,22 @@ impl GroundCheck {
         let stands = !moving_across && climb_mps.abs() < DESCENDING_MPS;
         // Read only once it stands, so not moving across.
         let still = climb_mps.abs() < hover.ground.touchdown.stopped_mps;
-        match self.phase {
-            Phase::Waiting { .. } if !stands => self.reset(),
-            Phase::Waiting { .. } if self.on_ground() => {}
-            // A jolt, as from the gear a push let go of: wait again, but what the pushes said holds.
-            Phase::Waiting { .. } if !still => self.phase = Phase::default(),
-            Phase::Waiting { still_s } if still_s + dt < self.config.still_s => {
-                self.phase = Phase::Waiting {
-                    still_s: still_s + dt,
-                };
-            }
-            Phase::Waiting { .. } => {
-                let thrust =
-                    setpoint.thrust() + self.config.push_share * hover.altitude.hover_thrust;
-                // Cut short by full thrust, a push would hardly move a vehicle in the air either.
-                if thrust <= 1.0 {
-                    self.phase = Phase::Pushing {
-                        pushed_s: 0.0,
-                        thrust,
-                        from_mps: climb_mps,
-                        lost: across_mps.is_nan(),
-                    };
-                    return setpoint.with_thrust(thrust);
-                }
-            }
-            Phase::Pushing {
-                pushed_s,
-                thrust,
-                from_mps,
-                lost,
-            } => {
-                let pushed_s = pushed_s + dt;
-                let lost = lost || across_mps.is_nan();
-                let push_s = if lost {
-                    self.config.lost_push_s
-                } else {
-                    self.config.push_s
-                };
-                let rise_mps = climb_mps - from_mps;
-                let unmoved = !moving_across && rise_mps.abs() <= self.config.most_rise_mps();
-                if pushed_s < push_s {
-                    self.phase = Phase::Pushing {
-                        pushed_s,
-                        thrust,
-                        from_mps,
-                        lost,
-                    };
-                    return setpoint.with_thrust(thrust);
-                }
-                self.unmoved = if unmoved { self.unmoved + 1 } else { 0 };
-                self.phase = Phase::default();
-            }
-        }
-        setpoint
+        let config = &self.config;
+        let push = Push {
+            thrust: config.push_share * hover.altitude.hover_thrust,
+            still_s: config.still_s,
+            push_s: config.push_s,
+            lost_push_s: config.lost_push_s,
+            most_rise_mps: config.most_rise_mps(),
+        };
+        let footing = Footing {
+            climb_mps,
+            stands,
+            still,
+            moving_across,
+            lost: across_mps.is_nan(),
+        };
+        self.pushes.update(dt, setpoint, &push, &footing)
     }
 }
 
