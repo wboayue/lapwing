@@ -22,10 +22,11 @@ Each takes `--captions srt|burn` after `<dir>`; without it, no captions:
 - **`burn`** writes it too, and draws it into `demo.mp4`, always shown: a change needs a new upload
   and so a new link. Don't upload the `.srt` as well, or both show.
 
-`captions.py` times them from the take's own recording and reads speeds, heights, and maneuvers
-from the copy of the script or plan the take keeps. A take with no copy is captioned from today's
-file, which may have changed since: only a different count of maneuvers or items fails. To reword them, film or cut with `srt`, edit
-`demo.en.srt`, then `cut-… --captions burn`: an existing file is kept. Delete it for a new one.
+`captions.py` times them from the take's own recording and reads speeds, heights, and maneuvers from
+the copy of the script or plan the take keeps. A take with no copy is captioned from today's file,
+which may have changed since: only a different count of maneuvers or items fails. To reword them,
+film or cut with `srt`, edit `demo.en.srt`, then `cut-… --captions burn`: an existing file is kept.
+Delete it for a new one.
 
 Each sets the field and model, flies, records, and leaves `<dir>/demo.mp4` and `<dir>/sheet.png`, a
 frame every 10 s. It needs the realflight-skills plugin, `ffmpeg`, Xcode's `swiftc`, and the

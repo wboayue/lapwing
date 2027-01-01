@@ -71,6 +71,7 @@ cut_qgc() {
   echo "cut $OUT/demo.mp4"; sheet "$OUT/demo.mp4"
 }
 
+command -v ffmpeg >/dev/null || fail 2 "no ffmpeg"
 [ "$captions" = burn ] && ! ffmpeg -hide_banner -filters 2>/dev/null | grep ' subtitles ' >/dev/null && fail 2 "this ffmpeg can't burn captions in: it has no libass"
 case $mode in
   cut-aerobatics) cut_aerobatics; exit ;;
@@ -82,7 +83,6 @@ esac
 # Ready to film?
 RF=$(ls -t "$HOME"/.claude/plugins/cache/realflight-skills/realflight-skills/*/skills/realflight-control/scripts/realflight.py 2>/dev/null | head -1)
 [ -n "$RF" ] || fail 2 "the realflight-skills plugin isn't installed"
-command -v ffmpeg >/dev/null || fail 2 "no ffmpeg"
 ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes' && fail 2 "the screen is locked"
 [ -e "$OUT/rf.mp4" ] || [ -e "$OUT/flight.csv" ] && fail 2 "$OUT holds a take already: name a new folder"
 free() {
