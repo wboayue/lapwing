@@ -610,9 +610,12 @@ rules:
   | 9,600 gentle, after a throttle chop, or in updrafts to 20 m/s, touchdown hold 1 s and 0.2 s | pushes | 0 | 212 | 16 | 26.7 s |
   | | climb rate | 2,790 | 39 | 8 | 21.9 s |
 
-  The slow ones wait for a climb rate that reads under 1 m/s, or for a thrust that comes down. In steady
-  rising air with a gust (4,200 lands, to 15 m/s) neither disarms in the air, and the pushes leave more
-  landed copters armed at the end, 348 against 244: the air goes on holding them light. The limits are
+  The slow ones wait for a climb rate that reads under 1 m/s, or for a thrust that comes down. In
+  steady rising air to 15 m/s with a gust, the pushes disarmed none of the 4,200 lands they were set on
+  in the air, and 2 of 25,200 with new gusts: both had landed, and a gust up during the pushes lifted
+  them 0.05 and 0.21 m as they disarmed. The climb rate disarms before such a gust, and none in the
+  air. The pushes leave more landed copters armed at the end, about 350 of each 4,200 against 245: the
+  air goes on holding them light. The limits are
   the motors' lag and the hover thrust ([`LandPushConfig`](../../crates/lapwing/src/guidance/copter/land_push.rs)).
 
   Rejected: ArduCopter's conditions without a push (low thrust, under 1 m/s, a small acceleration, for
