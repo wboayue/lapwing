@@ -857,10 +857,12 @@ fn a_fast_sink_that_stops_at_once_is_a_hit() {
     let cases = [
         ("a touch", DT, -0.7, -0.2, 5, 0.0, true),
         ("just over the sink", DT, -0.41, -0.2, 0, 0.0, true),
+        ("at the sink", DT, -JOLT_MPS, -0.2, 0, 0.0, false),
         ("just under the sink", DT, -0.39, -0.2, 0, 0.0, false),
         ("just inside the time", DT, -0.7, -0.2, 28, 0.0, true),
         ("just past the time", DT, -0.7, -0.2, 30, 0.0, false),
         ("ends slow", DT, -0.7, -0.2, 0, -0.09, true),
+        ("ends at the still limit", DT, -0.7, -0.2, 0, -0.1, false),
         ("ends sinking", DT, -0.7, -0.2, 0, -0.11, false),
         ("bounces", DT, -0.7, -0.2, 0, 0.11, false),
         ("still throughout", DT, 0.0, 0.0, 5, 0.0, false),
@@ -919,6 +921,12 @@ fn a_hit_ends_where_the_vehicle_moves_off() {
             check!(state.held_s == held_s, "{case}, {hit_m}");
         }
     }
+
+    // Exactly as far as it may move, over 0 m, where the difference doesn't round.
+    let mut guidance = armed_on_ground();
+    guidance.ground.hit_at_m = Some(0.0);
+    guidance.read_jolt(DT, &at(RESTS_OVER_TARGET_M, 0.0));
+    check!(guidance.ground.hit_at_m == None);
 }
 
 /// A vehicle that hit what it stands on rests there after the touchdown hold, with no settling:
@@ -949,6 +957,15 @@ fn a_hit_rests_without_settling() {
         ticks.is_some_and(|ticks| (98..=102).contains(&ticks)),
         "{ticks:?}"
     );
+
+    // Close over its target it doesn't rest, hit or not: the hold doesn't start.
+    let mut guidance = armed_on_ground();
+    guidance.altitude_target_m = Some(0.5);
+    hits(&mut guidance, 0.7, 0.55);
+    for _ in 0..3 {
+        check!(!rests_tick(&mut guidance, 0.5, &at(0.55, 0.0)));
+        check!(guidance.ground.held_s == 0.0);
+    }
 
     // Without a hit, the target settles first.
     let mut guidance = armed_on_ground();
