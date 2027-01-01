@@ -19,6 +19,10 @@
 
 It flies in simulation today (RealFlight, X-Plane); real hardware is next.
 
+[![Video: the eXplora tailsitter flies rolls and loops in RealFlight](https://i.ytimg.com/vi/7p90x5_TLRo/hqdefault.jpg)](https://youtu.be/7p90x5_TLRo)
+
+*The eXplora tailsitter in RealFlight, with no pilot input: takeoff, transition, rolls, loops, and landing ([video](https://youtu.be/7p90x5_TLRo), [script](flights/explora_aerobatics.csv)).*
+
 ## Overview
 
 The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest.
