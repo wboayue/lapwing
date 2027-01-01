@@ -607,7 +607,8 @@ What waypoint flight doesn't hold at a waypoint at the known ground, measured on
   ([#1094](https://github.com/wboayue/lapwing/issues/1094)). RealFlight's QuadCopterX stands there
   for 55 s in still air, its moments up to 0.58 of full, and for 52 s in one of two flights in 22
   kph. A land from rest idles the motors, and the script's (`WaypointFollower`) then never disarms,
-  since it waits for a descent; a land over the link does.
+  since it waits for a descent. A land over the link does, except on a vehicle with a wing that isn't
+  told it has landed ([#1069](https://github.com/wboayue/lapwing/issues/1069)).
 - **Sinking air that lasts raises the hover:** of 80 drops from 3 m to 0 m, 21 are raised when it
   stops 9 s after the waypoint goes low and 46 when it stops after 15 s; of 80 legs of 100 m, none
   and 9.
