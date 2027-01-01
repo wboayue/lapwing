@@ -23,6 +23,10 @@ It flies in simulation today (RealFlight, X-Plane); real hardware is next.
 
 *The eXplora tailsitter in RealFlight, with no pilot input: takeoff, transition, rolls, loops, and landing ([video](https://youtu.be/7p90x5_TLRo), [script](flights/explora_aerobatics.csv)).*
 
+[![Video: the eXplora tailsitter flies a QGroundControl mission in RealFlight](https://i.ytimg.com/vi/tUYinDqTlF0/hqdefault.jpg)](https://youtu.be/tUYinDqTlF0)
+
+*The eXplora flying a mission uploaded and started from QGroundControl: takeoff, transition, a circuit, transition back, and landing ([video](https://youtu.be/tUYinDqTlF0), [plan](flights/explora_circuit.plan), [how to fly it](crates/lapwing-sitl-realflight/README.md#a-mission-on-the-explora)).*
+
 ## Overview
 
 The flight controller stabilizes the vehicle and guides it to the targets it is given. Its safety today is link failsafes; arm checks and return to launch are planned. The [design principles](architecture.md#design-principles) set out the split; the [architecture](architecture.md) the rest.
@@ -36,7 +40,7 @@ The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer,
 | Aircraft | Simulator | Joystick | Waypoint script | QGroundControl (through the bridge) |
 |---|---|---|---|---|
 | QuadCopterX quadcopter | RealFlight | Yes, or a Spektrum transmitter | Yes | Yes, autotune and missions included |
-| eXplora tailsitter | RealFlight | Hover, and stabilized plane flight with transitions both ways | Hover, or a mission with transitions, plane waypoint navigation, and aerobatics (doublets, rolls, loops) | Yes, transitions from the transition button |
+| eXplora tailsitter | RealFlight | Hover, and stabilized plane flight with transitions both ways | Hover, or a mission with transitions, plane waypoint navigation, and aerobatics (doublets, rolls, loops) | Yes, missions and the transition button |
 | Quail X4 quadcopter (the maiden-hover quad) | RealFlight | Not flown | Hover, step tests, figure-eights, and the hover autotune ([#956](https://github.com/wboayue/lapwing/issues/956), [#959](https://github.com/wboayue/lapwing/issues/959)) | Not flown |
 | Titan Cobra quadplane | RealFlight | No | Hover, copter legs with forward thrust, and a plane lap with transitions both ways | No |
 | Alia 250 eVTOL | X-Plane 12 | Hover | Transitions and plane legs | Hover |
