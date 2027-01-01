@@ -150,6 +150,32 @@ fn pushes_only_a_still_copter_on_little_thrust() {
     }
 }
 
+/// Each limit of still is outside it: at exactly the limit, nothing is pushed.
+#[test]
+fn at_a_limit_of_still_nothing_is_pushed() {
+    let config = LandPushConfig::default();
+    let rows = [
+        Tick {
+            thrust: config.low_thrust_share * HOVER_THRUST,
+            ..RESTS
+        },
+        climbs(config.still_climb_mps),
+        climbs(-config.still_climb_mps),
+        Tick {
+            accel_mps2: config.still_accel_mps2,
+            ..RESTS
+        },
+    ];
+    for tick in rows {
+        // The filter settled on the row's acceleration, so it stays exactly there.
+        let mut push = LandPush {
+            accel_mps2: tick.accel_mps2,
+            ..Default::default()
+        };
+        check!(wait_for_push(&mut push, &config, tick) == None, "{tick:?}");
+    }
+}
+
 /// Moving between two pushes starts them over: the copter was in the air.
 #[test]
 fn moving_between_the_pushes_starts_over() {
