@@ -267,8 +267,17 @@ fn a_plane_flies_the_leg_to_a_waypoint_no_waypoint_follows() {
 #[test]
 fn a_plane_loiters_around_the_plans_last_waypoint_and_a_held_one() {
     let radius_m = airframes::plane().guidance.loiter_radius_m;
-    for (name, hold_s) in [("the plan's end", 0.0), ("a hold", 2.0 * FLIGHT_S)] {
-        let (_, from_end_m) = last_leg_m(hold_s, vec![]);
+    // A held waypoint is circled from the start of its leg; the last one only once passed.
+    for (name, hold_s, joins_circle_early) in [
+        ("the plan's end", 0.0, false),
+        ("a hold", 2.0 * FLIGHT_S, true),
+    ] {
+        let (off_leg_m, from_end_m) = last_leg_m(hold_s, vec![]);
+        // Measured 4.7 m off the leg along it, 36.9 m on the circle.
+        check!(
+            (off_leg_m > radius_m / 2.0) == joins_circle_early,
+            "{name}: {off_leg_m} m"
+        );
         check!(
             (from_end_m - radius_m).abs() < LOITER_MARGIN_M,
             "{name}: {from_end_m} m"

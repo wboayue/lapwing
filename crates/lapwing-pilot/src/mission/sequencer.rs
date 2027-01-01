@@ -526,8 +526,8 @@ impl Sequencer {
 
     /// Whether `vehicle` is at a waypoint at `at`, held `hold_s`, horizontally: within `radius_m` or
     /// past it ([`passed_waypoint`]: on the corner's bisector when the order carries the next
-    /// waypoint, else square to the leg). A plane waiting for its altitude stays arrived until it leaves
-    /// plane flight.
+    /// waypoint, else square to the leg). A plane waiting for its altitude stays arrived until it
+    /// leaves plane flight.
     fn arrived(&mut self, at: Vec2, radius_m: f32, hold_s: f32, vehicle: &Vehicle) -> bool {
         // The wait is a plane's: one that leaves plane flight (a fallback to hover) reaches
         // the waypoint as a copter does.
