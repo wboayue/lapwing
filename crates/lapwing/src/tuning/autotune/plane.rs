@@ -124,8 +124,8 @@ impl PlaneDesignPlan {
     ///
     /// Pitched nose down, the verify speeds the wing up for as long as its step lasts, and a
     /// candidate that passes the maximum airspeed fails, costing a pair. On RealFlight's Titan
-    /// Cobra (trim 14, maximum 18 m/s), 4 s nose-down verify steps peaked 0.34–0.54 m/s under
-    /// the maximum (#799); the step test's, cut to the room (2.35 s), settled in 0.5–0.6 s and
+    /// Cobra (trim 14, maximum set to 18 m/s), 4 s nose-down verify steps peaked 0.34–0.54 m/s
+    /// under the maximum (#799); the step test's, cut to the room (2.35 s), settled in 0.5–0.6 s and
     /// ended where 4 s steps did (#787).
     ///
     /// # Examples

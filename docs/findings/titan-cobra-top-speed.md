@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | 18 m/s | 24 m/s | 18.0 m/s | 0.62 | 79.8–80.3 m | flew every leg, landed |
 | 24 m/s | 24 m/s | 24.0 m/s, for 45 s | 0.83 | 79.8–80.1 m | flew every leg, landed |
-| 45 m/s | 40 m/s | none: 27.3 m/s as the pusher reached 1.0, then faster only by sinking | 1.0 | 79.8 m, then sinking | stopped at the 20 m floor |
+| 45 m/s | 40 m/s | none: 26.5 m/s as the pusher settled at 1.0, still gaining | 1.0 | 79.9 m there, then sinking | stopped at the 20 m floor |
 
 - **The top speed is from the energy balance at full pusher:** height plus v²/2g, over 1 s
   windows, still grew 1.7 m/s at 27.3 m/s, held at 28.7, and fell 1.5 m/s at 29.9.

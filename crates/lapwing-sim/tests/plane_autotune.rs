@@ -872,7 +872,7 @@ fn the_cobra_design_completes_through_realflights_slow_stretches() {
 
 /// RealFlight's slow stretches through the Titan Cobra's pitch step test on PR #784's three
 /// runs, as (onset, length) in s from the stage's start. On run 2 its nose-down step stopped 6
-/// times in a row and the step after passed the Cobra's 18 m/s at 109 s, failing the stage
+/// times in a row and the step after passed its 18 m/s maximum at 109 s, failing the stage
 /// `AirspeedHigh`; the rest is each run's pacing after (#787).
 const STEP_TEST_RUN_1_PITCH_SLOW_S: &[(f32, f32)] = &[
     (7.56, 0.5),
@@ -951,7 +951,7 @@ const STEP_TEST_RUN_3_PITCH_SLOW_S: &[(f32, f32)] = &[
     (128.93, 0.1),
 ];
 
-/// How far under the maximum airspeed the Cobra's step test stays over the whole run, in m/s.
+/// How far under a tight maximum airspeed the pitch step test stays over the whole run, in m/s.
 /// With its pitch steps cut to the airspeed room the run peaks 1.26–1.59 m/s under on time and
 /// on runs 1–3; held 4 s, 0.14–0.30 under on time and on runs 1 and 3, and run 2's pass it.
 /// 0.75 sits clear of both (#787).
@@ -962,7 +962,7 @@ const PITCH_STEP_TEST_AIRSPEED_MARGIN_MPS: f32 = 0.75;
 /// whose dips stop steps that then run again. Held the full 4 s, every row peaks within the
 /// margin, and run 2's stretches end the stage `AirspeedHigh` as they did in RealFlight (#787).
 #[test]
-fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stretches() {
+fn the_pitch_step_test_stays_under_a_tight_maximum_airspeed_through_slow_stretches() {
     let subject = Subject::CobraWithTightAirspeedRoom;
     let config = subject.plane_config();
     let hold = PlaneTuneHoldConfig {
@@ -1024,19 +1024,19 @@ fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stre
     }
 }
 
-/// How far under the maximum airspeed the Cobra's design stays over the whole run, in m/s. With
+/// How far under a tight maximum airspeed the design stays over the whole run, in m/s. With
 /// its verify steps cut to the airspeed room, the runs from its own gains and from 0.3× and 3×
 /// them peak 1.15–1.77 m/s under on time and on d1's and d4's stretches. Held 4 s, the same runs
 /// peak 0.06–0.76 under, and on d1 from 0.3× and 3× pass it. 0.95 sits clear of both (#799).
 const DESIGN_AIRSPEED_MARGIN_MPS: f32 = 0.95;
 
-/// On the Titan Cobra's airspeed room the design completes under the maximum airspeed with a
+/// With little airspeed room the design completes under the maximum airspeed with a
 /// margin, from its own gains and from 0.3× and 3× them, on time and through #768's d1 and d4
 /// slow stretches, on the gains it designs with its verify steps held the full 4 s. Held 4 s,
 /// every row peaks within the margin, and on d1 the runs from 0.3× and 3× pass the maximum, so
 /// a candidate breaches and the stage fails `Unverified` (#799).
 #[test]
-fn the_cobras_design_stays_under_its_maximum_airspeed_through_slow_stretches() {
+fn the_design_stays_under_a_tight_maximum_airspeed_through_slow_stretches() {
     let subject = Subject::CobraWithTightAirspeedRoom;
     let hold = PlaneTuneHoldConfig {
         return_radius_m: 1000.0,
@@ -1090,7 +1090,7 @@ fn the_cobras_design_stays_under_its_maximum_airspeed_through_slow_stretches() {
 
 /// A candidate whose verify step carries the wing past the maximum airspeed fails, and the
 /// committed gains bring it back before the next candidate goes in: the design flies on and
-/// completes. With its verify held 4 s, the Cobra at its airspeed room passes the maximum on
+/// completes. With its verify held 4 s, the quadplane with little airspeed room passes the maximum on
 /// d1's stretches from 0.3× and 3× its gains; when each held candidate went in while the wing
 /// was still too fast, every one breached on its first tick, and the stage burned its eight
 /// pairs in 8 ticks and failed `Unverified` (#799).
