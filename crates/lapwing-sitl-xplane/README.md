@@ -82,11 +82,12 @@ cargo run --release -p lapwing-sitl-xplane --example plane-probe-xplane -- --rec
 # surfaces, mode) and the ground track.
 cargo run --bin plot_flight -- --record flight.csv flight.png
 
-# The Alia flown from the link in copter flight: QGC through the bridge, with the origin the
-# example logs at connect (QGC's map then matches X-Plane), or `just link-pilot`. A quiet link
-# holds position, then lands if it stays quiet (FS_LAND_AFTER, 10 s). Lost on the ground, it
-# leaves the Alia armed there (#1069).
-# Or: just fly-xplane-companion, then just bridge --origin <lat,lon,0>
+# The Alia flown from the link: QGC through the bridge, with the origin the example logs at
+# connect (QGC's map then matches X-Plane), or `just link-pilot`. A mission's transitions, or QGC's
+# transition button, take it to plane flight and back. A quiet link transitions it back to a hover
+# and holds position, then lands if it stays quiet (FS_LAND_AFTER, 10 s). Lost on the ground, it
+# leaves the Alia armed there (#1069). --record writes a CSV per tick.
+# Or: just fly-xplane-companion, then just pilot --vehicle-type quadplane --origin <lat,lon,0>
 cargo run --release -p lapwing-sitl-xplane --example copter-companion-xplane
 
 # Autotune of the Alia's hover on its lift rotors (the copter controllers): climbs to 20 m over

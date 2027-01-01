@@ -2,8 +2,9 @@
 //! companion computer would: the link's commands fly it, and a failsafe holds position when
 //! the link goes quiet (or finishes a land it was flying), lands if it stays quiet
 //! (`FS_LAND_AFTER`), and hands control back once the link has been back for a second. It flies
-//! the quadplane controllers of [`airframes::alia250`] in the copter regime: the bridge asks for
-//! no other yet (#333). A link lost for good on the ground leaves it armed there: a vehicle with
+//! the quadplane controllers of [`airframes::alia250`]: the link's regime requests
+//! (`Control::Regime`, from a mission's transitions or QGC's transition button) take it between
+//! hover and plane flight. A link lost for good on the ground leaves it armed there: a vehicle with
 //! a wing doesn't disarm at rest (#1069).
 //!
 //! The commander is `FailsafeCommander<LinkCommander, HoldCommander>`: the link arms and
@@ -16,11 +17,13 @@
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with QGC through
 //! `just bridge --origin <lat,lon,0>`, taking the origin the vehicle logs at connect, so QGC's
 //! map matches X-Plane; or with `lapwing-tools`' `link_pilot`. X-Plane listens on UDP
-//! 49000; override it with `--host`.
+//! 49000; override it with `--host`. Each mode change, and each refusal, is logged. `--record
+//! <csv>` writes one row per tick (`QuadPlaneColumns`, then X-Plane's simulator time,
+//! `sim_time_s`).
 //!
 //! ```text
-//! cargo run -p lapwing-sitl-xplane --example copter-companion-xplane
-//! cargo run -p lapwing-pilot -- --origin <logged origin>   # in a second terminal
+//! cargo run --release -p lapwing-sitl-xplane --example copter-companion-xplane
+//! cargo run -p lapwing-pilot -- --vehicle-type quadplane --origin <logged origin>   # in a second terminal
 //! ```
 
 use clap::Parser;
@@ -33,12 +36,16 @@ use lapwing::commanders::{
 };
 use lapwing::guidance::vtol::QuadPlaneGuidance;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizer;
-use lapwing::{Commander, FailsafeState, FlightLoop, Guidance};
+use lapwing::{
+    Commander, FailsafeState, FlightLoop, FlightModeReport, Guidance, TelemetryPublisher,
+    TelemetryRecord,
+};
 use std::time::Duration;
 
 use lapwing_link::fc::{FcLink, FcLinkConfig};
 use lapwing_link::publisher::LinkPublisherConfig;
 use lapwing_link::udp::{DEFAULT_BRIDGE_ADDR, DEFAULT_FC_ADDR, UdpLink};
+use lapwing_sitl::recorder::{CsvRecorder, QuadPlaneColumns, RunMeta, SimTimeColumns};
 use lapwing_sitl::{RealTimeRunner, ShutdownSignal};
 use lapwing_sitl_xplane::xplane_bridge::{DatarefSource, XPlaneUdpBridge};
 use lapwing_sitl_xplane::{XPlaneConfiguration, XPlaneVehicle, airframes};
@@ -59,6 +66,9 @@ struct Args {
     /// flight log (`link_pilot --log`); none without it.
     #[arg(long)]
     record_interval_ms: Option<u64>,
+    /// Write one CSV row per tick to this file.
+    #[arg(long)]
+    record: Option<String>,
 }
 
 fn main() {
@@ -105,8 +115,25 @@ fn main() {
     let commander =
         CrashDisarm::new(commander, CrashCheckConfig::default()).expect("valid crash check config");
 
-    let mut flight_loop = FlightLoop::new(commander, vehicle, guidance, stabilizer, mixer, link);
+    // Each row ends in X-Plane's simulator time (`sim_time_s`), which runs apart from `wall_s`.
+    let sim_time = vehicle.sim_time();
+    let columns = SimTimeColumns::new(QuadPlaneColumns, move || sim_time.seconds());
+    let recorder = CsvRecorder::create(args.record.as_deref(), columns)
+        .expect("failed to create the record CSV");
+
+    let mut flight_loop = FlightLoop::new(
+        commander,
+        vehicle,
+        guidance,
+        stabilizer,
+        mixer,
+        (link, (recorder, ModeLog::default())),
+    );
     poller.snapshot_defaults(&flight_loop);
+
+    // What flew, beside the recording (`<stem>.meta.json`).
+    RunMeta::new(env!("CARGO_BIN_NAME"), "alia250", std::env::args().skip(1))
+        .write_beside(args.record.as_deref());
 
     // Ctrl-C stops the loop cleanly (XPlaneVehicle hands control back on drop).
     let shutdown = ShutdownSignal::install().expect("failed to install Ctrl-C handler");
@@ -115,7 +142,7 @@ fn main() {
     let mut failsafe = (None, false);
     let mut crashed = false;
     let runner = RealTimeRunner::new(250.0).expect("valid loop frequency"); // Hz
-    runner.run_on_sim_clock(
+    let stats = runner.run_on_sim_clock(
         &mut flight_loop,
         &shutdown,
         |flight_loop| flight_loop.vehicle().sim_time_s(),
@@ -166,5 +193,25 @@ fn main() {
             }
         },
     );
+    runner.summary(&stats).write_beside(args.record.as_deref());
     info!("X-Plane: {:?}", flight_loop.vehicle().bridge().stats());
+}
+
+/// Logs each change of flight mode, and why a requested regime is refused.
+#[derive(Default)]
+struct ModeLog {
+    last: Option<FlightModeReport>,
+}
+
+impl TelemetryPublisher for ModeLog {
+    fn publish(&mut self, record: &TelemetryRecord) {
+        if self.last != Some(record.flight_mode) {
+            let FlightModeReport { mode, refusal } = record.flight_mode;
+            info!(
+                "flight mode {mode:?}, refused: {refusal:?}, requested {:?}",
+                record.command.regime
+            );
+            self.last = Some(record.flight_mode);
+        }
+    }
 }

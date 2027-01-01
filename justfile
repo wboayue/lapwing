@@ -226,7 +226,7 @@ fly-xplane *ARGS:
 fly-xplane-auto *ARGS:
     cargo run --release -p lapwing-sitl-xplane --example quadplane-auto-xplane -- {{ARGS}}
 
-# Alia 250 in X-Plane (copter flight) flown from the native link (QGC through `just bridge --origin <logged origin>`, or `just link-pilot`), holding when the link goes quiet
+# Alia 250 in X-Plane flown from the native link (QGC through `just pilot --vehicle-type quadplane --origin <logged origin>`, or `just link-pilot`), holding when the link goes quiet, e.g. `just fly-xplane-companion --record flight.csv`
 fly-xplane-companion *ARGS:
     cargo run --release -p lapwing-sitl-xplane --example copter-companion-xplane -- {{ARGS}}
 
