@@ -280,11 +280,12 @@ curl -s -X POST http://127.0.0.1:14580/mission/start
 curl -s http://127.0.0.1:14580/status       # the item flown, the position, the mode
 ```
 
-From QGC, in place of the `curl` lines (not flown yet, [#1134](https://github.com/wboayue/lapwing/issues/1134)):
+From QGC, in place of the `curl` lines:
 
 1. Once: copy [`MissionActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/MissionActions.json) into `QGroundControl/MavlinkActions` in your documents folder, and pick it as "Fly View Actions" in Application Settings → Fly View → MAVLink Actions ([why](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#missions-from-qgc)).
-2. Plan view: open `explora_circuit.plan` and upload it.
-3. Fly view: arm, then pick "Mission start" from the action button. The landing disarms.
+2. Open QGC once the pilot runs. A QGC opened first flew the plan but drew no route in Fly view ([#1134](https://github.com/wboayue/lapwing/issues/1134)); restarting it brings the route back.
+3. Plan view: open `explora_circuit.plan` and upload it. Fly view now draws its route.
+4. Fly view: arm, then pick "Mission start" from **Actions**, not the "Start Mission" button at the top ([why](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#missions-from-qgc)). The landing disarms.
 
 ## Timing
 

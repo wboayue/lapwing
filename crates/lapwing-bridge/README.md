@@ -53,7 +53,7 @@ curl -s -X POST http://127.0.0.1:14580/autotune/stop
 
 ## Missions from QGC
 
-QGC's Plan view uploads a plan and reads it back; how the host flies it is in the [pilot's README](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-pilot#missions). QGC offers its Start Mission slider only for PX4 and ArduPilot, so [`qgc/MissionActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/MissionActions.json) gives "Mission start", "Mission pause", and "Mission continue" as MAVLink Actions. Set it as the Fly View actions file in Application Settings → Fly View → MAVLink Actions; QGC takes one file at a time, so it replaces the autotune actions until switched back. Arm, then pick "Mission start" from the Fly view's action button.
+QGC's Plan view uploads a plan and reads it back; how the host flies it is in the [pilot's README](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-pilot#missions). QGC's own "Start Mission" button does nothing here but say the vehicle doesn't support it (QGC's `FirmwarePlugin::startMission`; only its PX4 and ArduPilot plugins start one), so [`qgc/MissionActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/MissionActions.json) gives "Mission start", "Mission pause", and "Mission continue" as MAVLink Actions. Set it as the Fly View actions file in Application Settings → Fly View → MAVLink Actions; QGC takes one file at a time, so it replaces the autotune actions until switched back. Arm, then pick "Mission start" from the Fly view's action button.
 
 ## Param metadata
 
