@@ -6,7 +6,7 @@
 # dip 4 m (#1140). Run with --end land, in calm air: on the sim a steady 3 m/s from the north or
 # south blows it off the first climb.
 # Floor: 36 m from the first maneuver to the back transition, 5.9 m under the lowest RealFlight
-# flew it, 41.9 m in the second roll over four calm runs.
+# flew it, 41.9 m just after the second roll over four calm runs.
 # Coordinates are m north and east of where the vehicle starts, altitudes m above it.
 x,y,altitude,cruise_speed,regime,heading,hold_s,maneuver
 0.00,0.00,20.0,3.0,copter
