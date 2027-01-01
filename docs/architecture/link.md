@@ -594,7 +594,8 @@ rules:
   cycle (`GroundPush`). Guidance adds the thrust and reads the answer
   (`Guidance::touched_down`); the application hands it to both failsafes before each tick
   (`set_touched_down`, or `CrashDisarm::update`). Without the hand-off the detector decides, as it does
-  for a vehicle with a wing, for `WaypointFollower`, and for the simulators' autotune land, which so
+  for a vehicle with a wing, for a copter whose thrust floor (`GUID_THR_MIN`) is 0.6 of hover thrust or
+  more, which never flies little enough to push, for `WaypointFollower`, and for the simulators' autotune land, which so
   keep its faults ([#1102](https://github.com/wboayue/lapwing/issues/1102)).
 
   Measured on the sim's five multirotors, disarmed on the pushes and on the climb rate alone:

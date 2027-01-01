@@ -483,3 +483,15 @@ fn gusts_in_rising_air_do_not_disarm_in_the_air() {
         }
     }
 }
+
+/// A copter with a thrust floor too high to push from lands on its climb rate, and disarms no later
+/// than one that pushes (#1125).
+#[test]
+fn a_copter_floored_above_the_pushes_disarms() {
+    for (name, mut airframe) in quads() {
+        airframe.guidance.thrust.min_thrust = 0.65 * airframe.guidance.altitude.hover_thrust;
+        let landed = fly(&Land::of(airframe), 60.0);
+        check!(!landed.in_the_air(), "{name}: {landed:?}");
+        check!(landed.waited_s() < DISARM_WITHIN_S, "{name}: {landed:?}");
+    }
+}

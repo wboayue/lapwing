@@ -125,6 +125,7 @@ fn pushes_only_a_still_copter_on_little_thrust() {
         ("under 0.6 of hover", thrust(0.29), true),
         ("over 0.6 of hover", thrust(0.31), false),
         ("unknown thrust", thrust(NAN), false),
+        ("endless thrust", thrust(INF), false),
         ("climbs slowly", climbs(0.95), true),
         ("climbs", climbs(1.05), false),
         ("sinks slowly", climbs(-0.95), true),
@@ -148,6 +149,17 @@ fn pushes_only_a_still_copter_on_little_thrust() {
         check!(waited.is_some() == pushed, "{case}");
         check!(push.touched_down() == Some(false), "{case}");
     }
+}
+
+/// An endless negative thrust flies on as it is, pushes or not.
+#[test]
+fn an_endless_negative_thrust_stays_one() {
+    let mut push = LandPush::default();
+    let tick = Tick {
+        thrust: -INF,
+        ..RESTS
+    };
+    check!((0..300).all(|_| land(&mut push, tick) == -INF));
 }
 
 /// Each limit of still is outside it: at exactly the limit, nothing is pushed.

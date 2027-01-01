@@ -62,6 +62,9 @@ pub const DEFAULT_LAND_PUSH_ACCEL_FILTER_S: f32 = 0.16;
 /// with motors of 0.15 s (none with [`push_s`](Self::push_s) at 0.45 s), and 55 and 107 with motors
 /// of 0.1 s and the hover thrust set to 0.85 and 0.7 of the true one (#1125).
 ///
+/// Every [`CopterGuidance`] made with [`new`](super::CopterGuidance::new) pushes on a land, a winged
+/// vehicle's hover flown on it alone too; the one inside a VTOL's guidance doesn't.
+///
 /// [`CopterGuidance`]: super::CopterGuidance
 ///
 /// # Examples
@@ -95,7 +98,8 @@ pub struct LandPushConfig {
     pub max_response: f32,
     /// Share of hover thrust the land must fly less than for the copter to be still, in `(0, 1)`:
     /// below it something else carries the copter. Higher: pushes start sooner after the touch, but
-    /// more of them are made in the air.
+    /// more of them are made in the air. With a thrust floor
+    /// ([`ThrustLimits::min_thrust`](super::ThrustLimits::min_thrust)) at or above it, none are made.
     pub low_thrust_share: f32,
     /// Climb or sink rate, in m/s, the copter must be under to be still. Lower: a copter on the
     /// ground whose estimate reads past it is never pushed. Higher: one carried up or falling is.

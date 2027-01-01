@@ -285,7 +285,10 @@ pub struct CopterGuidanceConfig {
     /// Acceleration a waypoint descent's or climb's target starts and ends with, in m/s², and a
     /// land's starts with: the target's descent or climb rate rises by at most this much per
     /// second, and a waypoint descent's or climb's shrinks toward the waypoint so this much
-    /// deceleration stops it there, and is 0 on it.
+    /// deceleration stops it there, and is 0 on it. A low one leaves the climb rate near zero for
+    /// longer as a land starts, which reads as a touchdown where the climb rate alone tells it
+    /// ([`TouchdownConfig::hold_s`](crate::commanders::TouchdownConfig::hold_s)): on the sim
+    /// 0.05 m/s² disarmed such lands in the air (#1079).
     /// Within `descent_accel_mps2 / P²` of the waypoint (P the altitude loop's, as ArduPilot
     /// shapes with its vertical position P) the rate is linear in the gap instead, so retuning
     /// that P moves where the braking changes shape. Must be positive and finite. Defaults to
@@ -435,7 +438,9 @@ pub struct ThrustLimits {
     /// below the altitude loop's `hover_thrust`, or waypoint flight can't descend and a land
     /// never touches down. While it holds the altitude loop's thrust up, a waypoint or land
     /// descent doesn't speed up, so a floor near hover slows the descent rather than letting
-    /// it sink past [`max_descent_mps`](CopterGuidanceConfig::max_descent_mps).
+    /// it sink past [`max_descent_mps`](CopterGuidanceConfig::max_descent_mps). At or above
+    /// [`low_thrust_share`](LandPushConfig::low_thrust_share) of hover thrust a copter's land makes
+    /// no pushes, and its touchdown is told by the climb rate alone.
     pub min_thrust: f32,
     /// Sink rate, in m/s, beyond which piloted flight (attitude, rate, or absolute attitude,
     /// above [`idle_throttle`](CopterGuidanceConfig::idle_throttle)) gets more thrust: [`sink_gain`](Self::sink_gain) per m/s of
@@ -935,12 +940,17 @@ impl Guidance for CopterGuidance {
         };
         // Last, so a push adds to the thrust the land flies. It spins up motors idled on the ground
         // too: the vehicle read landed may still not read at rest, and stay armed without the pushes.
+        let hover_thrust = self.config.altitude.hover_thrust;
+        // A floor this high never lets the thrust fall far enough to push, so the answer would be
+        // no for good: such a land goes without, and its touchdown is told by the climb rate.
+        let can_push =
+            self.config.thrust.min_thrust < self.config.land_push.low_thrust_share * hover_thrust;
         land_push.update(
             dt,
-            matches!(input, ControlInput::Land(_)),
+            can_push && matches!(input, ControlInput::Land(_)),
             setpoint,
             &self.config.land_push,
-            self.config.altitude.hover_thrust,
+            hover_thrust,
             estimated_state,
         )
     }
@@ -988,7 +998,8 @@ impl Guidance for CopterGuidance {
     }
 
     /// Whether the pushes of a land say the vehicle stands on the ground ([`LandPushConfig`]);
-    /// `None` in the other flights, and on a VTOL's hover side.
+    /// `None` in the other flights, on a VTOL's hover side, and with a
+    /// [`min_thrust`](ThrustLimits::min_thrust) too high to push from.
     fn touched_down(&self) -> Option<bool> {
         self.land_push.as_ref()?.touched_down()
     }
