@@ -679,6 +679,9 @@ plane, transitions back, hovers over the start, and lands there. It prints the g
   `flights/explora_rolls.csv` flies 90 and 180°/s rolls both ways on the same rectangle, for
   each roll's height lost and gained against its entry (the eXplora lost 5.1–5.2 m at 90°/s,
   1.6 m at 180°/s, [#619](https://github.com/wboayue/lapwing/issues/619)).
+  `flights/explora_aerobatics.csv` is the demonstration: rolls both ways and 10 m loops at 45 m
+  in front of the start, its lowest point 40.6 m on three calm RealFlight runs
+  ([#1135](https://github.com/wboayue/lapwing/issues/1135)).
 - **Maneuver thrust:** `airframes::explora_maneuvers()`. Rolls and loops fly at full thrust;
   doublets fly at cruise thrust (0.85), since the prop wash over the elevons makes the rate a
   moment gives grow with thrust.
