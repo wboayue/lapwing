@@ -579,8 +579,8 @@ const HOLD_S: f32 = 10.0;
 /// height within [`ALTITUDE_BAND_M`].
 #[test]
 fn a_pause_before_a_corner_starts_wings_level() {
-    let straight_on = east_leg_maneuvers("explora_acro.csv");
-    let before_corner = east_leg_maneuvers("explora_loops.csv");
+    let straight_on = fly_script("explora_acro.csv").on_east_0_legs();
+    let before_corner = fly_script("explora_loops.csv").on_east_0_legs();
     check!(straight_on.len() == 2, "{straight_on:?}");
     check!(before_corner.len() == 2, "{before_corner:?}");
     let straight_bank_deg = straight_on
@@ -600,23 +600,86 @@ fn a_pause_before_a_corner_starts_wings_level() {
 /// at 21°) and lost 19 m.
 const START_BANK_DEG: f32 = 1.0;
 
-/// Seconds that fly either eXplora script to its landing: measured under 200 s.
+/// The aerobatic demonstration flies its rolls both ways and its loops, stays above the floor
+/// its header states from the first maneuver to the back transition, and lands on the start
+/// (#1135).
+#[test]
+fn the_aerobatic_demonstration_flies_its_routine_above_its_floor_and_lands() {
+    let flown = fly_script("explora_aerobatics.csv");
+    // Full turns in each maneuver, about the roll axis and the pitch axis.
+    let turns: Vec<[f32; 2]> = flown
+        .maneuvers
+        .iter()
+        .map(|maneuver| {
+            [maneuver.rolled_rad, maneuver.pitched_rad]
+                .map(|turned_rad| (turned_rad / core::f32::consts::TAU).round())
+        })
+        .collect();
+    let (right, left, inside_loop) = ([1.0, 0.0], [-1.0, 0.0], [0.0, 1.0]);
+    let routine = [
+        right,
+        left,
+        inside_loop,
+        right,
+        left,
+        inside_loop,
+        inside_loop,
+    ];
+    check!(turns == routine, "{flown:?}");
+    check!(flown.lowest_m >= AEROBATICS_FLOOR_M, "{flown:?}");
+    check!(flown.landed_off_m <= AEROBATICS_LANDING_M, "{flown:?}");
+}
+
+/// The floor in `flights/explora_aerobatics.csv`'s header, in m above the start: its 45 m less
+/// RealFlight's worst roll loss, 5.2 m (#619), and 4.8 m of margin. Measured 41.2 m here.
+const AEROBATICS_FLOOR_M: f32 = 35.0;
+
+/// Farthest from the start the demonstration lands, in m: measured 0.02 m.
+const AEROBATICS_LANDING_M: f32 = 0.5;
+
+/// Seconds that fly any of the eXplora's scripts to its landing: measured under 200 s.
 const SCRIPT_S: f32 = 300.0;
 
-/// How a script's maneuver began, and what it cost.
+/// What a script flew to its landing.
 #[derive(Debug)]
+struct ScriptFlown {
+    /// Its maneuvers, in order.
+    maneuvers: Vec<ScriptedManeuver>,
+    /// Lowest altitude in plane flight from the first maneuver on, in m.
+    lowest_m: f32,
+    /// Distance from the start to the touchdown, in m.
+    landed_off_m: f32,
+}
+
+impl ScriptFlown {
+    /// The maneuvers of its east 0 legs (those along the north axis); the others fly the far leg.
+    fn on_east_0_legs(self) -> Vec<ScriptedManeuver> {
+        self.maneuvers
+            .into_iter()
+            .filter(|maneuver| maneuver.east_m.abs() < 60.0)
+            .collect()
+    }
+}
+
+/// How a script's maneuver began, and what it cost.
+#[derive(Debug, Default)]
 struct ScriptedManeuver {
+    /// Distance east of the start on its first tick, in m.
+    east_m: f32,
     /// Bank on its first tick, in degrees.
     bank_deg: f32,
     /// Altitude on its first tick, in m.
     entry_m: f32,
     /// Most height lost below the entry while it rotates, in m.
     lost_m: f32,
+    /// Turned about the body's roll axis (positive right) and pitch axis (positive nose up)
+    /// while it rotates, in rad.
+    rolled_rad: f32,
+    pitched_rad: f32,
 }
 
-/// Flies the eXplora through `flights/<script>` to its landing, returning the maneuvers of its
-/// east 0 legs (those along the north axis).
-fn east_leg_maneuvers(script: &str) -> Vec<ScriptedManeuver> {
+/// Flies the eXplora through `flights/<script>` to its landing.
+fn fly_script(script: &str) -> ScriptFlown {
     let airframe = airframes::explora();
     let path = format!("{}/../../flights/{script}", env!("CARGO_MANIFEST_DIR"));
     let commander = ScriptCommander::new(&path)
@@ -628,31 +691,41 @@ fn east_leg_maneuvers(script: &str) -> Vec<ScriptedManeuver> {
         });
     let mut flight_loop = tailsitter_loop(&TailsitterPlant::clean(airframe), commander);
     let mut maneuvers: Vec<ScriptedManeuver> = Vec::new();
-    let (mut rotating, mut on_east_leg) = (false, false);
+    let mut lowest_m = f32::INFINITY;
+    let mut rotating = false;
     fly(&mut flight_loop, SCRIPT_S, |flight_loop, _| {
+        let dt = common::TICK.as_secs_f32();
         let state = flight_loop.state();
         let altitude_m = state.position_m.z;
         let was_rotating = rotating;
-        rotating = matches!(flight_loop.setpoint(), Setpoint::PlaneRate(_));
+        let setpoint = flight_loop.setpoint();
+        rotating = matches!(setpoint, Setpoint::PlaneRate(_));
         if rotating && !was_rotating {
-            // The other maneuvers fly the leg at 120 m east.
-            on_east_leg = state.position_m.y.abs() < 60.0;
-            if on_east_leg {
-                maneuvers.push(ScriptedManeuver {
-                    bank_deg: lapwing::euler_angles(&state.attitude).0.to_degrees(),
-                    entry_m: altitude_m,
-                    lost_m: 0.0,
-                });
-            }
+            maneuvers.push(ScriptedManeuver {
+                east_m: state.position_m.y,
+                bank_deg: lapwing::euler_angles(&state.attitude).0.to_degrees(),
+                entry_m: altitude_m,
+                ..ScriptedManeuver::default()
+            });
         }
-        if rotating
-            && on_east_leg
-            && let Some(maneuver) = maneuvers.last_mut()
+        let in_plane_flight = rotating || matches!(setpoint, Setpoint::Plane(_));
+        if let Some(maneuver) = maneuvers.last_mut()
+            && in_plane_flight
         {
-            maneuver.lost_m = maneuver.lost_m.max(maneuver.entry_m - altitude_m);
+            lowest_m = lowest_m.min(altitude_m);
+            if rotating {
+                maneuver.lost_m = maneuver.lost_m.max(maneuver.entry_m - altitude_m);
+                maneuver.rolled_rad += state.angular_velocity_radps.x * dt;
+                maneuver.pitched_rad += state.angular_velocity_radps.y * dt;
+            }
         }
     });
     let landed = !flight_loop.armed();
-    check!(landed, "{script}: {:?}", flight_loop.state().position_m);
-    maneuvers
+    let position_m = flight_loop.state().position_m;
+    check!(landed, "{script}: {position_m:?}");
+    ScriptFlown {
+        maneuvers,
+        lowest_m,
+        landed_off_m: position_m.xy().norm(),
+    }
 }
