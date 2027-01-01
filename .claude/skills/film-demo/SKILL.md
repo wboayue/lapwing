@@ -23,7 +23,8 @@ Each takes `--captions srt|burn` after `<dir>`; without it, no captions:
   and so a new link. Don't upload the `.srt` as well, or both show.
 
 `captions.py` times them from the take's own recording and reads speeds, heights, and maneuvers
-from the script or plan, failing if the take flew another. To reword them, film or cut with `srt`, edit
+from the copy of the script or plan the take keeps. A take with no copy is captioned from today's
+file, which may have changed since: only a different count of maneuvers or items fails. To reword them, film or cut with `srt`, edit
 `demo.en.srt`, then `cut-… --captions burn`: an existing file is kept. Delete it for a new one.
 
 Each sets the field and model, flies, records, and leaves `<dir>/demo.mp4` and `<dir>/sheet.png`, a
