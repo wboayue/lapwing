@@ -271,11 +271,13 @@ fn fly(commander: impl Commander, args: &Args) {
             }
             crashed = flight_loop.commander().crashed();
             let health = flight_loop.vehicle().sensed().health();
-            // Guidance's ground reading, which ends a land that starts on the ground.
+            // Guidance's ground readings, which end a land.
             let landed = flight_loop.guidance().landed();
+            let touched_down = flight_loop.guidance().touched_down();
             let failsafe = flight_loop.commander_mut().inner_mut();
             failsafe.set_health(health);
             failsafe.set_landed(landed);
+            failsafe.set_touched_down(touched_down);
             if !estimator_ready && flight_loop.vehicle().sensed().estimator().health().tilt {
                 estimator_ready = true;
                 info!("estimator ready: tilt trusted");

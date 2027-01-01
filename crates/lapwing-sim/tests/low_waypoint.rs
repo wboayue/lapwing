@@ -305,8 +305,10 @@ impl Flight {
         for tick in 1..=common::ticks(self.end_s) {
             // As an application does: the failsafe disarms a land by guidance's ground reading.
             let landed = flight_loop.guidance().landed();
+            let touched_down = flight_loop.guidance().touched_down();
             let wing_may_carry = flight_loop.guidance().wing_may_carry();
             flight_loop.commander_mut().set_landed(landed);
+            flight_loop.commander_mut().set_touched_down(touched_down);
             flight_loop
                 .commander_mut()
                 .set_wing_may_carry(wing_may_carry);

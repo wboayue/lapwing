@@ -4,7 +4,7 @@ use lapwing::Vec3;
 use lapwing::commanders::TouchdownConfig;
 use lapwing::controllers::{LateralControllerConfig, NotchConfig, YawControllerConfig};
 use lapwing::estimation::wind::WindConfig;
-use lapwing::guidance::copter::{AltitudeHoldConfig, DescendConfig, GroundConfig};
+use lapwing::guidance::copter::{AltitudeHoldConfig, DescendConfig, GroundConfig, LandPushConfig};
 use lapwing::params::Params;
 use lapwing::stabilizers::plane::PlaneLoop;
 use lapwing::stabilizers::vtol::TailsitterStabilizer;
@@ -134,6 +134,16 @@ fn quadcopter_x_gains_are_the_flight_checked_set() {
             max_boost_thrust: 1.0,
         },
         wind: WindConfig::default(),
+        land_push: LandPushConfig {
+            push_share: 0.3,
+            push_s: 0.3,
+            still_s: 0.5,
+            max_response: 0.2,
+            low_thrust_share: 0.6,
+            still_climb_mps: 1.0,
+            still_accel_mps2: 1.0,
+            accel_filter_s: 0.16,
+        },
     };
     assert_eq!(airframe.guidance, guidance, "guidance");
 }

@@ -182,6 +182,7 @@ fn each_section_reads_its_field_name() {
         (Section::OffNose, "off_nose"),
         (Section::LandReturn, "land_return"),
         (Section::GroundCheck, "ground_check"),
+        (Section::LandPush, "land_push"),
         (Section::Path, "path"),
         (Section::Recovery, "recovery"),
         (Section::Touchdown, "touchdown"),

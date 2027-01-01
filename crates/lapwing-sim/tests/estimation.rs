@@ -172,9 +172,11 @@ fn fly<C: Commander, E: Estimator>(
     for tick in 1..=ticks(seconds) {
         let health = flight_loop.vehicle().estimator().health();
         let landed = flight_loop.guidance().landed();
+        let touched_down = flight_loop.guidance().touched_down();
         let commander = flight_loop.commander_mut();
         commander.set_health(health);
         commander.set_landed(landed);
+        commander.set_touched_down(touched_down);
         flight_loop.step(TICK);
         each(flight_loop, self::seconds(tick));
     }
@@ -189,10 +191,13 @@ fn fly_linked<P: LinkedCommander, E: Estimator>(
     for tick in 1..=ticks(seconds) {
         let health = flight_loop.vehicle().estimator().health();
         let landed = flight_loop.guidance().landed();
+        let touched_down = flight_loop.guidance().touched_down();
         let commander = flight_loop.commander_mut();
         commander.set_health(health);
         commander.set_landed(landed);
+        commander.set_touched_down(touched_down);
         commander.inner_mut().set_landed(landed);
+        commander.inner_mut().set_touched_down(touched_down);
         flight_loop.step(TICK);
         each(flight_loop, self::seconds(tick));
     }
@@ -819,20 +824,10 @@ impl LinkedCommander for LandsAt {
     fn sync_regime(&mut self, _regime: FlightRegime) {}
 }
 
-/// Longest from touchdown to disarm on a land, in s: PX4's land detector waits 1 s
-/// (`MulticopterLandDetector::_update_topics`, near the ground) and ArduPilot's
-/// `LAND_DETECTOR_TRIGGER_SEC` 1 s; measured 1.04 s with no position (#421), so 0.46 s of
-/// margin. On a failsafe land with GNSS fused, seeds 0–9 measure at most 1.05 s but for
-/// [`CLIMB_RATE_TAIL`]; over seeds 0–99, 1 land from 5 m in 100 exceeds it, the noisy climb
-/// rate's tail (#923, #937, #942).
-const DISARM_WITHIN_S: f32 = 1.5;
-
-/// The lands of [`a_failsafe_land_with_gnss_fused_disarms_on_touchdown`] in the climb rate's
-/// tail, and the longest each may take from touchdown to disarm, in s: from 5 m on seed 0 a
-/// GNSS solution measured 36 ms after touchdown leaves the climb rate at 0.09–0.11 m/s for a
-/// second, and the land waits 2.26 s; 0.5 s of margin (#942). TODO(#937): within
-/// [`DISARM_WITHIN_S`] once touchdown has a second evidence.
-const CLIMB_RATE_TAIL: [(&str, f32); 1] = [("from 5 m, seed 0", 2.75)];
+/// Longest from touchdown to disarm on a land, in s: the two pushes that tell the ground, each after
+/// 0.5 s still and 0.3 s long, take 1.6 s, and the touch leaves the copter about 0.3 s from still.
+/// Measured 1.87–1.90 s, with no position and with GNSS fused, so 0.2 s of margin (#1125).
+const DISARM_WITHIN_S: f32 = 2.1;
 
 #[test]
 fn a_land_with_no_position_descends_level_and_disarms() {
@@ -1081,9 +1076,12 @@ fn a_land_stays_disarmed_while_the_arm_request_repeats() {
                 // Before the companion's pass, as a host polls the link after it.
                 flight_loop.commander_mut().update_health(health);
                 let landed = flight_loop.guidance().landed();
+                let touched_down = flight_loop.guidance().touched_down();
                 let commander = flight_loop.commander_mut();
                 commander.set_landed(landed);
+                commander.set_touched_down(touched_down);
                 commander.inner_mut().set_landed(landed);
+                commander.inner_mut().set_touched_down(touched_down);
                 let companion = flight_loop.commander_mut().inner_mut().primary_mut();
                 match (disarm, asked_s) {
                     (Some((at_s, _)), None) if t >= at_s + STREAM_AFTER_S + QUIET_S => {
@@ -1899,9 +1897,8 @@ fn a_lasting_jump_mid_leg_is_flagged_and_the_failsafe_lands() {
     }
 }
 
-/// A failsafe land with GNSS still fused disarms on touchdown, as it does with no position:
-/// the climb rate [`FusionNav`] estimates from the receiver's velocity holds still enough on
-/// the ground for the touchdown detector on seeds 0–9, but for [`CLIMB_RATE_TAIL`] (#923).
+/// A failsafe land with GNSS still fused disarms on touchdown, as it does with no position, however
+/// the receiver's velocity leaves the climb rate [`FusionNav`] estimates on the ground (#923, #942).
 #[test]
 fn a_failsafe_land_with_gnss_fused_disarms_on_touchdown() {
     let jump = GnssFaultKind::Jump {
@@ -1938,11 +1935,7 @@ fn a_failsafe_land_with_gnss_fused_disarms_on_touchdown() {
                 continue;
             };
             let wait_s = disarmed_s - touchdown_s;
-            let within_s = CLIMB_RATE_TAIL
-                .iter()
-                .find(|(tail, _)| *tail == row)
-                .map_or(DISARM_WITHIN_S, |&(_, within_s)| within_s);
-            if disarmed_m >= ON_GROUND_M || wait_s >= within_s {
+            if disarmed_m >= ON_GROUND_M || wait_s >= DISARM_WITHIN_S {
                 failures.push(format!(
                     "{row}: disarmed {disarmed_m:.2} m up, {wait_s:.2} s after touchdown"
                 ));
@@ -2076,8 +2069,10 @@ fn a_position_lost_to_a_touch_is_reported_and_the_failsafe_lands() {
         for tick in 1..=ticks(90.0) {
             let health = flight_loop.vehicle().estimator().health();
             let landed = flight_loop.guidance().landed();
+            let touched_down = flight_loop.guidance().touched_down();
             flight_loop.commander_mut().set_health(health);
             flight_loop.commander_mut().set_landed(landed);
+            flight_loop.commander_mut().set_touched_down(touched_down);
             flight_loop.step(TICK);
             let t = seconds(tick);
             if t < 10.0 {
@@ -2428,9 +2423,11 @@ fn fly_held<E: Estimator>(
         let t = self::seconds(tick);
         let health = flight_loop.vehicle().estimator().health();
         let landed = flight_loop.guidance().landed();
+        let touched_down = flight_loop.guidance().touched_down();
         let failsafe = flight_loop.commander_mut().inner_mut();
         failsafe.set_health(health);
         failsafe.set_landed(landed);
+        failsafe.set_touched_down(touched_down);
         flight_loop.step(TICK);
         let hold = flight_loop.commander();
         if flown.engaged_s.is_none() && hold.inner().inner().elapsed_s >= HOLD_AT_S {

@@ -75,6 +75,13 @@ pub use ground::{
     GroundConfig,
 };
 use hover_wind::HoverWind;
+use land_push::LandPush;
+pub use land_push::{
+    DEFAULT_LAND_PUSH_ACCEL_FILTER_S, DEFAULT_LAND_PUSH_LOW_THRUST_SHARE,
+    DEFAULT_LAND_PUSH_MAX_RESPONSE, DEFAULT_LAND_PUSH_S, DEFAULT_LAND_PUSH_SHARE,
+    DEFAULT_LAND_PUSH_STILL_ACCEL_MPS2, DEFAULT_LAND_PUSH_STILL_CLIMB_MPS,
+    DEFAULT_LAND_PUSH_STILL_S, LandPushConfig,
+};
 use leg_heading::LegHeading;
 use tilt_ramp::TiltRamp;
 
@@ -82,6 +89,7 @@ mod altitude_hold;
 mod descend;
 mod ground;
 mod hover_wind;
+mod land_push;
 mod leg_heading;
 mod params;
 #[cfg(test)]
@@ -397,6 +405,8 @@ pub struct CopterGuidanceConfig {
     pub feedforward_hold_band_mps: f32,
     /// The wind estimator's drag model and noises; off by default (no drag coefficients).
     pub wind: WindConfig,
+    /// The pushes that tell the ground on a land. A copter's: a VTOL's hover side makes none.
+    pub land_push: LandPushConfig,
 }
 
 /// Bounds on [`CopterGuidance`]'s thrust while flying, for an airframe whose control comes
@@ -518,6 +528,7 @@ impl Default for CopterGuidanceConfig {
             airborne_height_m: DEFAULT_AIRBORNE_HEIGHT_M,
             feedforward_hold_band_mps: DEFAULT_FEEDFORWARD_HOLD_BAND_MPS,
             wind: WindConfig::default(),
+            land_push: LandPushConfig::default(),
         }
     }
 }
@@ -613,7 +624,10 @@ impl CopterGuidanceConfig {
             .map_err(|e| e.in_section(Section::Thrust))?;
         self.wind
             .validate()
-            .map_err(|e| e.in_section(Section::Wind))
+            .map_err(|e| e.in_section(Section::Wind))?;
+        self.land_push
+            .validate()
+            .map_err(|e| e.in_section(Section::LandPush))
     }
 }
 
@@ -692,6 +706,9 @@ pub struct CopterGuidance {
     ground: GroundState,
     /// The descend under way, if any.
     descend: DescendState,
+    /// Tells the ground on a land by pushing; `None` for a VTOL's hover side, whose wing can hold it
+    /// against a push.
+    land_push: Option<LandPush>,
 }
 
 impl CopterGuidance {
@@ -725,6 +742,16 @@ impl CopterGuidance {
             hold: HoldState::default(),
             ground: GroundState::default(),
             descend: DescendState::default(),
+            land_push: Some(LandPush::default()),
+        }
+    }
+
+    /// [`new`](Self::new) for the hover side of a VTOL, which doesn't push on a land: its guidance
+    /// tells the ground its own way, or not at all.
+    pub(crate) fn for_vtol(config: CopterGuidanceConfig) -> Self {
+        CopterGuidance {
+            land_push: None,
+            ..Self::new(config)
         }
     }
 
@@ -903,7 +930,19 @@ impl Guidance for CopterGuidance {
             }
         }
         self.ground.note_idle(setpoint.idle());
-        setpoint
+        let Some(land_push) = &mut self.land_push else {
+            return setpoint;
+        };
+        // Last, so a push adds to the thrust the land flies. It spins up motors idled on the ground
+        // too: the vehicle read landed may still not read at rest, and stay armed without the pushes.
+        land_push.update(
+            dt,
+            matches!(input, ControlInput::Land(_)),
+            setpoint,
+            &self.config.land_push,
+            self.config.altitude.hover_thrust,
+            estimated_state,
+        )
     }
 
     /// Clears the altitude and lateral controller state, the altitude target and its descent,
@@ -918,6 +957,7 @@ impl Guidance for CopterGuidance {
         self.restart(state);
         self.wind.prime(state);
         self.ground = self.ground.primed(state.position_m.z);
+        self.land_push = self.land_push.map(|_| LandPush::default());
     }
 
     /// `tilt` when the waypoint tilt request was capped at
@@ -945,6 +985,12 @@ impl Guidance for CopterGuidance {
     /// land flight read it ([`GroundConfig`]); `None` in the other flights, which don't.
     fn landed(&self) -> Option<bool> {
         self.ground.landed()
+    }
+
+    /// Whether the pushes of a land say the vehicle stands on the ground ([`LandPushConfig`]);
+    /// `None` in the other flights, and on a VTOL's hover side.
+    fn touched_down(&self) -> Option<bool> {
+        self.land_push.as_ref()?.touched_down()
     }
 }
 

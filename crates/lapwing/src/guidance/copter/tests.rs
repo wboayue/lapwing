@@ -4287,3 +4287,50 @@ fn a_long_leg_turns_a_wingtip_into_the_wind_on_arrival() {
         );
     }
 }
+
+/// Flies `input` at rest on the ground for `seconds`; the thrust each tick.
+fn rest_on(guidance: &mut CopterGuidance, input: &ControlInput, seconds: f32) -> Vec<f32> {
+    (0..(seconds / 0.01) as usize)
+        .map(|_| {
+            guidance
+                .guide(0.01, FlightRegime::Copter, input, &VehicleState::default())
+                .thrust()
+        })
+        .collect()
+}
+
+/// A land on the ground pushes twice and reads the ground; a waypoint, a VTOL's hover side, and a
+/// guidance primed since, don't (#1125).
+#[test]
+fn a_copters_land_tells_the_ground_by_pushing() {
+    let land = ControlInput::Land(LandCommand::default());
+    let config = CopterGuidanceConfig::default();
+    let pushed = config.land_push.push_share * config.altitude.hover_thrust;
+    // The land's thrust steps up by a push and back down with it.
+    let steps = |thrusts: &[f32]| {
+        thrusts
+            .windows(2)
+            .filter(|pair| pair[1] - pair[0] > 0.9 * pushed)
+            .count()
+    };
+
+    let mut guidance = CopterGuidance::new(config);
+    guidance.prime(&VehicleState::default());
+    assert2::check!(guidance.touched_down() == None);
+    let thrusts = rest_on(&mut guidance, &land, 6.0);
+    assert2::check!(steps(&thrusts) == 2);
+    assert2::check!(guidance.touched_down() == Some(true));
+    guidance.prime(&VehicleState::default());
+    assert2::check!(guidance.touched_down() == None);
+
+    rest_on(&mut guidance, &land, 6.0);
+    assert2::check!(guidance.touched_down() == Some(true));
+    let waypoint = ControlInput::Waypoint(WaypointCommand::default());
+    assert2::check!(steps(&rest_on(&mut guidance, &waypoint, 6.0)) == 0);
+    assert2::check!(guidance.touched_down() == None);
+
+    let mut vtol = CopterGuidance::for_vtol(config);
+    vtol.prime(&VehicleState::default());
+    assert2::check!(steps(&rest_on(&mut vtol, &land, 6.0)) == 0);
+    assert2::check!(vtol.touched_down() == None);
+}

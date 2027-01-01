@@ -192,9 +192,10 @@ impl<'a> Rig<'a> {
             } => {
                 let setpoint = flight_loop.limited_setpoint();
                 let landed = flight_loop.guidance().landed();
+                let touched_down = flight_loop.guidance().touched_down();
                 flight_loop
                     .commander_mut()
-                    .update(setpoint, landed, false, *health);
+                    .update(setpoint, landed, touched_down, false, *health);
                 poller
                     .poll(flight_loop.as_mut())
                     .expect("loopback receives");

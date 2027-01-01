@@ -359,7 +359,7 @@ fn fly(
         flight_loop
             .commander_mut()
             // A winged vehicle hands over no ground reading (#1069).
-            .update(setpoint, None, wing_may_carry, health);
+            .update(setpoint, None, None, wing_may_carry, health);
         let link = flight_loop.commander_mut().inner().inner().primary();
         let silent = link.since_s > 0.0;
         let landing = !silent

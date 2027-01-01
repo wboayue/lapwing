@@ -110,11 +110,15 @@ impl TouchdownConfig {
 /// reading for that
 /// ([`FailsafeCommander::set_landed`](crate::commanders::FailsafeCommander::set_landed)).
 ///
-/// Copter guidance reads the ground itself with the same [`TouchdownConfig`]
-/// ([`GroundConfig`](crate::guidance::copter::GroundConfig)), to idle the motors in any
-/// altitude-hold, waypoint, or land flight. This detector stays for the commander's disarm,
-/// which needs no guidance and waits on no target running below the vehicle, so it ends a
-/// land first.
+/// A pause in the sink reads as the ground too, as where a land starts to sink gently or meets
+/// rising air, and disarms in the air; a climb rate that reads past
+/// [`stopped_mps`](TouchdownConfig::stopped_mps) on the ground keeps it armed there. Copter guidance
+/// tells the ground by pushing instead
+/// ([`LandPushConfig`](crate::guidance::copter::LandPushConfig)), and the failsafes go by that where
+/// it is handed to them
+/// ([`FailsafeCommander::set_touched_down`](crate::commanders::FailsafeCommander::set_touched_down)).
+/// This detector stays for what has no such check: a vehicle with a wing, and a commander that
+/// gets nothing from guidance.
 ///
 /// # Examples
 ///
@@ -199,6 +203,9 @@ pub(super) struct GuidanceReading {
     /// [`Guidance::landed`](crate::Guidance::landed); `None` without one: only a descent then
     /// reads as down.
     pub(super) landed: Option<bool>,
+    /// [`Guidance::touched_down`](crate::Guidance::touched_down); `None` without one: a descent that
+    /// stops is then the ground.
+    pub(super) touched_down: Option<bool>,
     /// [`Guidance::wing_may_carry`](crate::Guidance::wing_may_carry).
     pub(super) wing_may_carry: bool,
 }
@@ -206,13 +213,18 @@ pub(super) struct GuidanceReading {
 /// Decides when a vehicle in a land ([`ControlInput::Land`](crate::ControlInput::Land)) is down,
 /// whether it came down or was on the ground when the land started.
 ///
-/// Neither reading does both alone. The [`TouchdownDetector`] waits for a sink, which a vehicle
-/// already on the ground never shows. [`GroundRest`] needs guidance's ground reading, which comes
-/// later than the detector after a descent, and not at all for a vehicle that slides.
+/// Guidance's own check ([`Guidance::touched_down`](crate::Guidance::touched_down)) decides, where
+/// it has one. The [`TouchdownDetector`] stands in where it has none: it goes by the climb rate
+/// alone, so a slow start of a descent can read as the ground, and a climb rate that reads wrong
+/// hides it. A [`GroundRest`] counts beside either: the detector waits for a sink, which a vehicle
+/// already on the ground never shows.
 #[derive(Debug, Default, Clone)]
 pub(super) struct LandTouchdown {
     detector: TouchdownDetector,
     rest: GroundRest,
+    /// The last tick flew this land, so what guidance read then is about it. On a land's first tick
+    /// it may be about one that ended in a disarm.
+    under_way: bool,
 }
 
 impl LandTouchdown {
@@ -225,11 +237,13 @@ impl LandTouchdown {
         Ok(Self {
             detector: TouchdownDetector::new(config)?,
             rest: GroundRest::default(),
+            under_way: false,
         })
     }
 
     /// Advances a land by `dt` seconds to `state`, with what guidance read, and returns whether
-    /// the vehicle is down. While a wing may carry it, a stop after a descent isn't the ground.
+    /// the vehicle is down. While a wing may carry it, neither guidance's check nor a stop after a
+    /// descent is the ground.
     /// The rest goes by the ground reading alone, which guidance itself keeps from a vehicle on
     /// its wing.
     pub(super) fn update(
@@ -241,14 +255,23 @@ impl LandTouchdown {
         let config = &self.detector.config;
         let rested = self.rest.update(dt, guidance.landed, state, config);
         let climb_mps = state.velocity_mps.z;
-        let touched_down = self
-            .detector
-            .advance(dt, climb_mps, guidance.wing_may_carry);
+        let checked = guidance.touched_down.filter(|_| self.under_way);
+        self.under_way = true;
+        let touched_down = match checked {
+            Some(down) => {
+                self.detector.reset();
+                down && !guidance.wing_may_carry
+            }
+            None => self
+                .detector
+                .advance(dt, climb_mps, guidance.wing_may_carry),
+        };
         rested || touched_down
     }
 
     /// Forgets the land, for a new one; keeps the config.
     pub(super) fn reset(&mut self) {
+        self.under_way = false;
         self.detector.reset();
         self.rest.reset();
     }

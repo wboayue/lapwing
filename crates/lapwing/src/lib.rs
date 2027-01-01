@@ -1845,6 +1845,19 @@ pub trait Guidance {
         None
     }
 
+    /// Whether the land the last [`guide`](Self::guide) call flew has come to stand on the ground, by
+    /// a check of this guidance's own, as copter guidance's thrust pushes
+    /// ([`LandPushConfig`](crate::guidance::copter::LandPushConfig)). A commander that disarms on a
+    /// touchdown goes by it in place of a descent that stops
+    /// ([`FailsafeCommander::set_touched_down`](crate::commanders::FailsafeCommander::set_touched_down)),
+    /// so `Some(true)` must mean the ground: in the air it drops the vehicle. Unlike
+    /// [`landed`](Self::landed), which only idles the motors. `None`, the default, when the call
+    /// flew something else or the guidance has no such check. A guidance that wraps another
+    /// forwards this.
+    fn touched_down(&self) -> Option<bool> {
+        None
+    }
+
     /// Whether a wing may be holding the vehicle up, as of the last [`guide`](Self::guide)
     /// call, so that a descent that stops isn't the ground: in rising air, or slowing from
     /// cruise, a wing holds a vehicle level that is asked to sink. Also while guidance itself flies
