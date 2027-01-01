@@ -67,7 +67,7 @@ impl Commander for Companion {
 }
 
 /// The height the plan flies its plane legs at, over the spawn, in m.
-const CRUISE_UP_M: f32 = 230.0;
+const CRUISE_UP_M: f32 = 150.0;
 
 /// The plan's first plane leg, numbered from 0: its wing takes over the weight on it.
 const ENTRY_ITEM: u16 = 5;
