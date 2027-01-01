@@ -61,7 +61,8 @@ began() { sed -n 's/.*recording from \([0-9.]*\).*/\1/p' "$OUT/$1.rec"; }
 
 # sound_for <cut start, s into rf.mp4>: sets ffmpeg's options for the sound beside that cut,
 # `sound_in` its input and `audio` its output, the level raised to -20 LUFS, as Windows' volume
-# sets how loud it is recorded, and the loops, far louder than the rest, held under -3 dBFS.
+# sets how loud it is recorded, and the loops, far louder than the rest, limited to -3 dBFS
+# before the AAC encoder, which overshoots it by a dB or two.
 sound_for() {
   audio=(-an) sound_in=()
   [ -n "$sound" ] || return
