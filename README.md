@@ -23,9 +23,9 @@ It flies in simulation today (RealFlight, X-Plane); real hardware is next.
 
 *The eXplora tailsitter in RealFlight, with no pilot input: takeoff, transition, rolls, loops, and landing ([video](https://youtu.be/7p90x5_TLRo), [script](flights/explora_aerobatics.csv)).*
 
-[![Video: the eXplora tailsitter flies a QGroundControl mission in RealFlight](https://i.ytimg.com/vi/tUYinDqTlF0/hqdefault.jpg)](https://youtu.be/tUYinDqTlF0)
+[![Video: the eXplora tailsitter flies a QGroundControl mission in RealFlight](https://i.ytimg.com/vi/UltAXRNpfnY/hqdefault.jpg)](https://youtu.be/UltAXRNpfnY)
 
-*The eXplora flying a mission uploaded and started from QGroundControl: takeoff, transition, a circuit, transition back, and landing ([video](https://youtu.be/tUYinDqTlF0), [plan](flights/explora_circuit.plan), [how to fly it](crates/lapwing-sitl-realflight/README.md#a-mission-on-the-explora)).*
+*The eXplora flying a QGroundControl plan, here posted over HTTP with QGroundControl watching: takeoff, transition, a circuit, transition back, and landing ([video](https://youtu.be/UltAXRNpfnY), [plan](flights/explora_circuit.plan), [how to fly it](crates/lapwing-sitl-realflight/README.md#a-mission-on-the-explora)).*
 
 ## Overview
 

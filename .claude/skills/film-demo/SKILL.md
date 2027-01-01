@@ -35,7 +35,7 @@ terminal allowed under System Settings → Privacy & Security → Screen Recordi
 | Video | Flight | Cut |
 |---|---|---|
 | [Aerobatics](https://youtu.be/7p90x5_TLRo) | `aerobatics`: `flights/explora_aerobatics.csv`, Flight School, calm, chase camera | From 3 s in to the end, 2560×1440, 60 fps |
-| [QGC mission](https://youtu.be/tUYinDqTlF0) | `qgc`: `flights/explora_circuit.plan`, Eli Field, calm | 3 s before arming to 5 s after the disarm, 1920×1080, 30 fps, RealFlight inset upper right |
+| [QGC mission](https://youtu.be/UltAXRNpfnY) | `qgc-http`: `flights/explora_circuit.plan`, Eli Field, calm | 3 s before arming to 5 s after the disarm, 1920×1080, 30 fps, RealFlight inset upper right |
 
 - **Window:** the screen unlocked, and RealFlight's window visible at 1329×806 points, the size the
   crop is for. Visible, it flies below 250 Hz: take measurements from a minimized run.
