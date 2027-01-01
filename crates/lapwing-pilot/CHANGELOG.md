@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** a mission's copter waypoint at most 2.5 m over home counts as reached
   after 5 s of hovering over it, too high to reach it otherwise, with a `reached_high` event (#1104):
   after a touch of the ground there the flight controller hovers over where it touched.
+- **Breaking (behavior):** a mission's plane flies the line to a waypoint that a transition, land,
+  return, or the plan's end follows (#1143). It cut onto a loiter circle around the waypoint,
+  36.5 m off the line on the eXplora.
 - **Breaking:** `POST /disarm` with any other query is `400`; it was ignored (#1068).
 
 ## [0.6.0] - 2026-12-29

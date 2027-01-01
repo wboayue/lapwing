@@ -95,8 +95,12 @@ companion replaces it as the vehicle passes each one. The pair is PX4's
   none, so the plane flies level to the waypoint the back transition starts at instead of
   starting it mid-turn (24° of bank on the eXplora, #658); `ScriptCommander` leaves it out,
   and on a leg ending in a maneuver too, which would start and stay banked (#1116),
-  and a mission streams the horizon only from a waypoint to the waypoint after it (none into
+  and a mission streams a next target only from a waypoint to the waypoint after it (none into
   a transition, land, or return).
+* **The leg goes out without a next target too.** Plane guidance flies a target with no leg as a
+  loiter around it, and joins that circle well off the line: 36.5 m off the eXplora's last leg
+  before its back transition (#1143). A mission leaves the leg out only where it means to loiter:
+  a waypoint with a hold, or one reached outside its altitude acceptance.
 * **The horizon runs out** (the last target passed, the companion quiet): plane guidance loiters
   around it until a new target arrives or the link failsafe's timeout hands over.
 

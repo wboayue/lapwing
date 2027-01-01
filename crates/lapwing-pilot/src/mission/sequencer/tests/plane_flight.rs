@@ -13,7 +13,10 @@ use lapwing_mavlink::{DEFAULT_ORIGIN, FlatEarth};
 use lapwing_sim::SimPlane;
 use lapwing_sim::airframes;
 
-use super::super::{Order, Sequencer, Settings, Vehicle, place};
+use super::super::{
+    DEFAULT_ACCEPTANCE_RADIUS_M, Order, Placed, Sequencer, Settings, Vehicle, place,
+};
+use super::{held, waypoint};
 use crate::plan;
 
 /// The plan's turns (north, east), in m, flown clockwise from the start's line north; the
@@ -118,26 +121,17 @@ impl Commander for Companion {
     }
 }
 
-/// How far before each corner (along the leg into it) the bank first turned toward the next
-/// leg, in m, on its first pass.
-fn turn_starts_m() -> [Option<f32>; CORNERS] {
+/// Flies `placed` on the sim's airplane from its start for [`FLIGHT_S`], calling `each` after
+/// every tick with the position (north, east) in m and the setpoint.
+fn fly(placed: Vec<Placed>, mut each: impl FnMut(Vec2, &Setpoint)) {
     let airframe = airframes::plane();
-    let earth = FlatEarth::new(DEFAULT_ORIGIN).expect("valid origin");
-    let up_m = airframe.start.position_m.z;
-    let items = plan::parse(qgc_plan(&earth, up_m).as_bytes()).expect("a plan");
-    let placed = place(&items, &earth, Vec3::zeros()).expect("placed");
+    let start_m = airframe.start.position_m;
     let settings = Settings {
         cruise_speed_mps: airframe.stabilizer.trim_airspeed_mps,
-        return_altitude_m: up_m,
+        return_altitude_m: start_m.z,
     };
     let companion = Companion {
-        sequencer: Sequencer::new(
-            placed,
-            0,
-            settings,
-            Vec3::zeros(),
-            airframe.start.position_m,
-        ),
+        sequencer: Sequencer::new(placed, 0, settings, Vec3::zeros(), start_m),
         start: Instant::now(),
         elapsed: Duration::ZERO,
         since_order: Duration::ZERO,
@@ -155,15 +149,25 @@ fn turn_starts_m() -> [Option<f32>; CORNERS] {
         (),
     );
     flight_loop.prime();
+    for _ in 0..(FLIGHT_S / TICK.as_secs_f32()) as usize {
+        flight_loop.step(TICK);
+        each(flight_loop.state().position_m.xy(), flight_loop.setpoint());
+    }
+}
+
+/// How far before each corner (along the leg into it) the bank first turned toward the next
+/// leg, in m, on its first pass.
+fn turn_starts_m() -> [Option<f32>; CORNERS] {
+    let earth = FlatEarth::new(DEFAULT_ORIGIN).expect("valid origin");
+    let up_m = airframes::plane().start.position_m.z;
+    let items = plan::parse(qgc_plan(&earth, up_m).as_bytes()).expect("a plan");
+    let placed = place(&items, &earth, Vec3::zeros()).expect("placed");
 
     let mut starts_m = [None; CORNERS];
-    let ticks = (FLIGHT_S / TICK.as_secs_f32()) as usize;
-    for _ in 0..ticks {
-        flight_loop.step(TICK);
-        let Setpoint::Plane(setpoint) = *flight_loop.setpoint() else {
-            continue;
+    fly(placed, |position_m, setpoint| {
+        let Setpoint::Plane(setpoint) = *setpoint else {
+            return;
         };
-        let position_m = flight_loop.state().position_m.xy();
         for (index, start_m) in starts_m.iter_mut().enumerate() {
             let from = if index == 0 {
                 Vec2::zeros()
@@ -182,7 +186,7 @@ fn turn_starts_m() -> [Option<f32>; CORNERS] {
                 *start_m = Some(remaining_m);
             }
         }
-    }
+    });
     starts_m
 }
 
@@ -195,6 +199,79 @@ fn a_qgc_plans_plane_legs_turn_before_each_waypoint() {
         check!(
             start_m.is_some_and(|m| m >= TURN_START_MIN_M),
             "corner {index}: {starts_m:?}"
+        );
+    }
+}
+
+/// The last leg, 80 m east after a 90° corner from the leg north into it, as
+/// `flights/explora_circuit.plan` has before its back transition (#1143).
+const LAST_CORNER_M: [f32; 2] = [300.0, 0.0];
+const LAST_LEG_M: f32 = 80.0;
+
+/// How much further off the last leg than with a waypoint after it the plane may be, in m.
+/// Measured 0: 4.7 m off either way. Without the leg it cuts onto the loiter circle, 36.9 m off
+/// (36.5 m on the eXplora in RealFlight, #1143).
+const LAST_LEG_MARGIN_M: f32 = 1.0;
+
+/// How far from `PGUID_LOIT_RAD` the circle flown around the last waypoint may be, in m.
+/// Measured 2.8 m outside.
+const LOITER_MARGIN_M: f32 = 5.0;
+
+/// How far off the last leg the plane is on reaching the waypoint at its end, held there
+/// `hold_s` with `after` following it, and how far from that waypoint the flight ends, in m.
+fn last_leg_m(hold_s: f32, after: Vec<Placed>) -> (f32, f32) {
+    let up_m = airframes::plane().start.position_m.z;
+    let [north_m, east_m] = LAST_CORNER_M;
+    let end_m = Vec2::new(north_m, east_m + LAST_LEG_M);
+    let first = [
+        waypoint(north_m, east_m, up_m),
+        held(end_m.x, end_m.y, up_m, hold_s),
+    ];
+    let mut off_leg_m = None;
+    let mut from_end_m = f32::NAN;
+    fly([first.to_vec(), after].concat(), |position_m, _| {
+        from_end_m = (position_m - end_m).norm();
+        if off_leg_m.is_none() && position_m.y >= end_m.y - DEFAULT_ACCEPTANCE_RADIUS_M {
+            off_leg_m = Some((position_m.x - end_m.x).abs());
+        }
+    });
+    (off_leg_m.expect("flew the last leg"), from_end_m)
+}
+
+/// A plane flies the line to a waypoint whatever follows it (#1143).
+#[test]
+fn a_plane_flies_the_leg_to_a_waypoint_no_waypoint_follows() {
+    let up_m = airframes::plane().start.position_m.z;
+    let [north_m, east_m] = LAST_CORNER_M;
+    let straight_on = waypoint(north_m, east_m + 500.0, up_m);
+    let (followed_m, _) = last_leg_m(0.0, vec![straight_on]);
+    let land = |vtol| Placed::Land { at: None, vtol };
+    for (name, after) in [
+        (
+            "a back transition",
+            vec![Placed::Transition(FlightRegime::Copter)],
+        ),
+        ("a land", vec![land(false)]),
+        ("a VTOL land", vec![land(true)]),
+        ("a return", vec![Placed::Return]),
+        ("the plan's end", vec![]),
+    ] {
+        let (off_leg_m, _) = last_leg_m(0.0, after);
+        check!(
+            off_leg_m <= followed_m + LAST_LEG_MARGIN_M,
+            "{name}: {followed_m} m off with a waypoint next"
+        );
+    }
+}
+
+#[test]
+fn a_plane_loiters_around_the_plans_last_waypoint_and_a_held_one() {
+    let radius_m = airframes::plane().guidance.loiter_radius_m;
+    for (name, hold_s) in [("the plan's end", 0.0), ("a hold", 2.0 * FLIGHT_S)] {
+        let (_, from_end_m) = last_leg_m(hold_s, vec![]);
+        check!(
+            (from_end_m - radius_m).abs() < LOITER_MARGIN_M,
+            "{name}: {from_end_m} m"
         );
     }
 }

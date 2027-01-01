@@ -526,8 +526,17 @@ fn held(north_m: f32, east_m: f32, up_m: f32, hold_s: f32) -> Placed {
     }
 }
 
+/// What a waypoint's order carries besides the waypoint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Carries {
+    Neither,
+    Leg,
+    LegAndNext,
+}
+use Carries::{Leg, LegAndNext, Neither};
+
 #[test]
-fn streams_the_horizon_only_on_plane_legs_between_waypoints() {
+fn streams_the_leg_to_a_plane_and_the_next_waypoint_when_one_follows() {
     struct Row {
         name: &'static str,
         first: Placed,
@@ -535,18 +544,18 @@ fn streams_the_horizon_only_on_plane_legs_between_waypoints() {
         flight_mode: FlightMode,
         cruise_speed_mps: f32,
         start_m: [f32; 3],
-        horizon: bool,
+        carries: Carries,
     }
     let corner = waypoint(100.0, 0.0, 30.0);
     let next = waypoint(100.0, 100.0, 30.0);
-    let row = |name, then: Vec<Placed>, horizon| Row {
+    let row = |name, then: Vec<Placed>, carries| Row {
         name,
         first: corner,
         then,
         flight_mode: FlightMode::Plane,
         cruise_speed_mps: SETTINGS.cruise_speed_mps,
         start_m: [-100.0, 0.0, 30.0],
-        horizon,
+        carries,
     };
     let land = Placed::Land {
         at: Some(Vec2::new(100.0, 100.0)),
@@ -558,62 +567,62 @@ fn streams_the_horizon_only_on_plane_legs_between_waypoints() {
         vtol: false,
     };
     let rows = [
-        row("a waypoint next", vec![next], true),
+        row("a waypoint next", vec![next], LegAndNext),
         row(
             "a waypoint past a speed and a marker",
             vec![Placed::Speed(9.0), Placed::Skip, next],
-            true,
+            LegAndNext,
         ),
         Row {
             flight_mode: FlightMode::Copter,
-            ..row("copter flight", vec![next], false)
+            ..row("copter flight", vec![next], Neither)
         },
         Row {
             flight_mode: FlightMode::ToPlane,
-            ..row("a transition flying", vec![next], false)
+            ..row("a transition flying", vec![next], Neither)
         },
         Row {
             first: held(100.0, 0.0, 30.0, 2.0),
-            ..row("a hold", vec![next], false)
+            ..row("a hold", vec![next], Neither)
         },
         Row {
             first: held(100.0, 0.0, 30.0, f32::NAN),
-            ..row("a NaN hold, none", vec![next], true)
+            ..row("a NaN hold, none", vec![next], LegAndNext)
         },
-        row("a land next", vec![land, next], false),
-        row("a return next", vec![Placed::Return, next], false),
-        row("a takeoff next", vec![takeoff, next], false),
+        row("a land next", vec![land, next], Leg),
+        row("a return next", vec![Placed::Return, next], Leg),
+        row("a takeoff next", vec![takeoff, next], Leg),
         row(
             "a back transition next",
             vec![Placed::Transition(FlightRegime::Copter), next],
-            false,
+            Leg,
         ),
         row(
             "a transition to plane next",
             vec![Placed::Transition(FlightRegime::Plane), next],
-            false,
+            Leg,
         ),
-        row("the plan's end", vec![], false),
-        row("only a speed after", vec![Placed::Speed(9.0)], false),
+        row("the plan's end", vec![], Leg),
+        row("only a speed after", vec![Placed::Speed(9.0)], Leg),
         Row {
             cruise_speed_mps: 0.0,
-            ..row("no cruise speed", vec![next], false)
+            ..row("no cruise speed", vec![next], Neither)
         },
         Row {
             cruise_speed_mps: -5.0,
-            ..row("a negative cruise speed", vec![next], false)
+            ..row("a negative cruise speed", vec![next], Neither)
         },
         Row {
             cruise_speed_mps: f32::NAN,
-            ..row("a NaN cruise speed", vec![next], false)
+            ..row("a NaN cruise speed", vec![next], Neither)
         },
         Row {
             cruise_speed_mps: f32::INFINITY,
-            ..row("an infinite cruise speed", vec![next], false)
+            ..row("an infinite cruise speed", vec![next], Neither)
         },
         Row {
             start_m: [100.0, 0.0, 30.0],
-            ..row("a zero-length leg", vec![next], false)
+            ..row("a zero-length leg", vec![next], Neither)
         },
     ];
     for row in rows {
@@ -632,16 +641,10 @@ fn streams_the_horizon_only_on_plane_legs_between_waypoints() {
         let sent = target(run.step(&at, Instant::now()));
         let name = row.name;
         check!(sent.position_m == Vec2::new(100.0, 0.0), "{name}");
-        if row.horizon {
-            check!(sent.velocity_mps == Some(Vec2::new(5.0, 0.0)), "{name}");
-            check!(
-                sent.next_position_m == Some(Vec2::new(100.0, 100.0)),
-                "{name}"
-            );
-        } else {
-            check!(sent.velocity_mps.is_none(), "{name}");
-            check!(sent.next_position_m.is_none(), "{name}");
-        }
+        let leg_mps = (row.carries != Neither).then_some(Vec2::new(5.0, 0.0));
+        check!(sent.velocity_mps == leg_mps, "{name}");
+        let next_m = (row.carries == LegAndNext).then_some(Vec2::new(100.0, 100.0));
+        check!(sent.next_position_m == next_m, "{name}");
     }
 }
 
@@ -759,14 +762,16 @@ fn a_plane_leaving_plane_flight_stops_waiting_for_altitude() {
 }
 
 #[test]
-fn a_plane_holds_at_the_plans_end_without_the_horizon() {
+fn a_plane_flies_the_last_leg_then_loiters_at_the_plans_end() {
     let items = vec![waypoint(100.0, 0.0, 30.0), waypoint(100.0, 100.0, 30.0)];
     let mut run = sequencer(items, [-100.0, 0.0, 30.0]);
     let now = Instant::now();
+    run.step(&plane([0.0, 0.0, 30.0]), now);
     run.step(&plane([95.0, 10.0, 30.0]), now);
     check!(run.progress().current == 1, "passed the corner turning");
     let last = target(run.step(&plane([100.0, 50.0, 30.0]), now));
-    check!(last.velocity_mps.is_none() && last.next_position_m.is_none());
+    check!(last.velocity_mps == Some(Vec2::new(0.0, 5.0)));
+    check!(last.next_position_m.is_none());
 
     let hold = target(run.step(&plane([100.0, 101.0, 30.0]), now));
     check!(run.progress().state == MissionState::Complete);
@@ -997,6 +1002,31 @@ fn transitions_holding_the_last_target_until_guidance_flies_the_regime() {
     let order = run.step(&flying, now);
     check!(order.and_then(|o| o.regime).is_none());
     check!(target(order).position_m == Vec2::new(500.0, 0.0));
+}
+
+/// A hover holding the last target with its leg would fly on through it (#1143).
+#[test]
+fn holds_the_last_plane_target_without_its_leg() {
+    let last = waypoint(100.0, 0.0, 30.0);
+    let back = Placed::Transition(FlightRegime::Copter);
+    let vtol_land = Placed::Land {
+        at: None,
+        vtol: true,
+    };
+    let now = Instant::now();
+    for (name, after) in [
+        ("a back transition", vec![back]),
+        ("a VTOL land", vec![vtol_land]),
+        ("the plan's end", vec![]),
+    ] {
+        let mut run = sequencer([vec![last], after].concat(), [-100.0, 0.0, 30.0]);
+        let flown = target(run.step(&plane([0.0, 0.0, 30.0]), now));
+        check!(flown.velocity_mps.is_some(), "{name}: the leg on the way");
+        let hold = target(run.step(&plane([99.0, 0.0, 30.0]), now));
+        check!(hold.position_m == Vec2::new(100.0, 0.0), "{name}");
+        check!(hold.velocity_mps.is_none(), "{name}");
+        check!(hold.next_position_m.is_none(), "{name}");
+    }
 }
 
 #[test]

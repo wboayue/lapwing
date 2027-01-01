@@ -214,13 +214,14 @@ fn held_off_the_ground(over_home_m: f32) -> bool {
 /// - **Waypoint:** fly to it, stopping on it, until within its acceptance radius (or past it along
 ///   the leg from the previous target, missed wide) and its altitude acceptance (wider in plane
 ///   flight), as [`WaypointFollower`](lapwing_link::lapwing::commanders::WaypointFollower)
-///   does; then hold there `hold_s`. In plane flight, a waypoint without a hold whose next
-///   item with a place is a waypoint goes out with the [target
-///   horizon](lapwing_link::lapwing::guidance::horizon): the leg into it at the cruise speed,
-///   and the next waypoint. Guidance turns onto the next leg before reaching it, and the
-///   waypoint is passed on the corner's bisector ([`passed_waypoint`]), where the turn crosses.
-///   A plane that arrives outside the altitude acceptance loses the horizon and loiters over
-///   the waypoint until within it, as `WaypointFollower::with_wait_for_altitude` does (#451).
+///   does; then hold there `hold_s`. In plane flight, a waypoint without a hold goes out with the
+///   leg into it at the cruise speed, which guidance flies as a line (without it, as a circle
+///   around the waypoint), and, when the next item with a place is a waypoint, with that one: the
+///   [target horizon](lapwing_link::lapwing::guidance::horizon). Guidance turns onto the next leg
+///   before reaching the waypoint, which is passed on the corner's bisector ([`passed_waypoint`]),
+///   where the turn crosses. A plane that arrives outside the altitude acceptance loses both and
+///   loiters over the waypoint until within it, as `WaypointFollower::with_wait_for_altitude`
+///   does (#451).
 /// - **Land:** fly to its point at the height flown, then land on it; the flight controller
 ///   disarms on touchdown, which completes the mission. A VTOL's lands in copter flight.
 /// - **Return:** climb over where the vehicle is to the return altitude above home, or stay
@@ -254,7 +255,7 @@ pub(crate) struct Sequencer {
     raised_since: Option<Instant>,
     /// The latest waypoint reached that way, until [taken](Self::take_reached_high).
     reached_high: Option<ReachedHigh>,
-    /// What was flown last: held through a transition, a pause, or the plan's end.
+    /// What was flown last, without its leg: held through a transition, a pause, or the plan's end.
     last: Option<WaypointCommand>,
     /// The horizontal target before the current one: the leg a waypoint is passed along.
     leg_from_m: Option<Vec2>,
@@ -432,15 +433,11 @@ impl Sequencer {
                         self.held_since = Some(now);
                     }
                 }
-                let (velocity_mps, next_position_m) = self
-                    .horizon(at, hold_s, vehicle)
-                    .map_or((None, None), |(leg_mps, next_m)| {
-                        (Some(leg_mps), Some(next_m))
-                    });
+                let velocity_mps = self.leg_velocity_mps(at, hold_s, vehicle);
                 let target = WaypointCommand {
                     heading_rad,
                     velocity_mps,
-                    next_position_m,
+                    next_position_m: velocity_mps.and_then(|_| self.next_waypoint_m()),
                     ..self.stop_at(at, up_m)
                 };
                 let held = self
@@ -528,8 +525,8 @@ impl Sequencer {
     }
 
     /// Whether `vehicle` is at a waypoint at `at`, held `hold_s`, horizontally: within `radius_m` or
-    /// past it ([`passed_waypoint`]: on the corner's bisector when the order carries the horizon,
-    /// else square to the leg). A plane waiting for its altitude stays arrived until it leaves
+    /// past it ([`passed_waypoint`]: on the corner's bisector when the order carries the next
+    /// waypoint, else square to the leg). A plane waiting for its altitude stays arrived until it leaves
     /// plane flight.
     fn arrived(&mut self, at: Vec2, radius_m: f32, hold_s: f32, vehicle: &Vehicle) -> bool {
         // The wait is a plane's: one that leaves plane flight (a fallback to hover) reaches
@@ -537,7 +534,9 @@ impl Sequencer {
         self.waiting_for_altitude &= vehicle.flight_mode == FlightMode::Plane;
         // The next target the order carries, so the commander passes the waypoint where
         // guidance turns.
-        let next_m = self.horizon(at, hold_s, vehicle).map(|(_, next_m)| next_m);
+        let next_m = self
+            .leg_velocity_mps(at, hold_s, vehicle)
+            .and_then(|_| self.next_waypoint_m());
         let position_m = vehicle.position_m.xy();
         let passed = passed_waypoint(
             position_m,
@@ -601,34 +600,29 @@ impl Sequencer {
         true
     }
 
-    /// The target horizon for a waypoint at `at` held `hold_s`: the leg into it from the
-    /// previous target at the cruise speed (m/s, north, east), and the next waypoint (local
-    /// north, east, m). Only in plane flight, for a waypoint without a hold whose next item
-    /// with a place (past speed items and markers) is a waypoint, and not while waiting for
-    /// altitude; `None` also for a zero-length or non-finite leg or no positive cruise speed.
-    fn horizon(&self, at: Vec2, hold_s: f32, vehicle: &Vehicle) -> Option<(Vec2, Vec2)> {
+    /// The leg into a waypoint at `at` held `hold_s`, from the previous target at the cruise
+    /// speed (m/s, north, east). Only in plane flight, for a waypoint without a hold, and not
+    /// while waiting for altitude; `None` also for a zero-length or non-finite leg or no positive
+    /// cruise speed.
+    fn leg_velocity_mps(&self, at: Vec2, hold_s: f32, vehicle: &Vehicle) -> Option<Vec2> {
         if vehicle.flight_mode != FlightMode::Plane
             || !hold(hold_s).is_zero()
             || self.waiting_for_altitude
         {
             return None;
         }
-        let next_m = self.next_waypoint_m()?;
         // A NaN speed passes here and fails the finiteness check below.
         if self.cruise_speed_mps <= 0.0 {
             return None;
         }
         let leg = (at - self.leg_from_m?).try_normalize(0.0)?;
         let leg_mps = leg * self.cruise_speed_mps;
-        leg_mps
-            .iter()
-            .all(|v| v.is_finite())
-            .then_some((leg_mps, next_m))
+        leg_mps.iter().all(|v| v.is_finite()).then_some(leg_mps)
     }
 
     /// Where the waypoint after the current item is, when the next item with a place is one:
     /// speed items and markers are passed over; a takeoff, land, return, or transition ends
-    /// the horizon, as does the plan's end.
+    /// the horizon, as does the plan's end, so a plane flies level to that waypoint.
     fn next_waypoint_m(&self) -> Option<Vec2> {
         let after = self.items.get(self.current + 1..)?;
         let placed = after
@@ -652,9 +646,13 @@ impl Sequencer {
         }
     }
 
-    /// Flies `target`, kept as the last flown.
+    /// Flies `target`, kept as the last flown. Kept without its leg: a hover would fly on through
+    /// it at the leg's velocity.
     fn fly(&mut self, target: WaypointCommand) -> Order {
-        self.last = Some(target);
+        self.last = Some(WaypointCommand {
+            velocity_mps: None,
+            ..target
+        });
         self.order(target)
     }
 
