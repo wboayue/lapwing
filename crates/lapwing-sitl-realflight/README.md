@@ -280,11 +280,11 @@ curl -s -X POST http://127.0.0.1:14580/mission/start
 curl -s http://127.0.0.1:14580/status       # the item flown, the position, the mode
 ```
 
-From QGC, in place of the `curl` lines:
+From QGC, in place of the `curl` lines (not flown yet, [#1134](https://github.com/wboayue/lapwing/issues/1134)):
 
-1. Once: copy [`MissionActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/MissionActions.json) into `QGroundControl/MavlinkActions` in your documents folder, and name it as the Fly View actions file in Application Settings → MAVLink Actions ([why](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#missions-from-qgc)).
+1. Once: copy [`MissionActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/MissionActions.json) into `QGroundControl/MavlinkActions` in your documents folder, and pick it as "Fly View Actions" in Application Settings → Fly View → MAVLink Actions ([why](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#missions-from-qgc)).
 2. Plan view: open `explora_circuit.plan` and upload it.
-3. Fly view: arm, then pick "Mission start" from the action button. The map follows the aircraft, the active item, and the VTOL state to the landing, which disarms.
+3. Fly view: arm, then pick "Mission start" from the action button. The landing disarms.
 
 ## Timing
 

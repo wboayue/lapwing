@@ -32,7 +32,7 @@ The [ARK FPV firmware](firmware/ark-fpv) reads its IMU, barometer, magnetometer,
 | Aircraft | Simulator | Joystick | Waypoint script | QGroundControl (through the bridge) |
 |---|---|---|---|---|
 | QuadCopterX quadcopter | RealFlight | Yes, or a Spektrum transmitter | Yes | Yes, autotune and missions included |
-| eXplora tailsitter | RealFlight | Hover, and stabilized plane flight with transitions both ways | Hover, or a mission with transitions, plane waypoint navigation, and aerobatics (doublets, rolls, loops) | Yes, transitions from the transition button, and [a mission](crates/lapwing-sitl-realflight/README.md#a-mission-on-the-explora) with no RC input |
+| eXplora tailsitter | RealFlight | Hover, and stabilized plane flight with transitions both ways | Hover, or a mission with transitions, plane waypoint navigation, and aerobatics (doublets, rolls, loops) | Yes, transitions from the transition button |
 | Quail X4 quadcopter (the maiden-hover quad) | RealFlight | Not flown | Hover, step tests, figure-eights, and the hover autotune ([#956](https://github.com/wboayue/lapwing/issues/956), [#959](https://github.com/wboayue/lapwing/issues/959)) | Not flown |
 | Titan Cobra quadplane | RealFlight | No | Hover, copter legs with forward thrust, and a plane lap with transitions both ways | No |
 | Alia 250 eVTOL | X-Plane 12 | Hover | Transitions and plane legs | Hover |
