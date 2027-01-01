@@ -1,10 +1,11 @@
 # eXplora VTOL aerobatic demonstration (#1135): a 240 x 80 m clockwise circuit at 45 m and 14 m/s
-# airspeed, its maneuvers about 50 m north of the start, in front of a camera there looking
-# north. Climb in hover and transition; then, a long leg each: 180 deg/s rolls right and left, a
-# 10 m loop, a 90 deg/s roll right, a 90 deg/s roll left, two 10 m loops; then transition back
-# over the start and land. Run with --end land.
-# Floor: 35 m from the first maneuver to the back transition. The worst loss measured in
-# RealFlight, 5.2 m in a 90 deg/s roll (#619), leaves 39.8 m, 4.8 m above it.
+# airspeed, its maneuvers between 10 m south and 90 m north of the start, on legs over it and
+# 80 m east, for a camera there that follows the aircraft. Climb in hover and transition; then, a
+# long leg each: 180 deg/s rolls right and left, a 10 m loop, a 90 deg/s roll right, a 90 deg/s
+# roll left, two 10 m loops; then transition back over the start and land. Run with --end land,
+# in calm air: on the sim a steady 3 m/s from the north or south blows it off the first climb.
+# Floor: 35 m from the first maneuver to the back transition, 5.5 m under the lowest RealFlight
+# flew it, 40.5 m in a 90 deg/s roll over four calm runs.
 # Coordinates are m north and east of where the vehicle starts, altitudes m above it.
 x,y,altitude,cruise_speed,regime,heading,hold_s,maneuver
 0.00,0.00,20.0,3.0,copter

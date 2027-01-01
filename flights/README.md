@@ -59,7 +59,7 @@ sink, belly and back first, on the tilt cap), `explora_span_drag.csv`,
 `explora_top_speed.csv` and `cobra_fast_legs.csv` (fast legs, for the airspeed limit),
 `explora_wind_cal.csv`, `explora_wind_check.csv`.
 
-**Demonstrations:** `explora_aerobatics.csv` (rolls both ways and loops in front of the start),
+**Demonstrations:** `explora_aerobatics.csv` (rolls both ways and loops around the start),
 `alia_honolulu_coast.csv`, `alia_vegas_strip.csv` (and `alia_vegas_strip.plan`, the same route as
 a QGC mission).
 
