@@ -374,6 +374,9 @@ impl Guidance for RegimeGuidance {
     fn flight_mode(&self) -> Option<FlightModeReport> {
         self.report
     }
+    fn touched_down(&self) -> Option<bool> {
+        self.requested.map(|_| true)
+    }
     /// Once it has flown a tick.
     fn wing_may_carry(&self) -> bool {
         self.requested.is_some()
@@ -392,6 +395,7 @@ fn view_passes_the_regime_in_and_the_flight_mode_and_wing_out() {
             report,
         });
         check!(!view.wing_may_carry());
+        check!(view.touched_down() == None);
         view.guide(
             DT,
             FlightRegime::Plane,
@@ -401,5 +405,6 @@ fn view_passes_the_regime_in_and_the_flight_mode_and_wing_out() {
         check!(view.inner().requested == Some(FlightRegime::Plane));
         check!(view.flight_mode() == report);
         check!(view.wing_may_carry());
+        check!(view.touched_down() == Some(true));
     }
 }

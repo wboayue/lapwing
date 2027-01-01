@@ -168,6 +168,11 @@ impl<G: Guidance> Guidance for View<G> {
     }
 
     /// The inner guidance's.
+    fn touched_down(&self) -> Option<bool> {
+        self.inner.touched_down()
+    }
+
+    /// The inner guidance's.
     fn wing_may_carry(&self) -> bool {
         self.inner.wing_may_carry()
     }

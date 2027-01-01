@@ -255,7 +255,7 @@ impl QuadPlaneGuidance {
         }
         QuadPlaneGuidance {
             config,
-            hover: CopterGuidance::new(config.hover),
+            hover: CopterGuidance::for_vtol(config.hover),
             plane: PlaneGuidance::new(config.plane),
             transition: LiftTransition::new(config.transition),
             forward: ForwardThrust::new(config.forward),

@@ -18,7 +18,7 @@ use crate::estimation::wind::WindConfig;
 use crate::estimation::{Fused, SensorFrame, Sensors};
 use crate::guidance::copter::{
     AltitudeHoldConfig, CopterGuidance, CopterGuidanceConfig, DescendConfig, GroundConfig,
-    ThrustLimits,
+    LandPushConfig, ThrustLimits,
 };
 use crate::guidance::plane::{PlaneGuidanceConfig, TecsConfig};
 use crate::guidance::vtol::{LiftTransitionConfig, OffNoseSpeedConfig};
@@ -166,10 +166,21 @@ fn tables_cover_every_config_field() {
                 gate_sigma: _,
                 max_axial_speed_mps: _,
             },
+        land_push:
+            LandPushConfig {
+                push_share: _,
+                push_s: _,
+                still_s: _,
+                max_response: _,
+                low_thrust_share: _,
+                still_climb_mps: _,
+                still_accel_mps2: _,
+                accel_filter_s: _,
+            },
     } = CopterGuidanceConfig::default();
     // one param per scalar, vector component, or gain term in the destructuring above
     check!(names::<CopterStabilizerConfig>().len() == 38);
-    check!(names::<CopterGuidanceConfig>().len() == 72);
+    check!(names::<CopterGuidanceConfig>().len() == 80);
 }
 
 /// Fails to compile when the plane guidance config gains a field, so its param table gets
@@ -540,7 +551,7 @@ fn flight_loop_indexes_guidance_then_stabilizer() {
     let mut flight_loop = flight_loop();
     let guidance_count = names::<CopterGuidanceConfig>().len();
     check!(flight_loop.param_count() == all_names().len());
-    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_TILT_RAMP"));
+    check!(flight_loop.param_name(guidance_count - 1) == Some("GUID_PUSH_FLT"));
     check!(flight_loop.param_name(guidance_count) == Some("STAB_RATE_RLL_P"));
     check!(flight_loop.param_index("STAB_RATE_RLL_P") == Some(guidance_count));
     check!(flight_loop.param_name(all_names().len()) == None);

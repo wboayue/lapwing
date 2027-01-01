@@ -438,7 +438,10 @@ fn hand_over_landed<P: LinkedCommander, V: Vehicle, T: TelemetryPublisher>(
     >,
 ) {
     let landed = flight_loop.guidance().landed();
-    flight_loop.commander_mut().set_landed(landed);
+    let touched_down = flight_loop.guidance().touched_down();
+    let commander = flight_loop.commander_mut();
+    commander.set_landed(landed);
+    commander.set_touched_down(touched_down);
 }
 
 /// Inputs a companion sends, each by the seconds after it arms.
@@ -646,11 +649,12 @@ fn a_link_lost_for_good_lands_and_disarms() {
         flown.statuses.contains(&"Link quiet: landing".to_owned()),
         "{flown:?}"
     );
-    // Down within the hold, the descent at `land_speed_mps` (PX4's `MPC_LAND_SPEED`), and the
-    // touchdown hold; the descent's ramp and the detector's descent check add 0.25 s
-    // (measured), and 0.75 s more is margin.
+    // Down within the hold, the descent at `land_speed_mps` (PX4's `MPC_LAND_SPEED`), and the two
+    // pushes that tell the ground; the descent's ramp and the wait for a still touch add 0.6 s
+    // (measured), and 0.4 s more is margin.
     let descent_s = ALTITUDE_M / guidance.land_speed_mps;
-    let disarm_by_s = land_s + descent_s + failsafe.touchdown.hold_s + 1.0;
+    let push = guidance.land_push;
+    let disarm_by_s = land_s + descent_s + 2.0 * (push.still_s + push.push_s) + 1.0;
     check!(
         flown.disarmed_s.is_some_and(|s| s <= disarm_by_s),
         "{flown:?}"

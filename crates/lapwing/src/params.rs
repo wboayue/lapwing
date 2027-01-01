@@ -79,6 +79,8 @@
 //! | `GUID_NAV_PERIOD` | `navigation_period_s` |
 //! | `GUID_TILT_RAMP` | `tilt_ramp_share` |
 //! | `GUID_TILT_MAX` | `max_tilt_rad` |
+//! | `GUID_PUSH`, `_S`, `_STILL`, `_RESP` | `land_push.push_share`, `.push_s` (s), `.still_s` (s), `.max_response`; a copter's |
+//! | `GUID_PUSH_THR`, `_SPD`, `_ACC`, `_FLT` | `land_push.low_thrust_share`, `.still_climb_mps` (m/s), `.still_accel_mps2` (m/s²), `.accel_filter_s` (s); a copter's |
 //! | `GUID_DESC_MAX` | `max_descent_mps` |
 //! | `GUID_CLIMB_MAX` | `max_climb_mps` |
 //! | `GUID_DESC_ACC` | `descent_accel_mps2` |

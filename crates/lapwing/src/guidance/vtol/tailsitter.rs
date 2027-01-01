@@ -155,7 +155,7 @@ impl TailsitterGuidance {
         }
         TailsitterGuidance {
             config,
-            hover: View::tailsitter(CopterGuidance::new(config.hover)),
+            hover: View::tailsitter(CopterGuidance::for_vtol(config.hover)),
             plane: PlaneGuidance::new(config.plane),
             transition: Transition::new(config.transition),
             altitude_loss: AltitudeLoss::new(),

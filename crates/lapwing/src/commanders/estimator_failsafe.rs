@@ -223,6 +223,7 @@ pub struct EstimatorFailsafe<C> {
     /// The last command flown.
     last: Command,
     /// What guidance read, for the coming tick ([`set_landed`](Self::set_landed),
+    /// [`set_touched_down`](Self::set_touched_down),
     /// [`set_wing_may_carry`](Self::set_wing_may_carry)), taken by that tick.
     guidance: GuidanceReading,
     touchdown: LandTouchdown,
@@ -336,6 +337,16 @@ impl<C: Commander> EstimatorFailsafe<C> {
     /// ```
     pub fn set_landed(&mut self, landed: Option<bool>) {
         self.guidance.landed = landed;
+    }
+
+    /// Takes whether guidance's own check says the land has come to stand on the ground, as of the
+    /// last tick ([`Guidance::touched_down`](crate::Guidance::touched_down)), for the coming tick
+    /// only: call it before each one. This failsafe's land disarms on it in place of a
+    /// descent that stops. Not forwarded: a [`FailsafeCommander`] inside takes its own
+    /// ([`FailsafeCommander::set_touched_down`], which says more and has an example).
+    /// [`CrashDisarm::update`](super::CrashDisarm::update) hands it to both.
+    pub fn set_touched_down(&mut self, touched_down: Option<bool>) {
+        self.guidance.touched_down = touched_down;
     }
 
     /// Takes whether a wing may be holding the vehicle up, as of the last tick

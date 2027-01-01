@@ -77,6 +77,14 @@ impl ParamTable for CopterGuidanceConfig {
         param!("GUID_LAT_BSPD", lateral.brake_min_speed_mps),
         param!(deg "GUID_YAW_ACC", waypoint_yaw_accel_radps2),
         param!("GUID_TILT_RAMP", tilt_ramp_share),
+        param!("GUID_PUSH", land_push.push_share),
+        param!("GUID_PUSH_S", land_push.push_s),
+        param!("GUID_PUSH_STILL", land_push.still_s),
+        param!("GUID_PUSH_RESP", land_push.max_response),
+        param!("GUID_PUSH_THR", land_push.low_thrust_share),
+        param!("GUID_PUSH_SPD", land_push.still_climb_mps),
+        param!("GUID_PUSH_ACC", land_push.still_accel_mps2),
+        param!("GUID_PUSH_FLT", land_push.accel_filter_s),
     ];
 }
 
@@ -508,6 +516,50 @@ mod metadata {
                 )
                 .at_least(0.0)
                 .at_most(1.0),
+            LANDING
+                .param(
+                    "GUID_PUSH",
+                    "Thrust a copter's land pushes up with to tell the ground, share of hover",
+                )
+                .above(0.0)
+                .below(1.0),
+            LANDING
+                .param("GUID_PUSH_S", "How long each of a land's pushes lasts")
+                .with_units("s")
+                .above(0.0),
+            LANDING
+                .param("GUID_PUSH_STILL", "How long a land is still before each push")
+                .with_units("s")
+                .above(0.0),
+            LANDING
+                .param(
+                    "GUID_PUSH_RESP",
+                    "Most a push may move it on the ground, share of its climb when free",
+                )
+                .above(0.0)
+                .below(1.0),
+            LANDING
+                .param(
+                    "GUID_PUSH_THR",
+                    "Thrust a land must fly less than to push, share of hover",
+                )
+                .above(0.0)
+                .below(1.0),
+            LANDING
+                .param("GUID_PUSH_SPD", "Vertical speed a land must be under to push")
+                .with_units("m/s")
+                .above(0.0),
+            LANDING
+                .param(
+                    "GUID_PUSH_ACC",
+                    "Filtered vertical acceleration a land must be under to push",
+                )
+                .with_units("m/s/s")
+                .above(0.0),
+            LANDING
+                .param("GUID_PUSH_FLT", "Time constant of that acceleration's low-pass")
+                .with_units("s")
+                .above(0.0),
         ];
     }
 }

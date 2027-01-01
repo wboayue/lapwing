@@ -144,8 +144,10 @@ impl Flight {
         // Guidance's ground reading, for the link failsafe, as a copter's application hands it over;
         // this stack has no estimator failsafe.
         let landed = self.flight_loop.guidance().landed();
+        let touched_down = self.flight_loop.guidance().touched_down();
         let failsafe = self.flight_loop.commander_mut().inner_mut();
         failsafe.set_landed(landed);
+        failsafe.set_touched_down(touched_down);
         self.flight_loop.step(TICK);
         self.poller
             .poll(&mut self.flight_loop)
@@ -388,7 +390,9 @@ fn a_link_lost_mid_run_ends_the_autotune_and_holds() {
 #[test]
 fn a_link_lost_mid_run_for_good_ends_the_autotune_and_lands() {
     let failsafe = FailsafeConfig::default();
-    let land_speed_mps = airframes::quad_x().guidance.land_speed_mps;
+    let guidance = airframes::quad_x().guidance;
+    let land_speed_mps = guidance.land_speed_mps;
+    let push = guidance.land_push;
     // (case, silent for s)
     for (case, silent_s) in [("never back", f32::INFINITY), ("back, sticks unmoved", 6.0)] {
         let mut flight = Flight::new();
@@ -418,13 +422,13 @@ fn a_link_lost_mid_run_for_good_ends_the_autotune_and_lands() {
             *flight.flight_loop.stabilizer().config() == start_gains,
             "{case}"
         );
-        // The hold's time, the descent at `land_speed_mps`, and the touchdown hold; the
-        // descent's ramp and the detector's descent check add 0.3 s (measured), and 0.7 s more
-        // is margin.
+        // The hold's time, the descent at `land_speed_mps`, and the two pushes that tell the
+        // ground; the descent's ramp and the wait for a still touch add 0.6 s (measured), and
+        // 0.4 s more is margin.
         let by_s = failsafe.timeout_s
             + failsafe.land_after_s
             + held_m / land_speed_mps
-            + failsafe.touchdown.hold_s
+            + 2.0 * (push.still_s + push.push_s)
             + 1.0;
         check!(
             disarmed.is_some_and(|(s, height_m)| s <= by_s && height_m < 0.05),

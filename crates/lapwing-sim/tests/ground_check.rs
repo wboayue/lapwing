@@ -185,7 +185,7 @@ fn fly_down(airframe: QuadPlaneAirframe, flight: Flight) -> Ended {
         // A winged vehicle hands over no ground reading (#1069).
         flight_loop
             .commander_mut()
-            .update(setpoint, None, wing_may_carry, health);
+            .update(setpoint, None, None, wing_may_carry, health);
         flight_loop.step(TICK);
         let now_s = common::seconds(tick);
         if now_s < DOWN_S {

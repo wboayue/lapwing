@@ -234,10 +234,12 @@ impl FailsafeConfig {
 ///   [`HoldCommander`] keeps the arm state it was engaged with), and a fresh primary's disarm
 ///   is always honored, even while it waits to take over.
 /// - **Landing:** while an armed land ([`ControlInput::Land`]) flies, from either commander, a
-///   [`TouchdownDetector`](super::TouchdownDetector) watches it for a descent that stops. A copter
-///   already on the ground never descends: it counts as down once it has rested for the touchdown
-///   hold since the land started, on guidance's reading as in **Disarms on the ground** (so
-///   without the reading it stays armed). While a wing may carry the vehicle, a descent that stops
+///   touchdown counts as guidance tells it by its own check, as copter guidance does with thrust
+///   pushes ([`set_touched_down`](Self::set_touched_down)). Without one, a
+///   [`TouchdownDetector`](super::TouchdownDetector) watches for a descent that stops. Either way a
+///   vehicle counts as down too once it has rested for the touchdown hold since the land started,
+///   on guidance's reading as in **Disarms on the ground**: one already on the ground never
+///   descends. While a wing may carry the vehicle, a descent that stops
 ///   isn't the ground ([`set_wing_may_carry`](Self::set_wing_may_carry)). Once down, the vehicle
 ///   disarms and the primary's arm is [synced](LinkedCommander::sync_arm) to it. It stays
 ///   disarmed until the primary's arm request has stayed dropped for
@@ -306,6 +308,7 @@ pub struct FailsafeCommander<P, F> {
     /// How long the fallback has flown the vehicle armed since it last took over.
     fallback_for_s: f32,
     /// What guidance read, for the coming tick ([`set_landed`](Self::set_landed),
+    /// [`set_touched_down`](Self::set_touched_down),
     /// [`set_wing_may_carry`](Self::set_wing_may_carry)), taken by that tick.
     guidance: GuidanceReading,
     /// The vehicle's rest on the ground while the fallback flies.
@@ -413,6 +416,52 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
     /// ```
     pub fn set_landed(&mut self, landed: Option<bool>) {
         self.guidance.landed = landed;
+    }
+
+    /// Takes whether guidance's own check says the land has come to stand on the ground, as of the
+    /// last tick ([`Guidance::touched_down`](crate::Guidance::touched_down)), for the coming tick
+    /// only: call it before each one. Given one, a land disarms on it, and a descent that stops is no longer the
+    /// ground: a slow start of the descent, or rising air, stops one in the air. Without the call, or
+    /// with `None`, the [`TouchdownDetector`](super::TouchdownDetector) decides. A land's first tick
+    /// doesn't read it, since it may be left from a land before. An
+    /// [`EstimatorFailsafe`](super::EstimatorFailsafe) around this one needs it too
+    /// ([`EstimatorFailsafe::set_touched_down`](super::EstimatorFailsafe::set_touched_down)).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use lapwing::commanders::{FailsafeCommander, FailsafeConfig, HoldCommander, LinkedCommander};
+    /// use lapwing::{Command, Commander, ControlInput, FlightRegime, VehicleState};
+    ///
+    /// struct Link;
+    /// impl Commander for Link {
+    ///     fn next_command(&mut self, _dt: f32, _state: &VehicleState) -> Command {
+    ///         Command::new(true, ControlInput::Land(Default::default()))
+    ///     }
+    /// }
+    /// impl LinkedCommander for Link {
+    ///     fn since_update_s(&self) -> Option<f32> {
+    ///         Some(0.0)
+    ///     }
+    ///     fn sync_arm(&mut self, _armed: bool) {}
+    ///     fn sync_regime(&mut self, _regime: FlightRegime) {}
+    /// }
+    ///
+    /// let mut commander = FailsafeCommander::new(Link, HoldCommander::default(), FailsafeConfig::default())?;
+    /// for _ in 0..15 {
+    ///     commander.next_command(0.1, &VehicleState::default()); // the link takes over
+    /// }
+    /// let mut armed_on = |touched_down| {
+    ///     // In an application: `flight_loop.guidance().touched_down()`.
+    ///     commander.set_touched_down(touched_down);
+    ///     commander.next_command(0.1, &VehicleState::default()).arm
+    /// };
+    /// assert!(armed_on(Some(false)));
+    /// assert!(!armed_on(Some(true))); // on the ground: disarmed
+    /// # Ok::<(), lapwing::controllers::InvalidConfig>(())
+    /// ```
+    pub fn set_touched_down(&mut self, touched_down: Option<bool>) {
+        self.guidance.touched_down = touched_down;
     }
 
     /// Takes whether a wing may be holding the vehicle up, as of the last tick

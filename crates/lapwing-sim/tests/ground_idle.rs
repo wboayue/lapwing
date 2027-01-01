@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use assert2::check;
 use lapwing::{
-    AltitudeHoldCommand, Command, Commander, ControlInput, LandCommand, TelemetryPublisher,
-    TelemetryRecord, Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
+    AltitudeHoldCommand, Command, Commander, ControlInput, Guidance, LandCommand,
+    TelemetryPublisher, TelemetryRecord, Vec2, Vec3, VehicleState, WaypointCommand, wrap_angle,
 };
 use lapwing_sim::{Wind, airframes};
 
@@ -65,8 +65,8 @@ const OFF_THE_GROUND_M: f32 = 0.02;
 const LAND_TO_IDLE_S: f32 = 1.5;
 
 /// A land held armed (as a link's is: nothing on the flight controller disarms it) idles on the
-/// ground within [`LAND_TO_IDLE_S`] of touching it, at zero thrust, and stays idle, reporting
-/// landed (#395).
+/// ground within [`LAND_TO_IDLE_S`] of touching it, and stays idle, reporting landed (#395): at zero
+/// thrust, but for the pushes that tell the ground, which end for good once they have (#1125).
 #[test]
 fn a_land_held_armed_idles_on_the_ground() {
     const LAND_AT_S: f32 = 10.0;
@@ -87,6 +87,7 @@ fn a_land_held_armed_idles_on_the_ground() {
     let mut contact_s = None;
     let mut idle_s = None;
     let mut left_idle = false;
+    let mut pushed_on = false;
     fly(&mut flight_loop, 25.0, |flight_loop, t| {
         let on_ground = flight_loop.state().position_m.z < OFF_THE_GROUND_M;
         if t > LAND_AT_S && on_ground {
@@ -95,14 +96,20 @@ fn a_land_held_armed_idles_on_the_ground() {
         let idle = flight_loop.setpoint().idle();
         match (contact_s, idle_s) {
             (Some(_), None) if idle => idle_s = Some(t),
-            (_, Some(_)) => left_idle |= !idle || watch.thrust.get() != 0.0,
+            (_, Some(_)) => {
+                let told = flight_loop.guidance().touched_down() == Some(true);
+                left_idle |= !idle;
+                pushed_on |= told && watch.thrust.get() != 0.0;
+            }
             _ => {}
         }
     });
     let contact_s = contact_s.expect("landed");
     let to_idle_s = idle_s.expect("idled") - contact_s;
     check!(to_idle_s < LAND_TO_IDLE_S, "{to_idle_s} s");
-    check!(!left_idle, "idle at zero thrust from then on");
+    check!(!left_idle, "idle from then on");
+    check!(flight_loop.guidance().touched_down() == Some(true));
+    check!(!pushed_on, "at zero thrust once the pushes told the ground");
     check!(watch.landed.get() == Some(true));
 }
 

@@ -127,6 +127,7 @@ fn touchdown_latches_until_reset() {
 struct LandTick {
     dt: f32,
     landed: Option<bool>,
+    touched_down: Option<bool>,
     wing_may_carry: bool,
     velocity_mps: Vec3,
 }
@@ -135,6 +136,7 @@ struct LandTick {
 const RESTS: LandTick = LandTick {
     dt: 0.5,
     landed: Some(true),
+    touched_down: None,
     wing_may_carry: false,
     velocity_mps: Vec3::new(0.0, 0.0, 0.0),
 };
@@ -151,7 +153,7 @@ const fn at_mps(x: f32, y: f32, z: f32) -> LandTick {
 fn reads(landed: Option<bool>) -> GuidanceReading {
     GuidanceReading {
         landed,
-        wing_may_carry: false,
+        ..Default::default()
     }
 }
 
@@ -165,6 +167,7 @@ fn down_at(ticks: &[LandTick]) -> Option<usize> {
         };
         let guidance = GuidanceReading {
             landed: tick.landed,
+            touched_down: tick.touched_down,
             wing_may_carry: tick.wing_may_carry,
         };
         land.update(tick.dt, guidance, &state)
@@ -294,6 +297,84 @@ fn a_stop_the_wing_may_hold_is_not_the_ground() {
     for (case, ticks, expected) in rows {
         check!(down_at(&ticks) == expected, "{case}");
     }
+}
+
+/// Guidance's own check of the ground takes the detector's place: a stop after a descent isn't the
+/// ground while it says so, and its word is enough at once, at any climb rate. It doesn't count on a
+/// land's first tick, nor while a wing may carry the vehicle; the rest counts all the same (#1125).
+#[test]
+fn guidances_own_check_decides_in_the_detectors_place() {
+    let sinks = at_mps(0.0, 0.0, -0.7);
+    let checked = |touched_down, tick| LandTick {
+        landed: Some(false),
+        touched_down: Some(touched_down),
+        ..tick
+    };
+    let (up, down) = (checked(false, RESTS), checked(true, RESTS));
+    let unchecked = LandTick {
+        touched_down: None,
+        ..up
+    };
+    let rested = LandTick {
+        landed: Some(true),
+        ..up
+    };
+    // (case, ticks, the one that is down)
+    let rows = [
+        ("a stop", vec![sinks, up, up, up, up, up], None),
+        ("its word", vec![sinks, up, down], Some(2)),
+        ("misread climb", vec![sinks, checked(true, sinks)], Some(1)),
+        (
+            "unknown climb",
+            vec![sinks, checked(true, at_mps(0.0, 0.0, f32::NAN))],
+            Some(1),
+        ),
+        ("left from a land before", vec![down, up, up], None),
+        ("on the first tick and after", vec![down, down], Some(1)),
+        (
+            "on a wing",
+            vec![
+                sinks,
+                LandTick {
+                    wing_may_carry: true,
+                    ..down
+                },
+                down,
+            ],
+            Some(2),
+        ),
+        ("rested", vec![sinks, rested, rested], Some(2)),
+        // The detector starts over from the check's last word, its descent forgotten.
+        (
+            "lost",
+            vec![sinks, up, unchecked, unchecked, unchecked],
+            None,
+        ),
+        (
+            "lost, sinks on",
+            vec![up, sinks, unchecked, unchecked],
+            Some(3),
+        ),
+    ];
+    for (case, ticks, expected) in rows {
+        check!(down_at(&ticks) == expected, "{case}");
+    }
+}
+
+/// After a reset the check's word may be left from the land before, as on any first tick.
+#[test]
+fn a_reset_drops_the_checks_last_word() {
+    let down = GuidanceReading {
+        touched_down: Some(true),
+        ..Default::default()
+    };
+    let mut land = LandTouchdown::default();
+    let still = VehicleState::default();
+    check!(!land.update(0.5, down, &still));
+    check!(land.update(0.5, down, &still));
+    land.reset();
+    check!(!land.update(0.5, down, &still));
+    check!(land.update(0.5, down, &still));
 }
 
 /// [`LandTouchdown::reset`] forgets both the descent and the rest.
