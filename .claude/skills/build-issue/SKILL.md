@@ -47,15 +47,14 @@ on Opus. Main spawns you with `model: opus`, and hands you the plan when it has 
 
 ## Sharing the machine
 
-- **Load:** before each heavy build, test, sweep, or mutants run, wait until the 1-minute load
-  (`sysctl -n vm.loadavg`) is under 12, with an until-loop run in the background (a foreground
-  `sleep` is blocked). Set `CARGO_BUILD_JOBS=4`, which covers cargo, `just`, and the builds
-  inside `cargo mutants`, and give `cargo mutants` `-j 2` at most (each job builds and tests on
-  its own): three builders at full parallelism held the load at 40–78.
-- **HOLD:** main sends HOLD before a simulator flight. Stop running cargo with SIGINT, check
-  that none of its children are left
-  ([tick rate](../flight-check/comparable-runs.md#tick-rate)), start nothing, and wait for RESUME.
-  Git and reading are fine.
+- **Load:** run every heavy build, test, sweep, or mutants run through
+  `.claude/skills/build-issue/heavy.sh <command>`, never nested. It runs two jobs at once across
+  all sessions, waits for the load to drop, and sets `CARGO_BUILD_JOBS=4`. Give `cargo mutants`
+  `-j 2` at most.
+- **HOLD:** whoever flies writes its session's name to `~/.cache/lapwing-queue/HOLD`, and removes
+  it after. No queued job starts meanwhile, but running ones go on: wait for them, or ask their
+  owner to stop them ([tick rate](../flight-check/comparable-runs.md#tick-rate)). Never remove
+  another session's HOLD.
 - **No simulator:** never launch RealFlight or X-Plane. When the issue needs a flight, finish
   everything else, then report the exact commands: built binaries, script, `watch_run` limits,
   what to read from the recording, and whether someone must be at a ground station or the

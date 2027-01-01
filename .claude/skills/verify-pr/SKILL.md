@@ -26,9 +26,7 @@ maintainer's agent: don't verify the PR yourself.
 4. Pass its findings to the maintainer unedited, and put any disagreement in a separate note.
    The maintainer settles disputes.
 5. Fix in follow-up commits, then have the same verifier recheck its findings and the new
-   commits. A redesign gets a fresh verifier. For each recheck after its first
-   report, ask it to answer with SendMessage: a resumed agent's later reports don't arrive as a
-   handback.
+   commits. A redesign gets a fresh verifier.
 6. Fill in the PR's **Validation** lines from its report: the verified commit and its base (full
    SHAs), what was rerun, and what wasn't verified. Commits pushed after that need a recheck.
 

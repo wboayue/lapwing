@@ -527,9 +527,11 @@ features, take work that brings the next airframe's flight closer first.
    `CARGO_TARGET_DIR`), not a `git stash` round-trip.
 7. Before planning a fix to flight behavior, measure the candidates (settings and designs) on
    the sim with a throwaway `#[ignore]` sweep test in a scratch worktree, and put the table in
-   the plan. Rejected designs go in the PR with their numbers, rerun by the builder (not quoted
-   from the plan), and the sweep behind them as a patch the verifier can apply (#922). A
-   behavior only the sim shows,
+   the plan. Then run the chosen one on seeds the sweep didn't use, and for as long as a real hold
+   lasts: #1104's fix raised 0 of 675 takeoffs on the seeds it was tuned on, 137 of 6,264 on new
+   ones, and 43 of 360 ten-minute hovers. Rejected designs go in the PR with their numbers, rerun
+   by the builder (not quoted from the plan), and the sweep behind them as a patch the verifier
+   can apply (#922). A behavior only the sim shows,
    in a regime no flight data backs (the sim README's fits and **Limits** say which), first gets
    `main` flown on RealFlight: #892's 25 m inverted fall was the unfitted sim's, and a built,
    verified fix was reworked once RealFlight showed 5–12 m.
