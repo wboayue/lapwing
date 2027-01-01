@@ -86,7 +86,7 @@ cargo run --bin plot_flight -- --record flight.csv flight.png
 # connect (QGC's map then matches X-Plane), or `just link-pilot`. A mission's transitions, or QGC's
 # transition button, take it to plane flight and back. A quiet link transitions it back to a hover
 # and holds position, then lands if it stays quiet (FS_LAND_AFTER, 10 s). Lost on the ground, it
-# leaves the Alia armed there (#1069). --record writes a CSV per tick.
+# leaves the Alia armed there (#1069). --record writes a CSV row per tick.
 # Or: just fly-xplane-companion, then just pilot --vehicle-type quadplane --origin <lat,lon,0>
 cargo run --release -p lapwing-sitl-xplane --example copter-companion-xplane
 

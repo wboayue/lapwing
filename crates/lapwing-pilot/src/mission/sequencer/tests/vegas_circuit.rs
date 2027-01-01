@@ -69,18 +69,19 @@ impl Commander for Companion {
 /// The height the plan flies its plane legs at, over the spawn, in m.
 const CRUISE_UP_M: f32 = 150.0;
 
-/// The plan's first plane leg, numbered from 0: its wing takes over the weight on it.
-const ENTRY_ITEM: u16 = 5;
+/// How long the wing has to settle with the weight it takes over, in s of plane flight. The rest of
+/// the leg up the Strip, beside the towers, is held to [`CRUISE_MARGIN_M`].
+const ENTRY_S: f32 = 20.0;
 
-/// How far off that height the first plane leg may be, in m: PX4's transition altitude loss
-/// (`VT_QC_T_ALT_LOSS`, `vtol_att_control_params.yaml`). Measured 9.0 m low, 4 s into plane flight,
-/// over the south end of the Strip.
+/// How far off that height it may be while the wing settles, in m: PX4's transition altitude loss
+/// (`VT_QC_T_ALT_LOSS`, `vtol_att_control_params.yaml`). Measured 9.0 m low, 4 s into plane flight.
 const ENTRY_MARGIN_M: f32 = 20.0;
 
-/// How far off it the legs after that may be, in m, past the towers and through the turns.
+/// How far off it the rest of the plane flight may be, in m, past the towers and through the turns.
+/// Measured 1.7 m.
 const CRUISE_MARGIN_M: f32 = 5.0;
 
-/// How far from the spawn it may touch down, in m. Measured 0.02 m in the sim's calm air, and
+/// How far from the spawn it may touch down, in m. Measured 0.01 m in the sim's calm air, and
 /// 0.17 m in X-Plane on the copter plan, `alia_vegas_strip.plan` (#931).
 const TOUCHDOWN_MARGIN_M: f32 = 0.5;
 
@@ -111,6 +112,7 @@ fn the_vegas_circuit_flies_from_takeoff_to_landing() {
 
     let mut modes = vec![FlightMode::Copter];
     let (mut flown, mut landed) = (false, false);
+    let mut plane_s = 0.0;
     let (mut entry_error_m, mut cruise_error_m) = (0.0_f32, 0.0_f32);
     for _ in 0..(TIMEOUT_S / TICK.as_secs_f32()) as usize {
         flight_loop.step(TICK);
@@ -121,8 +123,8 @@ fn the_vegas_circuit_flies_from_takeoff_to_landing() {
         }
         let up_m = flight_loop.state().position_m.z;
         if mode == FlightMode::Plane {
-            let entering = flight_loop.commander().sequencer.progress().current <= ENTRY_ITEM;
-            let error_m = if entering {
+            plane_s += TICK.as_secs_f32();
+            let error_m = if plane_s <= ENTRY_S {
                 &mut entry_error_m
             } else {
                 &mut cruise_error_m

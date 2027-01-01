@@ -15,8 +15,8 @@
 //! again after 1 s without a request; plane setpoints count nothing. Params
 //! and telemetry go over the same link. The link binds `--link-bind` and talks to the companion
 //! at `--link-peer` (the bridge's localhost ports by default). Drive it with QGC through
-//! `just bridge --origin <lat,lon,0>`, taking the origin the vehicle logs at connect, so QGC's
-//! map matches X-Plane; or with `lapwing-tools`' `link_pilot`. X-Plane listens on UDP
+//! `just pilot --vehicle-type quadplane --origin <lat,lon,0>`, taking the origin the vehicle logs
+//! at connect, so QGC's map matches X-Plane; or with `lapwing-tools`' `link_pilot`. X-Plane listens on UDP
 //! 49000; override it with `--host`. Each mode change, and each refusal, is logged. `--record
 //! <csv>` writes one row per tick (`QuadPlaneColumns`, then X-Plane's simulator time,
 //! `sim_time_s`).
