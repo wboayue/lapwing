@@ -15,6 +15,17 @@ each take, in `sandbox/` (an aerobatics take is about 1.6 GB):
 .claude/skills/film-demo/film.sh cut-qgc <dir>         # cut an earlier take again (or cut-aerobatics)
 ```
 
+Each takes `--captions srt|burn` after `<dir>`; without it, no captions:
+
+- **`srt`** writes `<dir>/demo.en.srt`, to upload with the video (YouTube Studio → Subtitles →
+  Upload file → With timing). Viewers turn it on, and it can be fixed without a new upload.
+- **`burn`** writes it too, and draws it into `demo.mp4`, always shown: a change needs a new upload
+  and so a new link. Don't upload the `.srt` as well, or both show.
+
+`captions.py` times them from the take's own recording and reads speeds, heights, and maneuvers
+from the script or plan, failing if the take flew another. To reword them, film or cut with `srt`, edit
+`demo.en.srt`, then `cut-… --captions burn`: an existing file is kept. Delete it for a new one.
+
 Each sets the field and model, flies, records, and leaves `<dir>/demo.mp4` and `<dir>/sheet.png`, a
 frame every 10 s. It needs the realflight-skills plugin, `ffmpeg`, Xcode's `swiftc`, and the
 terminal allowed under System Settings → Privacy & Security → Screen Recording.
@@ -37,7 +48,7 @@ terminal allowed under System Settings → Privacy & Security → Screen Recordi
   drawn, `touch <dir>/uploaded`: recording waits for that, because the file picker shows personal
   file names. Once it prints "Recording", they arm, then pick "Mission start" from **Actions** at
   once: any disarm ends the take.
-- **`qgc-http`** isn't a flight started from QGC: say so in the caption.
-- **Before publishing:** look over `sheet.png`, then have the maintainer watch the video and upload it.
+- **`qgc-http`** isn't a flight started from QGC: say so in the video's description (`--captions` says it on screen).
+- **Before publishing:** look over `sheet.png` and read `demo.en.srt`, then have the maintainer watch the video and upload it.
 - **After:** put the link, the script or plan, and a caption in the root README, and the new link in
   the table above.

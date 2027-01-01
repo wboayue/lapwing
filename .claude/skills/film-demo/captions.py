@@ -1,0 +1,144 @@
+# usage: captions.py aerobatics <take dir> <script.csv> <cut start, s into rf.mp4>
+#        captions.py qgc <take dir> <plan> <cut start, s into rf.mp4>
+# Prints the cut's captions as SRT: timed from the take's own recording, their numbers read from
+# the script or plan it flew. Exits 1 if the take doesn't match that script or plan.
+import csv
+import datetime
+import json
+import re
+import sys
+
+REPO = "github.com/wboayue/lapwing"
+# A maneuver's caption comes up this much before it, to be read first.
+LEAD_S = 0.7
+GAP_S = 0.1
+# csv `mode` values (core's FlightMode).
+COPTER, PLANE, TO_PLANE, TO_COPTER = "0", "1", "2", "3"
+
+
+def epoch(log_line):
+    return datetime.datetime.fromisoformat(log_line[1:24] + "+00:00").timestamp()
+
+
+def first_line(path, text):
+    with open(path) as f:
+        return next((line for line in f if text in line), None) or sys.exit(f"no '{text}' in {path}")
+
+
+def first(items, what):
+    found = next(iter(items), None)
+    return sys.exit(f"the take has no {what}") if found is None else found
+
+
+def maneuver_text(maneuver):
+    kind, _, value = maneuver.partition(":")
+    value = float(value)
+    if kind == "roll":
+        return f"Roll {'right' if value > 0 else 'left'}, {abs(value):g}°/s"
+    if kind == "loop":
+        return f"{'Inside' if value > 0 else 'Outside'} loop, {abs(value):g} m radius"
+    sys.exit(f"no caption for the maneuver {maneuver}")
+
+
+def aerobatics(take, script, video_start):
+    """Captions as (start s, seconds shown, text), from the recorder CSV and the script's rows."""
+    with open(script) as f:
+        rows = list(csv.DictReader(line for line in f if not line.startswith("#")))
+    with open(f"{take}/flight.csv") as f:
+        ticks = [(float(r["wall_s"]), r["mode"], r["sp_kind"], r["armed"]) for r in csv.DictReader(f)]
+    # The CSV counts from the flight's start: the log's first transition puts it on the clock.
+    to_plane = first((t for t, mode, _, _ in ticks if mode == TO_PLANE), "transition to plane")
+    offset = epoch(first_line(f"{take}/flight.log", "flight mode ToPlane")) - to_plane - video_start
+
+    to_copter = first((t for t, mode, _, _ in ticks if mode == TO_COPTER), "transition back")
+    hover = first((t for t, mode, _, _ in ticks if t > to_copter and mode == COPTER), "hover at the end")
+    disarm = first((t for t, _, _, armed in ticks if t > hover and armed == "0"), "disarm")
+    starts = [b[0] for a, b in zip(ticks, ticks[1:]) if b[2] == "plane_rate" != a[2]]
+    flown = [r["maneuver"] for r in rows if r["maneuver"]]
+    if len(starts) != len(flown):
+        sys.exit(f"the take flew {len(starts)} maneuvers, {script} has {len(flown)}")
+
+    cruise = first((r for r in rows if r["regime"] == "plane"), "plane row")
+    captions = [
+        (0.5 - offset, 4, "eXplora tailsitter in the RealFlight simulator\nFlown by lapwing, no pilot input"),
+        (5 - offset, 4.5, f"Vertical takeoff to {float(rows[0]['altitude']):g} m"),
+        (to_plane, 4, "Transition to forward flight"),
+        (to_plane + 8, 5, f"Cruise at {float(cruise['altitude']):g} m and {float(cruise['cruise_speed']):g} m/s"),
+        *((t - LEAD_S, 4.5, maneuver_text(m)) for t, m in zip(starts, flown)),
+        (to_copter, 4.5, "Transition back to hover"),
+        (hover + 4, 5, "Vertical descent and landing"),
+        (disarm, 5, f"Landed, disarmed by itself\n{REPO}"),
+    ]
+    return [(t + offset, shown, text) for t, shown, text in captions]
+
+
+def qgc(take, plan, video_start):
+    """Captions as (start s, seconds shown, text), from the pilot's events and the plan's items."""
+    with open(plan) as f:
+        items = json.load(f)["mission"]["items"]
+    with open(f"{take}/pilot.events") as f:
+        events = [json.loads(line) for line in f]
+    armed = first((e["time_s"] for e in events if e["event"] == "armed" and e["armed"]), "arming")
+    offset = epoch(first_line(f"{take}/pilot.log", "event: Armed")) - armed - video_start
+
+    def mode(name):
+        return first((e["time_s"] for e in events if e["event"] == "mode" and e["flight_mode"]["mode"] == name), name)
+
+    missions = [e for e in events if e["event"] == "mission"]
+    if first(missions, "mission")["total"] != len(items):
+        sys.exit(f"the take flew {missions[0]['total']} items, {plan} has {len(items)}")
+    start = missions[0]["time_s"]
+    land = first((e["time_s"] for e in events if e["event"] == "mode" and e["mode"] == "Land"), "landing")
+    done = first((e["time_s"] for e in missions if e["state"] == "complete"), "mission complete")
+    to_plane, to_copter = mode("ToPlane"), mode("ToCopter")
+    # Each plane waypoint is reached as the next item starts; QGC numbers items from 1.
+    reached = [
+        (e["time_s"], e["item"])
+        for e in missions
+        if to_plane < e["time_s"] < to_copter - 1 and items[e["item"] - 1]["command"] == 16
+    ]
+    takeoff = first((i["params"][6] for i in items if i["command"] == 84), "VTOL takeoff")
+    cruise = first((i["params"] for i in items if i["command"] == 178), "speed item")
+    height = first((i["params"][6] for i in items if i["command"] == 16), "waypoint")
+
+    captions = [(0.3 - offset, 2.5, "eXplora tailsitter, RealFlight simulator")]
+    # Over HTTP the mission's start arms, so no one armed before it.
+    if start - armed > 1:
+        captions += [
+            (armed, 3, "Armed from QGroundControl"),
+            (start, 3, "Mission start: no input from here on"),
+        ]
+    else:
+        captions += [(min(armed, start), 4, "Mission started over HTTP\nQGroundControl only watches")]
+    captions += [
+        (start + 4.2, 5, f"Vertical takeoff to {takeoff:g} m"),
+        (to_plane, 4.5, "Transition to forward flight"),
+        (to_plane + 7.5, 5, f"Plane circuit at {height:g} m and {cruise[1]:g} m/s"),
+        *((t, 4, f"Waypoint {n} reached") for t, n in reached),
+        (to_copter, 4.5, "Transition back to hover"),
+        (to_copter + 7, 5.5, "Hover home, descending"),
+        (land, 5, "Vertical landing"),
+        (done, 4.8, f"Disarmed by itself, mission complete\n{REPO}"),
+    ]
+    return [(t + offset, shown, text) for t, shown, text in captions]
+
+
+def stamp(t):
+    ms = round(t * 1000)
+    return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}"
+
+
+def srt(captions):
+    """SRT text, each caption cut short where the next one starts."""
+    captions = sorted(captions)
+    nexts = [c[0] for c in captions[1:]] + [float("inf")]
+    return "\n".join(
+        f"{n}\n{stamp(t)} --> {stamp(min(t + shown, after - GAP_S))}\n{text}\n"
+        for n, ((t, shown, text), after) in enumerate(zip(captions, nexts), 1)
+    )
+
+
+kind, take, source, cut_start = sys.argv[1:]
+with open(f"{take}/rf.rec") as f:
+    recording = float(re.search(r"recording from ([\d.]+)", f.read())[1])
+print(srt({"aerobatics": aerobatics, "qgc": qgc}[kind](take, source, recording + float(cut_start))), end="")
