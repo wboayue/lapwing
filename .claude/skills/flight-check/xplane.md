@@ -8,6 +8,21 @@
   python3 -I -c "import socket; socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'CMND\x00sim/operation/reset_flight\x00', ('127.0.0.1', 49000))"
   ```
 
+- **Load an aircraft and runway** (X-Plane 12.4+, about 10 s; replaces the open flight, so only on
+  the maintainer's go). Send the weight too: after another aircraft, the Alia comes back without
+  its payload, 2,574 kg for the 2,857 it's tuned at. Its saved split is in X-Plane's
+  `Output/preferences/Freeflight.prf` (`_weight_and_balance`). Check
+  `sim/flightmodel/weight/m_total` before flying. Not tried from the main menu.
+
+  ```bash
+  curl -s -X POST http://127.0.0.1:8086/api/v3/flight \
+    -H 'Accept: application/json' -H 'Content-Type: application/json' -d '{
+    "runway_start": {"airport_id": "L52", "runway": "11"},
+    "aircraft": {"path": "Aircraft/Laminar Research/BETA Technologies Alia-250/ALIA-250.acf"},
+    "weight": {"payload_weight_in_kilograms": [70.772, 70.772, 141.544],
+               "fueltank_weight_in_kilograms": [0, 0, 0, 0, 0, 0, 0, 0, 0]}}'
+  ```
+
 - **Where is it:** `capture-state-xplane` reads position and attitude without taking control.
 - **Fly plane legs over water:** `flights/alia_*.csv` start at Oceano (L52), runway 11, so
   plane legs fly offshore.
