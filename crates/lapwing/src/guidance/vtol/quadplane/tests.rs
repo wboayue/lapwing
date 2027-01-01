@@ -881,6 +881,18 @@ fn a_quadplane_stands_only_near_its_known_ground() {
     }
 }
 
+/// A land on a quadplane's rotors has no check of its own to end on, so it reports none: "not down"
+/// would keep a landed one armed (#1125).
+#[test]
+fn a_land_leaves_the_touchdown_to_the_commander() {
+    let mut guidance = primed();
+    let land = ControlInput::Land(LandCommand::default());
+    for _ in 0..1000 {
+        guidance.guide(DT, FlightRegime::Copter, &land, &VehicleState::default());
+    }
+    check!(guidance.touched_down() == None);
+}
+
 /// The quadplane's wing may carry it outside `Copter`, and in it from half the transition's
 /// least airspeed (4.5 m/s of 9). An unknown airspeed counts once it has left hover (#1068).
 #[test]

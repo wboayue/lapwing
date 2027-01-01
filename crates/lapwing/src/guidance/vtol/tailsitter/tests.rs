@@ -708,6 +708,18 @@ fn the_wing_hands_over_to_a_hover_in_flight() {
     assert_relative_eq!(setpoint.heading_rad, viewed.heading_rad, epsilon = 1e-4);
 }
 
+/// A land on a tailsitter's rotors has no check of its own to end on, so it reports none: "not down"
+/// would keep a landed one armed (#1125).
+#[test]
+fn a_land_leaves_the_touchdown_to_the_commander() {
+    let mut guidance = primed();
+    let land = ControlInput::Land(LandCommand::default());
+    for _ in 0..1000 {
+        guidance.guide(DT, FlightRegime::Copter, &land, &VehicleState::default());
+    }
+    check!(guidance.touched_down() == None);
+}
+
 /// A tailsitter's wing may carry it outside `Copter` only, whatever the airspeed (#1068).
 #[test]
 fn the_wing_may_carry_outside_copter_only() {

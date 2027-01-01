@@ -175,9 +175,10 @@ fn another_input_ends_the_pushes() {
     let config = LandPushConfig::default();
     let mut push = LandPush::default();
     check!(push.touched_down() == None);
-    while push.touched_down() != Some(true) {
+    for _ in 0..300 {
         land(&mut push, RESTS);
     }
+    assert!(push.touched_down() == Some(true));
     check!(flown(&mut push, false, &config, RESTS) == THRUST);
     check!(push.touched_down() == None);
     land(&mut push, RESTS);
