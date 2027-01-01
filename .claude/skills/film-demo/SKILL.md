@@ -28,6 +28,17 @@ which may have changed since: only a different count of maneuvers or items fails
 film or cut with `srt`, edit `demo.en.srt`, then `cut-… --captions burn`: an existing file is kept.
 Delete it for a new one.
 
+`--sound`, for the aerobatics only, puts the motors in the cut, alone or beside `--captions`. Without
+it the cut is silent; cutting again with it needs a take filmed with it.
+
+- **Before:** in RealFlight's sound settings, sound on (the script stops if it's off) and airport
+  sounds off (birds and insects cover the motors).
+- **During the take** the script unmutes Windows if it was muted, and mutes it again after: the Mac's
+  speakers may play it. Killed with `kill -9`, it leaves Windows unmuted.
+- **Recorded:** the VM's sound only, Windows' own notifications included, as `sound.wav`. The cut
+  raises its level. The terminal needs macOS's permission to record system audio.
+- **After:** listen to `demo.mp4` through; `sheet.png` can't show sound.
+
 Each sets the field and model, flies, records, and leaves `<dir>/demo.mp4` and `<dir>/sheet.png`, a
 frame every 10 s. It needs the realflight-skills plugin, `ffmpeg`, Xcode's `swiftc`, and the
 terminal allowed under System Settings → Privacy & Security → Screen Recording.
@@ -43,6 +54,7 @@ terminal allowed under System Settings → Privacy & Security → Screen Recordi
   nothing at Eli Field, and are refused once a flight program is connected. The QGC plan's
   coordinates are Eli Field's.
 - **Floor:** `watch_run --floor-m` is height above the start, not sea level (Flight School is 1187 m up).
+- **Sound:** none for the QGC videos: Eli Field's fixed camera leaves the motors faint.
 - **Two windows:** start the recorders several seconds apart. Started together, both stop with
   SCStream error -3805; stopping one can stop the other.
 - **QGC:** quit it before each take, as the script leaves it open; it opens it once the pilot runs
