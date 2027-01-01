@@ -1,7 +1,7 @@
 //! Scripted maneuvers on `airframes::plane()` and the plane sides of the sim tailsitter and the
 //! eXplora: a roll, a loop, and roll and pitch doublets, each flown by a `ManeuverRunner` from
 //! level flight up the north line, then the line again; and the eXplora's scripts whole, for the
-//! bank their maneuvers start at.
+//! bank their maneuvers start at, and the aerobatic demonstration's routine, floor, and landing.
 
 mod common;
 
@@ -630,14 +630,15 @@ fn the_aerobatic_demonstration_flies_its_routine_above_its_floor_and_lands() {
     check!(flown.landed_off_m <= AEROBATICS_LANDING_M, "{flown:?}");
 }
 
-/// The floor in `flights/explora_aerobatics.csv`'s header, in m above the start: its 45 m less
-/// RealFlight's worst roll loss, 5.2 m (#619), and 4.8 m of margin. Measured 41.2 m here.
+/// The floor in `flights/explora_aerobatics.csv`'s header, in m above the start: 5.5 m under the
+/// lowest RealFlight flew it, 40.5 m over four calm runs (#1135). Measured 41.2 m here.
 const AEROBATICS_FLOOR_M: f32 = 35.0;
 
-/// Farthest from the start the demonstration lands, in m: measured 0.02 m.
+/// Farthest from the start the demonstration lands, in m: measured 0.03 m.
 const AEROBATICS_LANDING_M: f32 = 0.5;
 
-/// Seconds that fly any of the eXplora's scripts to its landing: measured under 200 s.
+/// Seconds that fly any of the eXplora's scripts to its landing: the longest,
+/// `explora_loops.csv`, lands after 253 s.
 const SCRIPT_S: f32 = 300.0;
 
 /// What a script flew to its landing.
