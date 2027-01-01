@@ -181,7 +181,7 @@ cargo run --release -p lapwing-sitl-realflight --example hil-realflight -- --boa
 # The eXplora flown from the native link, transitions included: with the bridge as a tailsitter,
 # QGC shows its VTOL state and its transition button flies it to plane and back
 cargo run -p lapwing-sitl-realflight --example tailsitter-companion-realflight
-cargo run -p lapwing-pilot -- --vehicle-type tailsitter
+cargo run -p lapwing-pilot -- --vehicle-type tailsitter   # a mission: "A mission on the eXplora", below
 
 # Autotune: climbs to the hover point, tunes roll and pitch rate, then roll and
 # pitch angle, by design search (each axis fitted from a 3 s square wave, its gains designed
@@ -266,6 +266,25 @@ cargo run -p lapwing-sitl-realflight --example exchange-latency-realflight -- --
 ```
 
 Joystick flights start disarmed: the motors stay off until you arm (Extreme 3D: top trigger; base button disarms. Spektrum: gear switch). Scripted flights (including the autotune) are armed from the first tick. The companion example arms only when the link says so (`Control::Arm`), never from its hold fallback.
+
+### A mission on the eXplora
+
+[`flights/explora_circuit.plan`](https://github.com/wboayue/lapwing/blob/main/flights/explora_circuit.plan) takes the eXplora off in hover, transitions to plane, flies a 300 × 150 m circuit at 40 m and 14 m/s, transitions back, and lands where it started, in about two minutes, with no RC input. Load the eXplora at Eli Field with no wind: the plan's latitudes and longitudes put its start at the spawn there, on the pilot's default `--origin`. At another field it takes off and lands at the plan's points, not under itself.
+
+```bash
+just fly-tailsitter-companion               # the eXplora, flown from the link
+just pilot --vehicle-type tailsitter        # in another terminal
+# no ground station: upload the plan, then start it, which arms too
+curl -s --data-binary @flights/explora_circuit.plan http://127.0.0.1:14580/mission
+curl -s -X POST http://127.0.0.1:14580/mission/start
+curl -s http://127.0.0.1:14580/status       # the item flown, the position, the mode
+```
+
+From QGC, in place of the `curl` lines (not flown yet, [#1134](https://github.com/wboayue/lapwing/issues/1134)):
+
+1. Once: copy [`MissionActions.json`](https://github.com/wboayue/lapwing/blob/main/crates/lapwing-bridge/qgc/MissionActions.json) into `QGroundControl/MavlinkActions` in your documents folder, and pick it as "Fly View Actions" in Application Settings → Fly View → MAVLink Actions ([why](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-bridge#missions-from-qgc)).
+2. Plan view: open `explora_circuit.plan` and upload it.
+3. Fly view: arm, then pick "Mission start" from the action button. The landing disarms.
 
 ## Timing
 

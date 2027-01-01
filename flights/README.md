@@ -61,7 +61,8 @@ sink, belly and back first, on the tilt cap), `explora_span_drag.csv`,
 
 **Demonstrations:** `explora_aerobatics.csv` (rolls both ways and loops around the start),
 `alia_honolulu_coast.csv`, `alia_vegas_strip.csv` (and `alia_vegas_strip.plan`, the same route as
-a QGC mission).
+a QGC mission); `explora_circuit.plan`, the eXplora's mission in RealFlight, transitions both ways
+([how to fly it](../crates/lapwing-sitl-realflight/README.md#a-mission-on-the-explora)).
 
 ## Adding a script
 

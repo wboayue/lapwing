@@ -242,6 +242,21 @@ fn refuses_what_it_does_not_fly() {
 }
 
 #[test]
+fn reads_every_plan_in_flights() {
+    let flights = concat!(env!("CARGO_MANIFEST_DIR"), "/../../flights");
+    let mut read = 0;
+    for entry in std::fs::read_dir(flights).expect("flights/ is there") {
+        let path = entry.expect("a directory entry").path();
+        if path.extension().is_some_and(|e| e == "plan") {
+            let items = parse(&std::fs::read(&path).expect("the plan is readable"));
+            check!(items.is_ok_and(|i| !i.is_empty()), "{path:?}");
+            read += 1;
+        }
+    }
+    check!(read > 0);
+}
+
+#[test]
 fn refuses_a_fence_or_rally_points_it_would_not_fly() {
     let base = r#""fileType": "Plan", "mission": {"version": 2, "items": []}"#;
     // (case, file, error)
