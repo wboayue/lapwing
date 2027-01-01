@@ -76,9 +76,9 @@ enum Subject {
     /// rolls further in, so holding the bank takes a steady aileron the fit from level flight
     /// doesn't see, as RealFlight's Titan Cobra does (#635).
     CobraRollingIn(f32),
-    /// The quadplane with RealFlight's Titan Cobra's airspeed room: its maximum airspeed at
-    /// [`REALFLIGHT_COBRA_MAX_PER_TRIM`] times its trim.
-    CobraAtRealFlightAirspeeds,
+    /// The quadplane with little airspeed room above its trim: its maximum airspeed at
+    /// [`TIGHT_MAX_PER_TRIM`] times its trim.
+    CobraWithTightAirspeedRoom,
     Alia,
     /// The Alia 250 with this plane roll rate I.
     AliaWithRollI(f32),
@@ -95,12 +95,12 @@ const HOLDS_PAST_C_ROLL_R_SCALE: f32 = 4.0;
 /// 14 m/s (0.04–0.07 over, ending 1.02–1.04) (#635).
 const ENDS_PAST_C_ROLL_R_SCALE: f32 = 6.0;
 
-/// RealFlight's Titan Cobra's maximum airspeed over its trim: `ARSPD_FBW_MAX` 18 m/s over
-/// `PSTAB_ASPD_TRIM` 14 (`lapwing-sitl-realflight`'s `airframes::titan_cobra`). At the
+/// A maximum airspeed close over the trim, which a 4 s nose-down step nearly reaches: 18 m/s
+/// over 14, as RealFlight's Titan Cobra flew #787's step tests and the eXplora flies. At the
 /// sim quadplane's 15 m/s trim, 19.3 m/s: on time, its step test's 4 s 10° nose-down steps
 /// each peak at 18.67–18.99 and the whole run at 19.15, as RealFlight's steps each peaked
-/// 0.1–0.5 m/s under the Cobra's 18 (#787).
-const REALFLIGHT_COBRA_MAX_PER_TRIM: f32 = 18.0 / 14.0;
+/// 0.1–0.5 m/s under 18 (#787).
+const TIGHT_MAX_PER_TRIM: f32 = 18.0 / 14.0;
 
 const SUBJECTS: [Subject; 4] = [
     Subject::Plane,
@@ -114,7 +114,7 @@ impl Subject {
         match self {
             Subject::Plane => airframes::plane().stabilizer,
             Subject::Explora | Subject::ExploraTrimmedAt(_) => self.explora().stabilizer.plane,
-            Subject::Cobra | Subject::CobraRollingIn(_) | Subject::CobraAtRealFlightAirspeeds => {
+            Subject::Cobra | Subject::CobraRollingIn(_) | Subject::CobraWithTightAirspeedRoom => {
                 in_flight_quadplane(self).stabilizer.plane
             }
             Subject::Alia | Subject::AliaWithRollI(_) => self.alia().stabilizer.plane,
@@ -131,7 +131,7 @@ impl Subject {
                 airframes::explora().guidance.plane.cruise_thrust,
                 FlightRegime::Copter,
             ),
-            Subject::Cobra | Subject::CobraRollingIn(_) | Subject::CobraAtRealFlightAirspeeds => (
+            Subject::Cobra | Subject::CobraRollingIn(_) | Subject::CobraWithTightAirspeedRoom => (
                 airframes::quadplane().guidance.plane.cruise_thrust,
                 FlightRegime::Copter,
             ),
@@ -252,7 +252,7 @@ fn tune_from(
         }
         Subject::Cobra
         | Subject::CobraRollingIn(_)
-        | Subject::CobraAtRealFlightAirspeeds
+        | Subject::CobraWithTightAirspeedRoom
         | Subject::Alia
         | Subject::AliaWithRollI(_) => {
             let airframe = in_flight_quadplane(subject);
@@ -681,7 +681,7 @@ fn spec_misses(subject: Subject, config: PlaneStabilizerConfig) -> Vec<String> {
         }
         Subject::Cobra
         | Subject::CobraRollingIn(_)
-        | Subject::CobraAtRealFlightAirspeeds
+        | Subject::CobraWithTightAirspeedRoom
         | Subject::Alia
         | Subject::AliaWithRollI(_) => {
             let mut airframe = in_flight_quadplane(subject);
@@ -701,9 +701,9 @@ fn in_flight_quadplane(subject: Subject) -> airframes::QuadPlaneAirframe {
     if let Subject::CobraRollingIn(scale) = subject {
         airframe.model.wing.aero.c_roll_r *= scale;
     }
-    if let Subject::CobraAtRealFlightAirspeeds = subject {
+    if let Subject::CobraWithTightAirspeedRoom = subject {
         let plane = &mut airframe.stabilizer.plane;
-        plane.max_airspeed_mps = REALFLIGHT_COBRA_MAX_PER_TRIM * plane.trim_airspeed_mps;
+        plane.max_airspeed_mps = TIGHT_MAX_PER_TRIM * plane.trim_airspeed_mps;
     }
     airframe.guidance.transition.min_height_m = 0.0;
     airframe.guidance.transition.plane_min_height_m = 0.0;
@@ -872,7 +872,7 @@ fn the_cobra_design_completes_through_realflights_slow_stretches() {
 
 /// RealFlight's slow stretches through the Titan Cobra's pitch step test on PR #784's three
 /// runs, as (onset, length) in s from the stage's start. On run 2 its nose-down step stopped 6
-/// times in a row and the step after passed the Cobra's 18 m/s at 109 s, failing the stage
+/// times in a row and the step after passed its 18 m/s maximum at 109 s, failing the stage
 /// `AirspeedHigh`; the rest is each run's pacing after (#787).
 const STEP_TEST_RUN_1_PITCH_SLOW_S: &[(f32, f32)] = &[
     (7.56, 0.5),
@@ -951,19 +951,19 @@ const STEP_TEST_RUN_3_PITCH_SLOW_S: &[(f32, f32)] = &[
     (128.93, 0.1),
 ];
 
-/// How far under the maximum airspeed the Cobra's step test stays over the whole run, in m/s.
+/// How far under a tight maximum airspeed the pitch step test stays over the whole run, in m/s.
 /// With its pitch steps cut to the airspeed room the run peaks 1.26–1.59 m/s under on time and
 /// on runs 1–3; held 4 s, 0.14–0.30 under on time and on runs 1 and 3, and run 2's pass it.
 /// 0.75 sits clear of both (#787).
 const PITCH_STEP_TEST_AIRSPEED_MARGIN_MPS: f32 = 0.75;
 
-/// On the Titan Cobra's airspeed room the pitch step test measures its six steps under the
+/// With little airspeed room the pitch step test measures its six steps under the
 /// maximum airspeed with a margin, on time and through each of RealFlight's slow stretches,
 /// whose dips stop steps that then run again. Held the full 4 s, every row peaks within the
 /// margin, and run 2's stretches end the stage `AirspeedHigh` as they did in RealFlight (#787).
 #[test]
-fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stretches() {
-    let subject = Subject::CobraAtRealFlightAirspeeds;
+fn the_pitch_step_test_stays_under_a_tight_maximum_airspeed_through_slow_stretches() {
+    let subject = Subject::CobraWithTightAirspeedRoom;
     let config = subject.plane_config();
     let hold = PlaneTuneHoldConfig {
         return_radius_m: 1000.0,
@@ -1024,20 +1024,20 @@ fn the_cobras_pitch_step_test_stays_under_its_maximum_airspeed_through_slow_stre
     }
 }
 
-/// How far under the maximum airspeed the Cobra's design stays over the whole run, in m/s. With
+/// How far under a tight maximum airspeed the design stays over the whole run, in m/s. With
 /// its verify steps cut to the airspeed room, the runs from its own gains and from 0.3× and 3×
 /// them peak 1.15–1.77 m/s under on time and on d1's and d4's stretches. Held 4 s, the same runs
 /// peak 0.06–0.76 under, and on d1 from 0.3× and 3× pass it. 0.95 sits clear of both (#799).
 const DESIGN_AIRSPEED_MARGIN_MPS: f32 = 0.95;
 
-/// On the Titan Cobra's airspeed room the design completes under the maximum airspeed with a
+/// With little airspeed room the design completes under the maximum airspeed with a
 /// margin, from its own gains and from 0.3× and 3× them, on time and through #768's d1 and d4
 /// slow stretches, on the gains it designs with its verify steps held the full 4 s. Held 4 s,
 /// every row peaks within the margin, and on d1 the runs from 0.3× and 3× pass the maximum, so
 /// a candidate breaches and the stage fails `Unverified` (#799).
 #[test]
-fn the_cobras_design_stays_under_its_maximum_airspeed_through_slow_stretches() {
-    let subject = Subject::CobraAtRealFlightAirspeeds;
+fn the_design_stays_under_a_tight_maximum_airspeed_through_slow_stretches() {
+    let subject = Subject::CobraWithTightAirspeedRoom;
     let hold = PlaneTuneHoldConfig {
         return_radius_m: 1000.0,
         ..subject.hold_config()
@@ -1090,13 +1090,13 @@ fn the_cobras_design_stays_under_its_maximum_airspeed_through_slow_stretches() {
 
 /// A candidate whose verify step carries the wing past the maximum airspeed fails, and the
 /// committed gains bring it back before the next candidate goes in: the design flies on and
-/// completes. With its verify held 4 s, the Cobra at its airspeed room passes the maximum on
+/// completes. With its verify held 4 s, the quadplane with little airspeed room passes the maximum on
 /// d1's stretches from 0.3× and 3× its gains; when each held candidate went in while the wing
 /// was still too fast, every one breached on its first tick, and the stage burned its eight
 /// pairs in 8 ticks and failed `Unverified` (#799).
 #[test]
 fn the_design_flies_on_after_a_candidate_passes_the_maximum_airspeed() {
-    let subject = Subject::CobraAtRealFlightAirspeeds;
+    let subject = Subject::CobraWithTightAirspeedRoom;
     let hold = PlaneTuneHoldConfig {
         return_radius_m: 1000.0,
         ..subject.hold_config()

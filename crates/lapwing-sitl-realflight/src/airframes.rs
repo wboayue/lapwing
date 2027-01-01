@@ -664,9 +664,12 @@ const COBRA_MIXER: MixerConfig = MixerConfig {
 /// (`docs/findings/vtol-thrust-curves.md`).
 const COBRA_HOVER_MOTOR: f32 = 0.9 * 0.79 * 0.79;
 
-/// The Titan Cobra's plane airspeeds, in m/s: `ARSPD_FBW_MIN` 11 and `ARSPD_FBW_MAX` 18.
+/// The Titan Cobra's least plane airspeed, in m/s: the model's `ARSPD_FBW_MIN`.
 const COBRA_MIN_AIRSPEED_MPS: f32 = 11.0;
-const COBRA_MAX_AIRSPEED_MPS: f32 = 18.0;
+
+/// The Titan Cobra's most plane airspeed, in m/s: held level on 0.83 of the pusher in RealFlight
+/// (`docs/findings/titan-cobra-top-speed.md`), above the model's own `ARSPD_FBW_MAX` of 18.
+const COBRA_MAX_AIRSPEED_MPS: f32 = 24.0;
 
 /// The ArduPilot SITL_Models
 /// [Titan Cobra VTOL](https://github.com/ArduPilot/SITL_Models/tree/master/RealFlight/Released_Models/QuadPlanes/Titan_Cobra_VTOL)

@@ -234,6 +234,10 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   `TRAN_ASPD_MIN` 11 (its `ARSPD_FBW_MIN`), the first lap flew: forward in 9 s gaining
   2.6 m, the lap at 27–32 m and 13–15 m/s, back within 2.6 m. The back transition ended on
   `TRAN_VT_TIMEOUT` still at 6.7 m/s, slowed by drag only.
+- **Maximum airspeed:** `PGUID_ASPD_MAX` and `PSTAB_ASPD_MAX` are 24 m/s, which it holds level on
+  0.83 of the pusher, 16% under its 28.7 m/s top speed
+  ([finding](../findings/titan-cobra-top-speed.md)). Asked for more than the top speed, it gives
+  up height for the speed.
 - **Plane autotune** (`plane-autotune-realflight --airframe titan-cobra`, Eli Field, calm,
   `flights/cobra_plane_tune.csv`; [#536](https://github.com/wboayue/lapwing/issues/536)):
   - **Trim airspeed:** at ArduPilot's `TRIM_ARSPD_CM` 12.4 m/s, 10° nose-up steps on the hold's
@@ -259,16 +263,17 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
     `complete` line gives no gains.
   - **Pitch:** stiff (53.5–55.2/s²), lightly damped (3.1–4.4/s); I 5.01 every run,
     P 0.29–0.482 (median 0.29). The hand tune's pitch steps reached half the step. Held
-    4 s, 10° nose-down steps gained 3.3–3.6 m/s and peaked 0.1–0.5 m/s under the Cobra's
-    18 m/s (`PSTAB_ASPD_MAX`); a step started above trim, after a slow host stopped six in a
+    4 s, 10° nose-down steps gained 3.3–3.6 m/s and peaked 0.1–0.5 m/s under a
+    `PSTAB_ASPD_MAX` of 18 m/s; a step started above trim, after a slow host stopped six in a
     row, passed it and ended the run on `AirspeedHigh`
     ([#536](https://github.com/wboayue/lapwing/issues/536),
     [#787](https://github.com/wboayue/lapwing/issues/787)). So the `--step-test` pitch
     step holds only as long as a dive takes to gain the 4 m/s between `PSTAB_ASPD_TRIM` and
-    `PSTAB_ASPD_MAX` on gravity alone: 2.35 s, its peak 0.8–1.1 m/s lower. The table's pitch
+    that maximum on gravity alone: 2.35 s, its peak 0.8–1.1 m/s lower. At the Cobra's 24 m/s a
+    dive has room for the full 4 s: one autotune there peaked at 17.6 m/s. The table's pitch
     angle row is from 4 s steps. The design's pitch verify steps are cut the same way:
-    held 4 s, its nose-down steps peaked 17.46–17.66 m/s, 0.34–0.54 under the maximum
-    ([#799](https://github.com/wboayue/lapwing/issues/799)).
+    held 4 s under 18 m/s, its nose-down steps peaked 17.46–17.66 m/s, 0.34–0.54 under the
+    maximum ([#799](https://github.com/wboayue/lapwing/issues/799)).
   - **Accepted costs:** pitch rate steps overshoot 0.07 (0.03 on the #536 set, whose pitch FF
     was 0.18 against the design's 0.25), and 10° pitch steps rise 46 ms slower.
   - **Laps:** on `flights/cobra_transition_lap.csv`, roll tracking RMS falls from 8.7° to 7.2°

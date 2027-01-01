@@ -54,6 +54,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The eXplora's roll can fit a 110 ms motor lag; cancelling it whole stops its rate steps short](explora-roll-lag.md) | 2026-12-27 | #1051 |
 | [RealFlight holds a corner of the Quail X4's box down while the rest of it lifts](quail-x4-corner-hold.md) | 2026-12-27 | #985, #1028 |
 | [The eXplora tops out at 18.9 m/s level; asked for more, it sinks 11 m](explora-top-speed.md) | 2026-12-30 | #1110 |
+| [The Titan Cobra tops out at 28.7 m/s level, and holds 24 on 0.83 of its pusher](titan-cobra-top-speed.md) | 2026-12-31 | #1110 |
 | [Airspeed noise at cited levels costs the sim Alia at most 3 m entering cruise in still air, but 0.5% of reading can stall it in turbulence](airspeed-noise-entering-cruise.md) | 2026-12-30 | #1103 |
 
 ## Format
