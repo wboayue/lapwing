@@ -1,0 +1,43 @@
+---
+name: film-demo
+description: Film a lapwing demo flight in RealFlight, with or without QGC beside it, and cut it for YouTube. Use to re-record the aerobatics or QGC mission video after a change, or to film a new demo.
+---
+
+# Film a demo
+
+Follow [flight-check](../flight-check/SKILL.md) first. Run from the repo root, one `<dir>` per take,
+in `sandbox/` (an aerobatics take is about 1.6 GB):
+
+```bash
+.claude/skills/film-demo/film.sh aerobatics <dir>      # no one at the Mac
+.claude/skills/film-demo/film.sh qgc <dir>             # someone uploads the plan, arms, and starts it in QGC
+.claude/skills/film-demo/film.sh qgc-http <dir>        # no one: the plan goes over HTTP, QGC watches
+.claude/skills/film-demo/film.sh cut-qgc <dir>         # cut an earlier take again (or cut-aerobatics)
+```
+
+Each sets the field and model, flies, records, and leaves `<dir>/demo.mp4` and `<dir>/sheet.png`, a
+frame every 10 s. It needs the realflight-skills plugin, `ffmpeg`, Xcode's `swiftc`, and the
+terminal allowed under System Settings → Privacy & Security → Screen Recording.
+
+| Video | Flight | Cut |
+|---|---|---|
+| [Aerobatics](https://youtu.be/7p90x5_TLRo) | `aerobatics`: `flights/explora_aerobatics.csv`, Flight School, calm, chase camera | From 3 s in to the end, 2560×1440, 60 fps |
+| [QGC mission](https://youtu.be/tUYinDqTlF0) | `qgc`: `flights/explora_circuit.plan`, Eli Field, calm | 3 s before arming to 5 s after the disarm, 1920×1080, 30 fps, RealFlight inset upper right |
+
+- **Window:** the screen unlocked, and RealFlight's window visible at 1329×806 points, the size the
+  crop is for. Visible, it flies below 250 Hz: take measurements from a minimized run.
+- **Field:** Flight School for the chase camera. The camera keys (F1 fixed, F2 nose, F3 chase) do
+  nothing at Eli Field, and are refused once a flight program is connected. The QGC plan's
+  coordinates are Eli Field's.
+- **Floor:** `watch_run --floor-m` is height above the start, not sea level (Flight School is 1187 m up).
+- **Two windows:** start the recorders several seconds apart. Started together, both stop with
+  SCStream error -3805; stopping one can stop the other.
+- **QGC (`qgc`):** quit it first; the script opens it once the pilot runs
+  ([why](../flight-check/link-setups.md)). When the operator says the plan is uploaded and its route
+  drawn, `touch <dir>/uploaded`: recording waits for that, because the file picker shows personal
+  file names. Once it prints "Recording", they arm, then pick "Mission start" from **Actions** at
+  once: any disarm ends the take.
+- **`qgc-http`** isn't a flight started from QGC: say so in the caption.
+- **Before publishing:** look over `sheet.png`, then have the maintainer watch the video and upload it.
+- **After:** put the link, the script or plan, and a caption in the root README, and the new link in
+  the table above.
