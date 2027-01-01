@@ -1,5 +1,5 @@
 // Records one window, without the cursor or sound, to an H.264 movie until SIGINT or SIGTERM, or
-// for a time.
+// for a time. It follows the window when it moves; resized, the window no longer fills the picture.
 // usage: recwin <owner app name> <window title> <out.mp4> [seconds]
 import AppKit
 import AVFoundation
@@ -19,6 +19,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
     var stream: SCStream!
     var frames = 0, dropped = 0
     var stopping = false
+    var follower: Timer?
 
     func start() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -58,6 +59,21 @@ final class Recorder: NSObject, SCStreamDelegate, SCStreamOutput {
         stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         try await stream.startCapture()
+        await MainActor.run { follow(window.windowID, from: window.frame, on: display.frame, config) }
+    }
+
+    /// Keeps the picture on the window: the stream films a place on the display, not the window.
+    func follow(_ id: CGWindowID, from start: CGRect, on display: CGRect, _ config: SCStreamConfiguration) {
+        var frame = start
+        follower = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { _ in
+            guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
+                  let bounds = list.first?[kCGWindowBounds as String] as? NSDictionary,
+                  let now = CGRect(dictionaryRepresentation: bounds), now != frame else { return }
+            log(now.size == frame.size ? "window moved to \(now.origin)" : "window resized to \(now.size)")
+            frame = now
+            config.sourceRect = now.offsetBy(dx: -display.minX, dy: -display.minY)
+            self.stream.updateConfiguration(config) { if let e = $0 { log("can't follow the window: \(e)") } }
+        }
     }
 
     func stream(_ s: SCStream, didOutputSampleBuffer b: CMSampleBuffer, of type: SCStreamOutputType) {
