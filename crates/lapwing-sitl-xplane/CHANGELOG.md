@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `copter-companion-xplane --record <csv>` writes a row per tick, with the run's metadata and summary
+  beside it, and logs each flight mode change and refusal (#352).
+
 ### Changed
 
 - **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` refuse to arm a
