@@ -3,12 +3,14 @@
 #        film.sh cut-aerobatics|cut-qgc <out dir>    cuts an earlier recording again
 # qgc waits for someone to upload the plan in QGC (then `touch <out dir>/uploaded`), arm, and start
 # it. qgc-http posts and starts the plan over HTTP, QGC only watching.
+# <out dir> holds one take: a new take needs a new one.
 # Exits 0 cut, 2 usage or not ready, 3 the flight didn't end in a disarm, 4 RealFlight not set,
 # 5 recording or cut failed.
 mode=$1
-[ $# -eq 2 ] || { sed -n '2,7p' "$0" >&2; exit 2; }
+case $mode in aerobatics|qgc|qgc-http|cut-aerobatics|cut-qgc) ;; *) mode='' ;; esac
+[ $# -eq 2 ] && [ -n "$mode" ] || { sed -n '2,8p' "$0" >&2; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(git -C "$HERE" rev-parse --show-toplevel)
-mkdir -p "$2"; OUT=$(cd "$2" && pwd); BIN=$ROOT/target/release; REC=$ROOT/target/recwin
+mkdir -p "$2"; OUT=$(cd "$2" && pwd); TARGET=${CARGO_TARGET_DIR:-$ROOT/target}; BIN=$TARGET/release; REC=$TARGET/recwin
 API=http://127.0.0.1:14580; HOLD=$HOME/.cache/lapwing-queue/HOLD
 fail() { echo "film: $2" >&2; exit "$1"; }
 
@@ -19,6 +21,7 @@ sheet() { ffmpeg -v error -y -i "$1" -vf "fps=1/10,scale=640:-1,tile=4x6" -frame
 # window size: resize the window to it, or set RF_CROP=<w:h:x:y>.
 rf_crop() {
   [ -n "$RF_CROP" ] && { echo "$RF_CROP"; return; }
+  [ -f "$OUT/rf.rec" ] || { echo "no $OUT/rf.rec: no take here" >&2; return 1; }
   grep -q 'at 2658x1612' "$OUT/rf.rec" && { echo 2612:1346:22:146; return; }
   echo "RealFlight's window isn't 1329x806 points: set RF_CROP, then run the cut again" >&2; return 1
 }
@@ -47,7 +50,6 @@ case $mode in
   cut-qgc) cut_qgc; exit ;;
   aerobatics) field="Flight School"; example=tailsitter-auto-realflight ;;
   qgc|qgc-http) field="Eli Field"; example=tailsitter-companion-realflight ;;
-  *) fail 2 "no mode $mode" ;;
 esac
 
 # Ready to film?
@@ -55,22 +57,31 @@ RF=$(ls -t "$HOME"/.claude/plugins/cache/realflight-skills/realflight-skills/*/s
 [ -n "$RF" ] || fail 2 "the realflight-skills plugin isn't installed"
 command -v ffmpeg >/dev/null || fail 2 "no ffmpeg"
 ioreg -n Root -d1 | grep -q '"CGSSessionScreenIsLocked"=Yes' && fail 2 "the screen is locked"
-pgrep -fl -- '^([^ ]*/)?([a-z0-9-]+-realflight|lapwing-pilot)( |$)' && fail 2 "a flight program is running"
-[ "$field" = "Eli Field" ] && pgrep -x QGroundControl >/dev/null && fail 2 "quit QGC: it opens after the pilot"
-[ -e "$HOLD" ] && fail 2 "$HOLD exists: another flight holds the build queue"
+[ -e "$OUT/rf.mp4" ] || [ -e "$OUT/flight.csv" ] && fail 2 "$OUT holds a take already: name a new folder"
+free() {
+  pgrep -fl -- '^([^ ]*/)?([a-z0-9-]+-realflight|lapwing-pilot)( |$)' && fail 2 "a flight program is running"
+  [ "$field" = "Eli Field" ] && pgrep -x QGroundControl >/dev/null && fail 2 "quit QGC: it opens after the pilot"
+  [ -e "$HOLD" ] && fail 2 "$HOLD exists: another flight holds the build queue"
+}
+free
 
 "$ROOT/.claude/skills/build-issue/heavy.sh" cargo build --release --manifest-path "$ROOT/Cargo.toml" \
   -p lapwing-sitl-realflight -p lapwing-pilot -p lapwing-tools --example $example --bin lapwing-pilot --bin watch_run || fail 2 "build failed"
 [ "$REC" -nt "$HERE/recwin.swift" ] || swiftc -O -suppress-warnings "$HERE/recwin.swift" -o "$REC" || fail 2 "recorder build failed"
 
-# From here, whatever happens, stop what this script started.
-flight='' pilot='' rf='' qgc=''
+# The build may have queued for long: look again, and take the hold only if nobody has.
+free
+mkdir -p "$(dirname "$HOLD")"
+(set -C; echo "film-demo $$ $OUT" > "$HOLD") 2>/dev/null || fail 2 "$HOLD was just taken"
+# From here, whatever happens, stop what this script started. QGC stays open.
+flight='' pilot='' watcher='' recorder='' rf='' qgc=''
 stop() { [ -n "$1" ] && kill "-${2:-TERM}" "$1" 2>/dev/null && wait "$1"; }
-trap 'stop "$flight"; stop "$pilot"; stop "$qgc" INT; stop "$rf" INT; rm -f "$HOLD"' EXIT
+trap 'stop "$watcher"; stop "$flight"; stop "$pilot"; stop "$recorder" INT; stop "$qgc" INT; stop "$rf" INT; rm -f "$HOLD"' EXIT
 trap 'exit 130' INT TERM
-mkdir -p "$(dirname "$HOLD")"; touch "$HOLD"
-rm -f "$OUT"/{rf,qgc,demo}.mp4 "$OUT"/{rf,qgc}.rec "$OUT/uploaded"
+rm -f "$OUT"/{rf,qgc}.rec "$OUT/uploaded"
 caffeinate -d -w $$ &
+# Builds already running finish first: they would slow the flight.
+for _ in $(seq 120); do pgrep -x 'rustc|cargo|cargo-mutants' >/dev/null || break; sleep 5; done
 
 python3 -I "$RF" set --field "$field" --vehicle "eXplora VTOL" --wind-kph 0 --turbulence-pct 0 --picture "$OUT/setup.png" || fail 4 "RealFlight not set"
 sleep 2
@@ -81,12 +92,16 @@ record() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'recording from' "$OUT/$3.rec" && return; sleep 1; done
   cat "$OUT/$3.rec" >&2; fail 5 "no frames from $1"
 }
-watch() { "$BIN/watch_run" --pid "$flight" --csv "$OUT/flight.csv" --json "$@" | tee "$OUT/watch.json"; }
+# In the background, so that a signal to this script stops the flight at once.
+watch() {
+  "$BIN/watch_run" --pid "$flight" --csv "$OUT/flight.csv" --json "$@" > "$OUT/watch.json" & watcher=$!
+  wait "$watcher"; watcher=''; cat "$OUT/watch.json"
+}
 
 cd "$ROOT" || exit 2
 if [ $mode = aerobatics ]; then
   python3 -I "$HERE/keys.py" "$RF" 72 || fail 4 "chase camera not set"
-  record Parallels "Windows 11" rf; rf=$recorder
+  record Parallels "Windows 11" rf; rf=$recorder; recorder=''
   RUST_LOG=info "$BIN/examples/$example" flights/explora_aerobatics.csv --end land --record "$OUT/flight.csv" > "$OUT/flight.log" 2>&1 & flight=$!
   watch --floor-m 20 --radius-m 500 --timeout-s 330
 else
@@ -104,8 +119,8 @@ else
     [ -e "$OUT/uploaded" ] || fail 3 "no upload in 15 min"
   fi
   # One after the other: recorders started together stop each other.
-  record Parallels "Windows 11" rf; rf=$recorder; sleep 5
-  record QGroundControl "" qgc; qgc=$recorder
+  record Parallels "Windows 11" rf; rf=$recorder; recorder=''; sleep 5
+  record QGroundControl "" qgc; qgc=$recorder; recorder=''
   if [ $mode = qgc-http ]; then
     sleep 3; curl -sf -X POST $API/mission/start || fail 3 "the mission was refused"; echo
   else

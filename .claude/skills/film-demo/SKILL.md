@@ -5,8 +5,8 @@ description: Film a lapwing demo flight in RealFlight, with or without QGC besid
 
 # Film a demo
 
-Follow [flight-check](../flight-check/SKILL.md) first. Run from the repo root, one `<dir>` per take,
-in `sandbox/` (an aerobatics take is about 1.6 GB):
+Follow [flight-check](../flight-check/SKILL.md) first. Run from the repo root, a new `<dir>` for
+each take, in `sandbox/` (an aerobatics take is about 1.6 GB):
 
 ```bash
 .claude/skills/film-demo/film.sh aerobatics <dir>      # no one at the Mac
@@ -32,8 +32,8 @@ terminal allowed under System Settings → Privacy & Security → Screen Recordi
 - **Floor:** `watch_run --floor-m` is height above the start, not sea level (Flight School is 1187 m up).
 - **Two windows:** start the recorders several seconds apart. Started together, both stop with
   SCStream error -3805; stopping one can stop the other.
-- **QGC (`qgc`):** quit it first; the script opens it once the pilot runs
-  ([why](../flight-check/link-setups.md)). When the operator says the plan is uploaded and its route
+- **QGC:** quit it before each take, as the script leaves it open; it opens it once the pilot runs
+  ([why](../flight-check/link-setups.md)). For `qgc`, when the operator says the plan is uploaded and its route
   drawn, `touch <dir>/uploaded`: recording waits for that, because the file picker shows personal
   file names. Once it prints "Recording", they arm, then pick "Mission start" from **Actions** at
   once: any disarm ends the take.

@@ -454,9 +454,9 @@ file takes the level of its row; a new file takes its module's.
   - `docs/hardware/`: one spec sheet per board or peripheral (pinouts, buses, addresses,
     clocks, settings, bench quirks), each fact citing its source. Whoever learns how to
     configure a part writes it there in the same PR;
-  - `.claude/skills/`: procedures run on demand (flight checks, RealFlight control, airframe
-    autotune, building an issue, verifying, merging, releasing, reflecting on a session for lessons
-    to record);
+  - `.claude/skills/`: procedures run on demand (flight checks, RealFlight control, filming a
+    demo, airframe autotune, building an issue, verifying, merging, releasing, reflecting on a
+    session for lessons to record);
   - core rustdoc: the frame contract (`VehicleState`) and timing contract (`Vehicle`).
 - **Status claims match what has flown.** When that changes (a new airframe, simulator, board,
   or published crate), update in the same PR: the root README **Status** and its tables, the
