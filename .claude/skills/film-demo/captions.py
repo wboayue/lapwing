@@ -135,7 +135,12 @@ def srt(captions):
     """SRT text, each caption cut short where the next one starts."""
     captions = sorted(captions)
     nexts = [c[0] for c in captions[1:]] + [float("inf")]
-    kept = [(c, after) for c, after in zip(captions, nexts) if after - GAP_S - c[0] >= MIN_SHOWN_S]
+    kept = []
+    for caption, after in zip(captions, nexts):
+        if after - GAP_S - caption[0] >= MIN_SHOWN_S:
+            kept.append((caption, after))
+        else:
+            print(f"dropped the caption {caption[2]!r} at {caption[0]:.1f} s: too short to read", file=sys.stderr)
     return "\n".join(
         f"{n}\n{stamp(t)} --> {stamp(min(t + shown, after - GAP_S))}\n{text}\n"
         for n, ((t, shown, text), after) in enumerate(kept, 1)
