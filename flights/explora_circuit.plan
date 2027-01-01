@@ -1,0 +1,220 @@
+{
+ "fileType": "Plan",
+ "version": 1,
+ "groundStation": "QGroundControl",
+ "geoFence": {
+  "polygons": [],
+  "circles": [],
+  "version": 2
+ },
+ "rallyPoints": {
+  "points": [],
+  "version": 2
+ },
+ "mission": {
+  "version": 2,
+  "firmwareType": 0,
+  "vehicleType": 19,
+  "cruiseSpeed": 14,
+  "hoverSpeed": 3,
+  "plannedHomePosition": [
+   34.8842941,
+   -120.4034288,
+   0
+  ],
+  "items": [
+   {
+    "type": "SimpleItem",
+    "command": 84,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 1,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8842941,
+     -120.4034288,
+     30
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 178,
+    "frame": 2,
+    "autoContinue": true,
+    "doJumpId": 2,
+    "params": [
+     0,
+     14,
+     -1,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 3000,
+    "frame": 2,
+    "autoContinue": true,
+    "doJumpId": 3,
+    "params": [
+     4,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 16,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 4,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8860927,
+     -120.4034288,
+     40
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 16,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 5,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8860927,
+     -120.4017844,
+     40
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 16,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 6,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8833948,
+     -120.4017844,
+     40
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 16,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 7,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8833948,
+     -120.4034288,
+     40
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 16,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 8,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8841142,
+     -120.4034288,
+     40
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 3000,
+    "frame": 2,
+    "autoContinue": true,
+    "doJumpId": 9,
+    "params": [
+     3,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 178,
+    "frame": 2,
+    "autoContinue": true,
+    "doJumpId": 10,
+    "params": [
+     1,
+     3,
+     -1,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 16,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 11,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8842941,
+     -120.4034288,
+     8
+    ]
+   },
+   {
+    "type": "SimpleItem",
+    "command": 85,
+    "frame": 3,
+    "autoContinue": true,
+    "doJumpId": 12,
+    "params": [
+     0,
+     0,
+     0,
+     null,
+     34.8842941,
+     -120.4034288,
+     0
+    ]
+   }
+  ]
+ }
+}
