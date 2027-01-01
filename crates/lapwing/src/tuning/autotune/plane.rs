@@ -329,7 +329,7 @@ fn attitude_step(target: PlaneLoop, config: &PlaneStabilizerConfig) -> StepConfi
 /// `step` held no longer than gravity takes to carry the airspeed from `config`'s trim to its
 /// maximum in a dive at the step's angle. Pitched nose down by the step, the wing gains at
 /// most g·sin(amplitude) of airspeed a second at its trim thrust, less the drag the speed
-/// adds. On RealFlight's Titan Cobra (trim 14, maximum 18 m/s), 10° nose-down steps gained
+/// adds. On RealFlight's Titan Cobra (trim 14, maximum set to 18 m/s), 10° nose-down steps gained
 /// 3.3–3.6 m/s over 4 s, and one started 0.7 m/s over trim passed 18 m/s and ended the stage.
 /// The airspeed peaked 0.10–0.13 s after the nose started back up, and over their first
 /// 2.5 s (this cut's 2.35 s and that lag) they gained 2.4–2.6 m/s: under the maximum even

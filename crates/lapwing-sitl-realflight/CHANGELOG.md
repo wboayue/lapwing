@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `copter-autotune-realflight` (not its eXplora) disarm a
   copter that tips over while lifting off, `crash check: disarmed` in the log (core's
   `FS_TKO_CHECK`, #985).
+- **Breaking (behavior):** `airframes::titan_cobra()`'s maximum airspeed is 24 m/s, on the
+  guidance and stabilizer sides (`PGUID_ASPD_MAX`, `PSTAB_ASPD_MAX`; was 18), which it holds level
+  on 0.83 of its pusher (#1110). Legs asking for more than 18 m/s fly faster, its plane rate gains
+  keep shrinking with airspeed up to 24, and its plane autotune's 10° pitch steps hold 4 s, not
+  2.35.
 - **Breaking (behavior):** `airframes::explora_vtol()`'s maximum airspeed is 18 m/s, on the
   guidance and stabilizer sides (`PGUID_ASPD_MAX`, `PSTAB_ASPD_MAX`; was 25), under its measured
   18.9 m/s top speed: a faster leg flies 18 m/s and holds its height, where it sank 11 m and

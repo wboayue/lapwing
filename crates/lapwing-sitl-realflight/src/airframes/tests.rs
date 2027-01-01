@@ -403,6 +403,15 @@ fn titan_cobra_configs_validate() {
     assert_eq!(airframe.stabilizer.validate(), Ok(()));
 }
 
+/// The Cobra's guidance asks for no more airspeed than its stabilizer scales gains up to, and
+/// that is the speed flown level in RealFlight (`docs/findings/titan-cobra-top-speed.md`).
+#[test]
+fn titan_cobra_flies_up_to_its_measured_airspeed() {
+    let airframe = titan_cobra();
+    assert_eq!(airframe.guidance.plane.tecs.max_airspeed_mps, 24.0);
+    assert_eq!(airframe.stabilizer.plane.max_airspeed_mps, 24.0);
+}
+
 /// Steady nose-up moment (normalized) the Cobra needed to hover level in RealFlight at the
 /// default thrust factor 0.9, whose unit moment moves each motor 0.1: front motors 0.60, rear
 /// 0.52 (#433), and 0.376–0.378 over two autotunes (#438).
