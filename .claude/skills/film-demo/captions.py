@@ -1,5 +1,6 @@
 # usage: captions.py aerobatics <take dir> <script.csv> <cut start, s into rf.mp4>
 #        captions.py qgc <take dir> <plan> <cut start, s into rf.mp4>
+#        captions.py xplane <take dir> <plan> <cut start, s into xp.mp4>
 # Prints the cut's captions as SRT: timed from the take's own recording, their numbers read from
 # the script or plan it flew. Exits 1 if the take doesn't match that script or plan.
 import csv
@@ -75,8 +76,9 @@ def aerobatics(take, script, video_start):
     return [(t + offset, shown, text) for t, shown, text in captions]
 
 
-def qgc(take, plan, video_start):
-    """Captions as (start s, seconds shown, text), from the pilot's events and the plan's items."""
+def mission(take, plan, video_start, title, route):
+    """Captions as (start s, seconds shown, text), from the pilot's events and the plan's items.
+    `title` says what flies and in which simulator, `route` what its plane legs fly."""
     with open(plan) as f:
         items = json.load(f)["mission"]["items"]
     with open(f"{take}/pilot.events") as f:
@@ -86,6 +88,9 @@ def qgc(take, plan, video_start):
 
     def mode(name):
         return first((e["time_s"] for e in events if e["event"] == "mode" and e["flight_mode"]["mode"] == name), name)
+
+    def mode_after(t, name):
+        return first((e["time_s"] for e in events if e["event"] == "mode" and e["time_s"] > t and e["flight_mode"]["mode"] == name), name)
 
     missions = [e for e in events if e["event"] == "mission"]
     if first(missions, "mission")["total"] != len(items):
@@ -100,11 +105,24 @@ def qgc(take, plan, video_start):
         for e in missions
         if to_plane < e["time_s"] < to_copter - 1 and items[e["item"] - 1]["command"] == 16
     ]
+    transitions = [n for n, i in enumerate(items) if i["command"] == 3000]
+    if len(transitions) != 2:
+        sys.exit(f"{plan} has {len(transitions)} transitions, not one each way")
     takeoff = first((i["params"][6] for i in items if i["command"] == 84), "VTOL takeoff")
-    cruise = first((i["params"] for i in items if i["command"] == 178), "speed item")
-    height = first((i["params"][6] for i in items if i["command"] == 16), "waypoint")
+    # The plane legs' height and speed: a plan can fly a hover leg, slower, before them.
+    plane_leg = first((n for n, i in enumerate(items) if i["command"] == 16 and n > transitions[0]), "plane leg")
+    cruise = first((i["params"] for i in reversed(items[:plane_leg]) if i["command"] == 178), "speed item")
+    height = items[plane_leg]["params"][6]
+    # A plan that hovers home from afar ends in a waypoint straight below the one before it.
+    below = next((n for n in range(transitions[1], len(items)) if items[n]["command"] == items[n - 1]["command"] == 16
+                  and items[n]["params"][4:6] == items[n - 1]["params"][4:6]), None)
+    if below is None:
+        homeward = [(to_copter + 7, 5.5, "Descending over home")]
+    else:
+        descent = first((e["time_s"] for e in missions if e["item"] == below), "descent over home")
+        homeward = [(mode_after(to_copter, "Copter"), 5, "Flying home on the lift rotors"), (descent, 5.5, "Descending over home")]
 
-    captions = [(0.3 - offset, 2.5, "eXplora tailsitter, RealFlight simulator")]
+    captions = [(0.3 - offset, 2.5, title)]
     # Over HTTP the mission's start arms, so the arming follows it.
     if armed < start:
         captions += [
@@ -116,10 +134,11 @@ def qgc(take, plan, video_start):
     captions += [
         (start + 3.1, 5, f"Vertical takeoff to {takeoff:g} m"),
         (to_plane, 4.5, "Transition to forward flight"),
-        (to_plane + 7.5, 5, f"Plane circuit at {height:g} m and {cruise[1]:g} m/s"),
+        # The Alia takes half a minute to get onto its wing.
+        (max(to_plane + 7.5, mode_after(to_plane, "Plane")), 5, f"{route} at {height:g} m and {cruise[1]:g} m/s"),
         *((t, 4, f"Waypoint {n} reached") for t, n in reached),
         (to_copter, 4.5, "Transition back to hover"),
-        (to_copter + 7, 5.5, "Descending over home"),
+        *homeward,
         (land, 5, "Vertical landing"),
         (done, 4.8, f"Disarmed by itself, mission complete\n{REPO}"),
     ]
@@ -147,7 +166,18 @@ def srt(captions):
     )
 
 
+def qgc(take, plan, video_start):
+    return mission(take, plan, video_start, "eXplora tailsitter, RealFlight simulator", "Plane circuit")
+
+
+def xplane(take, plan, video_start):
+    return mission(take, plan, video_start, "Alia 250 eVTOL over Las Vegas\nX-Plane 12 simulator", "Up the Strip")
+
+
+# Each video's captions, and the recording its cut starts in.
+VIDEOS = {"aerobatics": (aerobatics, "rf"), "qgc": (qgc, "rf"), "xplane": (xplane, "xp")}
 kind, take, source, cut_start = sys.argv[1:]
-with open(f"{take}/rf.rec") as f:
+captions, picture = VIDEOS[kind]
+with open(f"{take}/{picture}.rec") as f:
     recording = float(re.search(r"recording from ([\d.]+)", f.read())[1])
-print(srt({"aerobatics": aerobatics, "qgc": qgc}[kind](take, source, recording + float(cut_start))), end="")
+print(srt(captions(take, source, recording + float(cut_start))), end="")

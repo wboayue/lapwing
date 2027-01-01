@@ -126,6 +126,25 @@ cargo run --bin check_frames -- --sim xplane capture.csv
 
 Run examples with `RUST_LOG=info` to see connect, anchor, and liveness events.
 
+### A mission on the Alia
+
+[`flights/alia_vegas_circuit.plan`](https://github.com/wboayue/lapwing/blob/main/flights/alia_vegas_circuit.plan) takes the Alia off from Harry Reid airport (KLAS) in hover, transitions to plane, flies up the Las Vegas Strip at 150 m and 45 m/s, turns right behind the High Roller, comes back across the field, transitions back, and lands where it started, in about seven minutes, with no RC input. [`alia_vegas_strip.plan`](https://github.com/wboayue/lapwing/blob/main/flights/alia_vegas_strip.plan) flies a loop there on the lift rotors alone, in about 15.
+
+Put the Alia at the plan's takeoff point, with its payload and no wind. This replaces X-Plane's open flight (X-Plane 12.4 or later):
+
+```bash
+python3 -I .claude/skills/film-demo/xplane.py load flights/alia_vegas_circuit.plan
+just fly-xplane-companion                   # logs the --origin for the pilot: lat,lon,0
+# in another terminal
+just pilot --vehicle-type quadplane --origin=<lat,lon,0>
+# no ground station: upload the plan, then start it, which arms too
+curl -s --data-binary @flights/alia_vegas_circuit.plan http://127.0.0.1:14580/mission
+curl -s -X POST http://127.0.0.1:14580/mission/start
+curl -s http://127.0.0.1:14580/status       # the item flown, the position, the mode
+```
+
+From QGC, in place of the `curl` lines: [the eXplora's steps](https://github.com/wboayue/lapwing/tree/main/crates/lapwing-sitl-realflight#a-mission-on-the-explora), with this plan (this flight has been started over HTTP only, QGC watching).
+
 ## Airframes
 
 `airframes::alia250()` is the Alia 250 as a quadplane: `TableMixer::quadplane` with the lift rotors' yaw reversed at thrust factor 0.8 and yaw ratio 1, its lift rotors on engines 1, 0, 2, 3, the pusher on 4, the ailerons, elevators, and rudders as X-Plane's yoke moves them. The hover values and the measurements behind them (an `engine-sweep-xplane` run, the `lapwing-sim` autotune of a model sized from it, two X-Plane flights) and the plane and transition values (tuned on `lapwing-sim`'s `alia250()`, a model fitted to X-Plane's, and pinned to it by a test) are in its rustdoc; how to tune one, in the [quadplane tuning guide](https://github.com/wboayue/lapwing/blob/main/docs/tuning/quadplane.md). Its limits:
