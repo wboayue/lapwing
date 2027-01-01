@@ -25,7 +25,8 @@ pub const DEFAULT_STOPPED_MPS: f32 = 0.1;
 /// `LAND_DETECTOR_TRIGGER_SEC` both wait 1 s.
 pub const DEFAULT_TOUCHDOWN_HOLD_S: f32 = 1.0;
 
-/// What counts as stopped on the ground: for a [`TouchdownDetector`] after a descent, and for a
+/// What counts as stopped on the ground: for a [`TouchdownDetector`] after a descent (a vehicle with
+/// a wing, or one whose guidance's own check isn't handed over), and for a
 /// [`FailsafeCommander`](crate::commanders::FailsafeCommander) or an
 /// [`EstimatorFailsafe`](crate::commanders::EstimatorFailsafe) disarming a copter that never left
 /// the ground.
@@ -35,9 +36,10 @@ pub struct TouchdownConfig {
     /// that bounces, or a noisy vertical speed, still reads as stopped; too wide, and a slow
     /// final sink does too, disarming above the ground. The estimated vertical speed's error at
     /// rest must sit well inside it, or touchdown waits for a lull in the noise. On `FusionNav`
-    /// at its defaults with a 0.06 m/s GNSS velocity error, a landed copter disarms 1.05 s after
-    /// touchdown on most seeds, but 2 lands from 5 m in 100 wait past 1.5 s (1.86 s at worst);
-    /// waits grow from about 0.07 m/s (3.8 s at worst), to 12.6 s at 0.2 m/s (#923). The noise
+    /// at its defaults with a 0.06 m/s GNSS velocity error, a detector reads a landed copter down
+    /// 1.05 s after touchdown on most seeds, but 2 lands from 5 m in 100 wait past 1.5 s (1.86 s at
+    /// worst); waits grow from about 0.07 m/s (3.8 s at worst), to 12.6 s at 0.2 m/s (#923). A
+    /// copter's pushes ([`LandPushConfig`](crate::guidance::copter::LandPushConfig)) don't wait so. The noise
     /// delays a disarm at rest on the ground the same way: once the estimate has settled, a land
     /// that starts there disarms within 1.1 s but for 1 seed in 100 (2.0 s). Soon after boot the
     /// climb rate is still settling, on `ComplementaryFilter` too: a land right after arming 3 to
@@ -49,8 +51,9 @@ pub struct TouchdownConfig {
     pub stopped_mps: f32,
     /// How long, in seconds, the vehicle must stay stopped to count as down after descending, or
     /// as at rest on the ground, in a land that started there or under the link failsafe.
-    /// Longer: a bounce or a pause in the sink is less likely to disarm in the air, but the
-    /// motors run longer on the ground. Must be positive and finite. Defaults to
+    /// Longer: a detector is less likely to read a bounce or a pause in the sink as the ground and
+    /// disarm in the air, but the motors run longer on the ground. At 1 s one still does on a descent
+    /// that starts down at 0.05 m/s² (#1079). Must be positive and finite. Defaults to
     /// [`DEFAULT_TOUCHDOWN_HOLD_S`].
     pub hold_s: f32,
 }

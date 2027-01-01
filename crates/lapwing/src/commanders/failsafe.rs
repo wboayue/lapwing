@@ -420,9 +420,9 @@ impl<P: LinkedCommander, F: Fallback> FailsafeCommander<P, F> {
 
     /// Takes whether guidance's own check says the land has come to stand on the ground, as of the
     /// last tick ([`Guidance::touched_down`](crate::Guidance::touched_down)), for the coming tick
-    /// only: call it before each one. Given one, a land disarms on it, and a descent that stops is no longer the
-    /// ground: a slow start of the descent, or rising air, stops one in the air. Without the call, or
-    /// with `None`, the [`TouchdownDetector`](super::TouchdownDetector) decides. A land's first tick
+    /// only: call it before each one. Given one, a land disarms on it, and a descent that stops is no
+    /// longer the ground: a slow start of the descent, or rising air, stops one in the air. Without
+    /// the call, or with `None`, the [`TouchdownDetector`](super::TouchdownDetector) decides. A land's first tick
     /// doesn't read it, since it may be left from a land before. An
     /// [`EstimatorFailsafe`](super::EstimatorFailsafe) around this one needs it too
     /// ([`EstimatorFailsafe::set_touched_down`](super::EstimatorFailsafe::set_touched_down)).

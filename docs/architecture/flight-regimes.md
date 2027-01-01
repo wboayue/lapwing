@@ -23,7 +23,7 @@ deliberately. The pieces:
   broadcasting the mode to every stage; it would split mode logic from the guidance that has
   the state to decide it.
 * **Phases are not modes.** Takeoff and landing are vertical, in the copter regime, flown by
-  `ControlInput` (a waypoint up, `Land` down) and decided by commanders (`TouchdownDetector`).
+  `ControlInput` (a waypoint up, `Land` down) and ended by commanders, which disarm on touchdown ([Landing](link.md#land-push)).
   Height is a guard against starting a transition, not a mode: `guidance::vtol::Transition`
   refuses below a height above the arming point (`ModeRefusal::BelowMinAltitude`), which
   covers the ground too (`OnGround` waits for a landed estimator,

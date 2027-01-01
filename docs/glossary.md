@@ -21,6 +21,9 @@ Code comments and docs link here instead of redefining a term.
   ground from rising air that holds it on its wing: its lift rotors push up briefly (a **push**),
   twice, and it stands on the ground if neither moves it (`GroundCheck`, `GNDCHK_*`). The pushes
   are longer once its position is lost.
+- <a id="land-push"></a>**Land push:** how a copter's land tells the ground: flying little thrust
+  without falling, it pushes up briefly, twice, and it stands on the ground if neither moves it
+  (`LandPushConfig`, `GUID_PUSH*`). The [ground check](#ground-check) is a quadplane's.
 - <a id="land-return"></a>**Land return:** a quadplane's flight back to its land point, at the
   height it is at, when a land starts far from it, as after a back transition from cruise
   (`LANDRET_*`). Not a return to launch.
