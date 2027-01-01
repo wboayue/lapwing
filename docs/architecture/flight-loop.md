@@ -452,44 +452,49 @@ Each `FlightLoop::step` does the following; this section is the reference for ti
   off** (ground higher than known, a height drifting high): the ground is where it touched, so the
   known ground rises to it, and the vehicle hovers `GUID_GND_CLR` over that. Left on the ground it
   would stand near hover thrust, unable to tilt into the wind, its integrals building. Three things
-  read as a touch: a descending target the vehicle doesn't follow, as under a land; for the touchdown
-  hold, standing still 0.1 m or more over a target that has stood at its waypoint for 10 s, near the
-  known ground; and as long, keeping its height while carried off the waypoint, more than 1 m from it
-  and faster than 0.5 m/s, since in the air it would tilt into the wind and come back. The 10 s let a
-  vehicle settle first: after a climb overshoots, after a bounce, or while the altitude loop's
-  integral from a fast leg unwinds, it comes down to its target slowly enough to look still. Without
-  them RealFlight's QuadCopterX ended a 100 m leg to 0 m hovering 2.0 m up, and on the sim 95 of 675
-  takeoffs to 0.3 to 0.6 m hovered up to 2.1 m up, none having touched; with them none did. The cost
-  is a touch only this reads, which waits on the ground up to 10 s longer. Rejected: 5 s (11 of the
-  675 still raised); needing 0.15 m or more over the target, or a height steady within 3 to 5 cm
-  (after a real touch 7 to 53 of 432 still met the ground a minute on, against none); and ignoring
-  the 3 to 5 s after a climb (21 to 86 of 675). Rising air that lasts can
-  look like the first two, and more wind than the vehicle can fly against like the third; the climb
-  then costs height, not lift. On `FusionNav`'s estimate the height reads up to half a meter off after
-  a touch, so the hover over it isn't 0.5 m clear at once: the vehicle can meet the ground again, as
-  28 of 432 did 25 s after the waypoint went low, in still air; 55 s after, none did. The raises add up to at most `GUID_GND_RAISE` (2 m) until the next
-  landing or arming; past that a touch sinks on and idles as under a land, and stays down until a
-  land disarms it, a climb stick lifts it, or a waypoint is more than a quarter of the leash above
-  both where it landed and where it now reads, so a height drifting low lifts nothing. On the sim,
-  on ground 0.3 to 1 m higher than known in 4 and 6 m/s of wind, none of 100 flights of five
-  multirotors on the true state ended more than 10 m off, nor of 180 of the Quail X4 on its box
-  corners; on `FusionNav`'s estimate 186 of 800 on flat contact did, 341 m at most: the contact levels a
-  vehicle the estimate reads as tilted, and it loses its velocity
+  read as a touch: a descending target the vehicle doesn't follow, as under a land; for the
+  touchdown hold, standing still 0.1 m or more over a target that has stood at its waypoint for 10
+  s, near the known ground; and as long, keeping its height while carried off the waypoint, more
+  than 1 m from it and faster than 0.5 m/s, since in the air it would tilt into the wind and come
+  back. The 10 s let a vehicle that came down gently settle first: after a climb overshoots, after a
+  bounce, or while the altitude loop's integral from a fast leg unwinds, it comes down to its target
+  slowly enough to look still. Without them RealFlight's QuadCopterX ended a 100 m leg to 0 m
+  hovering 2.0 m up, and on the sim 95 of 675 takeoffs to 0.3 to 0.6 m hovered up to 2.1 m up, none
+  having touched; with them none did. A vehicle that came down with a jolt, from sinking faster than
+  0.4 m/s to still within 0.3 s, hit something, so it waits only the hold, while it stays within 0.1
+  m of there: made to settle too, RealFlight's stood on the ground for up to 12.9 s in 34 kph of
+  wind, against 1.1 to 2.5 s. Its touches came in at 0.71 to 1.62 m/s and 22 of 23 stopped within
+  0.20 s; a hover brakes from 0.16 m/s at most in that time, though a stop allowed 0.4 s takes an
+  arrival at the hover for a hit. The cost is a gentle touch only this reads, which waits on the
+  ground up to 10 s longer. Rejected: 5 s (11 of the 675 still raised); needing 0.15 m or more over
+  the target, or a height steady within 3 to 5 cm (after a real touch 7 to 53 of 432 still met the
+  ground a minute on, against none); and ignoring the 3 to 5 s after a climb (21 to 86 of 675).
+  Rising air that lasts can look like the first two, and more wind than the vehicle can fly against
+  like the third; the climb then costs height, not lift. On `FusionNav`'s estimate the height reads
+  up to half a meter off after a touch, so the hover over it isn't 0.5 m clear at once: the vehicle
+  can meet the ground again, as 38 of 432 did 25 s after the waypoint went low, in still air; 55 s
+  after, none did. The raises add up to at most `GUID_GND_RAISE` (2 m) until the next landing or
+  arming; past that a touch sinks on and idles as under a land, and stays down until a land disarms
+  it, a climb stick lifts it, or a waypoint is more than a quarter of the leash above both where it
+  landed and where it now reads, so a height drifting low lifts nothing. On the sim, on ground 0.3
+  to 1 m higher than known in 4 and 6 m/s of wind, none of 100 flights of five multirotors on the
+  true state ended more than 10 m off, nor of 180 of the Quail X4 on its box corners; on
+  `FusionNav`'s estimate 151 of 800 on flat contact did, 341 m at most: the contact levels a vehicle
+  the estimate reads as tilted, and it loses its velocity
   ([#1114](https://github.com/wboayue/lapwing/issues/1114)). RealFlight's ground tips one level over
-  0.1 to 0.6 s, which the estimate followed: none of 11 such flights went more than 5.0 m from the
-  touch. A land that touches down tilted waits
-  for the same reason, until the estimated sink fades: of 1,200 lands from a raised or low hover, 18
-  took more than 15 s to disarm, 93 s at most, against 6 of 1,200 lands from 3 m, 47 s at most. Of 10,800 low hovers through rising
-  air none idled in the air, and the hover of a multirotor or quadplane ended up to 2.25 m high. On ground 0.3 to 0.5 m higher,
-  about the height it hovers at, a vehicle can brush the ground for up to 57 s in too little wind to
-  carry it off, its moments at their limit
+  0.1 to 0.6 s, which the estimate followed: none of 18 such flights went more than 5.0 m from the
+  touch. A land that touches down tilted waits for the same reason, until the estimated sink fades:
+  of 1,200 lands from a raised or low hover, 21 took more than 15 s to disarm, 93 s at most, against
+  6 of 1,200 lands from 3 m, 47 s at most. Of 10,800 low hovers through rising air none idled in the
+  air, and the hover of a multirotor or quadplane ended up to 2.43 m high. On ground 0.3 to 0.5 m
+  higher, about the height it hovers at, a vehicle can brush the ground for up to 57 s in too little
+  wind to carry it off, as RealFlight's did for 55 s, its moments at their limit
   ([#1094](https://github.com/wboayue/lapwing/issues/1094)). Rejected: idling where it touched,
   since the wind drags a vehicle at low thrust along the ground before the touch is read: 20 of
   those 100 flights slid past 10 m, one 104 m, and without reading the drag, climbing off slid as
   many. Rejected: restarting the lateral and altitude loops at the climb, which changed nothing.
-  Landing on such a waypoint, as
-  guidance once did, needed a guess between landing and hovering low, and each rule that made it
-  land better made a low hover worse: the designs tried are in
+  Landing on such a waypoint, as guidance once did, needed a guess between landing and hovering low,
+  and each rule that made it land better made a low hover worse: the designs tried are in
   [#1106](https://github.com/wboayue/lapwing/issues/1106).
   Rejected: reading the ground from low thrust, as ArduPilot's and PX4's land detectors
   do (`Copter::update_land_detector`, `MulticopterLandDetector::_get_ground_contact_state`),

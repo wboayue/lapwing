@@ -522,11 +522,15 @@ fn a_slow_arrival_from_a_fast_leg_is_not_a_touch() {
 /// clearance, the height it touched at reading up to 0.4 m high, and the estimate's wander.
 const RAISED_M: f32 = 1.5;
 
+/// How long after a hard touch a vehicle is clear of the ground, in s: measured 2.3 at most, half
+/// again as margin.
+const CLEAR_AFTER_S: f32 = 3.5;
+
 /// On ground 0.7 to 1.5 m higher than known, a vehicle sent to hold a waypoint at the known ground
 /// touches, climbs off without idling, and hovers over where it touched; a land from there touches
 /// down and disarms (#1104). On `FusionNav` the height reads up to half a meter off after the
 /// touch, so it can meet the ground again, and it hovers clear once that settles: none of 432 such
-/// flights was on the ground 55 s after the waypoint went low, against 28 at 25 s.
+/// flights was on the ground 55 s after the waypoint went low, against 38 at 25 s.
 #[test]
 fn an_accidental_touch_climbs_off_until_a_land() {
     const LAND_AT_S: f32 = 60.0;
@@ -575,6 +579,32 @@ fn an_accidental_touch_climbs_off_until_a_land() {
     }
 }
 
+/// A vehicle that comes down hard on ground 0.7 m higher than known climbs off it once it has rested
+/// there for the touchdown hold, without the 10 s its target would take to settle: it is clear of
+/// the ground from [`CLEAR_AFTER_S`] after the touch (#1104). On the true state, since the
+/// estimate's height can be off enough after a touch to meet the ground again.
+#[test]
+fn a_hard_touch_climbs_off_at_once() {
+    for (name, craft, _) in crafts() {
+        let fly = |from_s, end_s| {
+            craft.fly(&Flight {
+                asks: |t| waypoint_at(0.0, if t < LOW_AT_S { 3.0 } else { 0.0 }),
+                misreads: ground_off(0.7),
+                from_s,
+                end_s,
+                ..Flight::default()
+            })
+        };
+        let touch = fly(LOW_AT_S, 60.0);
+        let Some(touched_s) = touch.touched_s else {
+            check!(false, "{name}: {touch:?}");
+            continue;
+        };
+        let clear = fly(touched_s + CLEAR_AFTER_S, touched_s + 9.0);
+        check!(clear.lowest_m > LOWEST_M, "{name}: {clear:?}");
+    }
+}
+
 /// Farthest the wind drags a multirotor along ground it brushes, in m: measured 9.8 on the Quail,
 /// against 35 (quad_x) to 104 (heavy_quad) with nothing answering the drag.
 const DRAGGED_M: f32 = 15.0;
@@ -609,7 +639,7 @@ fn wind_that_drags_a_vehicle_along_the_ground_lifts_it_off() {
 
 /// Highest a low hover goes in rising air or on a height drifting high, in m: the 2 m of raises, the
 /// 0.5 m clearance, and the height estimate's wander. The multirotors and quadplanes ended 8,640
-/// flights through rising air at most 2.25 m high (#1104).
+/// flights through rising air at most 2.43 m high (#1104).
 const RAISED_MOST_M: f32 = 3.2;
 
 /// A height that drifts high brings a low hover down to the ground again and again: each touch
