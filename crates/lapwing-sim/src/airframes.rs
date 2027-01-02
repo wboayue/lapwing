@@ -26,7 +26,7 @@ mod tailsitter;
 #[cfg(test)]
 mod tests;
 
-pub use alia::alia250;
+pub use alia::{alia250, alia250_back_transition};
 pub use explora::explora;
 pub use plane::{PlaneAirframe, plane};
 pub use quadplane::{QuadPlaneAirframe, quadplane};

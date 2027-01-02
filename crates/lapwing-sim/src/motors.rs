@@ -118,8 +118,14 @@ impl Motors {
     /// Moves each motor toward its command by `alpha` ([`lag::factor`]). A command outside
     /// `[0, 1]` saturates; NaN stops the motor.
     pub(crate) fn spin(&mut self, commands: &[f32; SLOTS], alpha: f32) {
+        self.spin_with(commands, |_| alpha);
+    }
+
+    /// As [`spin`](Self::spin), each motor by `alpha` of the command it runs at.
+    pub(crate) fn spin_with(&mut self, commands: &[f32; SLOTS], alpha: impl Fn(f32) -> f32) {
         for ((running, command), used) in self.running.iter_mut().zip(commands).zip(&self.used) {
             if *used {
+                let alpha = alpha(*running);
                 lag::approach_saturated(running, *command, &(0.0..=1.0), 0.0, alpha);
             }
         }

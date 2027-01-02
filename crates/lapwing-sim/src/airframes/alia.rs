@@ -11,8 +11,8 @@ use lapwing::stabilizers::plane::PlaneStabilizerConfig;
 use lapwing::stabilizers::vtol::QuadPlaneStabilizerConfig;
 use lapwing::{Vec2, Vec3};
 
-use crate::fixed_wing::{AeroCoefficients, FixedWingModel, ThrustFalloff};
-use crate::quadplane_model::{LiftRotors, QuadPlaneModel};
+use crate::fixed_wing::{AeroCoefficients, FixedWingModel, StallPitchUp, ThrustFalloff};
+use crate::quadplane_model::{EdgewisePitch, LiftRotors, QuadPlaneModel, SlowLag};
 use crate::start::Start;
 
 use super::plane::{cruise_thrust, rate_feedforward};
@@ -112,6 +112,7 @@ pub fn alia250() -> QuadPlaneAirframe {
             c_pitch_0_tail_first_share: 1.0,
             c_pitch_alpha: -1.48,
             post_stall_pitch_share: 0.0,
+            stall_pitch_up: None,
             c_pitch_q: -25.0,
             c_pitch_elevator: 1.09,
             surface_stall_share: 0.0,
@@ -150,6 +151,8 @@ pub fn alia250() -> QuadPlaneAirframe {
             // full thrust; the wing's drag is the aero model's.
             drag_n_per_mps: lift.drag_n_per_mps,
             disc_area_m2: 0.0,
+            slow_lag: None,
+            edgewise_pitch: None,
         },
     };
     let mixer = TableMixer::quadplane()
@@ -265,4 +268,45 @@ pub fn alia250() -> QuadPlaneAirframe {
         },
         start: Start::level(300.0, TRIM_AIRSPEED_MPS, 0.0),
     }
+}
+
+/// [`alia250`] with what X-Plane's Alia shows slowing down steeply: in the back transition its
+/// nose swings up to 40–49° and full elevator doesn't hold it (#1152). Its guidance and gains
+/// are [`alia250`]'s.
+///
+/// **Fitted** to X-Plane flights (`docs/findings/xplane-alia-back-transition.md`):
+///
+/// | Effect | Value | From |
+/// |---|---|---|
+/// | Lift rotors in moving air | [`disc_area_m2`](LiftRotors::disc_area_m2) 11.4 | the hover's extra lift in wind (#1083) |
+/// | Lift rotors at a low command | [`SlowLag`] to 1.5 s | the lift left after the rotors are stopped, half of it gone in 2 s |
+/// | Lift rotors flying forward | [`EdgewisePitch`] 0.2 m, half at 10 m/s | the pitch moment per thrust, an arm of 0.06 m at 2 m/s, 0.12 m at 12–20 m/s, and 0.17 m at 32 m/s |
+/// | Wing past its stall | [`StallPitchUp`] 2.6 over 18–52° | the swing's height, which no flight data gives apart from the rotors |
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sim::{SimQuadPlane, airframes};
+///
+/// let airframe = airframes::alia250_back_transition();
+/// assert!(SimQuadPlane::new(airframe.model, &airframe.mixer).is_ok());
+/// ```
+pub fn alia250_back_transition() -> QuadPlaneAirframe {
+    let mut airframe = alia250();
+    airframe.model.wing.aero.stall_pitch_up = Some(StallPitchUp {
+        from_rad: 18.0f32.to_radians(),
+        to_rad: 52.0f32.to_radians(),
+        peak: 2.6,
+    });
+    let lift = &mut airframe.model.lift;
+    lift.disc_area_m2 = 11.4;
+    lift.slow_lag = Some(SlowLag {
+        below_command: 0.648,
+        longest_s: 1.5,
+    });
+    lift.edgewise_pitch = Some(EdgewisePitch {
+        arm_m: 0.2,
+        half_mps: 10.0,
+    });
+    airframe
 }

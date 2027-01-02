@@ -85,6 +85,44 @@ pub struct PitchTrimKnee {
     pub floor_mps: f32,
 }
 
+/// A nose-up pitch moment past the stall, flying nose first: a coefficient rising from 0 at
+/// [`from_rad`](Self::from_rad) to [`peak`](Self::peak) midway and back to 0 at
+/// [`to_rad`](Self::to_rad), half a sine wave over α. An airplane whose tail loses its grip
+/// before its nose does swings up through these angles, its elevator too weak to stop it.
+///
+/// # Examples
+///
+/// ```
+/// use lapwing_sim::StallPitchUp;
+///
+/// let swing = StallPitchUp { from_rad: 0.3, to_rad: 0.9, peak: 2.0 };
+/// assert_eq!(swing.coefficient(0.2), 0.0);
+/// assert!((swing.coefficient(0.6) - 2.0).abs() < 1e-6);
+/// assert_eq!(swing.coefficient(1.0), 0.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StallPitchUp {
+    /// The angle of attack it starts at, in rad.
+    pub from_rad: f32,
+    /// The angle of attack it ends at, in rad; more than [`from_rad`](Self::from_rad).
+    pub to_rad: f32,
+    /// The pitch moment coefficient midway, nose up positive.
+    pub peak: f32,
+}
+
+impl StallPitchUp {
+    /// The pitch moment coefficient at `alpha_rad`, nose up positive; 0 outside the range.
+    pub fn coefficient(&self, alpha_rad: f32) -> f32 {
+        // 0 where it starts, 1 where it ends.
+        let along = (alpha_rad - self.from_rad) / (self.to_rad - self.from_rad);
+        if (0.0..=1.0).contains(&along) {
+            self.peak * libm::sinf(core::f32::consts::PI * along)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Physical parameters of a simulated airplane: a rigid body with a wing, three control
 /// surfaces, and a tractor prop along body `x`.
 ///
@@ -216,6 +254,8 @@ pub struct AeroCoefficients {
     /// nose away from the flow (unstable). 0 for a wing whose stall moment the sim doesn't
     /// claim.
     pub post_stall_pitch_share: f32,
+    /// A nose-up swing past the stall, on top of the rest of the pitch moment; `None` has none.
+    pub stall_pitch_up: Option<StallPitchUp>,
     /// Pitch moment per normalized pitch rate (pitch damping).
     pub c_pitch_q: f32,
     /// Pitch moment per rad of elevator.
@@ -328,6 +368,13 @@ impl FixedWingModel {
                 ("aero.c_pitch_0_knee.exponent", knee.exponent),
                 ("aero.c_pitch_0_knee.low_exponent", knee.low_exponent),
             ])?;
+        }
+        if let Some(swing) = aero.stall_pitch_up {
+            check_finite(&[
+                ("aero.stall_pitch_up.from_rad", swing.from_rad),
+                ("aero.stall_pitch_up.peak", swing.peak),
+            ])?;
+            check_positive(&[("aero.stall_pitch_up.to_rad", swing.to_rad - swing.from_rad)])?;
         }
         if self.motor_delay_s > MAX_ACTUATOR_DELAY_S {
             return Err(ModelError::DelayTooLong("motor_delay_s"));

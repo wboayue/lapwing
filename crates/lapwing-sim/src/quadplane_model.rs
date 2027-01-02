@@ -1,7 +1,9 @@
 //! The physical parameters of a simulated lift+cruise VTOL: see [`QuadPlaneModel`].
 
+use lapwing::Vec2;
+
 use crate::fixed_wing::FixedWingModel;
-use crate::model::{ModelError, check_non_negative, check_positive};
+use crate::model::{ModelError, check_finite, check_non_negative, check_positive};
 use crate::motors::MotorLayout;
 
 #[cfg(test)]
@@ -67,6 +69,57 @@ pub struct LiftRotors {
     /// lift, it comes within 0.04 of the weight of the lift X-Plane's Alia gained hovering in
     /// 10 to 25 m/s (#1083).
     pub disc_area_m2: f32,
+    /// A longer lag for a rotor running slowly; `None` lags by
+    /// [`motor_time_constant_s`](Self::motor_time_constant_s) at any command.
+    pub slow_lag: Option<SlowLag>,
+    /// The nose-up moment the rotors' thrust makes in air from ahead; `None` makes none.
+    pub edgewise_pitch: Option<EdgewisePitch>,
+}
+
+/// How much longer a slowly running rotor takes to change speed: a motor commanded in power has
+/// little of it to spin a big rotor up with at a low command, and little drag to slow it.
+///
+/// The lag is the rotor's [`motor_time_constant_s`](LiftRotors::motor_time_constant_s) from
+/// [`below_command`](Self::below_command) up, and under it grows as one over the command the
+/// rotor runs at, to at most [`longest_s`](Self::longest_s).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlowLag {
+    /// The command under which the lag grows. Positive.
+    pub below_command: f32,
+    /// The lag of a stopped rotor, in s. Positive; below the rotor's own lag it adds none.
+    pub longest_s: f32,
+}
+
+impl SlowLag {
+    /// The lag, in s, of a rotor running at command `running`, its own lag `time_constant_s`.
+    pub(crate) fn time_constant_s(&self, time_constant_s: f32, running: f32) -> f32 {
+        // A stopped rotor divides by 0: infinite, so the longest.
+        let slowed_s = time_constant_s * self.below_command / running.max(0.0);
+        slowed_s.min(self.longest_s).max(time_constant_s)
+    }
+}
+
+/// The nose-up moment of lift rotors flying forward: a disc in edgewise air lifts more on its
+/// leading edge, as if its thrust moved ahead of its hub.
+///
+/// The moment is the rotors' thrust times `arm_m · u / (half_mps + V)`, with `u` the air from
+/// ahead and `V` all the air in the discs' plane: none in still air, half the arm flying
+/// forward at [`half_mps`](Self::half_mps), leveling off toward the whole arm, and nose down
+/// flying backward.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgewisePitch {
+    /// How far ahead the thrust moves at most, in m.
+    pub arm_m: f32,
+    /// The airspeed at which it has moved half as far, in m/s. Positive.
+    pub half_mps: f32,
+}
+
+impl EdgewisePitch {
+    /// The pitch moment, nose up positive, in N·m, of `thrust_n` in air moving through the
+    /// discs' plane at `edgewise_mps` (body `x`, `y`).
+    pub(crate) fn moment_nm(&self, thrust_n: f32, edgewise_mps: Vec2) -> f32 {
+        thrust_n * self.arm_m * edgewise_mps.x / (self.half_mps + edgewise_mps.norm())
+    }
 }
 
 impl LiftRotors {
@@ -87,8 +140,10 @@ impl QuadPlaneModel {
     /// # Errors
     ///
     /// [`FixedWingModel::validate`]'s errors; [`ModelError::NotPositive`] for a lift moment
-    /// arm, max thrust, thrust exponent, or time constant that isn't positive and finite;
-    /// [`ModelError::Negative`] for a yaw torque, drag, or disc area that is negative or not finite.
+    /// arm, max thrust, thrust exponent, time constant, slow lag, or edgewise pitch's airspeed
+    /// that isn't positive and finite; [`ModelError::Negative`] for a yaw torque, drag, or disc
+    /// area that is negative or not finite; [`ModelError::NotFinite`] for an edgewise pitch's
+    /// arm.
     pub fn validate(&self) -> Result<(), ModelError> {
         self.wing.validate()?;
         let lift = &self.lift;
@@ -102,6 +157,17 @@ impl QuadPlaneModel {
             ("lift.yaw_torque_per_thrust_m", lift.yaw_torque_per_thrust_m),
             ("lift.drag_n_per_mps", lift.drag_n_per_mps),
             ("lift.disc_area_m2", lift.disc_area_m2),
-        ])
+        ])?;
+        if let Some(slow) = lift.slow_lag {
+            check_positive(&[
+                ("lift.slow_lag.below_command", slow.below_command),
+                ("lift.slow_lag.longest_s", slow.longest_s),
+            ])?;
+        }
+        if let Some(pitch) = lift.edgewise_pitch {
+            check_finite(&[("lift.edgewise_pitch.arm_m", pitch.arm_m)])?;
+            check_positive(&[("lift.edgewise_pitch.half_mps", pitch.half_mps)])?;
+        }
+        Ok(())
     }
 }

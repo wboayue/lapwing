@@ -56,6 +56,7 @@ change makes one wrong, re-measure and update it, or delete it.
 | [The eXplora tops out at 18.9 m/s level; asked for more, it sinks 11 m](explora-top-speed.md) | 2026-12-30 | #1110 |
 | [The Titan Cobra tops out at 28.7 m/s level, and holds 24 on 0.83 of its pusher](titan-cobra-top-speed.md) | 2026-12-31 | #1110 |
 | [Airspeed noise at cited levels costs the sim Alia at most 3 m entering cruise in still air, but 0.5% of reading can stall it in turbulence](airspeed-noise-entering-cruise.md) | 2026-12-30 | #1103 |
+| [X-Plane's Alia swings its nose up to 40–49° slowing down in the back transition](xplane-alia-back-transition.md) | 2027-01-01 | #1152 |
 
 ## Format
 
