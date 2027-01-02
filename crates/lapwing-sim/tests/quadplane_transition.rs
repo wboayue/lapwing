@@ -174,7 +174,8 @@ const PITCH_UP_BAND_DEG: f32 = 5.5;
 
 /// Slowing down, the fitted Alia's nose swings up as X-Plane's does: to 47.1° and 48.7° from
 /// 45 m/s, which sized its stall moment, and to 39.7° and 45.2° from 50 m/s, which didn't
-/// (#1152). Measured 46.0° and 45.0°; 15° with no stall moment.
+/// (#1152; X-Plane's were told to land, the same back transition). Measured 46.0° and 45.0°;
+/// 15° with no stall moment.
 #[test]
 fn the_fitted_alia_pitches_up_in_the_back_transition() {
     // (airspeed in m/s, X-Plane's highest pitch in degrees, the mean of two flights)
