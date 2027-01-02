@@ -27,6 +27,9 @@ In lapwing:
   ```
 
 - **One agent at a time:** tell the other agents before taking RealFlight, and when done.
+- **Someone may be flying by hand:** `status` shows clients, not a person at the sticks. If it names
+  a model that neither you nor another agent loaded, ask the maintainer before changing anything,
+  and load that model again when done.
 - **Wind:** the run's `true_wind_*` columns confirm what the skill's picture shows.
 - **`--vehicle` names**, exact:
 

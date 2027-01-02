@@ -36,6 +36,9 @@ Work on the PR's head commit in your own worktree, with your own `CARGO_TARGET_D
 PR body as claims to check. A docs-only PR that states no measured or flight facts gets check 6
 only.
 
+Keep every file you write under `<scratchpad>/verify-<n>/`, `pr.diff` and `mutants.out` (`-o`)
+included: a spawned agent's scratchpad is its builder's, and the same names overwrite its evidence.
+
 1. **Done when:** tick each box of the issue from evidence you produced (a command, a test), not
    from the PR body. No issue: check each claim in the PR's **Summary** the same way.
 2. **Tests guard the fix:** mutate or revert the fix and confirm the intended tests fail, for
