@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (behavior):** `alia250` flies 3× core's altitude gains (`GUID_ALT_P` 4.5, `_I` 0.6,
   `_D` 6): on core's, a land in 25 m/s of wind hung 23 m up (#1083).
 - **Breaking (behavior):** `alia250`'s position hold can take out more wind (`GUID_LAT_IMAX` 100,
-  from 12.5): on the sim, it stopped 8 m short of its waypoint in an 8 m/s crosswind (#1156).
+  from 12.5): on the sim, it stayed 8 m downwind of its waypoint in an 8 m/s crosswind (#1156).
 
 ### Fixed
 
