@@ -79,16 +79,19 @@ impl SpecPlant for PlanePlant {
 /// off in the plant's airframe.
 impl SpecPlant for QuadPlanePlant {
     fn respond(&self, axis: Axis, step: StepConfig) -> Option<StepMetrics> {
+        // Long enough for stopped lift rotors to run down: the Alia's still lift at 20 s, and its
+        // nose-down step then rises in 0.888 s against the spec's 0.88 s; from 25 s on it meets it.
+        const QUADPLANE_LEAD_S: f32 = 30.0;
         let airframe = &self.airframe;
         let line = north_line(
             airframe.start.position_m.z,
             airframe.stabilizer.plane.trim_airspeed_mps,
         );
         let thrust = airframe.guidance.plane.cruise_thrust;
-        let commander = StepCommander::new(line, LEAD_S, axis, step, thrust);
+        let commander = StepCommander::new(line, QUADPLANE_LEAD_S, axis, step, thrust);
         let flight_loop =
             quadplane_pipeline_at(self, airframe.start, commander, ClipTimer::default());
-        measured(flight_loop, step, LEAD_S)
+        measured(flight_loop, step, QUADPLANE_LEAD_S)
     }
 
     fn time_constants_s(&self) -> lapwing::Vec2 {

@@ -118,14 +118,16 @@ pub use land_return::{
     DEFAULT_LAND_RETURN_MARGIN_S, DEFAULT_LAND_RETURN_SPEED_MPS, LandReturnConfig,
 };
 pub use lift::{
-    DEFAULT_AIRSPEED_HOLD_S, DEFAULT_FORWARD_PITCH_MAX_RAD, LiftTransition, LiftTransitionConfig,
-    LiftTransitionStep,
+    DEFAULT_AIRSPEED_HOLD_S, DEFAULT_BACK_PITCH_MAX_RAD, DEFAULT_FORWARD_PITCH_MAX_RAD,
+    LiftTransition, LiftTransitionConfig, LiftTransitionStep,
 };
 pub use off_nose::{
     DEFAULT_OFF_NOSE_FREE_RAD, DEFAULT_OFF_NOSE_FULL_RAD, DEFAULT_OFF_NOSE_SPEED_MPS,
     DEFAULT_OFF_NOSE_TAIL_FIRST_DIVISOR, OffNoseSpeed, OffNoseSpeedConfig,
 };
-pub use quadplane::{QuadPlaneGuidance, QuadPlaneGuidanceConfig};
+pub use quadplane::{
+    DEFAULT_LEG_ACCEL_MPS2, DEFAULT_LEG_JERK_MPS3, QuadPlaneGuidance, QuadPlaneGuidanceConfig,
+};
 pub use tailsitter::{TailsitterGuidance, TailsitterGuidanceConfig};
 #[cfg(test)]
 mod tests;

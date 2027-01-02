@@ -17,7 +17,7 @@ Pick the check that isolates what changed, then fly the integration route once:
 | Copter hover at the ground's height, and a land from it | `ground_level_hover.csv`, `ground_level_fast_leg.csv`, `ground_higher_than_known.csv` | |
 | VTOL hover guidance (eXplora) | `explora_legs.csv`, `explora_descent.csv` | `explora_figure_eight.csv` |
 | VTOL hover guidance (Titan Cobra) | `cobra_legs.csv`, `cobra_out_back.csv` | |
-| Transitions | `explora_transition_lap.csv`, `cobra_transition_lap.csv`, `alia_transition_lap.csv` | the two-lap `explora_transition.csv` |
+| Transitions | `explora_transition_lap.csv`, `cobra_transition_lap.csv`, `cobra_canceled_transition.csv`, `alia_transition_lap.csv` | the two-lap `explora_transition.csv` |
 | Plane-side gains or guidance | the airframe's `*_plane_tune*.csv` (autotune lead), `alia_steps.csv` | its transition lap |
 
 The integration route flies everything at once, so it says whether the change holds up in a
@@ -41,7 +41,8 @@ without a position.
 `explora_heading_box.csv`, `cobra_legs.csv`, `cobra_out_back.csv`.
 
 **Transitions and plane laps:** `explora_transition.csv`, `explora_transition_lap.csv`,
-`explora_back_ramp.csv`, `cobra_transition_lap.csv`, `cobra_descent_lap.csv`,
+`explora_back_ramp.csv`, `cobra_transition_lap.csv`, `cobra_canceled_transition.csv`
+(two transitions given up part way), `cobra_descent_lap.csv`,
 `alia_transition_lap.csv`, `alia_copter_leg_lap.csv`, `alia_descent_lap.csv`,
 `alia_climb_lap.csv`, `alia_steps.csv`, `alia_full_power.csv`.
 

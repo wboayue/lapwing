@@ -1,0 +1,15 @@
+# Titan Cobra forward transitions canceled part way (quadplane-auto-realflight, #1152): climb in
+# hover over the start, ask for plane flight and reach that leg's end before the transition ends,
+# so the next leg takes it back to copter flight: 20 m out of a hover (about 12 m/s), then 45 m
+# (about 14.5 m/s). Each goes on 120 m along the same line at 8 m/s, so what the nose does is the
+# cancel's, not a turn's; then home in hover. Run with --end land: the recording's mode goes
+# 0, 2, 0, 2, 0, never 1.
+# Coordinates are m north and east of where the vehicle starts, altitudes m above it.
+x,y,altitude,cruise_speed,regime
+0.00,0.00,30.0,3.0,copter
+20.00,0.00,30.0,14.0,plane
+140.00,0.00,30.0,8.0,copter
+145.00,0.00,30.0,1.0,copter
+190.00,0.00,30.0,14.0,plane
+310.00,0.00,30.0,8.0,copter
+0.00,0.00,30.0,5.0,copter

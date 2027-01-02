@@ -504,6 +504,16 @@ fn a_rotor_lifts_more_in_edgewise_air() {
     }
 }
 
+/// The Alia's lift rotors without the effects the tests below add one at a time.
+fn plain_rotors() -> LiftRotors {
+    LiftRotors {
+        disc_area_m2: 0.0,
+        slow_lag: None,
+        edgewise_pitch: None,
+        ..airframes::alia250().model.lift
+    }
+}
+
 /// The lift rotors' wrench carries what edgewise air adds to their thrust, upward with it.
 #[test]
 fn lift_rotors_with_a_disc_lift_more_in_edgewise_air() {
@@ -515,7 +525,7 @@ fn lift_rotors_with_a_disc_lift_more_in_edgewise_air() {
         let lift = Lift {
             rotors: LiftRotors {
                 disc_area_m2,
-                ..airframe.model.lift
+                ..plain_rotors()
             },
             pusher_slot: 4,
         };
@@ -585,7 +595,7 @@ fn lift_after_a_second(rotors: LiftRotors, command: f32, forward_mps: f32) -> (V
 /// A rotor that lags longer at a low command spins up behind one that doesn't.
 #[test]
 fn a_slow_lag_holds_back_rotors_starting_from_rest() {
-    let rotors = airframes::alia250().model.lift;
+    let rotors = plain_rotors();
     let slowed = LiftRotors {
         slow_lag: Some(crate::SlowLag {
             below_command: 0.6,
@@ -602,7 +612,7 @@ fn a_slow_lag_holds_back_rotors_starting_from_rest() {
 /// Flying forward the rotors pitch the nose up, backward down, and in still air neither.
 #[test]
 fn edgewise_air_pitches_the_lift_rotors() {
-    let still = airframes::alia250().model.lift;
+    let still = plain_rotors();
     let pitched = LiftRotors {
         edgewise_pitch: Some(crate::EdgewisePitch {
             arm_m: 0.2,

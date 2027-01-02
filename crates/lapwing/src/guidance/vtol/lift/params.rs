@@ -18,10 +18,14 @@ impl ParamTable for LiftTransitionConfig {
         param!("TRAN_VT_TIMEOUT", back_timeout_s),
         param!("TRAN_VT_DEC", back_decel_mps2),
         param!("TRAN_VT_DEC_I", back_decel_i),
+        param!(deg "TRAN_VT_PIT_MAX", back_pitch_max_rad),
+        param!("TRAN_CANCEL_SPD", cancel_speed_mps),
         param!("TRAN_FW_THR", forward_thrust),
         param!("TRAN_PSH_SLEW", pusher_slew_per_s),
         param!(deg "TRAN_FW_PIT_MAX", forward_pitch_max_rad),
         param!("TRAN_HANDOFF", handoff_s),
+        param!("TRAN_FW_EASE", plane_pitch_ease_s),
+        param!("TRAN_FW_HOLD", plane_hold_s),
         param!(deg "TRAN_ROLL_MAX", roll_limit_rad),
     ];
 }
@@ -110,6 +114,19 @@ mod metadata {
             )
             .with_units("rad*s/m")
             .at_least(0.0),
+            BACK.param(
+                "TRAN_VT_PIT_MAX",
+                "Most nose-up the back transition slows down with",
+            )
+            .with_units("deg")
+            .above(0.0)
+            .below(90.0),
+            BACK.param(
+                "TRAN_CANCEL_SPD",
+                "Airspeed a canceled forward transition slows down first from (0: off)",
+            )
+            .with_units("m/s")
+            .at_least(0.0),
             FORWARD
                 .param(
                     "TRAN_FW_THR",
@@ -136,6 +153,20 @@ mod metadata {
                 .param(
                     "TRAN_HANDOFF",
                     "Pusher thrust blend time at the handoff to plane",
+                )
+                .with_units("s")
+                .at_least(0.0),
+            FORWARD
+                .param(
+                    "TRAN_FW_EASE",
+                    "Time plane flight takes to bring its pitch in (0: at once)",
+                )
+                .with_units("s")
+                .at_least(0.0),
+            FORWARD
+                .param(
+                    "TRAN_FW_HOLD",
+                    "Time plane flight holds its height before a waypoint's (0: off)",
                 )
                 .with_units("s")
                 .at_least(0.0),

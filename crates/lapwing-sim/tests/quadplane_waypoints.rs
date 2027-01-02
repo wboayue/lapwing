@@ -8,6 +8,7 @@ mod common;
 use assert2::check;
 use lapwing::commanders::waypoint::DEFAULT_ACCEPTANCE_RADIUS_M;
 use lapwing::commanders::{RouteEnd, WaypointFollower};
+use lapwing::guidance::vtol::DEFAULT_LEG_ACCEL_MPS2;
 use lapwing::params::Params;
 use lapwing::{Command, ControlInput, Vec2, Vec3, WaypointCommand, euler_angles};
 use lapwing_sim::airframes::QuadPlaneAirframe;
@@ -184,31 +185,31 @@ fn on_the_line(north_m: f32) -> WaypointCommand {
 
 /// An uncapped leg out and back, the probe's, stays within 5° of the tilt cap and PX4's
 /// altitude loss, slowed while the nose is off the waypoint (#437): with the turn on, through
-/// the turnaround as the nose comes round; with it off, the whole way back tail first. Uncut,
-/// the quadplane tilts to 27° and 31° (37° and 39° braking linearly), and the Alia tail first
-/// to 39°, sinking 30 m; cut, all stay within 27.0°. The Alia with the turn on keeps within
-/// the bound uncut (28°), so it isn't a row.
+/// the turnaround as the nose comes round; with it off, the whole way back tail first. On the
+/// linear position loop (`GUID_LAT_ACC` 0) the quadplane tilts to 35° and 38° uncut, 27° cut. At
+/// 1 m/s² it stays within the bound uncut too, and so does the Alia, which flies its own limits
+/// here: 8° tail first.
 #[test]
 fn slows_uncapped_legs_the_nose_is_off() {
     let route = [on_the_line(0.0), on_the_line(PROBE_LEG_M), on_the_line(0.0)];
     let quadplane: fn() -> QuadPlaneAirframe = airframes::quadplane;
     let alia: fn() -> QuadPlaneAirframe = airframes::alia250;
-    // (case, airframe, waypoint yaw in deg/s)
+    // (case, airframe, waypoint yaw in deg/s, `GUID_LAT_ACC` in m/s²)
     let rows = [
-        ("quadplane, turn on", quadplane, 60.0),
-        ("quadplane, turn off", quadplane, 0.0),
-        ("Alia, turn off", alia, 0.0),
+        ("quadplane, turn on", quadplane, 60.0, 0.0),
+        ("quadplane, turn off", quadplane, 0.0, 0.0),
+        ("Alia, turn off", alia, 0.0, DEFAULT_LEG_ACCEL_MPS2),
     ];
-    for (case, airframe, yaw_degps) in rows {
+    for (case, airframe, yaw_degps, accel_mps2) in rows {
         let airframe = airframe();
         let cap_deg = airframe.guidance.hover.max_tilt_rad.to_degrees();
         let follower = WaypointFollower::new(route)
             .expect("waypoints")
             .with_route_end(RouteEnd::Hold);
         let mut flight_loop = quadplane_loop(&QuadPlanePlant::clean(airframe), follower);
-        flight_loop
-            .set_param("GUID_YAW_SLEW", yaw_degps)
-            .expect("a param");
+        for (name, value) in [("GUID_YAW_SLEW", yaw_degps), ("GUID_LAT_ACC", accel_mps2)] {
+            flight_loop.set_param(name, value).expect("a param");
+        }
         let flight = trace(&mut flight_loop, FORWARD_AT_S + PROBE_S);
 
         check_altitude_loss(flight.heights(FORWARD_AT_S, f32::INFINITY), case);
@@ -308,6 +309,10 @@ fn cobra_like() -> QuadPlaneAirframe {
     airframe
 }
 
+/// The braking curve's deceleration without shaping, in m/s²: what stopped the RealFlight Titan
+/// Cobra's uncapped legs from 3 m short to 0.1 m past their waypoints (#488).
+const UNSHAPED_BRAKE_MPS2: f32 = 1.2;
+
 /// Unshaped, an uncapped leg out and back stops within 5 m of both waypoints, braking along
 /// the curve at `GUID_LAT_BRK` (#488): the linear position loop starts braking `2 · v` out,
 /// which at 17–20 m/s overshot 14.3 and 12.2 m on the quadplane and 19.9 and 17.6 m on the
@@ -322,6 +327,9 @@ fn brakes_uncapped_legs_in_time_unshaped() {
             .expect("waypoints")
             .with_route_end(RouteEnd::Hold);
         let mut flight_loop = quadplane_loop(&QuadPlanePlant::clean(airframe()), follower);
+        for (name, value) in [("GUID_LAT_ACC", 0.0), ("GUID_LAT_BRK", UNSHAPED_BRAKE_MPS2)] {
+            flight_loop.set_param(name, value).expect("a param");
+        }
         let flight = trace(&mut flight_loop, OUT_BACK_S);
 
         let north_m = |sample: &common::transition::Sample| sample.state.position_m.x;

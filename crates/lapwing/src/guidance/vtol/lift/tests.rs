@@ -425,6 +425,129 @@ fn refusals_hold_until_cleared() {
     check!(transition.update(DT, FlightRegime::Plane, &hover()).mode == FlightMode::ToPlane);
 }
 
+/// A speed between [`SLOW_MPS`] and the default airspeed gate, in m/s.
+const CANCEL_MPS: f32 = 6.0;
+
+/// Waiting on airspeed, with [`CANCEL_MPS`] configured.
+fn waiting_with_cancel() -> LiftTransition {
+    let mut transition = primed_with(LiftTransitionConfig {
+        cancel_speed_mps: CANCEL_MPS,
+        ..Default::default()
+    });
+    transition.update(DT, FlightRegime::Plane, &hover());
+    transition
+}
+
+/// A forward transition given up slows down through the back transition from `cancel_speed_mps`
+/// of airspeed, or of forward speed without one, its lift rotors on full; slower, at a speed not
+/// known, or with it off, it goes straight to copter. (case, cancel speed, ground speed,
+/// airspeed, whether it slows down first).
+#[test]
+fn a_fast_canceled_transition_slows_down_first() {
+    let rows = [
+        ("fast", CANCEL_MPS, 8.0, Some(8.0), true),
+        ("at the speed", CANCEL_MPS, 8.0, Some(CANCEL_MPS), true),
+        ("slow air, fast ground", CANCEL_MPS, 8.0, Some(5.0), false),
+        ("no airspeed, fast", CANCEL_MPS, 8.0, None, true),
+        ("no airspeed, slow", CANCEL_MPS, 5.5, None, false),
+        ("no speed known", CANCEL_MPS, f32::NAN, None, false),
+        ("NaN airspeed", CANCEL_MPS, 8.0, Some(f32::NAN), true),
+        ("off", 0.0, 8.0, Some(8.0), false),
+    ];
+    for (case, cancel_speed_mps, ground_mps, airspeed_mps, slows) in rows {
+        let config = LiftTransitionConfig {
+            cancel_speed_mps,
+            ..Default::default()
+        };
+        let state = state(CLEAR_M, ground_mps, airspeed_mps);
+        let mode = if slows {
+            FlightMode::ToCopter
+        } else {
+            FlightMode::Copter
+        };
+
+        // Copter asked for, waiting on airspeed.
+        let mut transition = primed_with(config);
+        transition.update(DT, FlightRegime::Plane, &hover());
+        let step = transition.update(DT, FlightRegime::Copter, &state);
+        check!((step.mode, step.lift_share) == (mode, 1.0), "{case}");
+        check!(!step.handoff, "{case}");
+
+        // Out of time.
+        let mut transition = primed_with(config);
+        fly(&mut transition, 15.0, FlightRegime::Plane, &hover());
+        let step = transition.update(DT, FlightRegime::Plane, &state);
+        check!((step.mode, step.lift_share) == (mode, 1.0), "{case}, late");
+        let refusal = Some(ModeRefusal::TransitionTimeout);
+        check!(transition.report().refusal == refusal, "{case}, late");
+    }
+}
+
+/// Slowing down first, a canceled transition keeps its lift rotors on full and completes as any
+/// back transition does; the next one begun from plane flight ramps them up again.
+#[test]
+fn a_canceled_transition_completes_on_full_lift() {
+    let mut transition = waiting_with_cancel();
+    transition.update(DT, FlightRegime::Plane, &fast());
+    // Halfway down the lift ramp.
+    let ramped = fly(&mut transition, 2.5, FlightRegime::Plane, &fast());
+    check!(ramped.lift_share < 0.6);
+    let step = fly(&mut transition, 1.0, FlightRegime::Copter, &fast());
+    check!((step.mode, step.lift_share) == (FlightMode::ToCopter, 1.0));
+    let slow = state(CLEAR_M, SLOW_MPS, Some(SLOW_MPS));
+    let step = transition.update(DT, FlightRegime::Copter, &slow);
+    check!((step.mode, step.handoff) == (FlightMode::Copter, true));
+
+    fly(&mut transition, 5.1, FlightRegime::Plane, &fast());
+    let step = transition.update(DT, FlightRegime::Copter, &fast());
+    check!(step.mode == FlightMode::ToCopter);
+    check!(step.lift_share < 0.1);
+}
+
+/// `Plane` asked for again while a canceled transition slows down starts the forward transition
+/// over, never straight into plane flight; too low to start, it goes on slowing, refused.
+#[test]
+fn plane_asked_again_restarts_a_canceled_transition() {
+    let canceled = || {
+        let mut transition = waiting_with_cancel();
+        transition.update(DT, FlightRegime::Copter, &fast());
+        transition
+    };
+    let mut transition = canceled();
+    let step = transition.update(DT, FlightRegime::Plane, &fast());
+    check!((step.mode, step.lift_share) == (FlightMode::ToPlane, 1.0));
+    check!(transition.report().refusal.is_none());
+    // It waits on airspeed and ramps as from the start.
+    let step = fly(&mut transition, 4.9, FlightRegime::Plane, &fast());
+    check!(step.mode == FlightMode::ToPlane);
+    let step = fly(&mut transition, 0.2, FlightRegime::Plane, &fast());
+    check!(step.mode == FlightMode::Plane);
+
+    let mut transition = canceled();
+    let low = state(2.0, FAST_MPS, Some(FAST_MPS));
+    let step = transition.update(DT, FlightRegime::Plane, &low);
+    check!((step.mode, step.lift_share) == (FlightMode::ToCopter, 1.0));
+    check!(transition.report().refusal == Some(ModeRefusal::BelowMinAltitude));
+}
+
+/// Timed out, it slows down with `Plane` still asked for, and stays refused.
+#[test]
+fn a_timed_out_transition_slows_down_refused() {
+    let mut transition = waiting_with_cancel();
+    let short_of_the_gate = state(CLEAR_M, 8.0, Some(8.0));
+    let step = fly(
+        &mut transition,
+        20.0,
+        FlightRegime::Plane,
+        &short_of_the_gate,
+    );
+    check!((step.mode, step.lift_share) == (FlightMode::ToCopter, 1.0));
+    check!(transition.report().refusal == Some(ModeRefusal::TransitionTimeout));
+    let step = fly(&mut transition, 1.0, FlightRegime::Plane, &hover());
+    check!(step.mode == FlightMode::Copter);
+    check!(transition.report().refusal == Some(ModeRefusal::TransitionTimeout));
+}
+
 /// The plane minimum height in these tests, in m above the arming point.
 const FLOOR_M: f32 = 20.0;
 
@@ -476,6 +599,15 @@ fn falls_back_below_the_plane_minimum_height() {
             FAST_MPS,
             FlightMode::ToCopter,
             Some(BelowPlaneMinAltitude),
+            true,
+        ),
+        (
+            "copter asked for meanwhile: nothing to refuse",
+            Copter,
+            19.0,
+            FAST_MPS,
+            FlightMode::ToCopter,
+            None,
             true,
         ),
         (
@@ -607,7 +739,7 @@ fn validates_each_config_field() {
     check!(good.validate() == Ok(()));
     type Edit = fn(&mut LiftTransitionConfig, f32);
     // (field, edit, rejected values, accepted edge)
-    let cases: [(&str, Edit, &[f32], f32); 16] = [
+    let cases: [(&str, Edit, &[f32], f32); 20] = [
         (
             "min_airspeed_mps",
             |c, v| c.min_airspeed_mps = v,
@@ -670,6 +802,18 @@ fn validates_each_config_field() {
             0.0,
         ),
         (
+            "back_pitch_max_rad",
+            |c, v| c.back_pitch_max_rad = v,
+            &[0.0, core::f32::consts::FRAC_PI_2, f32::NAN],
+            0.01,
+        ),
+        (
+            "cancel_speed_mps",
+            |c, v| c.cancel_speed_mps = v,
+            &[-0.1, f32::INFINITY, f32::NAN],
+            0.0,
+        ),
+        (
             "forward_thrust",
             |c, v| c.forward_thrust = v,
             &[-0.1, 1.1, f32::NAN],
@@ -688,6 +832,18 @@ fn validates_each_config_field() {
             0.01,
         ),
         ("handoff_s", |c, v| c.handoff_s = v, &[-0.1, f32::NAN], 0.0),
+        (
+            "plane_pitch_ease_s",
+            |c, v| c.plane_pitch_ease_s = v,
+            &[-0.1, f32::INFINITY, f32::NAN],
+            0.0,
+        ),
+        (
+            "plane_hold_s",
+            |c, v| c.plane_hold_s = v,
+            &[-0.1, f32::INFINITY, f32::NAN],
+            0.0,
+        ),
         (
             "roll_limit_rad",
             |c, v| c.roll_limit_rad = v,

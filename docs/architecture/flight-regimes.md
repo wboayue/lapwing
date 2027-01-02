@@ -124,6 +124,15 @@ on the sim (#450), and the commander picks what follows the hover. Rejected: Ard
 lift assist below `Q_ASSIST_ALT` (`VTOL_Assist::should_assist`), which stays in plane flight but
 needs a new blend in `Plane` and has nothing to assist with on a tailsitter.
 
+A quadplane's forward transition given up while fast, by request or out of time, can slow down
+through the back transition first, its lift rotors on full from the first tick
+(`LiftTransitionConfig::cancel_speed_mps`, off by default). Copter flight stops a fast vehicle by
+tilting it, and a large wing tilted back at speed swings on far nose up: the sim Alia to 42° at
+34.5 m/s, 11° slowed down first ([#1152](https://github.com/wboayue/lapwing/issues/1152)). Asked for
+plane flight again on the way, it starts the forward transition over, since the wing never carried
+it. It's off by default because it takes longer: the small `quadplane()` reached copter flight 3.2 s
+after losing its link instead of 1.0 s, and stopped 15 m further on.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Copter: arm (prime)
@@ -196,7 +205,7 @@ stateDiagram-v2
   two controllers fighting over pitch (+0.6/−0.2 m). Going back the pusher is cut and drag
   alone slows it, both sides level (7.3 s, −0.5 m).
 * <a id="land-return"></a>**Land return.** A land asks for copter flight, so one told in cruise is
-  carried past its point by the back transition (the sim Alia's by 760 m from 50 m/s, in still air).
+  carried past its point by the back transition (the sim Alia's by 910 m from 50 m/s, in still air).
   A land's own way to its point has no speed limit, since it assumes the vehicle is there, and tail
   first that flips the Alia (#1087). So `LandReturn` first flies it back as a waypoint, at the
   height it is at and `LANDRET_SPD` at most, through the same off-nose cut as any waypoint; near the

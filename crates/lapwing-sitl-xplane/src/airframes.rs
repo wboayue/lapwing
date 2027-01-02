@@ -11,7 +11,9 @@ use lapwing::controllers::{
 };
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::guidance::plane::{PlaneGuidanceConfig, TecsConfig};
-use lapwing::guidance::vtol::{LiftTransitionConfig, QuadPlaneGuidanceConfig};
+use lapwing::guidance::vtol::{
+    DEFAULT_LEG_ACCEL_MPS2, DEFAULT_LEG_JERK_MPS3, LiftTransitionConfig, QuadPlaneGuidanceConfig,
+};
 use lapwing::mixers::{MixerConfig, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
 use lapwing::stabilizers::plane::PlaneStabilizerConfig;
@@ -131,9 +133,11 @@ const ALIA_SURFACES: [SurfaceLink; 8] = [
 ///   cruise thrust, the pusher it held level at 45 m/s (0.72, `plane-probe-xplane`), and the
 ///   roll and pitch rate gains and attitude time constants, from `plane-autotune-xplane`'s
 ///   design (#537, #694). Bank (20°,
-///   `FW_R_LIM`), the pusher slew (`VT_PSHER_SLEW`), the back ramp (`VT_B_TRANS_RAMP`), the 20 m least height (`VT_FW_MIN_ALT`), and PX4's 45 s
-///   and 28 s transition limits (`VT_F_TRANS_DUR`, `VT_B_TRANS_DUR`) are px4xplane's Alia
-///   (`config/px4_params/5020_xplane_alia250`). The loiter radius is a 20° turn at trim
+///   `FW_R_LIM`), the pusher slew (`VT_PSHER_SLEW`), the back ramp (`VT_B_TRANS_RAMP`), the 20 m least height (`VT_FW_MIN_ALT`), and the
+///   45 s forward transition limit (`VT_F_TRANS_DUR`) are px4xplane's Alia
+///   (`config/px4_params/5020_xplane_alia250`). The back transition's 9° nose-up limit keeps
+///   the wing short of the stall that swings the nose up, and its 45 s limit fits the slower
+///   slowdown (#1152). The loiter radius is a 20° turn at trim
 ///   airspeed, about 850 m.
 ///
 /// # Examples
@@ -186,7 +190,13 @@ pub fn alia250() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerConfig,
                 // slows to hover at 5 m/s and holds within 0.5 m (#493, #496).
                 plane_min_height_m: 20.0,
                 back_ramp_s: 10.0,
-                back_timeout_s: 28.0,
+                // The nose-up limit, the speed a canceled transition slows down first from, and the
+                // hold while the lift rotors run down are the sim Alia's, fitted to X-Plane's
+                // back transition: at 17° and 28 s X-Plane's nose swung up to 40–49° (#1152).
+                back_timeout_s: 45.0,
+                back_pitch_max_rad: 9.0f32.to_radians(),
+                cancel_speed_mps: 20.0,
+                plane_hold_s: 4.0,
                 pusher_slew_per_s: 0.45,
                 ..LiftTransitionConfig::default()
             },
@@ -289,6 +299,9 @@ fn alia250_hover_guidance() -> CopterGuidanceConfig {
             // Worth 5 m/s² at this I, to hold a crosswind: the sim's Alia stopped 8 m downwind
             // at core's 12.5, worth 0.63 (#1156).
             max_integral: 100.0,
+            // Its copter legs are a quadplane's.
+            max_accel_mps2: DEFAULT_LEG_ACCEL_MPS2,
+            max_jerk_mps3: DEFAULT_LEG_JERK_MPS3,
             ..LateralControllerConfig::default()
         },
         ..CopterGuidanceConfig::default()

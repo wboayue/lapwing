@@ -7,6 +7,8 @@ use crate::Vec3;
 const DT: f32 = 0.1;
 const TARGET_MPS2: f32 = 2.0;
 const GAIN: f32 = 0.1;
+/// Not the default, so a limit read from the const fails.
+const PITCH_MAX_RAD: f32 = 0.2;
 
 /// Flying north at `speed_mps`, accelerating `north_mps2` (negative slowing).
 fn flying(speed_mps: f32, north_mps2: f32) -> VehicleState {
@@ -38,11 +40,23 @@ fn integrates_the_shortfall_within_its_clamp() {
         ("speeding up: 4 short", 0.0, flying(30.0, 2.0), 0.04),
         (
             "never past the cap",
-            0.295,
+            0.195,
             flying(30.0, 2.0),
             PITCH_MAX_RAD,
         ),
         ("standing still: 2 short", 0.0, flying(0.0, 0.0), 0.02),
+        (
+            "begun past the cap comes down to it",
+            0.4,
+            flying(30.0, -2.0),
+            PITCH_MAX_RAD,
+        ),
+        (
+            "begun past the cap, NaN velocity",
+            0.4,
+            flying(f32::NAN, 0.0),
+            PITCH_MAX_RAD,
+        ),
         ("NaN acceleration holds", 0.1, flying(30.0, f32::NAN), 0.1),
         ("NaN velocity holds", 0.1, flying(f32::NAN, -1.0), 0.1),
     ];
@@ -50,7 +64,7 @@ fn integrates_the_shortfall_within_its_clamp() {
         let mut deceleration = BackDeceleration {
             pitch_rad: start_rad,
         };
-        let pitch_rad = deceleration.pitch_rad(DT, &state, TARGET_MPS2, GAIN);
+        let pitch_rad = deceleration.pitch_rad(DT, &state, TARGET_MPS2, GAIN, PITCH_MAX_RAD);
         assert_relative_eq!(pitch_rad, expected_rad, epsilon = 1e-6);
         check!(pitch_rad == deceleration.pitch_rad, "{what}");
     }
@@ -66,21 +80,36 @@ fn measures_deceleration_along_the_ground_track() {
         ..Default::default()
     };
     let mut deceleration = BackDeceleration::default();
-    check!(deceleration.pitch_rad(DT, &east, TARGET_MPS2, GAIN) == 0.0);
+    check!(deceleration.pitch_rad(DT, &east, TARGET_MPS2, GAIN, PITCH_MAX_RAD) == 0.0);
 }
 
+/// (pitch flown, pitch the next tick goes on from), in radians.
 #[test]
-fn reset_levels_the_nose() {
-    let mut deceleration = BackDeceleration { pitch_rad: 0.2 };
-    deceleration.reset();
-    check!(deceleration == BackDeceleration::default());
+fn starts_from_the_pitch_flown() {
+    let rows = [
+        (0.1, 0.1),
+        (0.0, 0.0),
+        (-0.2, 0.0),
+        (1.5, PITCH_MAX_RAD),
+        (f32::NAN, 0.0),
+        (f32::INFINITY, PITCH_MAX_RAD),
+        (f32::NEG_INFINITY, 0.0),
+    ];
+    // Slowing at the target, which holds the pitch.
+    let steady = flying(30.0, -TARGET_MPS2);
+    for (flown_rad, expected_rad) in rows {
+        let mut deceleration = BackDeceleration { pitch_rad: 0.15 };
+        deceleration.start_from(flown_rad);
+        let pitch_rad = deceleration.pitch_rad(DT, &steady, TARGET_MPS2, GAIN, PITCH_MAX_RAD);
+        check!(pitch_rad == expected_rad, "{flown_rad}");
+    }
 }
 
 #[test]
 fn gain_zero_stays_level() {
     let mut deceleration = BackDeceleration::default();
     for _ in 0..100 {
-        deceleration.pitch_rad(DT, &flying(30.0, 0.0), TARGET_MPS2, 0.0);
+        deceleration.pitch_rad(DT, &flying(30.0, 0.0), TARGET_MPS2, 0.0, PITCH_MAX_RAD);
     }
     check!(deceleration.pitch_rad == 0.0);
 }

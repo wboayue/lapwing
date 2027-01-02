@@ -413,7 +413,8 @@ fn back_transition_cuts_the_pusher_and_takes_the_lift_back() {
 }
 
 /// A back transition that slows less than `back_decel_mps2` noses up on both sides by the
-/// integral of the shortfall, up to 0.3 rad (#496), and the next one starts level.
+/// integral of the shortfall, up to `back_pitch_max_rad` (#496), and the next one starts from
+/// the pitch flown, level here.
 #[test]
 fn back_transition_noses_up_while_it_glides() {
     let config = QuadPlaneGuidanceConfig::default().transition;
@@ -444,6 +445,196 @@ fn back_transition_noses_up_while_it_glides() {
     let first = blend_of(guidance.guide(DT, FlightRegime::Copter, &copter, &fast()));
     let one_tick_rad = config.back_decel_i * config.back_decel_mps2 * DT;
     assert_relative_eq!(first.plane.pitch_rad, one_tick_rad, epsilon = 1e-6);
+}
+
+/// The back transition goes on from the pitch the vehicle arrives at, up to the configured limit,
+/// whether plane flight or a canceled forward transition begins it (#1152).
+#[test]
+fn back_transition_starts_from_the_pitch_flown() {
+    let mut config = QuadPlaneGuidanceConfig::default();
+    config.transition.back_pitch_max_rad = 0.15;
+    config.transition.cancel_speed_mps = FAST_MPS - 1.0;
+    let copter = sticks(0.6);
+    // (pitch flown, pitch the back transition begins with), slowing at the target, in radians.
+    for (flown_rad, begun_rad) in [(0.1, 0.1), (-0.1, 0.0), (0.25, 0.15)] {
+        let pitched = VehicleState {
+            attitude: UnitQuaternion::from_euler_angles(0.0, flown_rad, HEADING_RAD),
+            ..slowing(HIGH_M)
+        };
+        for from in [FlightMode::Plane, FlightMode::ToPlane] {
+            let mut guidance = QuadPlaneGuidance::new(config);
+            guidance.prime(&at(0.0, 0.0));
+            let entered = (0..1000).any(|_| {
+                guidance.guide(DT, FlightRegime::Plane, &copter, &fast());
+                mode(&guidance) == from
+            });
+            check!(entered);
+            let blend = blend_of(guidance.guide(DT, FlightRegime::Copter, &copter, &pitched));
+            check!(mode(&guidance) == FlightMode::ToCopter);
+            assert_relative_eq!(blend.plane.pitch_rad, begun_rad, epsilon = 1e-4);
+            check!(blend.hover.pitch_rad == blend.plane.pitch_rad);
+            check!(blend.plane.thrust == 0.0);
+        }
+    }
+}
+
+/// Copter flight after a back transition starts its lateral loop from what the vehicle flies
+/// then, so how fast the back transition was doesn't change what it asks for (#1152).
+#[test]
+fn copter_flight_starts_afresh_after_the_back_transition() {
+    let target = far_ahead();
+    let [from_slow, from_fast] = [FAST_MPS, 3.0 * FAST_MPS].map(|speed_mps| {
+        let mut guidance = in_plane_with(&target);
+        fly(
+            &mut guidance,
+            1.0,
+            FlightRegime::Copter,
+            &target,
+            &at(HIGH_M, speed_mps),
+        );
+        check!(mode(&guidance) == FlightMode::ToCopter);
+        let setpoint = guidance.guide(DT, FlightRegime::Copter, &target, &at(HIGH_M, 4.0));
+        check!(mode(&guidance) == FlightMode::Copter);
+        match setpoint {
+            Setpoint::Attitude(attitude) => (attitude.roll_rad, attitude.pitch_rad),
+            _ => (f32::NAN, f32::NAN),
+        }
+    });
+    check!(from_fast == from_slow);
+}
+
+/// The same after a forward transition given up straight to copter flight: how the leg before it
+/// flew doesn't change what the next one asks for (#1152).
+#[test]
+fn copter_flight_starts_afresh_after_a_forward_transition_given_up() {
+    let target = far_ahead();
+    let [from_still, from_leg] = [0.0, 3.0].map(|speed_mps| {
+        let mut guidance = primed();
+        let before = at(HIGH_M, speed_mps);
+        fly(&mut guidance, 1.0, FlightRegime::Copter, &target, &before);
+        let now = at(HIGH_M, 4.0);
+        guidance.guide(DT, FlightRegime::Plane, &target, &now);
+        check!(mode(&guidance) == FlightMode::ToPlane);
+        let setpoint = guidance.guide(DT, FlightRegime::Copter, &target, &now);
+        check!(mode(&guidance) == FlightMode::Copter);
+        match setpoint {
+            Setpoint::Attitude(attitude) => (attitude.roll_rad, attitude.pitch_rad),
+            _ => (f32::NAN, f32::NAN),
+        }
+    });
+    check!(from_leg == from_still);
+}
+
+/// A canceled forward transition slows down at the altitude the transition held, not at the one it
+/// had sunk to: begun higher up, it asks for more lift (#1152).
+#[test]
+fn a_canceled_transition_keeps_the_altitude_it_held() {
+    let mut config = QuadPlaneGuidanceConfig::default();
+    config.transition.cancel_speed_mps = FAST_MPS - 1.0;
+    let copter = sticks(0.6);
+    let [level, sunk] = [HIGH_M, HIGH_M + 2.0].map(|held_m| {
+        let mut guidance = QuadPlaneGuidance::new(config);
+        guidance.prime(&at(0.0, 0.0));
+        guidance.guide(DT, FlightRegime::Plane, &copter, &at(held_m, FAST_MPS));
+        check!(mode(&guidance) == FlightMode::ToPlane);
+        let blend = blend_of(guidance.guide(DT, FlightRegime::Copter, &copter, &fast()));
+        check!(mode(&guidance) == FlightMode::ToCopter);
+        blend.hover.thrust
+    });
+    check!(sunk > level + 0.01, "{sunk} {level}");
+}
+
+/// Plane flight holds the transition's altitude for `plane_hold_s`, then flies the waypoint's:
+/// until then one far below flies as a level one (#1152). Off, it flies it at once.
+#[test]
+fn plane_flight_holds_the_transition_altitude_first() {
+    let toward = |altitude_m: f32| {
+        ControlInput::Waypoint(WaypointCommand {
+            position_m: Vec2::new(1000.0, 0.0),
+            altitude_m,
+            cruise_speed_mps: FAST_MPS,
+            ..Default::default()
+        })
+    };
+    // (hold, seconds into plane flight, whether the waypoint below flies as the level one)
+    for (plane_hold_s, seconds, level) in [(2.0, 1.9, true), (2.0, 2.5, false), (0.0, 0.1, false)] {
+        let [at_height, below] = [HIGH_M, HIGH_M - 15.0].map(|altitude_m| {
+            let input = toward(altitude_m);
+            let mut guidance = primed();
+            guidance
+                .set_param("TRAN_FW_HOLD", plane_hold_s)
+                .expect("a param");
+            let entered = (0..1000).any(|_| {
+                guidance.guide(DT, FlightRegime::Plane, &input, &fast());
+                mode(&guidance) == FlightMode::Plane
+            });
+            check!(entered);
+            fly(&mut guidance, seconds, FlightRegime::Plane, &input, &fast())
+        });
+        check!(
+            (below == at_height) == level,
+            "{plane_hold_s} s, {seconds} s in"
+        );
+    }
+}
+
+/// Plane flight brings its pitch in from the pitch flown over `plane_pitch_ease_s`, each time it is
+/// entered (#1152).
+#[test]
+fn plane_flight_eases_its_pitch_in() {
+    const FLOWN_RAD: f32 = -0.05;
+    let climb = ControlInput::Waypoint(WaypointCommand {
+        position_m: Vec2::new(1000.0, 0.0),
+        altitude_m: HIGH_M + 50.0,
+        cruise_speed_mps: FAST_MPS,
+        ..Default::default()
+    });
+    let pitched = VehicleState {
+        attitude: UnitQuaternion::from_euler_angles(0.0, FLOWN_RAD, HEADING_RAD),
+        ..fast()
+    };
+    let plane_pitch_rad = |setpoint: Setpoint| match setpoint {
+        Setpoint::Plane(plane) => plane.pitch_rad,
+        _ => f32::NAN,
+    };
+    let [eased, at_once] = [1.0, 0.0].map(|ease_s| {
+        let mut guidance = primed();
+        guidance.set_param("TRAN_FW_EASE", ease_s).expect("a param");
+        let first = (0..1000)
+            .find_map(|_| {
+                let setpoint = guidance.guide(DT, FlightRegime::Plane, &climb, &pitched);
+                (mode(&guidance) == FlightMode::Plane).then(|| plane_pitch_rad(setpoint))
+            })
+            .expect("enters Plane");
+        let later = fly(&mut guidance, 1.1, FlightRegime::Plane, &climb, &pitched);
+        (first, plane_pitch_rad(later))
+    });
+    // The demand is far enough from the pitch flown to tell the two apart.
+    check!(at_once.0 - FLOWN_RAD > 0.02);
+    assert_relative_eq!(
+        eased.0,
+        FLOWN_RAD + (at_once.0 - FLOWN_RAD) * DT,
+        epsilon = 1e-4
+    );
+    check!(eased.1 == at_once.1);
+
+    // Rate sticks ask for no pitch to ease.
+    let sticks = ControlInput::Rate(crate::RateCommand {
+        throttle: 0.5,
+        roll_rate: 0.0,
+        pitch_rate: 0.5,
+        yaw_rate: 0.0,
+    });
+    let setpoint = in_plane_with(&climb).guide(DT, FlightRegime::Plane, &sticks, &fast());
+    check!(let Setpoint::PlaneRate(_) = setpoint);
+}
+
+/// Copter legs speed up and brake at the quadplane's own limits, not the copter's.
+#[test]
+fn copter_legs_default_to_the_quadplane_limits() {
+    let lateral = QuadPlaneGuidanceConfig::default().hover.lateral;
+    check!(lateral.max_accel_mps2 == DEFAULT_LEG_ACCEL_MPS2);
+    check!(lateral.max_jerk_mps3 == DEFAULT_LEG_JERK_MPS3);
 }
 
 /// The back transition primes the hover guidance: it holds the heading the plane flew in on,
@@ -697,7 +888,9 @@ fn rejects_an_invalid_config() {
 /// Alia entered at full nose-down and dove 90 m).
 #[test]
 fn plane_guidance_starts_fresh_entering_plane() {
-    let config = QuadPlaneGuidanceConfig::default();
+    let mut config = QuadPlaneGuidanceConfig::default();
+    // The plane guidance's own pitch, not eased in.
+    config.transition.plane_pitch_ease_s = 0.0;
     let climb = ControlInput::Waypoint(WaypointCommand {
         position_m: Vec2::new(500.0, 0.0),
         velocity_mps: Some(Vec2::new(FAST_MPS, 0.0)),
@@ -706,7 +899,8 @@ fn plane_guidance_starts_fresh_entering_plane() {
         heading_rad: None,
         next_position_m: None,
     });
-    let mut guidance = primed();
+    let mut guidance = QuadPlaneGuidance::new(config);
+    guidance.prime(&at(0.0, 0.0));
     // Slow first: the plane guidance flies the transition with no airspeed.
     fly(&mut guidance, 2.0, FlightRegime::Plane, &climb, &hovering());
     check!(mode(&guidance) == FlightMode::ToPlane);

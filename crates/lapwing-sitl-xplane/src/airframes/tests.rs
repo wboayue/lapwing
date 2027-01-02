@@ -99,7 +99,7 @@ fn alia250_hovers_on_the_sim_alias_tune() {
     let guidance = &mut xplane.guidance.hover;
     check!((guidance.altitude.hover_thrust - sim.guidance.altitude.hover_thrust).abs() < 1e-4);
     guidance.altitude.hover_thrust = sim.guidance.altitude.hover_thrust;
-    check!(*guidance == sim.guidance);
+    check!(*guidance == lapwing_sim::airframes::alia250().guidance.hover);
 
     // The lift rotors mix as the sim's copter, with and without a cruise output.
     for moments in [Vec3::new(0.3, -0.2, 0.5), Vec3::new(-0.6, 0.4, -0.9)] {

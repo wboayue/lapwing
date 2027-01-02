@@ -5,7 +5,7 @@ use super::{
     LandReturnConfig, LiftTransition, LiftTransitionConfig, LiftTransitionStep, OffNoseSpeed,
     OffNoseSpeedConfig, ThrustHandoff,
 };
-use crate::controllers::{InvalidConfig, Section};
+use crate::controllers::{InvalidConfig, LateralControllerConfig, Section};
 use crate::guidance::copter::{CopterGuidance, CopterGuidanceConfig};
 use crate::guidance::plane::{PlaneGuidance, PlaneGuidanceConfig};
 use crate::math::{DEG, bank_rad, saturate_symmetric, saturate_throttle};
@@ -13,18 +13,20 @@ use crate::params::{ParamError, Params, locate, requires_disarmed_in};
 use crate::{
     AttitudeSetpoint, BlendSetpoint, Configurable, ControlInput, FlightMode, FlightModeReport,
     FlightRegime, Guidance, ModeRefusal, PlaneSetpoint, Saturation, Setpoint, VehicleState,
-    WaypointCommand, WindEstimate,
+    WaypointCommand, WindEstimate, euler_angles,
 };
 
 mod deceleration;
+mod pitch_ease;
 #[cfg(test)]
 mod tests;
 
 use deceleration::BackDeceleration;
+use pitch_ease::PitchEase;
 
 /// [`QuadPlaneGuidance`] settings: its two guidances', the transition's, forward thrust's, the
 /// off-nose speed cut's, the land return's, and the ground check's.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QuadPlaneGuidanceConfig {
     /// Hover guidance, on the lift rotors.
     pub hover: CopterGuidanceConfig,
@@ -41,6 +43,39 @@ pub struct QuadPlaneGuidanceConfig {
     pub land_return: LandReturnConfig,
     /// The pushes that tell the ground on a land without an airspeed.
     pub ground_check: GroundCheckConfig,
+}
+
+/// Default [`max_accel_mps2`](LateralControllerConfig::max_accel_mps2) of a quadplane's copter
+/// legs, in m/s²: ArduPilot's quadplane waypoint acceleration (`Q_WP_ACC`, `QuadPlane`'s
+/// `defaults_table`). Its wing catches the air as it tilts: a leg that starts and stops harder
+/// swings the nose further.
+pub const DEFAULT_LEG_ACCEL_MPS2: f32 = 1.0;
+
+/// Default [`max_jerk_mps3`](LateralControllerConfig::max_jerk_mps3) of a quadplane's copter
+/// legs, in m/s³.
+pub const DEFAULT_LEG_JERK_MPS3: f32 = 2.0;
+
+impl Default for QuadPlaneGuidanceConfig {
+    /// Each part's defaults, but copter legs speed up and brake at [`DEFAULT_LEG_ACCEL_MPS2`],
+    /// eased in at [`DEFAULT_LEG_JERK_MPS3`].
+    fn default() -> Self {
+        QuadPlaneGuidanceConfig {
+            hover: CopterGuidanceConfig {
+                lateral: LateralControllerConfig {
+                    max_accel_mps2: DEFAULT_LEG_ACCEL_MPS2,
+                    max_jerk_mps3: DEFAULT_LEG_JERK_MPS3,
+                    ..LateralControllerConfig::default()
+                },
+                ..CopterGuidanceConfig::default()
+            },
+            plane: PlaneGuidanceConfig::default(),
+            transition: LiftTransitionConfig::default(),
+            forward: ForwardThrustConfig::default(),
+            off_nose: OffNoseSpeedConfig::default(),
+            land_return: LandReturnConfig::default(),
+            ground_check: GroundCheckConfig::default(),
+        }
+    }
 }
 
 impl QuadPlaneGuidanceConfig {
@@ -93,7 +128,7 @@ impl QuadPlaneGuidanceConfig {
 ///    |---|---|
 ///    | `Copter` | hover guidance, on the command's input; after a fallback, until `Copter` is requested, a waypoint as a hover where copter flight took over; on a waypoint or land with [`ForwardThrust`] on, [`Setpoint::Blend`] at lift share 1: the hover's attitude with its nose-down pitch held to the limit, the plane side at that roll and pitch, the pusher on the rest |
 ///    | `ToPlane` | [`Setpoint::Blend`]: both sides wings level at the plane guidance's pitch for the command, within ArduPilot's transition limits; hover holding the altitude the transition began at, heading held; the pusher on the plane guidance's thrust, rising at most [`pusher_slew_per_s`](LiftTransitionConfig::pusher_slew_per_s), up to [`forward_thrust`](LiftTransitionConfig::forward_thrust); the step's lift share |
-///    | `Plane` | plane guidance, on the command's input |
+///    | `Plane` | plane guidance, on the command's input, a waypoint at the transition's altitude for the first [`plane_hold_s`](LiftTransitionConfig::plane_hold_s) |
 ///    | `ToCopter` | [`Setpoint::Blend`]: both sides wings level, the nose up to slow it ([`back_decel_mps2`](LiftTransitionConfig::back_decel_mps2)); hover holding the altitude the back transition began at, heading held; the pusher stopped; the step's lift share |
 ///
 ///    The hover side holds altitude with the copter's altitude loop (ArduPilot holds it through
@@ -104,7 +139,8 @@ impl QuadPlaneGuidanceConfig {
 ///    and twice it plus 2° on the ramp (`SLT_Transition::set_FW_roll_pitch`): its airspeed
 ///    loop keeps the lift ramp from overspeeding, and its altitude loop trims the wing. Going
 ///    back the pusher stops (PX4's `Standard::update_transition_state`) and the nose comes up
-///    while it slows less than `back_decel_mps2`, at most about 17° (PX4's back-transition
+///    while it slows less than `back_decel_mps2`, from the pitch it arrives at to at most
+///    [`back_pitch_max_rad`](LiftTransitionConfig::back_pitch_max_rad) (PX4's back-transition
 ///    deceleration, `FlightTaskTransition::computeBackTransitionTiltSetpoint`; ArduPilot
 ///    decelerates at its `Q_TRANS_DECEL`): drag alone left the Alia at 31 m/s on its 28 s
 ///    timeout (#496).
@@ -113,9 +149,11 @@ impl QuadPlaneGuidanceConfig {
 ///    begins and again entering `Plane` (through the transition its total energy control flies
 ///    from no airspeed, and only its thrust is used). The hover guidance takes over in flight as
 ///    the back transition begins, keeping the wind and the known ground, or is primed if the
-///    vehicle stands on the ground. Entering `Plane`, the
+///    vehicle stands on the ground. Its lateral loop starts over as copter flight takes over, from
+///    the tilt and speed flown. Entering `Plane`, the
 ///    pusher's thrust blends from where it was over
-///    [`handoff_s`](LiftTransitionConfig::handoff_s) ([`ThrustHandoff`]).
+///    [`handoff_s`](LiftTransitionConfig::handoff_s) ([`ThrustHandoff`]), and its pitch from the pitch
+///    flown over [`plane_pitch_ease_s`](LiftTransitionConfig::plane_pitch_ease_s).
 ///
 ///    Forward thrust flies only position-controlled input, as ArduPilot's `Q_FWD_THR_USE` 1
 ///    (`QuadPlane::get_vfwd_method`): sticks keep the pilot's tilt. A waypoint in
@@ -196,6 +234,10 @@ pub struct QuadPlaneGuidance {
     /// The vehicle has flown outside `Copter` since it was primed, so it may be in the air on
     /// its wing.
     left_hover: bool,
+    /// Brings plane flight's pitch in from the pitch flown.
+    pitch_ease: PitchEase,
+    /// Seconds plane flight goes on holding [`hold_altitude_m`](Self::hold_altitude_m).
+    plane_hold_left_s: f32,
     /// The last airspeed read, held through a gap in the readings.
     held_airspeed: HeldAirspeed,
     /// Whether the wing may carry the vehicle, as of the last tick
@@ -269,6 +311,8 @@ impl QuadPlaneGuidance {
             pusher_thrust: 0.0,
             hold_altitude_m: f32::NAN,
             left_hover: false,
+            pitch_ease: PitchEase::default(),
+            plane_hold_left_s: 0.0,
             held_airspeed: HeldAirspeed::default(),
             wing_may_carry: false,
         }
@@ -328,6 +372,10 @@ impl QuadPlaneGuidance {
                 self.plane.prime(state);
                 self.handoff = ThrustHandoff::new(self.config.transition.handoff_s);
                 self.handoff.start(self.pusher_thrust);
+                let (_, pitch_rad, _) = euler_angles(&state.attitude);
+                let ease_s = self.config.transition.plane_pitch_ease_s;
+                self.pitch_ease = PitchEase::new(ease_s, pitch_rad);
+                self.plane_hold_left_s = self.config.transition.plane_hold_s;
             }
             FlightMode::ToCopter if self.mode == FlightMode::Plane => {
                 if self.stands(state) {
@@ -336,10 +384,21 @@ impl QuadPlaneGuidance {
                     self.hover.take_over_in_flight(state);
                 }
                 self.hold_altitude_m = state.position_m.z;
-                self.deceleration.reset();
+                self.start_deceleration(state);
             }
-            _ => {}
+            // A canceled forward transition: the hover side flies already, at the altitude held.
+            FlightMode::ToCopter => self.start_deceleration(state),
+            // Out of either transition, a forward one given up included: the lateral loop starts
+            // from the tilt and speed flown, not from what it asked for before or while the
+            // transition flew the pitch.
+            FlightMode::Copter => self.hover.reset_lateral(),
         }
+    }
+
+    /// Readies the back transition's nose-up, from the pitch flown.
+    fn start_deceleration(&mut self, state: &VehicleState) {
+        let (_, pitch_rad, _) = euler_angles(&state.attitude);
+        self.deceleration.start_from(pitch_rad);
     }
 
     /// Whether the vehicle leaving `Plane` stands on the ground, as after a landing on its wing:
@@ -602,7 +661,18 @@ impl Guidance for QuadPlaneGuidance {
                 })
             }
             FlightMode::Plane => {
-                let setpoint = self.plane.guide(dt, FlightRegime::Plane, input, state);
+                let held;
+                let flown = if self.plane_hold_left_s > 0.0 {
+                    self.plane_hold_left_s -= dt;
+                    held = self.at_held_altitude(input);
+                    &held
+                } else {
+                    input
+                };
+                let mut setpoint = self.plane.guide(dt, FlightRegime::Plane, flown, state);
+                if let Setpoint::Plane(plane) = &mut setpoint {
+                    plane.pitch_rad = self.pitch_ease.apply(dt, plane.pitch_rad);
+                }
                 let setpoint = if self.handoff.active() {
                     setpoint.with_thrust(self.handoff.apply(dt, setpoint.thrust()))
                 } else {
@@ -618,6 +688,7 @@ impl Guidance for QuadPlaneGuidance {
                     state,
                     transition.back_decel_mps2,
                     transition.back_decel_i,
+                    transition.back_pitch_max_rad,
                 );
                 Setpoint::Blend(BlendSetpoint {
                     hover: self.hold_level(dt, pitch_rad, state),
@@ -657,7 +728,6 @@ impl Guidance for QuadPlaneGuidance {
         self.fallback_hold.clear();
         self.land_return.reset();
         self.ground_check.reset();
-        self.deceleration.reset();
         self.mode = FlightMode::Copter;
         self.pusher_thrust = 0.0;
         self.hold_altitude_m = f32::NAN;

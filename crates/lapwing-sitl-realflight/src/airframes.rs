@@ -720,18 +720,19 @@ const COBRA_MAX_AIRSPEED_MPS: f32 = 24.0;
 /// - **Plane and transition:** core defaults, with the upstream ArduPilot parameter file's
 ///   airspeeds, trim pitch, and cruise throttle (`TitanCobraVTOL.param`); the forward
 ///   transition hands over to the wing at its minimum airspeed, as ArduPilot does. A lap
-///   (`flights/cobra_transition_lap.csv`) transitions in 8.9 s within 29.0–29.5 m, holds
-///   28.9–30.7 m in plane, and transitions back in 5.5 s within 29.9–30.9 m (#538).
+///   (`flights/cobra_transition_lap.csv`) transitions in 8.8 s, and back in 5.3 s within
+///   30.0–30.8 m, the nose at most 12° up then and 11° in the copter flight after (#1152).
 /// - **Pusher:** the forward thrust gain (1.08) and the transition's pusher cap (0.9) and slew
 ///   (0.297/s) are the pusher commands the flights below ran, 0.9 of the gain 1.2 and of
 ///   core's transition defaults (#433, #448).
-/// - **Copter legs:** brake along a curve at 1.2 m/s² (`GUID_LAT_BRK`): uncapped 300 m legs
-///   stop 3 m short to 0.1 m past. The linear position loop starts braking at 16.7 m/s only
+/// - **Copter legs:** speed up and brake at core's quadplane limits (`GUID_LAT_ACC` 1,
+///   `GUID_LAT_JERK` 2): uncapped 300 m legs reach 15.3 m/s with the nose within 6° of level
+///   and stop 1.8 m short (#1152). The linear position loop starts braking at 16.7 m/s only
 ///   34 m out and overshoots 15–20 m (#488).
 /// - **Forward thrust:** on in copter flight (gain 1.08): on a 100 m copter leg ahead the
 ///   pusher keeps the nose within 7° of level, and the leg loses 0.5 m and climbs 1.4 m at
-///   most; without it the nose goes 33° down and the leg loses 4.7 m and balloons 6.4 m
-///   (#433).
+///   most; without it, on legs with no acceleration limit, the nose goes 33° down and the
+///   leg loses 4.7 m and balloons 6.4 m (#433).
 ///
 /// # Examples
 ///
@@ -758,14 +759,6 @@ pub fn titan_cobra() -> Airframe<QuadPlaneGuidanceConfig, QuadPlaneStabilizerCon
                     hover_thrust: (COBRA_HOVER_MOTOR / COBRA_THRUST_FACTOR).powi(2),
                     gains: SQUARE_ROOT_ALTITUDE_GAINS,
                     ..defaults.hover.altitude
-                },
-                lateral: LateralControllerConfig {
-                    // Uncapped 300 m legs at 16 m/s stop 3 m short to 0.1 m past their waypoints
-                    // (#488). The linear loop, braking from 34 m out, overshot 15–20 m. At 1.5
-                    // one stop went 5.5 m past: the velocity I holds the pusher on past the
-                    // curve, and the pitch lags its setpoint by 8–10°.
-                    brake_mps2: 1.2,
-                    ..defaults.hover.lateral
                 },
                 ..defaults.hover
             },
