@@ -38,11 +38,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it): the pushes a copter's land tells the ground by, with params `GUID_PUSH` (0.3 of hover thrust),
   `GUID_PUSH_S` (0.3 s), `GUID_PUSH_STILL` (0.5 s), `GUID_PUSH_RESP` (0.2), `GUID_PUSH_THR` (0.6 of
   hover thrust), `GUID_PUSH_SPD` (1 m/s), `GUID_PUSH_ACC` (1 m/s²), and `GUID_PUSH_FLT` (0.16 s).
+- `LiftTransitionConfig::back_pitch_max_rad` (`TRAN_VT_PIT_MAX`, 17°), `cancel_speed_mps`
+  (`TRAN_CANCEL_SPD`, 0: off), `plane_pitch_ease_s` (`TRAN_FW_EASE`, 1 s),
+  and `plane_hold_s` (`TRAN_FW_HOLD`, 0: off) (#1152; a struct literal
+  adds them): the most nose-up a quadplane's back transition slows with, the airspeed from which a
+  forward transition given up slows down through it first, how long plane flight takes to bring its
+  pitch in, and how long plane flight holds the
+  transition's height before it flies a waypoint's.
 - `guidance::vtol::Transition::fall_back` (#1121): gives up plane flight, or the forward
   transition to it, straight to copter flight, for a `ModeRefusal` the caller names.
 
 ### Changed
 
+- **Breaking (behavior):** a quadplane's copter legs speed up and brake at 1 m/s² with 2 m/s³ of jerk
+  (`QuadPlaneGuidanceConfig::default()`'s `GUID_LAT_ACC`, from 0, and `GUID_LAT_JERK`, from 5; #1152),
+  so its `GUID_LAT_BRK` no longer acts. Set them back to fly legs as before.
+- **Breaking (behavior):** a quadplane's back transition starts from the pitch flown, not level, and
+  copter flight after it starts its lateral loop over (#1152).
+- **Breaking (behavior):** as a quadplane's wing takes over, plane flight brings its pitch in from the
+  pitch flown over 1 s (`TRAN_FW_EASE`; 0 asks for it at once, as before) (#1152).
 - **Breaking (behavior):** a copter's land pushes up twice, with 0.3 of hover thrust for 0.3 s, once it
   flies little thrust without falling, and disarms when neither push moves it (#1125, #1079, #937).
   It disarms about 1.9 s after touchdown, where a climb rate near zero for `FS_TD_HOLD` took 1.0 s, but

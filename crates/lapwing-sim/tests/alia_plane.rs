@@ -368,7 +368,8 @@ const FASTER_LEG_MPS: f32 = 5.0;
 
 /// A descending leg faster than the entry sinks no faster than `PGUID_SINK_MAX` (plus
 /// [`SINK_MARGIN_MPS`]): catching up height and airspeed together, the pitch integral doesn't
-/// wind the nose down past the limit. Measured 4.5 m/s; an integral of the energy error at
+/// wind the nose down past the limit. Measured 5.17 m/s, 5.08 with the plane
+/// pitch not eased in (`TRAN_FW_EASE` 0); an integral of the energy error at
 /// ArduPilot's gain sank 5.4 m/s here and 6 m/s in X-Plane (#503, #505).
 #[test]
 fn alia250_catches_up_a_faster_descent_within_its_sink_limit() {

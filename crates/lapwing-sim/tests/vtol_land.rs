@@ -434,7 +434,7 @@ fn a_rest_in_rising_air_costs_little() {
         (
             12.0,
             2.0,
-            (-4.0, 20.0),
+            (4.0, 30.0),
             (-20.0, 120.0),
             10.0,
             MOST_REST_IN_AIR_S,

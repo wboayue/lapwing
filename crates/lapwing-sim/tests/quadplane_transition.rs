@@ -14,9 +14,10 @@ use lapwing::commanders::{
 use lapwing::estimation::EstimatorHealth;
 use lapwing::guidance::copter::DEFAULT_ALTITUDE_LEASH_M;
 use lapwing::{
-    Command, Commander, FlightMode, FlightRegime, ModeRefusal, TelemetryPublisher, TelemetryRecord,
-    Vec3, VehicleState, euler_angles,
+    Command, Commander, ControlInput, FlightMode, FlightRegime, Guidance, ModeRefusal, Setpoint,
+    TelemetryPublisher, TelemetryRecord, Vec2, Vec3, VehicleState, WaypointCommand, euler_angles,
 };
+use lapwing_sim::airframes::QuadPlaneAirframe;
 use lapwing_sim::{Wind, airframes};
 
 use common::plane::{AIRSPEED_BAND_MPS, ALTITUDE_BAND_M, LineDeviation, SINK_MARGIN_MPS};
@@ -35,16 +36,20 @@ use common::{CALM_ALTITUDE_M, CALM_ANGLE_DEG, CALM_HORIZONTAL_M, HOVER_SETTLE_S,
 /// When the back transition is requested: 32 s into plane flight, settled on the line.
 const BACK_AT_S: f32 = 60.0;
 
-/// Where the back transition hands over, m north on the line: at 610 m, at 5.1 m/s (measured).
-const HANDOVER_NORTH_M: f32 = 610.0;
+/// Where the back transition hands over, m north on the line: at 618 m, at 5.1 m/s (measured).
+const HANDOVER_NORTH_M: f32 = 618.0;
 
 /// How far the hover point after the back transition sits from the handover, ahead or
 /// behind, in m: copter flight to it at speed, tail first behind (#427).
 const BACK_HOVER_OFFSET_M: f32 = 120.0;
 
 /// Seconds the hover settles after the back transition before the hold is judged: 120 m off
-/// at 5 m/s, measured 0.07 m off at most after 35 s.
-const BACK_SETTLE_S: f32 = 35.0;
+/// at 5 m/s and 1 m/s², measured 0.06 m off at most after 41 s.
+const BACK_SETTLE_S: f32 = 45.0;
+
+/// Seconds a hover begun at speed settles before the hold is judged, its stop at 1 m/s²: after a
+/// lost link 0.10 m off at most after 16 s, 0.06 m after 20 s.
+const STOP_SETTLE_S: f32 = 20.0;
 
 /// A pusher thrust too low to reach the airspeed gate: measured 2.3 m/s at most.
 const WEAK_PUSHER_THRUST: f32 = 0.2;
@@ -116,7 +121,7 @@ fn transitions_back_into_a_hover() {
         let copter_s = entered_s(&flight, FlightMode::Copter, back_s, case);
         // Measured 5.7 s.
         check!(copter_s - back_s <= BACK_DURATION_S, "{case}");
-        // Measured 0.3–0.6 m.
+        // Measured 0.1–0.2 m.
         let hold_s = copter_s + BACK_SETTLE_S;
         check_altitude_loss(flight.heights(back_s, hold_s), case);
 
@@ -130,7 +135,7 @@ fn transitions_back_into_a_hover() {
 const ALIA_BACK_AT_S: f32 = 120.0;
 
 /// Most the Alia's back transition climbs, in m: the wing lifts as the nose comes up to slow
-/// it; no external band applies (measured 4.9 m from 45 m/s).
+/// it; no external band applies (measured 5.1 m from 45 m/s).
 const ALIA_BACK_CLIMB_M: f32 = 7.0;
 
 /// Fastest horizontal speed a back transition that ends on speed hands over at, in m/s: it
@@ -140,7 +145,7 @@ const ALIA_BACK_CLIMB_M: f32 = 7.0;
 const HANDOVER_SPEED_MPS: f32 = 5.2;
 
 /// The Alia's back transition from trim airspeed slows to `back_speed_mps` and hands over
-/// before its 28 s `back_timeout_s`, the nose up while drag alone slows it less than
+/// before its 45 s `back_timeout_s`, the nose up while drag alone slows it less than
 /// `back_decel_mps2` (#496), within PX4's altitude loss and `ALIA_BACK_CLIMB_M`.
 #[test]
 fn alia_back_transition_ends_on_speed() {
@@ -172,32 +177,215 @@ fn alia_back_transition_ends_on_speed() {
 /// flights from 50 m/s are 5.5° apart.
 const PITCH_UP_BAND_DEG: f32 = 5.5;
 
-/// Slowing down, the fitted Alia's nose swings up as X-Plane's does: to 47.1° and 48.7° from
-/// 45 m/s, which sized its stall moment, and to 39.7° and 45.2° from 50 m/s, which didn't
-/// (#1152; X-Plane's were told to land, the same back transition). Measured 46.0° and 45.0°;
-/// 15° with no stall moment.
+/// The back transition's limits X-Plane's Alia flew when its nose swung up: PX4's nose-up limit, in
+/// radians, and its timeout, in seconds.
+const SWUNG_LIMITS: (f32, f32) = (0.3, 28.0);
+
+/// Highest the Alia may pitch slowing down, in degrees: below the 17° its wing stalls at, and the
+/// most its plane side asks for. Measured 11.1° at most.
+const SLOWING_PITCH_DEG: f32 = 15.0;
+
+/// The highest pitch, in degrees, of `airframe` slowing down to a hover from `airspeed_mps`, and
+/// the mode it ends in.
+fn slows_down_from(mut airframe: QuadPlaneAirframe, airspeed_mps: f32) -> (f32, FlightMode) {
+    airframe.guidance.transition.plane_min_height_m = 0.0;
+    let back_timeout_s = airframe.guidance.transition.back_timeout_s;
+    let plant = QuadPlanePlant::clean(airframe);
+    let commander = forward_and_back_at(airspeed_mps, ALIA_BACK_AT_S, 100_000.0);
+    let mut flight_loop = quadplane_loop(&plant, commander);
+    let flight = trace(&mut flight_loop, ALIA_BACK_AT_S + back_timeout_s + 5.0);
+
+    let back_s = entered_s(&flight, FlightMode::ToCopter, ALIA_BACK_AT_S - 1.0, "back");
+    let highest_deg = flight
+        .window(back_s, f32::INFINITY)
+        .map(|sample| euler_angles(&sample.state.attitude).1.to_degrees())
+        .fold(f32::NEG_INFINITY, f32::max);
+    (highest_deg, flight.samples.last().expect("a flight").mode)
+}
+
+/// On the limits X-Plane's Alia flew, the sim's nose swings up slowing down as its did: to 47.1°
+/// and 48.7° from 45 m/s, which sized its stall moment, and to 39.7° and 45.2° from 50 m/s, which
+/// didn't (#1152; X-Plane's were told to land, the same back transition). Measured
+/// 44.7° and 45.0°.
 #[test]
-fn the_fitted_alia_pitches_up_in_the_back_transition() {
+fn the_alia_swings_nose_up_slowing_down_on_the_old_limits() {
     // (airspeed in m/s, X-Plane's highest pitch in degrees, the mean of two flights)
     for (airspeed_mps, xplane_deg) in [(45.0, 47.9), (50.0, 42.5)] {
-        let mut airframe = airframes::alia250_back_transition();
-        airframe.guidance.transition.plane_min_height_m = 0.0;
-        let back_timeout_s = airframe.guidance.transition.back_timeout_s;
-        let plant = QuadPlanePlant::clean(airframe);
-        let commander = forward_and_back_at(airspeed_mps, ALIA_BACK_AT_S, 100_000.0);
-        let mut flight_loop = quadplane_loop(&plant, commander);
-        let flight = trace(&mut flight_loop, ALIA_BACK_AT_S + back_timeout_s + 5.0);
-
-        let back_s = entered_s(&flight, FlightMode::ToCopter, ALIA_BACK_AT_S - 1.0, "back");
-        let highest_deg = flight
-            .window(back_s, f32::INFINITY)
-            .filter(|sample| sample.mode == FlightMode::ToCopter)
-            .map(|sample| euler_angles(&sample.state.attitude).1.to_degrees())
-            .fold(f32::NEG_INFINITY, f32::max);
+        let mut airframe = airframes::alia250();
+        let transition = &mut airframe.guidance.transition;
+        (transition.back_pitch_max_rad, transition.back_timeout_s) = SWUNG_LIMITS;
+        let (highest_deg, _) = slows_down_from(airframe, airspeed_mps);
         check!(
             (highest_deg - xplane_deg).abs() < PITCH_UP_BAND_DEG,
             "from {airspeed_mps} m/s: {highest_deg}° against X-Plane's {xplane_deg}°"
         );
+    }
+}
+
+/// On its own limits the Alia slows down to a hover without the swing (#1152).
+#[test]
+fn the_alia_slows_down_without_swinging_nose_up() {
+    for airspeed_mps in [45.0, 50.0] {
+        let (highest_deg, ended) = slows_down_from(airframes::alia250(), airspeed_mps);
+        check!(
+            highest_deg < SLOWING_PITCH_DEG,
+            "from {airspeed_mps} m/s: {highest_deg}°"
+        );
+        check!(ended == FlightMode::Copter, "from {airspeed_mps} m/s");
+    }
+}
+
+/// A copter leg north, plane flight, and a copter leg again, as a mission flies them: each leg goes
+/// on past its end, so the modes change at speed.
+struct LegPlaneLeg {
+    time_s: f32,
+    copter_mps: f32,
+    plane_mps: f32,
+}
+
+/// Seconds into [`LegPlaneLeg`] its first leg, its plane flight, and its second leg begin, and its
+/// length: the climb; the leg up to speed; the Alia's 32 s transition and the line settled; its
+/// 30 s slowing down and a leg up to speed again.
+const LEG_AT_S: f32 = 30.0;
+const PLANE_AT_S: f32 = 55.0;
+const LEG_AGAIN_AT_S: f32 = 150.0;
+const LEG_PLANE_LEG_S: f32 = 220.0;
+
+impl Commander for LegPlaneLeg {
+    fn next_command(&mut self, dt: f32, _state: &VehicleState) -> Command {
+        self.time_s += dt;
+        let (regime, north_m, cruise_speed_mps) = match self.time_s {
+            t if t < LEG_AT_S => (FlightRegime::Copter, 0.0, self.copter_mps),
+            t if t < PLANE_AT_S => (FlightRegime::Copter, 100_000.0, self.copter_mps),
+            t if t < LEG_AGAIN_AT_S => (FlightRegime::Plane, 100_000.0, self.plane_mps),
+            _ => (FlightRegime::Copter, 100_000.0, self.copter_mps),
+        };
+        Command {
+            arm: true,
+            regime,
+            input: ControlInput::Waypoint(WaypointCommand {
+                position_m: Vec2::new(north_m, 0.0),
+                altitude_m: TRANSITION_ALTITUDE_M,
+                cruise_speed_mps,
+                ..Default::default()
+            }),
+        }
+    }
+}
+
+/// How long after a mode change the pitch asked for is held to its band, in s: an eye sees a move
+/// this quick as a jump.
+const JUMP_S: f32 = 0.1;
+
+/// Most the pitch the Alia is asked for may change in [`JUMP_S`] as the mode changes, in degrees: no
+/// external band applies. Measured 4.1° at most, into plane flight at 50 m/s, and 3.8° into the
+/// forward transition, which limits it to 3° from the 7° its leg leans. Without what eases each in:
+/// 9–15° into plane flight, 6° slowing down, and 12° into the second leg.
+const ALIA_JUMP_DEG: f32 = 4.5;
+
+/// As [`ALIA_JUMP_DEG`], of the small quadplane: measured 7.3° into the second leg, 10.9° before its
+/// lateral loop started over there.
+const QUADPLANE_JUMP_DEG: f32 = 8.0;
+
+/// Most the Alia pitches, up or down, through its legs and transitions, in degrees: below the 17° its
+/// wing stalls at. Measured 11.6°; 25° with no limit on its legs' acceleration.
+const ALIA_PITCH_DEG: f32 = 15.0;
+
+/// Fastest it pitches there, in deg/s: no external band applies. Measured 12.8°/s, entering plane
+/// flight at 50 m/s; 17–20°/s with no limit on the legs' acceleration or the plane pitch not eased in.
+const ALIA_PITCH_RATE_DEGPS: f32 = 14.0;
+
+/// From a copter leg to plane flight to a copter leg, the pitch asked for doesn't jump as the mode
+/// changes, and the Alia pitches gently throughout (#1152).
+#[test]
+fn flies_from_leg_to_plane_to_leg_without_jerking_its_nose() {
+    let (quadplane, alia) = (airframes::quadplane(), airframes::alia250());
+    let any = f32::INFINITY;
+    // (case, airframe, copter and plane speeds in m/s, most pitch jump in degrees, most pitch in
+    // degrees, fastest pitching in deg/s)
+    let rows = [
+        (
+            "quadplane",
+            quadplane,
+            8.0,
+            18.0,
+            QUADPLANE_JUMP_DEG,
+            any,
+            any,
+        ),
+        (
+            "Alia",
+            alia,
+            15.0,
+            45.0,
+            ALIA_JUMP_DEG,
+            ALIA_PITCH_DEG,
+            ALIA_PITCH_RATE_DEGPS,
+        ),
+        (
+            "Alia, fast",
+            alia,
+            15.0,
+            50.0,
+            ALIA_JUMP_DEG,
+            ALIA_PITCH_DEG,
+            ALIA_PITCH_RATE_DEGPS,
+        ),
+    ];
+    for (case, mut airframe, copter_mps, plane_mps, jump_deg, pitch_deg, rate_degps) in rows {
+        airframe.guidance.transition.plane_min_height_m = 0.0;
+        let commander = LegPlaneLeg {
+            time_s: 0.0,
+            copter_mps,
+            plane_mps,
+        };
+        let mut flight_loop = quadplane_loop(&QuadPlanePlant::clean(airframe), commander);
+        let mut mode = FlightMode::Copter;
+        let mut asked_deg = 0.0;
+        // (mode entered, seconds entered, pitch asked for before, most it changed since)
+        let mut changes: Vec<(FlightMode, f32, f32, f32)> = Vec::new();
+        let (mut most_pitch_deg, mut most_rate_degps) = (0.0_f32, 0.0_f32);
+        fly(&mut flight_loop, LEG_PLANE_LEG_S, |flight_loop, time_s| {
+            let flown = flight_loop.guidance().flight_mode().expect("a mode").mode;
+            if flown != mode {
+                changes.push((flown, time_s, asked_deg, 0.0));
+                mode = flown;
+            }
+            asked_deg = match flight_loop.setpoint() {
+                Setpoint::Attitude(hover) => hover.pitch_rad,
+                Setpoint::Blend(blend) if flown == FlightMode::Copter => blend.hover.pitch_rad,
+                Setpoint::Blend(blend) => blend.plane.pitch_rad,
+                Setpoint::Plane(plane) => plane.pitch_rad,
+                other => panic!("{case}: {other:?}"),
+            }
+            .to_degrees();
+            if let Some((_, entered_s, before_deg, most_deg)) = changes.last_mut()
+                && time_s - *entered_s < JUMP_S
+            {
+                *most_deg = most_deg.max((asked_deg - *before_deg).abs());
+            }
+            if time_s > LEG_AT_S {
+                let state = flight_loop.state();
+                let (_, pitch_rad, _) = euler_angles(&state.attitude);
+                most_pitch_deg = most_pitch_deg.max(pitch_rad.to_degrees().abs());
+                let rate_radps = state.angular_velocity_radps.y.abs();
+                most_rate_degps = most_rate_degps.max(rate_radps.to_degrees());
+            }
+        });
+
+        let entered: Vec<FlightMode> = changes.iter().map(|change| change.0).collect();
+        let expected = [
+            FlightMode::ToPlane,
+            FlightMode::Plane,
+            FlightMode::ToCopter,
+            FlightMode::Copter,
+        ];
+        check!(entered == expected, "{case}");
+        for (entered, _, _, most_deg) in changes {
+            check!(most_deg < jump_deg, "{case}: {most_deg}° into {entered:?}");
+        }
+        check!(most_pitch_deg < pitch_deg, "{case}: {most_pitch_deg}°");
+        check!(most_rate_degps < rate_degps, "{case}: {most_rate_degps}°/s");
     }
 }
 
@@ -238,8 +426,8 @@ fn times_out_short_of_the_airspeed_gate() {
 }
 
 /// Seconds after [`SINK_AT_S`] by which the Alia's fallback has handed the hover over: its
-/// forward transition alone takes 44 s (measured 76.4 s in all).
-const ALIA_SINK_WATCH_S: f32 = 85.0;
+/// forward transition alone takes 44 s (measured 84.7 s in all).
+const ALIA_SINK_WATCH_S: f32 = 95.0;
 
 /// A plane leg sinking through the plane minimum height falls back to copter flight no
 /// further than `FALLBACK_LOSS_M` below it, then hovers where the hover took over within the
@@ -259,12 +447,12 @@ fn falls_back_below_the_plane_minimum_height() {
         let mut flight_loop = quadplane_loop(&plant, commander);
         let flight = trace(
             &mut flight_loop,
-            SINK_AT_S + watch_s + HOVER_SETTLE_S + HOLD_S,
+            SINK_AT_S + watch_s + STOP_SETTLE_S + HOLD_S,
         );
 
         let hover = check_falls_back(&flight, SINK_AT_S + watch_s, name);
         if let Some(hover) = hover.filter(|_| judge_hover) {
-            let hold_s = hover.time_s + HOVER_SETTLE_S;
+            let hold_s = hover.time_s + STOP_SETTLE_S;
             check_calm_hover(&flight, hold_s, hover.state.position_m, name);
         }
     }
@@ -404,7 +592,7 @@ fn link_loss_mid_transition_returns_to_a_hover() {
     let mut flight_loop = quadplane_loop(&plant, commander);
     let flight = trace(
         &mut flight_loop,
-        FORWARD_AT_S + FORWARD_TIMEOUT_S + HOVER_SETTLE_S + HOLD_S,
+        FORWARD_AT_S + FORWARD_TIMEOUT_S + STOP_SETTLE_S + HOLD_S,
     );
 
     let ramp_s = entered_s(&flight, FlightMode::ToPlane, FORWARD_AT_S, "forward");
@@ -421,7 +609,7 @@ fn link_loss_mid_transition_returns_to_a_hover() {
     let point_m = flight
         .at(copter_s)
         .map_or(Vec3::repeat(f32::NAN), |sample| sample.state.position_m);
-    check_calm_hover(&flight, copter_s + HOVER_SETTLE_S, point_m, "link loss");
+    check_calm_hover(&flight, copter_s + STOP_SETTLE_S, point_m, "link loss");
 }
 
 /// The forward transition's hover thrust tick to tick, and how far above the altitude it holds

@@ -53,7 +53,7 @@ rotors' thrust and moments are weighted by a lift share, and the wing flies in f
    stay neutral in a hover. A CG off the lift rotors' center needs a steady pitch moment:
    give the pitch rate loop enough I to hold it (I · max integral above the trim).
    Fast uncapped copter legs overshoot on the linear position loop, which starts braking
-   only `2 · v` out: set `GUID_LAT_BRK` below the deceleration the airframe reaches nose up
+   only `2 · v` out: keep `GUID_LAT_ACC` (1 m/s² by default) below the deceleration the airframe reaches nose up
    (fly an uncapped leg with `--record`, read the speed's fall after the stop starts), with
    margin for the tilt to come round and for the velocity I to unwind its cruise trim.
    The hover wind estimate (`GUID_WND_*`) is off until its drag coefficients are fitted:
@@ -221,14 +221,15 @@ then flies home and lands on the spawn, about 25 min a run at a steady 250 ticks
   Neither a larger roll rate I (the rate steps' overshoot rose about fivefold) nor a larger
   angle P (it rang) removes the roll-in
   ([finding](../findings/titan-cobra-hover-roll-in.md)).
-- **Copter legs:** an uncapped 300 m leg (`flights/cobra_out_back.csv`) reaches 16.7 m/s;
-  the linear loop overshot it 15–20 m. `GUID_LAT_BRK` 1.5 took one stop 5.5 m past: the velocity I kept the
-  pusher on until the Cobra ran 1.5 m/s over the curve, and its pitch trailed the setpoint by
-  8–10°. 1.2 stops every leg from 3 m short to 0.1 m past
-  ([#488](https://github.com/wboayue/lapwing/issues/488)), and on the square-root curve the
-  300 m leg stops 2.8 m short, as on the squared curve
-  ([#759](https://github.com/wboayue/lapwing/issues/759)). The sim's quadplane flies 1.2 too;
-  its model fitted to the Cobra's coast and top speed goes 4.4–4.6 m past at 1.2 and 5.9 m at
+- **Copter legs:** on the defaults, `GUID_LAT_ACC` 1 and `GUID_LAT_JERK` 2, an uncapped 300 m leg
+  (`flights/cobra_out_back.csv`) reaches 15.3 m/s with the nose within 6° of level and stops 1.8 m
+  short. Braking alone at `GUID_LAT_BRK` 1.2, with no limit on speeding up, it reached 16.7 m/s and
+  stopped 2.8 m short, but pitched from 14° down to 28° up
+  ([#1152](https://github.com/wboayue/lapwing/issues/1152)). At 1.5 one stop went 5.5 m past: the
+  velocity I kept the pusher on until the Cobra ran 1.5 m/s over the curve, and its pitch trailed the
+  setpoint by 8–10°. The linear loop overshot 15–20 m
+  ([#488](https://github.com/wboayue/lapwing/issues/488)). The sim's
+  model fitted to the Cobra's coast and top speed goes 4.4–4.6 m past at 1.2 and 5.9 m at
   1.5 on the 4× altitude gains, where RealFlight shows no such loss. Judge such legs only on
   runs that hold 245 ticks/s while braking: at RealFlight's 120 the shaped legs
   (`GUID_LAT_ACC` 1) overshot 16–36 m, and at 250 stopped within 1.3 m.
@@ -380,6 +381,10 @@ thrust and one at least, or read them off a fitted model (the Alia's
 | `TRAN_VT_TIMEOUT` | Longest back transition | Drag slows it slowly | |
 | `TRAN_VT_DEC` | Deceleration the back transition pitches up to hold | It ends on `TRAN_VT_TIMEOUT` still fast | The wing balloons as the nose comes up |
 | `TRAN_VT_DEC_I` | How fast that pitch-up grows (0: off) | It reaches its pitch late | The pitch overshoots and the climb surges |
+| `TRAN_VT_PIT_MAX` | Most nose-up it slows with (17°) | It ends on `TRAN_VT_TIMEOUT` still fast | The nose swings past it as the wing stalls; give `TRAN_VT_TIMEOUT` the longer slowdown |
+| `TRAN_CANCEL_SPD` | Airspeed from which a forward transition given up slows down through the back transition first (0: never) | It takes long to reach copter flight when slow anyway | Copter flight tilts it far nose up to stop |
+| `TRAN_FW_EASE` | Seconds plane flight takes to bring its pitch in as the wing takes over (1; 0: at once) | The nose swings as the wing takes over | A descending leg sinks past `PGUID_SINK_MAX`: the sim's Alia did from 1.5 s |
+| `TRAN_FW_HOLD` | Seconds plane flight holds the transition's height before it flies a waypoint's (0: none) | Descents sink too fast as large lift rotors run down | Descents start late |
 | `TRAN_ROLL_MAX` | Bank that cuts a transition short | Gusts end transitions | |
 | `TRAN_HANDOFF` | Seconds the pusher thrust blends at the handoff to plane | Thrust steps at the handoff | |
 | `TRAN_FW_PIT_MAX` | Most pitch waiting on airspeed; twice it plus 2° on the ramp | The wing can't hold altitude or airspeed on the wait | The pitch swings as the lift hands over |
@@ -395,16 +400,23 @@ enters plane flight level and loaded, and a climb or descent starts there (#491)
 Without a valid airspeed the lift ramp never starts, and the transition times out to copter.
 
 Going back the pusher stops and the nose comes up while it slows less than `TRAN_VT_DEC`
-(PX4's `VT_B_DEC_MSS`, 2 m/s², and `VT_B_DEC_I`, 0.1), at most about 17°. A clean wing barely
+(PX4's `VT_B_DEC_MSS`, 2 m/s², and `VT_B_DEC_I`, 0.1), from the pitch it arrives at to at most `TRAN_VT_PIT_MAX`. A clean wing barely
 slows on drag alone: at pitch 0 the X-Plane Alia reached its 28 s `TRAN_VT_TIMEOUT` at
 31 m/s, and the hover braking from there pitched it to 57° and sank 11 m (#496). With the
-pitch-up it ends on speed after 22 s from 45 m/s, climbing 9 m, and hands over at 5 m/s
-(the sim Alia: 21 s, 4.9 m).
+pitch-up it ends on speed after 22 s from 45 m/s, climbing 9 m, and hands over at 5 m/s.
+
+A large wing can stall on the way: at 17° the X-Plane Alia's nose swung on up to 40–49°, past what
+full elevator holds. At `TRAN_VT_PIT_MAX` 9° the sim's Alia, fitted to those flights, peaks at 11°
+against 46°. It slows more gently, over 25 s and 700 m instead of 15 s and 400 m, so its
+`TRAN_VT_TIMEOUT` is 45 s ([#1152](https://github.com/wboayue/lapwing/issues/1152)).
+
+Its copter legs speed up and brake at `GUID_LAT_ACC` 1 m/s² and `GUID_LAT_JERK` 2 m/s³, every
+quadplane's defaults: the wing catches the air as the vehicle tilts.
 
 ## Landing far from the point
 
 Told to land in cruise, or landing after a lost link there, a quadplane is carried past the point by
-its back transition: the sim Alia's by up to 760 m from 50 m/s in calm air. It flies back at the
+its back transition: the sim Alia's by up to 910 m from 50 m/s in calm air. It flies back at the
 height it is at, then descends
 ([#1087](https://github.com/wboayue/lapwing/issues/1087)). So does one told to land over the point
 but still fast, in the forward transition.

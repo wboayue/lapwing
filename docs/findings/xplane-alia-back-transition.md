@@ -39,5 +39,5 @@ What the recordings do say of the rotors:
 The 45 m/s flights asked for the back transition at a waypoint, the 50 m/s ones by a land; both
 fly the same back transition.
 
-**So:** the sim's `alia250_back_transition()` carries both, and a stall moment sized to the 45 m/s
+**So:** the sim's `alia250()` carries both, and a stall moment sized to the 45 m/s
 swings ([sim README](../../crates/lapwing-sim/README.md#limits)).

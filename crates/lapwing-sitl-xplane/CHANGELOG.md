@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `alia250` slows down without its nose swinging up to 40–49° (#1152): at
+  most 9° of pitch over up to 45 s (`TRAN_VT_PIT_MAX`, `TRAN_VT_TIMEOUT`), and its copter legs speed
+  up and brake at 1 m/s². A forward transition canceled at 20 m/s or faster slows down the same way
+  first (`TRAN_CANCEL_SPD`), and plane flight holds its height for 4 s (`TRAN_FW_HOLD`).
 - **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` refuse to arm a
   copter leaning more than 30° (core's `FS_ARM_LEAN`, #993).
 - **Breaking (behavior):** `copter-companion-xplane` and `copter-autotune-xplane` disarm a

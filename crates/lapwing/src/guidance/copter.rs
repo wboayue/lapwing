@@ -793,7 +793,7 @@ impl CopterGuidance {
 
     /// Clears the lateral loop and what it asked for: its next run is due at once, and starts
     /// from what the vehicle flies then.
-    fn reset_lateral(&mut self) {
+    pub(super) fn reset_lateral(&mut self) {
         self.lateral = LateralController::default();
         self.requested_accel_mps2 = Vec2::zeros();
         self.lateral_rate.reset();

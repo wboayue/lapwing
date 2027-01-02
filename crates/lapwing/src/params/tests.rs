@@ -244,10 +244,14 @@ fn quadplane_tables_cover_every_config_field() {
         back_timeout_s: _,
         back_decel_mps2: _,
         back_decel_i: _,
+        back_pitch_max_rad: _,
+        cancel_speed_mps: _,
         forward_thrust: _,
         pusher_slew_per_s: _,
         forward_pitch_max_rad: _,
         handoff_s: _,
+        plane_pitch_ease_s: _,
+        plane_hold_s: _,
         roll_limit_rad: _,
     } = LiftTransitionConfig::default();
     let OffNoseSpeedConfig {
@@ -257,7 +261,7 @@ fn quadplane_tables_cover_every_config_field() {
         tail_first_divisor: _,
     } = OffNoseSpeedConfig::default();
     // one param per field above
-    check!(names::<LiftTransitionConfig>().len() == 16);
+    check!(names::<LiftTransitionConfig>().len() == 20);
     check!(names::<OffNoseSpeedConfig>().len() == 4);
 }
 

@@ -8,8 +8,8 @@ use lapwing::controllers::{
 use lapwing::guidance::copter::CopterGuidanceConfig;
 use lapwing::guidance::plane::PlaneGuidanceConfig;
 use lapwing::guidance::vtol::{
-    ForwardThrustConfig, GroundCheckConfig, LandReturnConfig, LiftTransitionConfig,
-    OffNoseSpeedConfig, QuadPlaneGuidanceConfig,
+    DEFAULT_LEG_ACCEL_MPS2, DEFAULT_LEG_JERK_MPS3, ForwardThrustConfig, GroundCheckConfig,
+    LandReturnConfig, LiftTransitionConfig, OffNoseSpeedConfig, QuadPlaneGuidanceConfig,
 };
 use lapwing::mixers::{MixerConfig, TableMixer};
 use lapwing::stabilizers::copter::CopterStabilizerConfig;
@@ -163,14 +163,8 @@ pub fn quadplane() -> QuadPlaneAirframe {
             ..CopterGuidanceConfig::default().altitude
         },
         lateral: LateralControllerConfig {
-            // Uncapped legs reach 20 m/s, which the linear position loop doesn't start braking
-            // for until 40 m out: a 300 m leg overshoots 14.3 m linear and stops 1.9 m short at
-            // 1.2 m/s², the RealFlight Titan Cobra's. Here harder braking pitches the wing up at
-            // speed, and the altitude loop sheds the rotor thrust its lift takes over: the
-            // Cobra-like fit passes its waypoints 4.6 m at 1.2, 5.9 m at 1.5
-            // (`tests/quadplane_waypoints.rs`, #488, #759). The RealFlight Cobra shows no such
-            // loss, stopping 2.8 m short at 1.2 on the same gains (#954).
-            brake_mps2: 1.2,
+            max_accel_mps2: DEFAULT_LEG_ACCEL_MPS2,
+            max_jerk_mps3: DEFAULT_LEG_JERK_MPS3,
             ..CopterGuidanceConfig::default().lateral
         },
         ..CopterGuidanceConfig::default()

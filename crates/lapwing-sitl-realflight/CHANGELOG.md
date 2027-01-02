@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (behavior):** `titan_cobra`'s copter legs speed up and brake at 1 m/s² (core's
+  quadplane defaults, `GUID_LAT_ACC` 1, `GUID_LAT_JERK` 2), from braking alone at 1.2
+  (`GUID_LAT_BRK`) (#1152).
 - **Breaking (behavior):** `copter-auto-realflight`, `copter-manual-realflight`,
   `copter-companion-realflight`, and `copter-autotune-realflight` (not its eXplora) refuse to arm a
   copter leaning more than 30° (core's `FS_ARM_LEAN`, #993).

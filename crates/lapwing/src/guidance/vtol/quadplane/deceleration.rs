@@ -5,19 +5,15 @@ use crate::VehicleState;
 #[cfg(test)]
 mod tests;
 
-/// The most nose-up the back transition flies, in radians: PX4's
-/// `FlightTaskTransition::kDecelerationIntegratorLimit` (PX4 `c4e4ef98e9`), about 17°.
-const PITCH_MAX_RAD: f32 = 0.3;
-
 /// Slows a quadplane's back transition by pitching the nose up: the less it slows than the
-/// target deceleration, the further the nose comes up, from level to at most
-/// [`PITCH_MAX_RAD`]. With the pusher off only drag slows it, which a clean wing has too
+/// target deceleration, the further the nose comes up, from the pitch it
+/// began at to at most `pitch_max_rad`. With the pusher off only drag slows it, which a clean wing has too
 /// little of: the Alia glided from 50 to 31 m/s in 28 s at pitch 0 (#496).
 ///
 /// The pitch is an integral of the shortfall, as PX4's back transition flies it
 /// (`FlightTaskTransition::computeBackTransitionTiltSetpoint`):
 ///
-/// `pitch += gain · (target − deceleration) · dt`, clamped to `[0, PITCH_MAX_RAD]`,
+/// `pitch += gain · (target − deceleration) · dt`, clamped to `[0, pitch_max_rad]`,
 ///
 /// with the deceleration measured along the ground velocity (positive slowing). A NaN
 /// velocity or acceleration holds the pitch. Allocation-free, one square root per tick.
@@ -28,26 +24,30 @@ pub(super) struct BackDeceleration {
 }
 
 impl BackDeceleration {
-    /// Back to level: call as a back transition begins.
-    pub(super) fn reset(&mut self) {
-        self.pitch_rad = 0.0;
+    /// From the pitch flown, `pitch_rad`, nose up positive: call as a back transition begins, so
+    /// the nose doesn't drop to level first and swing back up. Nose down or NaN starts level;
+    /// the first tick holds it to the limit.
+    pub(super) fn start_from(&mut self, pitch_rad: f32) {
+        // `max` takes the 0 for a NaN.
+        self.pitch_rad = pitch_rad.max(0.0);
     }
 
     /// The pitch to fly this tick, in radians nose up: grown by `gain` (rad/s per m/s²) times
-    /// how far the deceleration falls short of `target_mps2`.
+    /// how far the deceleration falls short of `target_mps2`, at most `pitch_max_rad`.
     pub(super) fn pitch_rad(
         &mut self,
         dt: f32,
         state: &VehicleState,
         target_mps2: f32,
         gain: f32,
+        pitch_max_rad: f32,
     ) -> f32 {
         let deceleration_mps2 = ground_deceleration_mps2(state);
         if deceleration_mps2.is_finite() {
             let shortfall_mps2 = target_mps2 - deceleration_mps2;
-            self.pitch_rad =
-                (self.pitch_rad + gain * shortfall_mps2 * dt).clamp(0.0, PITCH_MAX_RAD);
+            self.pitch_rad = (self.pitch_rad + gain * shortfall_mps2 * dt).max(0.0);
         }
+        self.pitch_rad = self.pitch_rad.min(pitch_max_rad);
         self.pitch_rad
     }
 }

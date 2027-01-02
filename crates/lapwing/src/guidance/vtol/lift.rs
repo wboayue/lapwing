@@ -18,6 +18,10 @@ mod tests;
 /// `Q_TRAN_PIT_MAX` default.
 pub const DEFAULT_FORWARD_PITCH_MAX_RAD: f32 = 3.0 * DEG;
 
+/// Default [`LiftTransitionConfig::back_pitch_max_rad`], in rad: PX4's
+/// `FlightTaskTransition::kDecelerationIntegratorLimit`, about 17°.
+pub const DEFAULT_BACK_PITCH_MAX_RAD: f32 = 0.3;
+
 /// Default [`LiftTransitionConfig::airspeed_hold_s`], in s: how long ArduPilot goes on using the
 /// last sample of a CAN airspeed sensor (`AP_Airspeed_DroneCAN::get_differential_pressure`; 0.1 s
 /// for its I2C drivers), and a quarter of the 1 s touchdown hold
@@ -76,6 +80,17 @@ pub struct LiftTransitionConfig {
     /// drag alone to slow it. Higher: reaches the pitch sooner, overshoots it more. Finite,
     /// non-negative.
     pub back_decel_i: f32,
+    /// The most nose-up the back transition flies to hold `back_decel_mps2`, in rad, in
+    /// `(0, π/2)`. Higher: slows sooner, and a wing that pitches up as it stalls gets past what the
+    /// elevator can hold (the X-Plane Alia swung to 40–49° from 17°, #1152). Lower: slows over
+    /// more time and ground, so `back_timeout_s` must allow for it.
+    pub back_pitch_max_rad: f32,
+    /// The airspeed from which a forward transition given up (`Copter` requested, or out of time)
+    /// slows down through the back transition, the lift rotors carrying all the lift, in m/s;
+    /// `0`: never, straight to copter flight. Copter flight stops a fast vehicle by tilting the
+    /// wing far nose up (the sim Alia to 38–47° at 31–35 m/s, 11° slowed down first, #1152).
+    /// Lower: slower vehicles take longer to reach copter flight too. Finite, non-negative.
+    pub cancel_speed_mps: f32,
     /// The most linear thrust the pusher gets through the forward transition, `[0, 1]`.
     pub forward_thrust: f32,
     /// How fast the pusher's thrust may rise through the forward transition, in thrust per
@@ -90,6 +105,16 @@ pub struct LiftTransitionConfig {
     /// How long the pusher's thrust blends to the plane guidance's at the handoff into plane
     /// flight, in seconds ([`ThrustHandoff`](super::ThrustHandoff)); 0 switches at once.
     pub handoff_s: f32,
+    /// How long plane flight takes to bring its pitch in from the pitch flown as the wing takes over,
+    /// in seconds; 0 asks for it at once. Higher: the nose comes up more gently, but a leg that
+    /// descends sinks faster: the sim Alia past its limit at 1.5 s (#1152). Finite, non-negative.
+    pub plane_pitch_ease_s: f32,
+    /// How long plane flight goes on holding the transition's altitude before it flies a
+    /// waypoint's, in seconds; 0 flies it at once. Large lift rotors go on lifting for seconds
+    /// after they're stopped (the X-Plane Alia's lose half in 2 s), and a descent begun on that
+    /// lift sinks too fast once it's gone (#1152). Higher: descents start later.
+    /// Finite, non-negative.
+    pub plane_hold_s: f32,
     /// Bank past which a transition is cut short, in radians, in `(0, π]`: forward aborts to
     /// copter, back completes ([`LiftTransition::cut_short`]).
     pub roll_limit_rad: f32,
@@ -97,9 +122,9 @@ pub struct LiftTransitionConfig {
 
 impl LiftTransitionConfig {
     /// `Ok` when every field is in range: times, ramps, and the slew positive, airspeed, speed,
-    /// height, deceleration and its gain, and handoff non-negative, all finite; the airspeed hold
-    /// and the thrust in `[0, 1]`, the forward pitch limit in `(0, π/2)`, and the roll limit in
-    /// `(0, π]`.
+    /// height, deceleration and its gain, cancel speed, handoff, and plane hold non-negative, all
+    /// finite; the airspeed hold and the thrust in `[0, 1]`, the pitch limits in `(0, π/2)`, and
+    /// the roll limit in `(0, π]`.
     ///
     /// # Errors
     ///
@@ -121,6 +146,12 @@ impl LiftTransitionConfig {
         check_limit("back_decel_mps2", self.back_decel_mps2)?;
         check_limit("back_decel_i", self.back_decel_i)?;
         check(
+            "back_pitch_max_rad",
+            self.back_pitch_max_rad > 0.0 && self.back_pitch_max_rad < FRAC_PI_2,
+            "in (0, π/2) rad",
+        )?;
+        check_limit("cancel_speed_mps", self.cancel_speed_mps)?;
+        check(
             "forward_thrust",
             (0.0..=1.0).contains(&self.forward_thrust),
             "in [0, 1]",
@@ -132,6 +163,8 @@ impl LiftTransitionConfig {
             "in (0, π/2) rad",
         )?;
         check_limit("handoff_s", self.handoff_s)?;
+        check_limit("plane_pitch_ease_s", self.plane_pitch_ease_s)?;
+        check_limit("plane_hold_s", self.plane_hold_s)?;
         check(
             "roll_limit_rad",
             self.roll_limit_rad > 0.0 && self.roll_limit_rad <= core::f32::consts::PI,
@@ -142,13 +175,15 @@ impl LiftTransitionConfig {
 
 impl Default for LiftTransitionConfig {
     /// ArduPilot's 9 m/s airspeed gate and 5 s lift ramp, PX4's 15 s forward timeout, 3 s back
-    /// ramp, 5 m/s back speed, 10 s back timeout, 2 m/s² back deceleration at gain 0.1, and
+    /// ramp, 5 m/s back speed, 10 s back timeout, 2 m/s² back deceleration at gain 0.1 and at
+    /// most 17° nose up, and
     /// pusher thrust up to full rising at 0.33/s, and 5 m of height, no plane minimum height
-    /// (PX4's `VT_FW_MIN_ALT`), a 0.5 s handoff, ArduPilot's 0.25 s airspeed hold and
+    /// (PX4's `VT_FW_MIN_ALT`), a 0.5 s handoff, 1 s to ease the pitch in, ArduPilot's 0.25 s airspeed hold and
     /// 3° forward pitch limit, and a 45°
     /// roll limit (as
     /// [`TransitionConfig`](super::TransitionConfig)); see [`LiftTransition`]'s
-    /// [sources](LiftTransition#sources).
+    /// [sources](LiftTransition#sources). A forward transition given up goes straight to copter
+    /// flight, and plane flight flies a waypoint's altitude at once.
     fn default() -> Self {
         LiftTransitionConfig {
             min_airspeed_mps: 9.0,
@@ -162,10 +197,14 @@ impl Default for LiftTransitionConfig {
             back_timeout_s: 10.0,
             back_decel_mps2: 2.0,
             back_decel_i: 0.1,
+            back_pitch_max_rad: DEFAULT_BACK_PITCH_MAX_RAD,
+            cancel_speed_mps: 0.0,
             forward_thrust: 1.0,
             pusher_slew_per_s: 0.33,
             forward_pitch_max_rad: DEFAULT_FORWARD_PITCH_MAX_RAD,
             handoff_s: 0.5,
+            plane_pitch_ease_s: 1.0,
+            plane_hold_s: 0.0,
             roll_limit_rad: 45.0_f32.to_radians(),
         }
     }
@@ -200,16 +239,19 @@ pub struct LiftTransitionStep {
 /// | `Copter` | `Plane` requested after a fallback | `Copter` | 1 | | why: `TransitionTimeout`, `RollError`, `BelowPlaneMinAltitude` |
 /// | `Copter` | `Plane` requested below `min_height_m` or `plane_min_height_m` (or NaN altitude) | `Copter` | 1 | | `BelowMinAltitude` |
 /// | `Copter` | `Plane` requested | `ToPlane`, waiting on airspeed | 1 | | |
+/// | `ToPlane` | `Copter` requested at `cancel_speed_mps` or faster | `ToCopter`, a cancel | 1 | | |
 /// | `ToPlane` | `Copter` requested | `Copter` | 1 | | |
 /// | `ToPlane` | the lift ramp has run `lift_ramp_s` | `Plane` | 0 | yes | |
+/// | `ToPlane` | waiting longer than `timeout_s`, at `cancel_speed_mps` or faster | `ToCopter`, a cancel | 1 | | `TransitionTimeout` |
 /// | `ToPlane` | waiting longer than `timeout_s` | `Copter` | 1 | | `TransitionTimeout` |
 /// | `ToPlane` | waiting, and a valid airspeed ≥ `min_airspeed_mps` | `ToPlane`, the lift ramp starts | 1 | | |
 /// | `ToPlane` | otherwise | `ToPlane` | 1 waiting, then `1 − t / lift_ramp_s` | | |
 /// | `Plane` | `Copter` requested | `ToCopter` | 0 | | |
 /// | `Plane` | below `plane_min_height_m` | `ToCopter`, a fallback | 1 | | `BelowPlaneMinAltitude` |
-/// | `ToCopter` | `Plane` requested, and no fallback | `Plane` | 0 | | |
+/// | `ToCopter`, a cancel | `Plane` requested, no fallback, and high enough to start | `ToPlane`, waiting on airspeed | 1 | | |
+/// | `ToCopter`, no cancel | `Plane` requested, and no fallback | `Plane` | 0 | | |
 /// | `ToCopter` | forward speed below `back_speed_mps`, or longer than `back_timeout_s` | `Copter` | 1 | yes | |
-/// | `ToCopter` | otherwise | `ToCopter` | 1 after a fallback, else `t / back_ramp_s`, at most 1 | | |
+/// | `ToCopter` | otherwise | `ToCopter` | 1 after a fallback or a cancel, else `t / back_ramp_s`, at most 1 | | |
 ///
 /// The lift share is the share of hover lift the lift rotors carry: the guidance flying this
 /// weights the lift rotors' thrust and moments by it. Without a valid airspeed the forward
@@ -219,6 +261,9 @@ pub struct LiftTransitionStep {
 /// The forward speed is the ground velocity along the body `x` axis; when it isn't known (NaN
 /// velocity or attitude), a valid airspeed stands in, and without either the back transition
 /// completes on its timeout.
+///
+/// A cancel's speed is a valid airspeed or, without one, the forward speed; `cancel_speed_mps` 0,
+/// or a speed not known at all, goes straight to `Copter`.
 ///
 /// [`cut_short`](Self::cut_short) ends a transition early as
 /// [`Transition::cut_short`](super::Transition::cut_short) does. Height and abandonment follow
@@ -282,6 +327,8 @@ pub struct LiftTransition {
     elapsed_s: f32,
     /// When the forward lift ramp started, as `elapsed_s`; `None` while waiting on airspeed.
     ramp_start_s: Option<f32>,
+    /// The back transition slows down a forward one given up, whose lift rotors still carry it.
+    canceled: bool,
 }
 
 impl LiftTransition {
@@ -302,16 +349,15 @@ impl LiftTransition {
             refusal: None,
             elapsed_s: 0.0,
             ramp_start_s: None,
+            canceled: false,
         }
     }
 
     /// Back to `Copter` with no refusal or timeout, and `state`'s altitude as the height
     /// reference. Call when the vehicle arms.
     pub fn prime(&mut self, state: &VehicleState) {
-        self.mode = FlightMode::Copter;
+        self.start(FlightMode::Copter);
         self.refusal = None;
-        self.elapsed_s = 0.0;
-        self.ramp_start_s = None;
         self.gate.prime(state);
     }
 
@@ -333,9 +379,7 @@ impl LiftTransition {
         match self.mode {
             FlightMode::Copter => match requested {
                 FlightRegime::Plane => {
-                    let needed_m = self.config.min_height_m.max(self.config.plane_min_height_m);
-                    self.refusal = self.gate.refusal(state, needed_m);
-                    if self.refusal.is_none() {
+                    if self.can_start_forward(state) {
                         self.start(FlightMode::ToPlane);
                     }
                 }
@@ -344,13 +388,14 @@ impl LiftTransition {
             FlightMode::ToPlane => {
                 self.elapsed_s += dt;
                 if requested != FlightRegime::Plane {
-                    self.mode = FlightMode::Copter;
+                    self.cancel(state);
                 } else if self.lift_ramp_done() {
                     self.mode = FlightMode::Plane;
                     handoff = true;
                 } else if self.ramp_start_s.is_none() {
                     if self.elapsed_s > self.config.timeout_s {
                         self.abandon(ModeRefusal::TransitionTimeout);
+                        self.cancel(state);
                     } else if self.fast_enough(state) {
                         self.ramp_start_s = Some(self.elapsed_s);
                     }
@@ -368,13 +413,16 @@ impl LiftTransition {
             FlightMode::ToCopter => {
                 self.elapsed_s += dt;
                 let plane_requested = requested == FlightRegime::Plane;
-                if plane_requested && !self.gate.fallen_back() {
+                let back_to_plane = plane_requested && !self.gate.fallen_back();
+                if back_to_plane && self.canceled && self.can_start_forward(state) {
+                    self.start(FlightMode::ToPlane);
+                } else if back_to_plane && !self.canceled {
                     self.mode = FlightMode::Plane;
                 } else if self.slowed(state) || self.elapsed_s > self.config.back_timeout_s {
                     self.mode = FlightMode::Copter;
                     handoff = true;
                 }
-                if plane_requested {
+                if self.gate.fallen_back() && plane_requested {
                     self.refusal = self.gate.fallback();
                 }
             }
@@ -431,6 +479,30 @@ impl LiftTransition {
         self.mode = mode;
         self.elapsed_s = 0.0;
         self.ramp_start_s = None;
+        self.canceled = false;
+    }
+
+    /// Whether a forward transition can start from `state`; if not, reports why.
+    fn can_start_forward(&mut self, state: &VehicleState) -> bool {
+        let needed_m = self.config.min_height_m.max(self.config.plane_min_height_m);
+        self.refusal = self.gate.refusal(state, needed_m);
+        self.refusal.is_none()
+    }
+
+    /// Leaves a forward transition for copter flight: through the back transition, its lift
+    /// rotors on full, if the vehicle flies fast enough to need slowing down first.
+    fn cancel(&mut self, state: &VehicleState) {
+        let least_mps = self.config.cancel_speed_mps;
+        let speed_mps = state
+            .valid_airspeed_mps()
+            .unwrap_or_else(|| forward_speed_mps(state));
+        // `>=` is false for a speed not known.
+        if least_mps > 0.0 && speed_mps >= least_mps {
+            self.start(FlightMode::ToCopter);
+            self.canceled = true;
+        } else {
+            self.mode = FlightMode::Copter;
+        }
     }
 
     /// Gives up a forward transition: back to `Copter`, refused for `refusal` until `Copter`
@@ -470,7 +542,7 @@ impl LiftTransition {
             FlightMode::ToPlane => self.ramp_start_s.map_or(1.0, |start_s| {
                 (1.0 - (self.elapsed_s - start_s) / self.config.lift_ramp_s).clamp(0.0, 1.0)
             }),
-            FlightMode::ToCopter if self.gate.fallen_back() => 1.0,
+            FlightMode::ToCopter if self.gate.fallen_back() || self.canceled => 1.0,
             FlightMode::ToCopter => (self.elapsed_s / self.config.back_ramp_s).min(1.0),
             _ => 1.0,
         }
