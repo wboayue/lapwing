@@ -16,7 +16,8 @@ In lapwing:
 
 - **No need to ask while RealFlight and its bridge proxy are up:** its `status` exits 0 with
   `bridge_up` and `link_up` true. That covers switching models, fields, and wind, and scripted
-  flights. With either down, ask the maintainer to start it.
+  flights, but not a model someone else loaded (below). With either down, ask the maintainer to
+  start it.
 - **Check no example is running or building before anything but `status`:** the command below
   prints nothing. The skill refuses only once a client is connected, so it misses an example still
   building, starting, or reconnecting. The pattern starts at the program: another agent's shell can

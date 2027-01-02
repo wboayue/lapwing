@@ -15,7 +15,7 @@ lint:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
-# Builds the no_std core (plain, `testing`, `serde`, `param-metadata`, `fusion-nav`), link, and sim crates for a bare-metal target, and the firmware, its formatting checked (as CI does)
+# Builds the no_std core (plain, `testing`, `serde`, `param-metadata`, `fusion-nav`), link, and sim crates for a bare-metal target, and the firmware, its formatting checked (CI also runs clippy on the firmware and checks its size and stack)
 embedded: && fw-build
     cd {{fw}} && cargo fmt --check
     rustup target add thumbv7em-none-eabihf

@@ -28,7 +28,7 @@ testing style, docs and changelog upkeep, and the pre-PR checklist. In short:
    cargo fmt --all
    just lint                              # clippy + rustdoc, -D warnings
    cargo test --workspace --all-features
-   just embedded                          # no_std core and link, firmware build
+   just embedded                          # no_std core and link, firmware format and build
    ```
 4. Update the docs that own what you changed, and the crate's `CHANGELOG.md`
    ([rules](AGENTS.md#commits-prs-and-releases)).

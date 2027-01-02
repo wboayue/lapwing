@@ -44,8 +44,8 @@ included: a spawned agent's scratchpad is its builder's, and the same names over
 2. **Tests guard the fix:** mutate or revert the fix and confirm the intended tests fail, for
    the intended reason (AGENTS.md, **Testing**).
 3. **Mutants and branches:** for a PR touching a High or Medium file (AGENTS.md, **Criticality
-   levels**), run `git diff <base> <sha> > pr.diff`, then `cargo mutants -p <crate>
-   --all-features --in-diff pr.diff -j 2` (one run per crate touched; `.cargo/mutants.toml` adds
+   levels**), with `D=<scratchpad>/verify-<n>` run `git diff <base> <sha> > $D/pr.diff`, then
+   `cargo mutants -p <crate> --all-features --in-diff $D/pr.diff -o $D -j 2` (one run per crate touched; `.cargo/mutants.toml` adds
    the sim's closed-loop tests; any crate but core and sim also needs `--test-package <crate>`;
    run it with `CARGO_TARGET_DIR` unset; `-j 2` tests two mutants at once, each in its own copy
    of the tree, the most a machine shared with other agents takes:
