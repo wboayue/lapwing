@@ -6,6 +6,7 @@
 mod common;
 
 use assert2::check;
+use lapwing::commanders::waypoint::DEFAULT_ACCEPTANCE_RADIUS_M;
 use lapwing::commanders::{RouteEnd, WaypointFollower};
 use lapwing::params::Params;
 use lapwing::{Command, ControlInput, Vec2, Vec3, WaypointCommand, euler_angles};
@@ -124,6 +125,39 @@ fn holds_and_flies_legs_in_a_headwind() {
     ];
     for (case, target_m, cruise_mps) in rows {
         fly_leg(case, headwind_mps, target_m, cruise_mps);
+    }
+}
+
+/// Crosswind the Alia holds a waypoint in, in m/s: where its velocity I at core's integral limit
+/// runs out (#1156).
+const ALIA_CROSSWIND_MPS: f32 = 8.0;
+
+/// Seconds the Alia's leg takes to arrive and settle: measured about 40 s, in a crosswind.
+const ALIA_LEG_S: f32 = 60.0;
+
+/// In a crosswind from either side the Alia flies a leg at ArduPilot's waypoint speed and stays
+/// inside the acceptance radius a mission advances on. With its velocity I worth 0.63 m/s²
+/// (`GUID_LAT_IMAX` 12.5), it stops 8 m downwind and a mission waits there (#1156).
+#[test]
+fn the_alia_reaches_a_waypoint_in_a_crosswind() {
+    let target_m = Vec2::new(LEG_M, 0.0);
+    for east_mps in [ALIA_CROSSWIND_MPS, -ALIA_CROSSWIND_MPS] {
+        let wind = Wind {
+            steady_mps: Vec3::new(0.0, east_mps, 0.0),
+            gust: None,
+        };
+        let plant = QuadPlanePlant::in_wind(airframes::alia250(), wind);
+        let mut flight_loop = quadplane_loop(&plant, leg(target_m, WP_SPEED_MPS));
+        let flight = trace(&mut flight_loop, FORWARD_AT_S + ALIA_LEG_S + HOLD_S);
+
+        let off_m = flight
+            .window(FORWARD_AT_S + ALIA_LEG_S, f32::INFINITY)
+            .map(|sample| (sample.state.position_m.xy() - target_m).norm())
+            .fold(0.0, f32::max);
+        check!(
+            off_m < DEFAULT_ACCEPTANCE_RADIUS_M,
+            "{east_mps} m/s toward east: {off_m} m off"
+        );
     }
 }
 

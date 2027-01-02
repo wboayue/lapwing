@@ -123,7 +123,10 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
   heading P 0.8 step 29° with 2% overshoot.
 - **Position:** core's lateral loop swayed into the tilt cap after a 5° step;
   `GUID_LAT_POS_P` 0.2 and `GUID_LAT_VEL_P` 0.4, `_I` 0.05 hold a hover through a gust and fly waypoint legs to within
-  lat/lon resolution.
+  lat/lon resolution. An I this low needs a higher limit: the wind it can hold is
+  `GUID_LAT_VEL_I` × `GUID_LAT_IMAX` in m/s², 0.63 at core's 12.5, and the sim's Alia stopped
+  8 m downwind in an 8 m/s crosswind, which takes about 1.2. `GUID_LAT_IMAX` 100 gives it core's
+  5 m/s² ([#1156](https://github.com/wboayue/lapwing/issues/1156)).
 - **Altitude, for landing in wind:** a land's target sits at most the 1 m leash below the vehicle
   and sinks at the land speed, so the most lift it gives up is `GUID_ALT_P` × 1 m +
   `GUID_ALT_D` × 0.7 m/s. Whatever lifts more than that holds it up. In 25 m/s of wind the Alia

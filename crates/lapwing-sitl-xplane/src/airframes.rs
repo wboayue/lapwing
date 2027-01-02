@@ -286,6 +286,9 @@ fn alia250_hover_guidance() -> CopterGuidanceConfig {
                 i: 0.05,
                 d: 0.0,
             },
+            // Worth 5 m/s² at this I, to hold a crosswind: the sim's Alia stopped 8 m downwind
+            // at core's 12.5, worth 0.63 (#1156).
+            max_integral: 100.0,
             ..LateralControllerConfig::default()
         },
         ..CopterGuidanceConfig::default()

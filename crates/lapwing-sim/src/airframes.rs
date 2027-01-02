@@ -629,6 +629,9 @@ pub fn alia250_hover() -> Airframe {
             i: 0.05,
             d: 0.0,
         },
+        // Worth 5 m/s² at this I, as core's 12.5 is at its own 0.4. Holding an 8 m/s crosswind
+        // takes about 1.2 m/s²; at 12.5, worth 0.63, it stopped 8 m downwind (#1156).
+        max_integral: 100.0,
         ..LateralControllerConfig::default()
     };
     airframe
