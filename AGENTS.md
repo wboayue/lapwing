@@ -391,7 +391,8 @@ file takes the level of its row; a new file takes its module's.
   `main`, docs): [`.claude/skills/airframe-autotune`](.claude/skills/airframe-autotune/SKILL.md).
 - **RealFlight runs unattended.** While RealFlight and its bridge proxy are up
   ([how to check](.claude/skills/flight-check/realflight.md#setting-up-realflight)), an agent sets
-  the model, field, and wind and flies scripted runs without asking. One agent uses it at a time. With
+  the model, field, and wind and flies scripted runs without asking, unless it finds a model no
+  agent loaded. One agent uses it at a time. With
   either down, ask the maintainer to start it. X-Plane runs, and flights that need someone at the
   sticks, wait for the maintainer's go.
 - Confirm which model is loaded before every run, with whoever is at the simulator or, for
