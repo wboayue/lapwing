@@ -126,7 +126,8 @@ small-copter defaults don't carry over; measure first, then tune on a sim model 
   lat/lon resolution. An I this low needs a higher limit: the wind it can hold is
   `GUID_LAT_VEL_I` × `GUID_LAT_IMAX` in m/s², 0.63 at core's 12.5, and the sim's Alia stopped
   8 m downwind in an 8 m/s crosswind, which takes about 1.2. `GUID_LAT_IMAX` 100 gives it core's
-  5 m/s² ([#1156](https://github.com/wboayue/lapwing/issues/1156)).
+  5 m/s². What holds a wind lets go as slowly: when a 12 m/s gust dies, the Alia drifts up to 12 m
+  upwind before it comes back ([#1156](https://github.com/wboayue/lapwing/issues/1156)).
 - **Altitude, for landing in wind:** a land's target sits at most the 1 m leash below the vehicle
   and sinks at the land speed, so the most lift it gives up is `GUID_ALT_P` × 1 m +
   `GUID_ALT_D` × 0.7 m/s. Whatever lifts more than that holds it up. In 25 m/s of wind the Alia
