@@ -281,10 +281,10 @@ pub fn alia250() -> QuadPlaneAirframe {
                 back_timeout_s: 45.0,
                 // At core's 17° the nose swings on up to 46° (#1152); at 9°, 11°.
                 back_pitch_max_rad: 9.0f32.to_radians(),
-                // Canceled at 31–35 m/s, straight to copter flight tilts it to 38–42°; slowed down
+                // Canceled at 30–35 m/s, straight to copter flight tilts it to 38–47°; slowed down
                 // first, 11°. Under 20 m/s it tilts less than 23° (#1152).
                 cancel_speed_mps: 20.0,
-                // The lift rotors' run-down: descents begun at once sink at 6.1–6.8 m/s, past
+                // The lift rotors' run-down: descents begun at once sink at 6.0–6.6 m/s, past
                 // the 5.25 TECS keeps (#1152).
                 plane_hold_s: 4.0,
                 pusher_slew_per_s: 0.45,

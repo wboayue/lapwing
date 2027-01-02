@@ -88,7 +88,7 @@ pub struct LiftTransitionConfig {
     /// The airspeed from which a forward transition given up (`Copter` requested, or out of time)
     /// slows down through the back transition, the lift rotors carrying all the lift, in m/s;
     /// `0`: never, straight to copter flight. Copter flight stops a fast vehicle by tilting the
-    /// wing far nose up (the sim Alia to 38–47° at 31–35 m/s, 11° slowed down first, #1152).
+    /// wing far nose up (the sim Alia to 38–47° at 30–35 m/s, 11° slowed down first, #1152).
     /// Lower: slower vehicles take longer to reach copter flight too. Finite, non-negative.
     pub cancel_speed_mps: f32,
     /// The most linear thrust the pusher gets through the forward transition, `[0, 1]`.
