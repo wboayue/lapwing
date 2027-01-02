@@ -74,7 +74,7 @@ README owns its usage.
 ```bash
 just build | just test | just lint            # build; cargo test --workspace --all-features; clippy + rustdoc, -D warnings
 cargo fmt --all
-just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), drivers, sim; then fw-build
+just embedded                                 # no_std check on thumbv7em-none-eabihf: core (plain, testing, serde, param-metadata, fusion-nav), link (plain, testing), drivers, sim; firmware fmt check; then fw-build
 just fw-build | fw-size | fw-bin | fw-flash   # ARK FPV firmware: release build, flash/RAM size, raw binary, USB DFU flash with no hands (asks the board into DFU, by the link or a 1200-baud touch; exits 0 back up, 1 no DFU or a write failed, 2 not back: replug) (a features argument replaces the default `link-native`)
 just cover                                    # line + branch coverage (cargo-llvm-cov, pinned nightly) → target/llvm-cov/html
 cargo mutants -p lapwing --all-features --in-diff <(git diff origin/main...)  # mutants on changed lines, core + sim tests (.cargo/mutants.toml); CARGO_TARGET_DIR unset
@@ -569,7 +569,8 @@ on it, and builds the firmware (no test runs it).
 ## Pre-PR checklist
 
 - [ ] `cargo build --workspace` and `cargo test --workspace --all-features` pass.
-- [ ] `just embedded` passes (core `no_std`, firmware links).
+- [ ] `just embedded` passes (core `no_std`, firmware formatted and links; fix with `cargo fmt` in
+      `firmware/<board>`).
 - [ ] `cargo fmt --all` clean; `just lint` passes (CI fails on any warning).
 - [ ] New fallible APIs return `thiserror` types; no new panics, `.unwrap()`, or `.expect()` under `src/`.
 - [ ] New control math (PID, quaternion, transforms) has table-driven tests.
