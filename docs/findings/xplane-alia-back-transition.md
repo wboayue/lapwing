@@ -19,9 +19,25 @@ don't say how much of the swing each makes.
 What the recordings do say of the rotors:
 
 - **They run down slowly.** Stopped as plane flight begins, they still lift 5.4–6.4 kN, half of
-  that 2 s later, and nearly none by 6–7 s. Near hover their lag is 0.17 s.
-- **Flying forward they pitch the nose up.** The moment per thrust, as an arm: 0.06 m at 2 m/s,
-  0.10 m at 5 m/s, 0.12 m at 12–20 m/s, and 0.17 m at 32 m/s.
+  that 2 s later, and nearly none by 6–7 s. Near hover their lag is 0.17 s. A lag that grows as
+  one over the command, to at most 1.5 s, follows the four flights' mean within 0.27 kN rms over
+  5 s; to at most 1.0 or 2.0 s it misses by 0.54 and 0.73.
+- **Flying forward they pitch the nose up.** The moment per thrust, as an arm (medians):
+
+  | Airspeed | Copter flight | Forward transition | Back transition |
+  |---|---|---|---|
+  | 1–3 m/s | 0.07 m | 0.06 m | |
+  | 3–6 m/s | 0.10 m | 0.07 m | 0.10 m |
+  | 9–12 m/s | 0.13 m | 0.12 m | 0.14 m |
+  | 15–18 m/s | 0.20 m | 0.11 m | 0.22 m |
+  | 30–34 m/s | | 0.18 m | |
+
+  It isn't a clean law: past 15 m/s the moment falls as thrust rises. The sim's arm,
+  `0.2 · u / (10 + V)`, comes within 0.03 m of the forward transition's from 3 m/s up (half of
+  it at 2 m/s), sits up to 0.1 m under the other two, and adds 3–4° to the swing.
+
+The 45 m/s flights asked for the back transition at a waypoint, the 50 m/s ones by a land; both
+fly the same back transition.
 
 **So:** the sim's `alia250_back_transition()` carries both, and a stall moment sized to the 45 m/s
 swings ([sim README](../../crates/lapwing-sim/README.md#limits)).

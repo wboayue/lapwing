@@ -488,6 +488,32 @@ fn forces_and_moments_stay_bounded_at_any_angle() {
     }
 }
 
+/// A stall swing adds its coefficient to the pitch moment, and nothing outside its angles.
+#[test]
+fn a_stall_swing_adds_to_the_pitch_moment() {
+    let plain = model();
+    let mut swinging = model();
+    let swing = crate::StallPitchUp {
+        from_rad: 0.3,
+        to_rad: 0.9,
+        peak: 2.0,
+    };
+    swinging.aero.stall_pitch_up = Some(swing);
+    let pitch_nm = |model: &FixedWingModel, alpha_rad: f32| {
+        let still = Vec3::zeros();
+        let air_mps = air(10.0, alpha_rad, 0.0);
+        wrench(model, air_mps, still, still, Wash::default())
+            .torque_nm
+            .y
+    };
+    let reference_nm = pressure_area_n(&plain, 10.0) * plain.chord_m;
+    // (α in rad, coefficient gained)
+    for (alpha_rad, expected) in [(0.2, 0.0), (0.4, 1.0), (0.6, 2.0), (1.0, 0.0)] {
+        let gained = (pitch_nm(&swinging, alpha_rad) - pitch_nm(&plain, alpha_rad)) / reference_nm;
+        check!((gained - expected).abs() < 1e-3, "α {alpha_rad}: {gained}");
+    }
+}
+
 /// Past the stall the pitch moment blends into a flat plate's: its normal force, `2·sin²α`
 /// broadside, at a center of pressure from mid-chord broadside to the three-quarter chord
 /// reversed, about a center of gravity the static margin ahead of the quarter chord. Below the

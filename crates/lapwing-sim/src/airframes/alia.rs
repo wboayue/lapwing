@@ -279,8 +279,8 @@ pub fn alia250() -> QuadPlaneAirframe {
 /// | Effect | Value | From |
 /// |---|---|---|
 /// | Lift rotors in moving air | [`disc_area_m2`](LiftRotors::disc_area_m2) 11.4 | the hover's extra lift in wind (#1083) |
-/// | Lift rotors at a low command | [`SlowLag`] to 1.5 s | the lift left after the rotors are stopped, half of it gone in 2 s |
-/// | Lift rotors flying forward | [`EdgewisePitch`] 0.2 m, half at 10 m/s | the pitch moment per thrust, an arm of 0.06 m at 2 m/s, 0.12 m at 12–20 m/s, and 0.17 m at 32 m/s |
+/// | Lift rotors at a low command | [`SlowLag`] to 1.5 s | the lift left after the rotors are stopped, half of it gone in 2 s; 1.0 and 2.0 s fit it worse |
+/// | Lift rotors flying forward | [`EdgewisePitch`] 0.2 m, half at 10 m/s | the pitch moment per thrust in the forward transition, an arm of 0.12 m at 10 m/s and 0.18 m at 32 m/s; at 2 m/s it gives half the measured one |
 /// | Wing past its stall | [`StallPitchUp`] 2.6 over 18–52° | the swing's height, which no flight data gives apart from the rotors |
 ///
 /// # Examples
