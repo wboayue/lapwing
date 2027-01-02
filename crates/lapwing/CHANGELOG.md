@@ -54,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`QuadPlaneGuidanceConfig::default()`'s `GUID_LAT_ACC`, from 0, and `GUID_LAT_JERK`, from 5; #1152),
   so its `GUID_LAT_BRK` no longer acts. Set them back to fly legs as before.
 - **Breaking (behavior):** a quadplane's back transition starts from the pitch flown, not level, and
-  copter flight after it starts its lateral loop over (#1152).
+  copter flight after it, or after a forward transition given up, starts its
+  lateral loop over (#1152).
 - **Breaking (behavior):** as a quadplane's wing takes over, plane flight brings its pitch in from the
   pitch flown over 1 s (`TRAN_FW_EASE`; 0 asks for it at once, as before) (#1152).
 - **Breaking (behavior):** a copter's land pushes up twice, with 0.3 of hover thrust for 0.3 s, once it

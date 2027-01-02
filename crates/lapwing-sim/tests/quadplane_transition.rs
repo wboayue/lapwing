@@ -47,9 +47,12 @@ const BACK_HOVER_OFFSET_M: f32 = 120.0;
 /// at 5 m/s and 1 m/s², measured 0.06 m off at most after 41 s.
 const BACK_SETTLE_S: f32 = 45.0;
 
-/// Seconds a hover begun at speed settles before the hold is judged, its stop at 1 m/s²: after a
-/// lost link 0.10 m off at most after 16 s, 0.06 m after 20 s.
+/// Seconds a hover begun at speed settles before the hold is judged, its stop at 1 m/s².
 const STOP_SETTLE_S: f32 = 20.0;
+
+/// As [`STOP_SETTLE_S`], after a link lost at 8 m/s in the forward transition: at 1 m/s² it stops
+/// 32 m past the point held, and comes back at 2 m/s, 0.5 m off after 28 s (measured).
+const LINK_LOSS_SETTLE_S: f32 = 36.0;
 
 /// A pusher thrust too low to reach the airspeed gate: measured 2.3 m/s at most.
 const WEAK_PUSHER_THRUST: f32 = 0.2;
@@ -241,6 +244,9 @@ struct LegPlaneLeg {
     time_s: f32,
     copter_mps: f32,
     plane_mps: f32,
+    /// When plane flight is asked for, and copter flight again, in s.
+    plane_at_s: f32,
+    leg_again_at_s: f32,
 }
 
 /// Seconds into [`LegPlaneLeg`] its first leg, its plane flight, and its second leg begin, and its
@@ -256,8 +262,8 @@ impl Commander for LegPlaneLeg {
         self.time_s += dt;
         let (regime, north_m, cruise_speed_mps) = match self.time_s {
             t if t < LEG_AT_S => (FlightRegime::Copter, 0.0, self.copter_mps),
-            t if t < PLANE_AT_S => (FlightRegime::Copter, 100_000.0, self.copter_mps),
-            t if t < LEG_AGAIN_AT_S => (FlightRegime::Plane, 100_000.0, self.plane_mps),
+            t if t < self.plane_at_s => (FlightRegime::Copter, 100_000.0, self.copter_mps),
+            t if t < self.leg_again_at_s => (FlightRegime::Plane, 100_000.0, self.plane_mps),
             _ => (FlightRegime::Copter, 100_000.0, self.copter_mps),
         };
         Command {
@@ -283,8 +289,8 @@ const JUMP_S: f32 = 0.1;
 /// 9–15° into plane flight, 6° slowing down, and 12° into the second leg.
 const ALIA_JUMP_DEG: f32 = 4.5;
 
-/// As [`ALIA_JUMP_DEG`], of the small quadplane: measured 7.3° into the second leg, 10.9° before its
-/// lateral loop started over there.
+/// As [`ALIA_JUMP_DEG`], of the small quadplane: measured 7.3° into the second leg, 11.3° without its
+/// lateral loop starting over there.
 const QUADPLANE_JUMP_DEG: f32 = 8.0;
 
 /// Most the Alia pitches, up or down, through its legs and transitions, in degrees: below the 17° its
@@ -294,6 +300,60 @@ const ALIA_PITCH_DEG: f32 = 15.0;
 /// Fastest it pitches there, in deg/s: no external band applies. Measured 12.8°/s, entering plane
 /// flight at 50 m/s; 17–20°/s with no limit on the legs' acceleration or the plane pitch not eased in.
 const ALIA_PITCH_RATE_DEGPS: f32 = 14.0;
+
+/// How a flight's pitch moved.
+struct Jerks {
+    /// Each mode entered, and the most the pitch asked for changed in the [`JUMP_S`] after, in
+    /// degrees.
+    jumps_deg: Vec<(FlightMode, f32)>,
+    /// From the first leg on: the most pitch, up or down, in degrees, and the fastest pitching, in
+    /// deg/s.
+    most_pitch_deg: f32,
+    most_rate_degps: f32,
+}
+
+/// Flies `airframe` on `commander` for `seconds`.
+fn jerks(mut airframe: QuadPlaneAirframe, commander: LegPlaneLeg, seconds: f32) -> Jerks {
+    airframe.guidance.transition.plane_min_height_m = 0.0;
+    let mut flight_loop = quadplane_loop(&QuadPlanePlant::clean(airframe), commander);
+    let mut mode = FlightMode::Copter;
+    let mut asked_deg = 0.0;
+    // Seconds the mode was entered, and the pitch asked for before.
+    let (mut entered_s, mut before_deg) = (0.0, 0.0_f32);
+    let mut jerks = Jerks {
+        jumps_deg: Vec::new(),
+        most_pitch_deg: 0.0,
+        most_rate_degps: 0.0,
+    };
+    fly(&mut flight_loop, seconds, |flight_loop, time_s| {
+        let flown = flight_loop.guidance().flight_mode().expect("a mode").mode;
+        if flown != mode {
+            jerks.jumps_deg.push((flown, 0.0));
+            (mode, entered_s, before_deg) = (flown, time_s, asked_deg);
+        }
+        asked_deg = match flight_loop.setpoint() {
+            Setpoint::Attitude(hover) => hover.pitch_rad,
+            Setpoint::Blend(blend) if flown == FlightMode::Copter => blend.hover.pitch_rad,
+            Setpoint::Blend(blend) => blend.plane.pitch_rad,
+            Setpoint::Plane(plane) => plane.pitch_rad,
+            other => panic!("{other:?}"),
+        }
+        .to_degrees();
+        if let Some((_, most_deg)) = jerks.jumps_deg.last_mut()
+            && time_s - entered_s < JUMP_S
+        {
+            *most_deg = most_deg.max((asked_deg - before_deg).abs());
+        }
+        if time_s > LEG_AT_S {
+            let state = flight_loop.state();
+            let (_, pitch_rad, _) = euler_angles(&state.attitude);
+            jerks.most_pitch_deg = jerks.most_pitch_deg.max(pitch_rad.to_degrees().abs());
+            let rate_radps = state.angular_velocity_radps.y.abs();
+            jerks.most_rate_degps = jerks.most_rate_degps.max(rate_radps.to_degrees());
+        }
+    });
+    jerks
+}
 
 /// From a copter leg to plane flight to a copter leg, the pitch asked for doesn't jump as the mode
 /// changes, and the Alia pitches gently throughout (#1152).
@@ -332,48 +392,16 @@ fn flies_from_leg_to_plane_to_leg_without_jerking_its_nose() {
             ALIA_PITCH_RATE_DEGPS,
         ),
     ];
-    for (case, mut airframe, copter_mps, plane_mps, jump_deg, pitch_deg, rate_degps) in rows {
-        airframe.guidance.transition.plane_min_height_m = 0.0;
+    for (case, airframe, copter_mps, plane_mps, jump_deg, pitch_deg, rate_degps) in rows {
         let commander = LegPlaneLeg {
             time_s: 0.0,
             copter_mps,
             plane_mps,
+            plane_at_s: PLANE_AT_S,
+            leg_again_at_s: LEG_AGAIN_AT_S,
         };
-        let mut flight_loop = quadplane_loop(&QuadPlanePlant::clean(airframe), commander);
-        let mut mode = FlightMode::Copter;
-        let mut asked_deg = 0.0;
-        // (mode entered, seconds entered, pitch asked for before, most it changed since)
-        let mut changes: Vec<(FlightMode, f32, f32, f32)> = Vec::new();
-        let (mut most_pitch_deg, mut most_rate_degps) = (0.0_f32, 0.0_f32);
-        fly(&mut flight_loop, LEG_PLANE_LEG_S, |flight_loop, time_s| {
-            let flown = flight_loop.guidance().flight_mode().expect("a mode").mode;
-            if flown != mode {
-                changes.push((flown, time_s, asked_deg, 0.0));
-                mode = flown;
-            }
-            asked_deg = match flight_loop.setpoint() {
-                Setpoint::Attitude(hover) => hover.pitch_rad,
-                Setpoint::Blend(blend) if flown == FlightMode::Copter => blend.hover.pitch_rad,
-                Setpoint::Blend(blend) => blend.plane.pitch_rad,
-                Setpoint::Plane(plane) => plane.pitch_rad,
-                other => panic!("{case}: {other:?}"),
-            }
-            .to_degrees();
-            if let Some((_, entered_s, before_deg, most_deg)) = changes.last_mut()
-                && time_s - *entered_s < JUMP_S
-            {
-                *most_deg = most_deg.max((asked_deg - *before_deg).abs());
-            }
-            if time_s > LEG_AT_S {
-                let state = flight_loop.state();
-                let (_, pitch_rad, _) = euler_angles(&state.attitude);
-                most_pitch_deg = most_pitch_deg.max(pitch_rad.to_degrees().abs());
-                let rate_radps = state.angular_velocity_radps.y.abs();
-                most_rate_degps = most_rate_degps.max(rate_radps.to_degrees());
-            }
-        });
-
-        let entered: Vec<FlightMode> = changes.iter().map(|change| change.0).collect();
+        let flown = jerks(airframe, commander, LEG_PLANE_LEG_S);
+        let entered: Vec<FlightMode> = flown.jumps_deg.iter().map(|jump| jump.0).collect();
         let expected = [
             FlightMode::ToPlane,
             FlightMode::Plane,
@@ -381,11 +409,131 @@ fn flies_from_leg_to_plane_to_leg_without_jerking_its_nose() {
             FlightMode::Copter,
         ];
         check!(entered == expected, "{case}");
-        for (entered, _, _, most_deg) in changes {
+        for (entered, most_deg) in flown.jumps_deg {
             check!(most_deg < jump_deg, "{case}: {most_deg}° into {entered:?}");
         }
-        check!(most_pitch_deg < pitch_deg, "{case}: {most_pitch_deg}°");
-        check!(most_rate_degps < rate_degps, "{case}: {most_rate_degps}°/s");
+        let (most_deg, most_degps) = (flown.most_pitch_deg, flown.most_rate_degps);
+        check!(most_deg < pitch_deg, "{case}: {most_deg}°");
+        check!(most_degps < rate_degps, "{case}: {most_degps}°/s");
+    }
+}
+
+/// How long a canceled transition is flown on for, in s: the Alia's 25 s slowing down, and a leg up
+/// to speed.
+const AFTER_CANCEL_S: f32 = 45.0;
+
+/// A forward transition canceled part way, on a leg or out of a hover, doesn't throw the nose about
+/// either (#1152). No external band applies: each row's are its measured values and about a
+/// fifth over.
+#[test]
+fn a_canceled_transition_does_not_jerk_the_nose() {
+    use FlightMode::{Copter, ToCopter, ToPlane};
+    let (quadplane, alia) = (airframes::quadplane(), airframes::alia250());
+    let straight_back: &[FlightMode] = &[ToPlane, Copter];
+    let slowed_first: &[FlightMode] = &[ToPlane, ToCopter, Copter];
+    let (small, large) = ((8.0, 18.0), (15.0, 45.0));
+    // (case, airframe, (copter, plane speeds in m/s), plane flight asked for at, canceled after, in
+    // s, modes entered, most pitch jump in degrees, most pitch in degrees, fastest in deg/s)
+    let rows = [
+        (
+            "quadplane, hover, 3 s",
+            quadplane,
+            small,
+            LEG_AT_S,
+            3.0,
+            straight_back,
+            12.5,
+            7.5,
+            48.0,
+        ),
+        (
+            "quadplane, hover, 4 s",
+            quadplane,
+            small,
+            LEG_AT_S,
+            4.0,
+            straight_back,
+            16.5,
+            7.5,
+            57.0,
+        ),
+        (
+            "quadplane, hover, 6 s",
+            quadplane,
+            small,
+            LEG_AT_S,
+            6.0,
+            straight_back,
+            10.0,
+            7.5,
+            31.0,
+        ),
+        (
+            "quadplane, leg, 3 s",
+            quadplane,
+            small,
+            PLANE_AT_S,
+            3.0,
+            straight_back,
+            15.5,
+            7.5,
+            56.0,
+        ),
+        (
+            "Alia, leg, 4 s",
+            alia,
+            large,
+            PLANE_AT_S,
+            4.0,
+            straight_back,
+            11.0,
+            11.0,
+            11.0,
+        ),
+        (
+            "Alia, leg, 8 s",
+            alia,
+            large,
+            PLANE_AT_S,
+            8.0,
+            slowed_first,
+            5.5,
+            15.0,
+            14.0,
+        ),
+        (
+            "Alia, leg, 28 s",
+            alia,
+            large,
+            PLANE_AT_S,
+            28.0,
+            slowed_first,
+            7.7,
+            15.0,
+            16.0,
+        ),
+    ];
+    for (case, airframe, speeds, plane_at_s, after_s, modes, jump_deg, pitch_deg, rate_degps) in
+        rows
+    {
+        let commander = LegPlaneLeg {
+            time_s: 0.0,
+            copter_mps: speeds.0,
+            plane_mps: speeds.1,
+            plane_at_s,
+            leg_again_at_s: plane_at_s + after_s,
+        };
+        let flown = jerks(airframe, commander, plane_at_s + after_s + AFTER_CANCEL_S);
+        let entered: Vec<FlightMode> = flown.jumps_deg.iter().map(|jump| jump.0).collect();
+        check!(entered == modes, "{case}");
+        let most_jump_deg = flown
+            .jumps_deg
+            .iter()
+            .fold(0.0, |most, jump| jump.1.max(most));
+        let (most_deg, most_degps) = (flown.most_pitch_deg, flown.most_rate_degps);
+        check!(most_jump_deg < jump_deg, "{case}: {most_jump_deg}°");
+        check!(most_deg < pitch_deg, "{case}: {most_deg}°");
+        check!(most_degps < rate_degps, "{case}: {most_degps}°/s");
     }
 }
 
@@ -592,7 +740,7 @@ fn link_loss_mid_transition_returns_to_a_hover() {
     let mut flight_loop = quadplane_loop(&plant, commander);
     let flight = trace(
         &mut flight_loop,
-        FORWARD_AT_S + FORWARD_TIMEOUT_S + STOP_SETTLE_S + HOLD_S,
+        FORWARD_AT_S + FORWARD_TIMEOUT_S + LINK_LOSS_SETTLE_S + HOLD_S,
     );
 
     let ramp_s = entered_s(&flight, FlightMode::ToPlane, FORWARD_AT_S, "forward");
@@ -609,7 +757,7 @@ fn link_loss_mid_transition_returns_to_a_hover() {
     let point_m = flight
         .at(copter_s)
         .map_or(Vec3::repeat(f32::NAN), |sample| sample.state.position_m);
-    check_calm_hover(&flight, copter_s + STOP_SETTLE_S, point_m, "link loss");
+    check_calm_hover(&flight, copter_s + LINK_LOSS_SETTLE_S, point_m, "link loss");
 }
 
 /// The forward transition's hover thrust tick to tick, and how far above the altitude it holds

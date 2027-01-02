@@ -407,7 +407,7 @@ pitch-up it ends on speed after 22 s from 45 m/s, climbing 9 m, and hands over a
 
 A large wing can stall on the way: at 17° the X-Plane Alia's nose swung on up to 40–49°, past what
 full elevator holds. At `TRAN_VT_PIT_MAX` 9° the sim's Alia, fitted to those flights, peaks at 11°
-against 46°. It slows more gently, over 25 s and 700 m instead of 15 s and 400 m, so its
+against 46°. It slows more gently, over 25 s and 590 m from 45 m/s instead of 15 s and 350 m, so its
 `TRAN_VT_TIMEOUT` is 45 s ([#1152](https://github.com/wboayue/lapwing/issues/1152)).
 
 Its copter legs speed up and brake at `GUID_LAT_ACC` 1 m/s² and `GUID_LAT_JERK` 2 m/s³, every

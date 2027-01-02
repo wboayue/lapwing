@@ -38,6 +38,18 @@ fn eases_from_the_pitch_flown() {
     }
 }
 
+/// An unusable demand passes through while it eases, and doesn't stay: the next good one is eased as
+/// if it had always been asked for.
+#[test]
+fn recovers_from_an_unusable_demand() {
+    for demanded_rad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut ease = PitchEase::new(1.0, 0.1);
+        let eased_rad = ease.apply(0.25, demanded_rad);
+        check!(!eased_rad.is_finite(), "{demanded_rad}");
+        assert_relative_eq!(ease.apply(0.25, 0.3), 0.2, epsilon = 1e-6);
+    }
+}
+
 /// None running, it changes nothing, a NaN demand included.
 #[test]
 fn passes_the_demand_through_when_done() {

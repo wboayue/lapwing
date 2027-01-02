@@ -388,12 +388,10 @@ impl QuadPlaneGuidance {
             }
             // A canceled forward transition: the hover side flies already, at the altitude held.
             FlightMode::ToCopter => self.start_deceleration(state),
-            FlightMode::Copter if self.mode == FlightMode::ToCopter => {
-                // The lateral loop starts from the tilt and speed flown, not from what it asked
-                // for while the transition flew the pitch.
-                self.hover.reset_lateral();
-            }
-            _ => {}
+            // Out of either transition, a forward one given up included: the lateral loop starts
+            // from the tilt and speed flown, not from what it asked for before or while the
+            // transition flew the pitch.
+            FlightMode::Copter => self.hover.reset_lateral(),
         }
     }
 

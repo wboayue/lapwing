@@ -6,8 +6,8 @@ mod tests;
 /// Brings the pitch a quadplane's plane flight asks for in from the pitch flown, over a fixed time.
 ///
 /// The forward transition holds the pitch near level while the lift rotors carry the vehicle; the
-/// wing alone needs more. Asked for at once, that swings the nose: the sim Alia's at 10–17°/s, and
-/// 7–13°/s eased in over 1 s (#1152).
+/// wing alone needs more. Asked for at once, that swings the nose: the sim Alia's at 17°/s from
+/// 50 m/s, and 13°/s eased in over 1 s (#1152).
 ///
 /// `pitch = from + (demanded − from) · elapsed / duration`, nose up positive, until `duration`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

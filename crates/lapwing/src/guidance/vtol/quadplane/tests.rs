@@ -503,6 +503,47 @@ fn copter_flight_starts_afresh_after_the_back_transition() {
     check!(from_fast == from_slow);
 }
 
+/// The same after a forward transition given up straight to copter flight: how the leg before it
+/// flew doesn't change what the next one asks for (#1152).
+#[test]
+fn copter_flight_starts_afresh_after_a_forward_transition_given_up() {
+    let target = far_ahead();
+    let [from_still, from_leg] = [0.0, 3.0].map(|speed_mps| {
+        let mut guidance = primed();
+        let before = at(HIGH_M, speed_mps);
+        fly(&mut guidance, 1.0, FlightRegime::Copter, &target, &before);
+        let now = at(HIGH_M, 4.0);
+        guidance.guide(DT, FlightRegime::Plane, &target, &now);
+        check!(mode(&guidance) == FlightMode::ToPlane);
+        let setpoint = guidance.guide(DT, FlightRegime::Copter, &target, &now);
+        check!(mode(&guidance) == FlightMode::Copter);
+        match setpoint {
+            Setpoint::Attitude(attitude) => (attitude.roll_rad, attitude.pitch_rad),
+            _ => (f32::NAN, f32::NAN),
+        }
+    });
+    check!(from_leg == from_still);
+}
+
+/// A canceled forward transition slows down at the altitude the transition held, not at the one it
+/// had sunk to: begun higher up, it asks for more lift (#1152).
+#[test]
+fn a_canceled_transition_keeps_the_altitude_it_held() {
+    let mut config = QuadPlaneGuidanceConfig::default();
+    config.transition.cancel_speed_mps = FAST_MPS - 1.0;
+    let copter = sticks(0.6);
+    let [level, sunk] = [HIGH_M, HIGH_M + 2.0].map(|held_m| {
+        let mut guidance = QuadPlaneGuidance::new(config);
+        guidance.prime(&at(0.0, 0.0));
+        guidance.guide(DT, FlightRegime::Plane, &copter, &at(held_m, FAST_MPS));
+        check!(mode(&guidance) == FlightMode::ToPlane);
+        let blend = blend_of(guidance.guide(DT, FlightRegime::Copter, &copter, &fast()));
+        check!(mode(&guidance) == FlightMode::ToCopter);
+        blend.hover.thrust
+    });
+    check!(sunk > level + 0.01, "{sunk} {level}");
+}
+
 /// Plane flight holds the transition's altitude for `plane_hold_s`, then flies the waypoint's:
 /// until then one far below flies as a level one (#1152). Off, it flies it at once.
 #[test]
