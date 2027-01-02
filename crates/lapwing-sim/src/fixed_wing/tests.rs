@@ -16,7 +16,7 @@ fn rejects_each_out_of_range_parameter() {
     let model = airframes::plane().model;
     // (case, edit, error)
     type Edit = fn(&mut FixedWingModel);
-    let cases: [(&str, Edit, ModelError); 19] = [
+    let cases: [(&str, Edit, ModelError); 22] = [
         (
             "zero span",
             |m| m.span_m = 0.0,
@@ -128,6 +128,36 @@ fn rejects_each_out_of_range_parameter() {
             ModelError::NotFinite("aero.c_pitch_0_knee.low_exponent"),
         ),
         (
+            "NaN stall swing start",
+            |m| {
+                m.aero.stall_pitch_up = Some(StallPitchUp {
+                    from_rad: f32::NAN,
+                    ..SWING
+                })
+            },
+            ModelError::NotFinite("aero.stall_pitch_up.from_rad"),
+        ),
+        (
+            "infinite stall swing",
+            |m| {
+                m.aero.stall_pitch_up = Some(StallPitchUp {
+                    peak: f32::INFINITY,
+                    ..SWING
+                })
+            },
+            ModelError::NotFinite("aero.stall_pitch_up.peak"),
+        ),
+        (
+            "stall swing ending where it starts",
+            |m| {
+                m.aero.stall_pitch_up = Some(StallPitchUp {
+                    to_rad: SWING.from_rad,
+                    ..SWING
+                })
+            },
+            ModelError::NotPositive("aero.stall_pitch_up.to_rad"),
+        ),
+        (
             "infinite coefficient",
             |m| m.aero.c_yaw_r = f32::INFINITY,
             ModelError::NotFinite("aero.c_yaw_r"),
@@ -210,4 +240,29 @@ fn thrust_falls_off_with_airspeed_by_the_falloff_law() {
         pitch_speed.full_thrust_n(15.0),
         0.5 * pitch_speed.max_thrust_n
     );
+}
+
+/// A valid swing for [`rejects_each_out_of_range_parameter`] to break one field of.
+const SWING: StallPitchUp = StallPitchUp {
+    from_rad: 0.3,
+    to_rad: 0.9,
+    peak: 2.0,
+};
+
+#[test]
+fn a_stall_swing_rises_and_falls_between_its_angles() {
+    // (α in rad, coefficient)
+    let rows = [
+        (-0.6, 0.0),
+        (0.25, 0.0),
+        (0.4, 1.0),
+        (0.6, 2.0),
+        (0.8, 1.0),
+        (0.95, 0.0),
+        (f32::NAN, 0.0),
+    ];
+    for (alpha_rad, expected) in rows {
+        let coefficient = SWING.coefficient(alpha_rad);
+        check!((coefficient - expected).abs() < 1e-5, "α {alpha_rad}");
+    }
 }

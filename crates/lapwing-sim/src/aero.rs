@@ -143,7 +143,9 @@ pub(crate) fn wrench(
     let pitch_nm = symmetric_area_n
         * chord
         * (pitch_coefficient(c, alpha_rad, blend, sin_alpha, cos_alpha)
-            + pitch_0_change(c, symmetric_speed_mps, cos_alpha));
+            + pitch_0_change(c, symmetric_speed_mps, cos_alpha)
+            + c.stall_pitch_up
+                .map_or(0.0, |swing| swing.coefficient(alpha_rad)));
     let yaw_nm = pressure_area_n * span * c.c_yaw_beta * beta_rad;
     let static_nm = Vec3::new(roll_nm, pitch_nm, yaw_nm);
     // Past the stall, flying nose first, the wash pitches the wing harder as the free stream

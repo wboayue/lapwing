@@ -99,6 +99,7 @@ pub fn tailsitter() -> TailsitterAirframe {
                 // alone. Without them the sim eXplora flew back ramps cleanly at thrust it
                 // stalls at in RealFlight (#399).
                 post_stall_pitch_share: 1.0,
+                stall_pitch_up: None,
                 surface_stall_share: 1.0,
                 ..airplane.model.aero
             },

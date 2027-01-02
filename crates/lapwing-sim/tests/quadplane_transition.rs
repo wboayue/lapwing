@@ -15,7 +15,7 @@ use lapwing::estimation::EstimatorHealth;
 use lapwing::guidance::copter::DEFAULT_ALTITUDE_LEASH_M;
 use lapwing::{
     Command, Commander, FlightMode, FlightRegime, ModeRefusal, TelemetryPublisher, TelemetryRecord,
-    Vec3, VehicleState,
+    Vec3, VehicleState, euler_angles,
 };
 use lapwing_sim::{Wind, airframes};
 
@@ -27,7 +27,8 @@ use common::transition::{
     BACK_DURATION_S, CROSS_TRACK_M, DIVE_AT_S, DIVE_WATCH_S, DivingLeg, FORWARD_AT_S,
     FORWARD_TIMEOUT_S, Forward, HOLD_S, PLANE_FLOOR_M, PLANE_HOLD_S, PLANE_SETTLE_S, SINK_AT_S,
     SINK_WATCH_S, TRANSITION_ALTITUDE_M, Trace, check_altitude_loss, check_falls_back,
-    descending_leg, entered_s, sinking_leg, trace, transition_heights, turning_descent_leg,
+    descending_leg, entered_s, forward_and_back_at, sinking_leg, trace, transition_heights,
+    turning_descent_leg,
 };
 use common::{CALM_ALTITUDE_M, CALM_ANGLE_DEG, CALM_HORIZONTAL_M, HOVER_SETTLE_S, TICK, fly};
 
@@ -165,6 +166,38 @@ fn alia_back_transition_ends_on_speed() {
         heights.highest_m - heights.start_m <= ALIA_BACK_CLIMB_M,
         "{heights:?}"
     );
+}
+
+/// How far the fitted Alia's highest pitch may sit from X-Plane's, in degrees: the two X-Plane
+/// flights from 50 m/s are 5.5° apart.
+const PITCH_UP_BAND_DEG: f32 = 5.5;
+
+/// Slowing down, the fitted Alia's nose swings up as X-Plane's does: to 47.1° and 48.7° from
+/// 45 m/s, which sized its stall moment, and to 39.7° and 45.2° from 50 m/s, which didn't
+/// (#1152). Measured 46.0° and 45.0°; 15° with no stall moment.
+#[test]
+fn the_fitted_alia_pitches_up_in_the_back_transition() {
+    // (airspeed in m/s, X-Plane's highest pitch in degrees, the mean of two flights)
+    for (airspeed_mps, xplane_deg) in [(45.0, 47.9), (50.0, 42.5)] {
+        let mut airframe = airframes::alia250_back_transition();
+        airframe.guidance.transition.plane_min_height_m = 0.0;
+        let back_timeout_s = airframe.guidance.transition.back_timeout_s;
+        let plant = QuadPlanePlant::clean(airframe);
+        let commander = forward_and_back_at(airspeed_mps, ALIA_BACK_AT_S, 100_000.0);
+        let mut flight_loop = quadplane_loop(&plant, commander);
+        let flight = trace(&mut flight_loop, ALIA_BACK_AT_S + back_timeout_s + 5.0);
+
+        let back_s = entered_s(&flight, FlightMode::ToCopter, ALIA_BACK_AT_S - 1.0, "back");
+        let highest_deg = flight
+            .window(back_s, f32::INFINITY)
+            .filter(|sample| sample.mode == FlightMode::ToCopter)
+            .map(|sample| euler_angles(&sample.state.attitude).1.to_degrees())
+            .fold(f32::NEG_INFINITY, f32::max);
+        check!(
+            (highest_deg - xplane_deg).abs() < PITCH_UP_BAND_DEG,
+            "from {airspeed_mps} m/s: {highest_deg}° against X-Plane's {xplane_deg}°"
+        );
+    }
 }
 
 /// With too little pusher thrust to reach the airspeed gate, the forward transition waits on

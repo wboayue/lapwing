@@ -103,6 +103,7 @@ pub fn plane() -> PlaneAirframe {
             c_pitch_0_tail_first_share: 1.0,
             c_pitch_alpha: -0.7,
             post_stall_pitch_share: 0.0,
+            stall_pitch_up: None,
             c_pitch_q: -20.0,
             c_pitch_elevator: 1.0,
             surface_stall_share: 0.0,

@@ -77,8 +77,8 @@ impl Rotors {
     }
 }
 
-/// Lift rotors through their lag: thrust along body `−z`, their torque, and their in-plane
-/// drag ([`LiftRotors`]).
+/// Lift rotors through their lag: thrust along body `−z`, their torque, and their drag and
+/// pitch moment in edgewise air ([`LiftRotors`]).
 #[derive(Debug, Clone)]
 struct LiftGroup {
     rotors: LiftRotors,
@@ -88,6 +88,9 @@ struct LiftGroup {
     drag_per_thrust_n_per_mps: f32,
     /// The rotor lag's step factor for the current step length.
     alpha: f32,
+    /// The current step length, in s: a slow rotor's lag ([`LiftRotors::slow_lag`]) changes
+    /// within it.
+    step_s: f32,
 }
 
 impl LiftGroup {
@@ -106,17 +109,30 @@ impl LiftGroup {
             motors,
             drag_per_thrust_n_per_mps,
             alpha: 0.0,
+            step_s: 0.0,
         }
     }
 
     /// Runs the rotors one step on `commands` and returns their force and torque on the body
     /// axes, moving through the air at `air_mps` (body axes), in N and N·m.
     fn wrench(&mut self, commands: &[f32; ActuatorCommand::SLOTS], air_mps: Vec3) -> (Vec3, Vec3) {
-        self.motors.spin(commands, self.alpha);
-        let (thrust_n, torque_nm) = self.motors.wrench();
+        let rotors = &self.rotors;
+        match rotors.slow_lag {
+            Some(slow) => self.motors.spin_with(commands, |running| {
+                lag::factor(
+                    self.step_s,
+                    slow.time_constant_s(rotors.motor_time_constant_s, running),
+                )
+            }),
+            None => self.motors.spin(commands, self.alpha),
+        }
+        let (thrust_n, mut torque_nm) = self.motors.wrench();
         let in_plane_mps = Vec3::new(air_mps.x, air_mps.y, 0.0);
         let drag_n = in_plane_mps * (self.drag_per_thrust_n_per_mps * thrust_n);
         let edgewise_mps = in_plane_mps.norm();
+        if let Some(pitch) = self.rotors.edgewise_pitch {
+            torque_nm.y += pitch.moment_nm(thrust_n, air_mps.xy());
+        }
         let gained_n: f32 = self
             .motors
             .thrusts_n()
@@ -299,6 +315,7 @@ impl Dynamics for FixedWing {
         self.servo_alpha = lag::factor(h, self.model.servo_time_constant_s);
         if let Some(lift) = &mut self.lift {
             lift.alpha = lag::factor(h, lift.rotors.motor_time_constant_s);
+            lift.step_s = h;
         }
     }
 

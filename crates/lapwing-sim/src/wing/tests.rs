@@ -563,3 +563,62 @@ fn a_rotor_spinning_down_in_a_wind_stops_lifting() {
         );
     }
 }
+
+/// Lift rotors on `airframe`'s mixer, and a second of steps of 1 ms on `command`, moving at
+/// `forward_mps`: the last step's force and torque.
+fn lift_after_a_second(rotors: LiftRotors, command: f32, forward_mps: f32) -> (Vec3, Vec3) {
+    let airframe = airframes::alia250();
+    let lift = Lift {
+        rotors,
+        pusher_slot: 4,
+    };
+    let mut group = LiftGroup::new(&airframe.mixer, &lift);
+    group.step_s = 0.001;
+    group.alpha = lag::factor(group.step_s, rotors.motor_time_constant_s);
+    let commands = [command; ActuatorCommand::SLOTS];
+    let air_mps = Vec3::new(forward_mps, 0.0, 0.0);
+    (0..1000).fold((Vec3::zeros(), Vec3::zeros()), |_, _| {
+        group.wrench(&commands, air_mps)
+    })
+}
+
+/// A rotor that lags longer at a low command spins up behind one that doesn't.
+#[test]
+fn a_slow_lag_holds_back_rotors_starting_from_rest() {
+    let rotors = airframes::alia250().model.lift;
+    let slowed = LiftRotors {
+        slow_lag: Some(crate::SlowLag {
+            below_command: 0.6,
+            longest_s: 1.5,
+        }),
+        ..rotors
+    };
+    let (quick_n, _) = lift_after_a_second(rotors, 0.5, 0.0);
+    let (slow_n, _) = lift_after_a_second(slowed, 0.5, 0.0);
+    check!(slow_n.z < 0.0);
+    check!(slow_n.z > 0.95 * quick_n.z, "{slow_n} against {quick_n}");
+}
+
+/// Flying forward the rotors pitch the nose up, backward down, and in still air neither.
+#[test]
+fn edgewise_air_pitches_the_lift_rotors() {
+    let still = airframes::alia250().model.lift;
+    let pitched = LiftRotors {
+        edgewise_pitch: Some(crate::EdgewisePitch {
+            arm_m: 0.2,
+            half_mps: 10.0,
+        }),
+        ..still
+    };
+    // (air from ahead in m/s, the arm it makes in m)
+    for (forward_mps, arm_m) in [(0.0, 0.0), (10.0, 0.1), (30.0, 0.15), (-10.0, -0.1)] {
+        let (force_n, torque_nm) = lift_after_a_second(pitched, 0.5, forward_mps);
+        let (_, without_nm) = lift_after_a_second(still, 0.5, forward_mps);
+        let gained_nm = torque_nm.y - without_nm.y;
+        assert_relative_eq!(
+            gained_nm,
+            -force_n.z * arm_m,
+            epsilon = 1e-3 * force_n.z.abs()
+        );
+    }
+}

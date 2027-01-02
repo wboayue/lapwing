@@ -22,7 +22,8 @@
 //!   motor mismatch, all off by default. Ranges to sweep, so a method that passes on them
 //!   isn't fitted to one clean plant.
 //! - [`airframes`]: physics paired with the configs that fly it ([`airframes::quad_x`],
-//!   [`airframes::heavy_quad`], [`airframes::racer`], [`airframes::alia250`];
+//!   [`airframes::heavy_quad`], [`airframes::racer`], [`airframes::alia250`]
+//!   (and [`airframes::alia250_back_transition`], which swings its nose up as X-Plane's does);
 //!   [`airframes::plane`];
 //!   [`airframes::tailsitter`]; [`airframes::quadplane`]).
 //!
@@ -88,12 +89,14 @@ mod wing;
 
 pub use contact::{ContactPoints, MAX_CONTACT_POINTS};
 pub use copter::SimCopter;
-pub use fixed_wing::{AeroCoefficients, FixedWingModel, PitchTrimKnee, ThrustFalloff};
+pub use fixed_wing::{
+    AeroCoefficients, FixedWingModel, PitchTrimKnee, StallPitchUp, ThrustFalloff,
+};
 pub use model::{ModelError, MultirotorModel};
 pub use perturbations::{GyroNoise, MAX_ACTUATOR_DELAY_S, Perturbations, Vibration};
 pub use plane::SimPlane;
 pub use quadplane::SimQuadPlane;
-pub use quadplane_model::{LiftRotors, QuadPlaneModel};
+pub use quadplane_model::{EdgewisePitch, LiftRotors, QuadPlaneModel, SlowLag};
 pub use start::Start;
 pub use tailsitter::SimTailsitter;
 pub use tailsitter_model::{

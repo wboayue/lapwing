@@ -155,7 +155,10 @@ Shared by every vehicle:
 | Lift rotors | `SimCopter`'s motors along body `−z`: lag, `max_thrust_n · command²`, roll, pitch, and yaw torque from the mixer's motor rows (all but the pusher) |
 | Pusher | The mixer's `MixRow::pusher` row (exactly one, else `ModelError::PusherCount`): `SimPlane`'s prop along body `x` (the `FixedWingModel`'s thrust and lag) |
 | Lift-rotor drag | In-plane H-force: linear drag on the air's velocity in the body `x`–`y` plane, `drag_n_per_mps` at full lift thrust, scaled by the thrust, so none with the rotors stopped. Booms and stopped rotors are in the wing's `c_drag_0` |
-| Translational lift | Thrust a rotor gains in edgewise air at its still-air power, by momentum theory on `disc_area_m2`; 0, as every airframe has it, gains none |
+| Translational lift | Thrust a rotor gains in edgewise air at its still-air power, by momentum theory on `disc_area_m2`; 0, as every airframe but `alia250_back_transition()` has it, gains none |
+| Slow lag | `SlowLag`, off by default: under `below_command` a rotor's lag grows as one over the command it runs at, to at most `longest_s` |
+| Edgewise pitch | `EdgewisePitch`, off by default: a nose-up moment flying forward, the rotors' thrust on an arm that levels off at `arm_m` and is half that at `half_mps` |
+| Stall swing | `StallPitchUp` on the wing, off by default: a nose-up moment past the stall, half a sine over its angles of attack |
 | Frame | Airplane FRD body, which is also the hover's: it hovers level and rests level on its gear |
 
 `Perturbations` (`with_perturbations` on any vehicle, all off by default) bring the things that
@@ -286,6 +289,16 @@ losing speed below trim, drift as RealFlight's do
 ([#666](https://github.com/wboayue/lapwing/issues/666)).
 
 ## Limits
+
+`alia250()` leaves out the nose-up swing X-Plane's Alia makes slowing down in the back transition
+(40–49° of pitch, where the sim's reaches 15°), so passing on it says nothing about that swing.
+`alia250_back_transition()` has it: 46° from 45 m/s and 45° from 50 m/s
+([finding](../../docs/findings/xplane-alia-back-transition.md),
+[#1152](https://github.com/wboayue/lapwing/issues/1152)). Its stall moment is sized to the swing
+itself: the flights don't separate it from the rotors' share. On today's guidance it also misses
+bands `alia250()` meets: it sinks at 6.1 and 6.8 m/s on descents out of a transition against a
+5.25 m/s limit (X-Plane's sank at 5.65 m/s on the second, before its TECS was retuned, #547), tail first it tilts to 39°, and a land begun partway into the forward transition
+tilts it to 47°.
 
 The Alia leaves out X-Plane's nose-up pitch at level thrust (2.2 °/s², which X-Plane's rate
 I trims), its tail's weathervaning in sideways flight, and its wing in hover; its drag is a
